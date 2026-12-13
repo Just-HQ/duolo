@@ -193,10 +193,13 @@ impl Engine {
     /// Records the bot's plan and decides by the [`duolo_core::Autonomy`] setting what starts without approval. Tasks and automations start
     /// unless the level asks for this plan (or the bot did); actions whose risk needs approval are split off into a plan that waits.
     /// What starts is recorded approved and `starting`; the desktop app carries it out ([`start_pending`]).
-    pub fn submit_plan(&mut self, mut draft: PlanDraft) -> Result<Submitted> {
+    /// `by` is the task the command runs in: the autonomy level is the bot's, so a plan from anywhere else (another
+    /// task's agent, the user's own terminal) waits for approval whatever the level.
+    pub fn submit_plan(&mut self, mut draft: PlanDraft, by: Option<TaskId>) -> Result<Submitted> {
         self.check_plan(&draft)?;
         let settings = Settings::load(&self.paths().settings_file()).unwrap_or_default();
-        if draft.ask || settings.bot_autonomy().asks_for_plan(self.is_big(&draft)) {
+        let by_bot = by.is_some_and(|by| self.is_bot(by));
+        if !by_bot || draft.ask || settings.bot_autonomy().asks_for_plan(self.is_big(&draft)) {
             return Ok(Submitted { started: None, waiting: Some(self.record_plan(draft, false)?) });
         }
         let mut asked = Vec::new();
@@ -456,21 +459,28 @@ impl Engine {
         if !self.dispatch_enabled() {
             return;
         }
-        let sent = self.open_bot().and_then(|bot| self.post_message(bot, text));
+        let sent = self.open_bot().and_then(|bot| self.post_message(bot, text, None));
         if let Err(err) = sent {
             eprintln!("dispatch: cannot tell the bot: {err:#}");
         }
     }
 
-    /// 别的进程要发给任务的一句话：记在任务上，由桌面应用发送（见 [`Engine::deliver_inbox`]）。
-    pub fn post_message(&mut self, id: TaskId, text: &str) -> Result<()> {
+    /// A message another process sends a task: recorded on the task for the desktop app to send (see
+    /// [`Engine::deliver_inbox`]). `by` is the task the command runs in; when that is the bot, the message is the
+    /// bot dispatching work, and Duolo follows the task for it.
+    pub fn post_message(&mut self, id: TaskId, text: &str, by: Option<TaskId>) -> Result<()> {
         self.require_task_plugin(id)?;
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
         }
+        let by_bot = by.is_some_and(|by| self.is_bot(by));
         self.update(|state| {
-            state.task_mut(id).ok_or(UserError::TaskNotFound)?.inbox.push(text.to_string());
+            let task = state.task_mut(id).ok_or(UserError::TaskNotFound)?;
+            // Older versions kept no sender: their messages count as not the bot's.
+            task.inbox_by_bot.resize(task.inbox.len(), false);
+            task.inbox.push(text.to_string());
+            task.inbox_by_bot.push(by_bot);
             Ok(())
         })
     }
@@ -501,13 +511,14 @@ impl Engine {
                 .tasks
                 .iter_mut()
                 .filter(|t| !t.inbox.is_empty() && ready.contains(&t.id))
-                .map(|t| (t.id, std::mem::take(&mut t.inbox)))
+                .map(|t| (t.id, std::mem::take(&mut t.inbox), std::mem::take(&mut t.inbox_by_bot)))
                 .collect::<Vec<_>>())
         });
         let mut sent = Vec::new();
         let bot = self.state().bot;
-        for (id, messages) in taken.unwrap_or_default() {
-            for text in messages {
+        for (id, messages, by_bot) in taken.unwrap_or_default() {
+            let by_bot = by_bot.into_iter().chain(std::iter::repeat(false));
+            for (text, by_bot) in messages.into_iter().zip(by_bot) {
                 // What waited for the bot is Duolo's (follow-ups, summaries, patrols, reminders), not the user's.
                 if Some(id) == bot {
                     self.told_bot(id, &text);
@@ -515,7 +526,10 @@ impl Engine {
                 let since = now_millis();
                 match self.send_message(id, &text) {
                     Ok(()) => {
-                        self.follow(id, since);
+                        // Only work the bot dispatched is followed up for it, not what an agent or the user sent.
+                        if by_bot {
+                            self.follow(id, since);
+                        }
                         sent.push(id);
                     }
                     Err(err) => eprintln!("dispatch: cannot deliver to task {id}: {err:#}"),
@@ -1041,7 +1055,7 @@ mod tests {
         duolo_core::Settings::update(&settings, |s| s.dispatch_enabled = Some(false)).unwrap();
         let off = engine.open_bot_in(dir.path()).unwrap_err();
         assert_eq!(off.downcast_ref::<UserError>(), Some(&UserError::DispatchOff));
-        assert!(engine.post_message(bot, "Continue").is_err());
+        assert!(engine.post_message(bot, "Continue", None).is_err());
         assert!(engine.discard_plan(plan).is_err());
         assert!(proposed(&engine).is_empty());
         duolo_core::Settings::update(&settings, |s| s.dispatch_enabled = Some(true)).unwrap();
@@ -1116,7 +1130,7 @@ mod tests {
     #[test]
     fn autonomy_decides_what_starts_without_approval() {
         let (dir, mut engine, project) = engine_with_repo();
-        engine.open_bot_in(dir.path()).unwrap();
+        let bot = engine.open_bot_in(dir.path()).unwrap();
         let settings = engine.paths().settings_file();
         let tasks = |n: usize| PlanDraft {
             title: "Login".into(),
@@ -1125,17 +1139,25 @@ mod tests {
         };
         let plan = |engine: &Engine, id: PlanId| engine.state().plan(id).unwrap().clone();
 
-        let small = engine.submit_plan(tasks(1)).unwrap();
+        let small = engine.submit_plan(tasks(1), Some(bot)).unwrap();
         let started = plan(&engine, small.started.unwrap());
         assert_eq!(small.waiting, None);
         assert!(started.auto && started.starting && started.status == PlanStatus::Approved);
         assert!(proposed(&engine).is_empty());
 
-        let big = engine.submit_plan(tasks(BIG_PLAN_TASKS)).unwrap();
+        // The autonomy level is the bot's: a plan from another task's agent, or the user's own terminal, waits.
+        let other = engine.create_task(&project, "Other work").unwrap();
+        for by in [Some(other), None] {
+            let theirs = engine.submit_plan(tasks(1), by).unwrap();
+            assert_eq!(theirs.started, None);
+            assert_eq!(plan(&engine, theirs.waiting.unwrap()).status, PlanStatus::Proposed);
+        }
+
+        let big = engine.submit_plan(tasks(BIG_PLAN_TASKS), Some(bot)).unwrap();
         assert_eq!(big.started, None);
         assert_eq!(plan(&engine, big.waiting.unwrap()).status, PlanStatus::Proposed);
 
-        let asked = engine.submit_plan(PlanDraft { ask: true, ..tasks(1) }).unwrap();
+        let asked = engine.submit_plan(PlanDraft { ask: true, ..tasks(1) }, Some(bot)).unwrap();
         assert!(asked.started.is_none() && asked.waiting.is_some());
 
         // Archiving needs approval here: it is split off, the task starts.
@@ -1146,20 +1168,20 @@ mod tests {
         .unwrap();
         let archive: PlanAction =
             serde_json::from_value(serde_json::json!({"kind": "task.archive", "params": {"task": old.0}})).unwrap();
-        let mixed = engine.submit_plan(PlanDraft { actions: vec![archive], ..tasks(1) }).unwrap();
+        let mixed = engine.submit_plan(PlanDraft { actions: vec![archive], ..tasks(1) }, Some(bot)).unwrap();
         let (started, waiting) = (plan(&engine, mixed.started.unwrap()), plan(&engine, mixed.waiting.unwrap()));
         assert!(started.items.len() == 1 && started.actions.is_empty());
         assert!(waiting.items.is_empty() && waiting.actions.len() == 1 && waiting.status == PlanStatus::Proposed);
 
         duolo_core::Settings::update(&settings, |s| s.bot_autonomy = Some(duolo_core::Autonomy::Ask)).unwrap();
-        assert!(engine.submit_plan(tasks(1)).unwrap().started.is_none());
+        assert!(engine.submit_plan(tasks(1), Some(bot)).unwrap().started.is_none());
 
         // Carried out once: an action-only plan, so no agent has to start in a test.
         duolo_core::Settings::update(&settings, |s| s.bot_autonomy = Some(duolo_core::Autonomy::Open)).unwrap();
         let clean: PlanAction =
             serde_json::from_value(serde_json::json!({"kind": "worktree.clean", "params": {"task": old.0}})).unwrap();
         let only = engine
-            .submit_plan(PlanDraft { title: "Disk".into(), actions: vec![clean], ..PlanDraft::default() })
+            .submit_plan(PlanDraft { title: "Disk".into(), actions: vec![clean], ..PlanDraft::default() }, Some(bot))
             .unwrap();
         let id = only.started.unwrap();
         engine
@@ -1430,10 +1452,27 @@ mod tests {
         engine.deliver_inbox();
         assert!(engine.state().task(tasks[1]).unwrap().answers.is_empty(), "given (or dropped) once");
 
-        engine.post_message(tasks[1], "  also add a test ").unwrap();
-        assert_eq!(engine.state().task(tasks[1]).unwrap().inbox, ["also add a test"]);
-        assert_eq!(engine.deliver_inbox(), [tasks[1]]);
+        // Only the bot's `duolo send` is followed up for it, not one from another task's agent or the user's terminal.
+        engine.live.dispatched.clear();
+        engine.post_message(tasks[1], "  also add a test ", Some(tasks[0])).unwrap();
+        engine.post_message(tasks[1], "and the docs", None).unwrap();
+        assert_eq!(engine.state().task(tasks[1]).unwrap().inbox, ["also add a test", "and the docs"]);
+        assert_eq!(engine.deliver_inbox(), [tasks[1], tasks[1]]);
         assert!(engine.state().task(tasks[1]).unwrap().inbox.is_empty());
+        assert!(!engine.live.dispatched.contains_key(&tasks[1]));
         assert!(engine.deliver_inbox().is_empty());
+
+        // A message kept by an older version has no sender and counts as not the bot's; the bot's after it still does.
+        engine
+            .update(|state| {
+                state.task_mut(tasks[1]).unwrap().inbox.push("From before".into());
+                Ok(())
+            })
+            .unwrap();
+        engine.post_message(tasks[1], "Split the export", Some(bot)).unwrap();
+        assert_eq!(engine.state().task(tasks[1]).unwrap().inbox_by_bot, [false, true]);
+        assert_eq!(engine.deliver_inbox(), [tasks[1], tasks[1]]);
+        assert!(engine.live.dispatched.contains_key(&tasks[1]));
+        assert!(engine.state().task(tasks[1]).unwrap().inbox_by_bot.is_empty());
     }
 }

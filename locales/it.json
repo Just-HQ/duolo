@@ -1482,6 +1482,7 @@
   "cli.taskClosed": "Attività #{id} chiusa: {title}",
   "cli.planInvalid": "Il piano non è un JSON valido: {error}",
   "cli.planProposed": "Piano {plan} proposto. Quando l’utente lo approva in Duolo, saprai quali attività sono state create.",
+  "cli.planWaitsNotBot": "Piano {plan} proposto. Solo i piani di Duolo Bot partono da soli; questo resta in «In attesa di te» in Duolo finché l’utente non lo approva.",
   "cli.statusAppClosed": "Duolo non è aperto, lo stato attuale non è noto.",
   "cli.statusPlan": "piano {plan}",
   "cli.planNone": "Ancora nessun piano.",

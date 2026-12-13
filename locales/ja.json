@@ -1482,6 +1482,7 @@
   "cli.taskClosed": "タスク #{id} を閉じました：{title}",
   "cli.planInvalid": "プランが正しい JSON ではありません：{error}",
   "cli.planProposed": "プラン {plan} を出しました。ユーザーが Duolo で承認すると、作成されたタスクが知らされます。",
+  "cli.planWaitsNotBot": "プラン {plan} を出しました。自動で始まるのは Duolo Bot のプランだけです。このプランはユーザーが承認するまで Duolo の「あなたの確認待ち」に残ります。",
   "cli.statusAppClosed": "Duolo が開いていないため、現在の状態はわかりません。",
   "cli.statusPlan": "プラン {plan}",
   "cli.planNone": "プランはまだありません。",

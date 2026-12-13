@@ -958,7 +958,8 @@ fn run(cli: Cli) -> Result<()> {
             if engine.is_bot(id) {
                 bail!(UserError::BotTask);
             }
-            engine.post_message(id, &message.join(" "))?;
+            let by = current_task(&engine, &cwd);
+            engine.post_message(id, &message.join(" "), by)?;
             let open = duolo_engine::dispatch::read_live(engine.paths()).is_some();
             println!("{}", tf(if open { "cli.sent" } else { "cli.sentLater" }, &[("id", &id)]));
             Ok(())
@@ -1026,13 +1027,17 @@ fn run(cli: Cli) -> Result<()> {
             }
             let draft: duolo_engine::dispatch::PlanDraft =
                 serde_json::from_str(&text).map_err(|e| Plain(tf("cli.planInvalid", &[("error", &e)])))?;
-            let submitted = engine.submit_plan(draft)?;
+            // Only the bot's plans start by the autonomy level; anyone else's waits in "Waiting for you".
+            let by = current_task(&engine, &cwd);
+            let by_bot = by.is_some_and(|t| engine.is_bot(t));
+            let submitted = engine.submit_plan(draft, by)?;
             if let Some(id) = submitted.started {
                 println!("{}", tf("cli.planStarted", &[("plan", &id)]));
             }
             match (submitted.started, submitted.waiting) {
                 (Some(_), Some(id)) => println!("{}", tf("cli.planActionsWaiting", &[("plan", &id)])),
-                (None, Some(id)) => println!("{}", tf("cli.planProposed", &[("plan", &id)])),
+                (None, Some(id)) if by_bot => println!("{}", tf("cli.planProposed", &[("plan", &id)])),
+                (None, Some(id)) => println!("{}", tf("cli.planWaitsNotBot", &[("plan", &id)])),
                 _ => {}
             }
             Ok(())
@@ -1168,7 +1173,8 @@ fn run(cli: Cli) -> Result<()> {
                     agent
                 }
                 _ => {
-                    engine.post_message(id, &text)?;
+                    let by = current_task(&engine, &cwd);
+                    engine.post_message(id, &text, by)?;
                     engine.mark_findings_sent(id, round, &sent)?;
                     name(&current, &engine)
                 }

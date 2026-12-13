@@ -1482,6 +1482,7 @@
   "cli.taskClosed": "Задача #{id} закрыта: {title}",
   "cli.planInvalid": "План — некорректный JSON: {error}",
   "cli.planProposed": "План {plan} предложен. Когда пользователь одобрит его в Duolo, тебе сообщат, какие задачи созданы.",
+  "cli.planWaitsNotBot": "План {plan} предложен. Сами запускаются только планы Duolo Bot; этот ждёт в разделе «Ждёт вас» в Duolo, пока пользователь его не одобрит.",
   "cli.statusAppClosed": "Duolo не открыт, текущее состояние неизвестно.",
   "cli.statusPlan": "план {plan}",
   "cli.planNone": "Планов пока нет.",

@@ -1482,6 +1482,7 @@
   "cli.taskClosed": "#{id} görevi kapatıldı: {title}",
   "cli.planInvalid": "Plan geçerli bir JSON değil: {error}",
   "cli.planProposed": "{plan} planı önerildi. Kullanıcı Duolo'da onayladığında hangi görevlerin oluşturulduğu sana bildirilecek.",
+  "cli.planWaitsNotBot": "{plan} planı önerildi. Yalnızca Duolo Bot'un planları kendiliğinden başlar; bu plan kullanıcı onaylayana kadar Duolo'da \"Seni bekleyenler\" altında bekler.",
   "cli.statusAppClosed": "Duolo açık değil, güncel durum bilinmiyor.",
   "cli.statusPlan": "plan {plan}",
   "cli.planNone": "Henüz plan yok.",

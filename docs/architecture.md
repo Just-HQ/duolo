@@ -251,6 +251,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 一个全局的 Agent 任务，替你拆需求、派活、跟进、归档（`crates/duolo-engine/src/dispatch.rs`，开关在 设置 → 通用）。它不写代码，只用 `duolo` 命令：
 
 - **方案**：`duolo plan propose` 记一份方案等你批准（`"replaces"` 撤回还没批准的旧版本）；批准后由桌面应用建任务、启动 Agent。
+  bot 提的按自主程度可以直接开工；不是在 bot 的任务里提的（普通任务里的 Agent、用户的终端）一律等你批准。
   方案里还可以放通用的**动作**（`Plan.actions`，清理构建产物、归档任务……），由动作清单（`duolo_engine::actions`）解释；
   批准时可以只勾其中几项（`approve_plan(plan, Some(编号))`），一项失败不影响别的。
 - **风险等级**：每种动作有等级（只读、可撤销、难撤销、对外），设置里决定哪些等级 bot 可以不经批准直接做
@@ -265,6 +266,8 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   有值得处理的才告诉 bot。**首页**（`Engine::bot_home`）的能力卡片、快捷入口也从后端来。设计见 `dispatch-bot.md`。
 - **跟进**：bot 只在收到消息时干活。它派的活（批准的方案、`duolo send`）这一轮停下来时（做完、等你选、出错），
   `Engine::follow_up_dispatched` 一起告诉它，它接着审阅、交回去改、汇报。你直接在任务里说的话不算，不打扰 bot。
+  收件箱里每条消息记着是不是 bot 发的（`Task.inbox_by_bot`，和 `inbox` 一一对应，旧数据没有时算不是）：只有在 bot 的任务里
+  运行的 `duolo send`、`duolo review send` 才跟进，普通任务里的 Agent 或你在终端里发的不跟。
 - **单独测一遍**：`DUOLO_HOME` 指向一个空目录（项目文件夹 `DuoloProjects` 也跟着放进去，不和正式的共用），
   运行 `duolo-engine/examples/headless.rs`：它照桌面应用的后台循环跑引擎，命令从一个目录读，过程打到标准输出。
   从 Claude Code 里启动时先去掉 `CLAUDE_*`、`DUOLO_*` 环境变量。

@@ -1482,6 +1482,7 @@
   "cli.taskClosed": "已关闭任务 #{id}：{title}",
   "cli.planInvalid": "方案不是合法的 JSON：{error}",
   "cli.planProposed": "已提出方案 {plan}。用户在 Duolo 里批准后，会告诉你建好了哪些任务。",
+  "cli.planWaitsNotBot": "已提出方案 {plan}。只有 Duolo Bot 的方案会自动开工；这份方案会留在 Duolo 的“待你确认”里，等用户批准。",
   "cli.statusAppClosed": "Duolo 没打开，不知道任务现在的状态。",
   "cli.statusPlan": "方案 {plan}",
   "cli.planNone": "还没有方案。",

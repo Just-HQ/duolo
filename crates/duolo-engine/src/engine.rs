@@ -846,6 +846,7 @@ impl Engine {
             plan: None,
             images: opts.images.clone(),
             inbox: Vec::new(),
+            inbox_by_bot: Vec::new(),
             answers: Vec::new(),
             account: opts.account.clone().map(|id| duolo_core::TaskAccount { agent: writer_kind.clone(), id }),
         };
@@ -895,6 +896,7 @@ impl Engine {
             plan: None,
             images: opts.images.clone(),
             inbox: Vec::new(),
+            inbox_by_bot: Vec::new(),
             answers: Vec::new(),
             account: opts.account.clone().map(|id| duolo_core::TaskAccount { agent: writer_kind.clone(), id }),
         };

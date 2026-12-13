@@ -1482,6 +1482,7 @@
   "cli.taskClosed": "Tarea #{id} cerrada: {title}",
   "cli.planInvalid": "El plan no es un JSON válido: {error}",
   "cli.planProposed": "Plan {plan} propuesto. Cuando el usuario lo apruebe en Duolo, sabrás qué tareas se crearon.",
+  "cli.planWaitsNotBot": "Plan {plan} propuesto. Solo los planes de Duolo Bot empiezan solos; este espera en «Pendiente de ti» en Duolo hasta que el usuario lo apruebe.",
   "cli.statusAppClosed": "Duolo no está abierto, así que no se conoce el estado actual.",
   "cli.statusPlan": "plan {plan}",
   "cli.planNone": "Todavía no hay planes.",

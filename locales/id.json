@@ -1482,6 +1482,7 @@
   "cli.taskClosed": "Tugas #{id} ditutup: {title}",
   "cli.planInvalid": "Rencana bukan JSON yang valid: {error}",
   "cli.planProposed": "Rencana {plan} diajukan. Setelah pengguna menyetujuinya di Duolo, kamu akan diberi tahu tugas mana yang dibuat.",
+  "cli.planWaitsNotBot": "Rencana {plan} diajukan. Hanya rencana dari Duolo Bot yang berjalan sendiri; rencana ini menunggu di \"Menunggumu\" di Duolo sampai pengguna menyetujuinya.",
   "cli.statusAppClosed": "Duolo tidak terbuka, jadi status saat ini tidak diketahui.",
   "cli.statusPlan": "rencana {plan}",
   "cli.planNone": "Belum ada rencana.",

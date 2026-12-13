@@ -2,9 +2,9 @@
 //! hold the engine's lock) only take the latest result.
 //!
 //! A count starts several git processes, so a task is counted only as often as its count is likely to change: every
-//! few seconds while its agent writes or the user looks at it, then less and less often while the count stays the
+//! ten seconds while its agent writes or the user looks at it, then less and less often while the count stays the
 //! same. What git does there (a commit, a checkout, staging, the base branch moving) shows in [`duolo_git::refs_stamp`]
-//! without starting git and is counted right away, as is an agent's turn ending ([`Diffs::touch`]).
+//! without starting git and is counted within seconds, as is an agent's turn ending ([`Diffs::touch`]).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -15,12 +15,14 @@ use std::time::{Duration, Instant};
 use duolo_core::TaskId;
 use duolo_git::{DiffStat, RefsStamp};
 
-/// The shortest wait between two counts of a task.
-const REFRESH: Duration = Duration::from_secs(3);
+/// The shortest wait between two counts of a task, when something it depends on changed ([`Slot::stale`]).
+const GAP: Duration = Duration::from_secs(3);
+/// Otherwise the wait starts at this...
 /// Slow repositories are counted less often: the wait is at least this many times the last count's duration.
 const REST_FACTOR: u32 = 5;
-/// Each count that comes out the same doubles the wait, up to this while the task is [`Need::Live`]...
-const LIVE_MAX: Duration = Duration::from_secs(15);
+const REFRESH: Duration = Duration::from_secs(10);
+/// ...and each count that comes out the same doubles it, up to this while the task is [`Need::Live`]...
+const LIVE_MAX: Duration = Duration::from_secs(30);
 /// ...and up to this otherwise.
 const IDLE_MAX: Duration = Duration::from_secs(300);
 /// How often to look at the refs for something git did.
@@ -60,7 +62,7 @@ struct Slot {
 impl Slot {
     fn due(&self, need: Need) -> bool {
         let Some(done) = self.done else { return true };
-        let gap = REFRESH.max(self.took * REST_FACTOR);
+        let gap = GAP.max(self.took * REST_FACTOR);
         let max = match need {
             Need::Live => LIVE_MAX,
             Need::Idle => IDLE_MAX,
@@ -149,13 +151,13 @@ mod tests {
     #[test]
     fn unchanged_counts_wait_longer_up_to_a_limit() {
         assert!(Slot::default().due(Need::Idle), "never counted");
-        assert!(!counted(Duration::from_secs(2), 0).due(Need::Live));
-        assert!(counted(Duration::from_secs(3), 0).due(Need::Idle));
-        // Two unchanged counts in a row: 12 seconds.
-        assert!(!counted(Duration::from_secs(10), 2).due(Need::Live));
-        assert!(counted(Duration::from_secs(12), 2).due(Need::Live));
-        // Many: 15 seconds while live, five minutes otherwise.
-        assert!(counted(Duration::from_secs(15), 40).due(Need::Live));
+        assert!(!counted(Duration::from_secs(9), 0).due(Need::Live));
+        assert!(counted(Duration::from_secs(10), 0).due(Need::Idle));
+        // Two unchanged counts in a row: 40 seconds, but no more than 30 while live.
+        assert!(!counted(Duration::from_secs(29), 2).due(Need::Live));
+        assert!(counted(Duration::from_secs(30), 2).due(Need::Live));
+        assert!(!counted(Duration::from_secs(39), 2).due(Need::Idle));
+        // Many: five minutes when idle.
         assert!(!counted(Duration::from_secs(299), 40).due(Need::Idle));
         assert!(counted(Duration::from_secs(300), 40).due(Need::Idle));
     }

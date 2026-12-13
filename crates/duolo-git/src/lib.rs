@@ -578,8 +578,11 @@ pub fn snapshot_commit(worktree: &Path, message: &str) -> Result<String> {
 pub fn snapshot_tree(worktree: &Path) -> Result<String> {
     let temp = tempfile::Builder::new().prefix("duolo-index").tempdir().context("cannot create a temporary index")?;
     let index = temp.path().join("index");
-    // 从现在的暂存区开始，git 已经算好的文件信息不用重算。
-    let current = worktree.join(git(worktree, &["rev-parse", "--git-path", "index"])?);
+    // Start from the current index: what git already knows about the files isn't worked out again.
+    let current = match git_dir(worktree) {
+        Some(dir) => dir.join("index"),
+        None => worktree.join(git(worktree, &["rev-parse", "--git-path", "index"])?),
+    };
     if std::fs::copy(&current, &index).is_ok() {
         // Keep the index's own time: git rechecks a file written in the same second as the index was ("racily
         // clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
@@ -1018,16 +1021,21 @@ pub struct RefsStamp {
     files: Vec<Option<(std::time::SystemTime, u64)>>,
 }
 
+/// The git folder of the checkout at `worktree`, found without starting git; `None` when it isn't where git usually
+/// puts it (then ask git).
+fn git_dir(worktree: &Path) -> Option<PathBuf> {
+    let dot_git = worktree.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    // A linked worktree: `.git` is a file that says where its folder is.
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    Some(worktree.join(text.trim().strip_prefix("gitdir:")?.trim())).filter(|dir| dir.is_dir())
+}
+
 /// [`RefsStamp`] of `worktree` for `base`; `None` when its git folder isn't where git usually puts it.
 pub fn refs_stamp(worktree: &Path, base: &str) -> Option<RefsStamp> {
-    let dot_git = worktree.join(".git");
-    let git_dir = if dot_git.is_dir() {
-        dot_git
-    } else {
-        // A linked worktree: `.git` is a file that says where its folder is.
-        let text = std::fs::read_to_string(&dot_git).ok()?;
-        worktree.join(text.trim().strip_prefix("gitdir:")?.trim())
-    };
+    let git_dir = git_dir(worktree)?;
     let common = match std::fs::read_to_string(git_dir.join("commondir")) {
         Ok(dir) => git_dir.join(dir.trim()),
         Err(_) => git_dir.clone(),

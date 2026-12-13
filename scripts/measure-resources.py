@@ -10,7 +10,8 @@ started in a terminal are left out: this is the app's own cost, not its agents'.
     scripts/measure-resources.py 84429 12345         # main processes by pid, for two copies of one app
 
 Memory is the physical footprint (Activity Monitor's "Memory" column) at the end. CPU and GPU are averaged over the
-interval, as a percentage of one core and of the GPU. Wakeups per second are how often the app wakes the CPU,
+interval, as a percentage of one core and of the GPU. CPU includes short-lived children the app reaped meanwhile
+(git, for example), but not agents still running; an agent that exits during the interval adds all its time. Wakeups per second are how often the app wakes the CPU,
 which is what costs battery when it sits idle.
 
 For numbers that can be compared, start each app fresh with the same project and the same tasks open, leave it idle
@@ -123,8 +124,10 @@ def measure(app, seconds, also=()):
     after, gpu_after, t1 = snapshot(pids)
     wall_ns = (t1 - t0) * 1e9
     common = before.keys() & after.keys()
-    cpu = sum((after[p].user_time + after[p].system_time - before[p].user_time - before[p].system_time)
-              for p in common) * TICK_NS
+    # Children the app started and already reaped, such as git, count too: their time moves into child_*.
+    cpu = sum((after[p].user_time + after[p].system_time + after[p].child_user_time + after[p].child_system_time
+               - before[p].user_time - before[p].system_time - before[p].child_user_time
+               - before[p].child_system_time) for p in common) * TICK_NS
     wakeups = sum((after[p].pkg_idle_wkups + after[p].interrupt_wkups - before[p].pkg_idle_wkups
                    - before[p].interrupt_wkups) for p in common)
     gpu = sum(gpu_after.get(p, 0) - gpu_before.get(p, 0) for p in common)

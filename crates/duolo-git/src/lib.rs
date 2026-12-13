@@ -577,43 +577,71 @@ pub fn snapshot_commit(worktree: &Path, message: &str) -> Result<String> {
 /// 用一份临时的暂存区，不改 worktree、分支和暂存区。
 pub fn snapshot_tree(worktree: &Path) -> Result<String> {
     let git_dir = git_dir(worktree);
-    // A linked worktree (one Duolo made) keeps the index a snapshot refreshes, and the next starts from it. Started
-    // from the real index each time, files written in the same instant as it ("racily clean", as in a worktree just
-    // checked out that nobody ran `git status` in) would be hashed again by every snapshot. Git removes the file with
-    // the worktree.
-    let kept = git_dir.as_ref().filter(|dir| dir.join("commondir").is_file()).map(|dir| dir.join(SNAPSHOT_INDEX));
-    let temp = match kept.as_ref().and_then(|kept| kept.parent()) {
-        // Next to where it's kept, so it can be renamed there.
+    // A linked worktree (one Duolo made) is snapshotted often, by the change count; see `refreshed_index`.
+    let linked = git_dir.as_deref().filter(|dir| dir.join("commondir").is_file());
+    let temp = match linked {
+        // Next to where the refreshed index is kept, so it can be renamed there.
         Some(dir) => tempfile::Builder::new().prefix("duolo-index").tempdir_in(dir),
         None => tempfile::Builder::new().prefix("duolo-index").tempdir(),
     }
     .context("cannot create a temporary index")?;
     let index = temp.path().join("index");
-    // Start from an index: what git already knows about the files isn't worked out again.
+    // Start from the current index: what git already knows about the files isn't worked out again.
     let current = match &git_dir {
         Some(dir) => dir.join("index"),
         None => worktree.join(git(worktree, &["rev-parse", "--git-path", "index"])?),
     };
-    let start = kept.as_ref().filter(|kept| kept.is_file()).unwrap_or(&current);
-    if std::fs::copy(start, &index).is_ok() {
+    let start = linked.and_then(|dir| refreshed_index(worktree, dir, &current, temp.path())).unwrap_or(current);
+    if std::fs::copy(&start, &index).is_ok() {
         // Keep the index's own time: git rechecks a file written in the same second as the index was ("racily
         // clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
-        if let Ok(modified) = std::fs::metadata(start).and_then(|m| m.modified()) {
+        if let Ok(modified) = std::fs::metadata(&start).and_then(|m| m.modified()) {
             let _ = std::fs::File::options().write(true).open(&index).and_then(|f| f.set_modified(modified));
         }
     }
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     git_with(worktree, &["add", "-A"], &env)?;
-    let tree = git_with(worktree, &["write-tree"], &env)?;
-    if let Some(kept) = &kept {
-        // Two snapshots at once each rename their own; either one is a good start for the next.
-        let _ = std::fs::rename(&index, kept);
-    }
-    Ok(tree)
+    git_with(worktree, &["write-tree"], &env)
 }
 
-/// The index [`snapshot_tree`] keeps in a linked worktree's git folder.
+/// The prefix of the index [`refreshed_index`] keeps in a linked worktree's git folder.
 const SNAPSHOT_INDEX: &str = "duolo-snapshot-index";
+
+/// The real index of a linked worktree with its files' details refreshed, kept in its git folder until the real
+/// index changes. Started from the real index itself, files written in the same instant as it ("racily clean", as in
+/// a worktree just checked out that nobody ran `git status` in) would be hashed again by every snapshot. Only the
+/// details are refreshed: it tracks the same files and points at the same objects as the real index, so files git
+/// doesn't track are judged by the ignore rules of the moment, and `git gc` keeps what it points at. Named after the
+/// real index's stamp, so a changed one (staging, a commit) is never mistaken for it; git removes it with the
+/// worktree. `None` when it can't be made: then start from the real index.
+fn refreshed_index(worktree: &Path, git_dir: &Path, current: &Path, temp: &Path) -> Option<PathBuf> {
+    // Stamped before it's read: if it changes in between, the next snapshot makes a new one.
+    let (stamp, _) = FileStamp::read(current)?;
+    let name = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        stamp.hash(&mut hasher);
+        format!("{SNAPSHOT_INDEX}-{:016x}", hasher.finish())
+    };
+    let kept = git_dir.join(&name);
+    if kept.is_file() {
+        return Some(kept);
+    }
+    let fresh = temp.join("refreshed");
+    std::fs::copy(current, &fresh).ok()?;
+    let modified = std::fs::metadata(current).and_then(|m| m.modified()).ok()?;
+    std::fs::File::options().write(true).open(&fresh).and_then(|f| f.set_modified(modified)).ok()?;
+    // `-q` goes on past modified files (they stay as they are, for `add -A` to hash) and still writes the index.
+    let env = [("GIT_INDEX_FILE", fresh.as_os_str())];
+    let _ = git_with(worktree, &["update-index", "-q", "--ignore-submodules", "--refresh"], &env);
+    for old in std::fs::read_dir(git_dir).ok()?.flatten() {
+        if old.file_name().to_string_lossy().starts_with(SNAPSHOT_INDEX) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    std::fs::rename(&fresh, &kept).ok()?;
+    Some(kept)
+}
 
 /// 把 worktree 现在的样子检出到 `dest`，给审阅这样只读的事用，返回检出的提交（见 [`snapshot_commit`]）。
 /// `dest` 是一个独立的克隆：对象借用原仓库的（不复制），但分支、配置都是自己的，也没有远程，
@@ -1070,7 +1098,7 @@ impl RefsStamp {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct FileStamp {
     modified: std::time::SystemTime,
     len: u64,
@@ -1529,15 +1557,21 @@ mod tests {
         assert_eq!(git(repo, &["cat-file", "-p", &format!("{tree}:t.txt")]).unwrap(), "v2");
     }
 
-    /// A worktree's snapshots start from the index the last one refreshed, and still see each change, even one of
-    /// the same size made right after.
+    /// A worktree's snapshots start from the real index with its files' details refreshed, kept until it changes,
+    /// and still see each change, even one of the same size made right after.
     #[test]
-    fn snapshots_of_a_worktree_start_from_the_last_one() {
+    fn snapshots_of_a_worktree_start_from_the_refreshed_index() {
         let (_dir, _repo, wt) = repo_with_worktree();
-        let kept = git_dir(&wt).unwrap().join(SNAPSHOT_INDEX);
+        let kept = || {
+            let dir = git_dir(&wt).unwrap();
+            let names = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+            names.filter(|name| name.starts_with(SNAPSHOT_INDEX)).collect::<Vec<_>>()
+        };
         let first = snapshot_tree(&wt).unwrap();
-        assert!(kept.is_file());
+        let refreshed = kept();
+        assert_eq!(refreshed.len(), 1);
         assert_eq!(snapshot_tree(&wt).unwrap(), first);
+        assert_eq!(kept(), refreshed, "the real index didn't change");
         std::fs::write(wt.join("a.txt"), "b\n").unwrap();
         let changed = snapshot_tree(&wt).unwrap();
         assert_eq!(git(&wt, &["cat-file", "-p", &format!("{changed}:a.txt")]).unwrap(), "b");
@@ -1548,6 +1582,51 @@ mod tests {
             "M a.txt\n?? new.txt",
             "the real index is left alone"
         );
+        git(&wt, &["add", "new.txt"]).unwrap();
+        snapshot_tree(&wt).unwrap();
+        assert_eq!(kept().len(), 1);
+        assert_ne!(kept(), refreshed, "made again once the real index changed");
+    }
+
+    /// A file left out of git since the last snapshot (newly ignored) is left out of the next one too.
+    #[test]
+    fn a_snapshot_leaves_out_what_is_ignored_now() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join(".env"), "public\n").unwrap();
+        let first = snapshot_tree(&wt).unwrap();
+        assert!(git(&wt, &["cat-file", "-e", &format!("{first}:.env")]).is_ok());
+        std::fs::write(wt.join(".gitignore"), "*.log\n.env\n").unwrap();
+        std::fs::write(wt.join(".env"), "private\n").unwrap();
+        let tree = snapshot_tree(&wt).unwrap();
+        assert!(git(&wt, &["cat-file", "-e", &format!("{tree}:.env")]).is_err(), ".env is ignored now");
+    }
+
+    /// An ignored file added with `--force` since the last snapshot is in the next one.
+    #[test]
+    fn a_snapshot_has_what_was_force_added_since() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join("fixture.log"), "kept\n").unwrap();
+        snapshot_tree(&wt).unwrap();
+        git(&wt, &["add", "-f", "fixture.log"]).unwrap();
+        commit_all(&wt, "fixture").unwrap();
+        let tree = snapshot_tree(&wt).unwrap();
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{tree}:fixture.log")]).unwrap(), "kept");
+    }
+
+    /// Objects only an earlier snapshot made are fair game for `git gc`; a later snapshot still has every file.
+    #[test]
+    fn a_snapshot_after_gc_has_every_file() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join("new.txt"), "new\n").unwrap();
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        // Older than the indexes by more than git's racy window, so their details alone settle them.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        snapshot_tree(&wt).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        git(&wt, &["gc", "-q", "--prune=now"]).unwrap();
+        let tree = snapshot_tree(&wt).unwrap();
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{tree}:new.txt")]).unwrap(), "new");
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{tree}:a.txt")]).unwrap(), "changed");
     }
 
     #[test]

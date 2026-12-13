@@ -76,3 +76,40 @@ it("does not recreate or reconnect a closed shell when a stale snapshot remounts
     host.remove();
   }
 });
+
+it("gives the WebGL context back when taken out or while the window is hidden", async () => {
+  const ref = { task: 15, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 300px";
+  const original = Object.getOwnPropertyDescriptor(document, "hidden");
+  let hidden = false;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  const visibility = (value: boolean) => {
+    hidden = value;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  let unmount = mount(ref, host);
+  const entry = terminalFor(ref)!;
+  const released = (webgl: typeof entry.webgl) => webgl!.canvases.every((canvas) => canvas.width === 0 && !canvas.isConnected);
+  try {
+    let webgl = entry.webgl;
+    expect(webgl).not.toBeNull();
+    visibility(true);
+    expect(entry.webgl).toBeNull();
+    expect(released(webgl)).toBe(true);
+    visibility(false);
+    webgl = entry.webgl;
+    expect(webgl).not.toBeNull();
+    unmount();
+    expect(entry.webgl).toBeNull();
+    expect(released(webgl)).toBe(true);
+    unmount = mount(ref, host);
+    expect(entry.webgl).not.toBeNull();
+  } finally {
+    if (original) Object.defineProperty(document, "hidden", original);
+    else Reflect.deleteProperty(document, "hidden");
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});

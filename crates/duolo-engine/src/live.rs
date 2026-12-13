@@ -14,6 +14,7 @@ use duolo_chat::{Attachment, Outgoing};
 use duolo_core::{AgentKey, AgentRole, EventKind, Image, Speaker, State, TaskEvent, TaskId, UserError};
 use duolo_pty::{AgentState, Reported};
 
+use crate::diffs::Need;
 use crate::engine::Engine;
 use crate::events::EventLog;
 use crate::prompt::{is_choosing, parse_prompt, shows_choosing_words, shows_declared_choice, Prompt};
@@ -713,6 +714,10 @@ impl Engine {
                 if urgent || since.elapsed() >= STATUS_SETTLE {
                     self.live.settling.remove(&key);
                     let was = self.live.status.insert(key, code.to_string());
+                    // Its turn is over: count what it changed now rather than when the count is next due.
+                    if was.as_deref() == Some("running") {
+                        self.diffs.touch(key.task);
+                    }
                     if was.as_deref() == Some("running") && self.live.dispatched.contains_key(&key.task) {
                         self.live.stopped.push((key, code));
                     }
@@ -918,11 +923,14 @@ impl Engine {
         Some((id, prompt))
     }
 
+    /// Counts the changes of tasks with an agent; often only while one of them writes (see [`crate::diffs`]).
     fn poll_diffs(&mut self) {
         let mut tasks: Vec<TaskId> = self.sessions.keys().chain(self.chats.keys()).map(|k| k.task).collect();
+        tasks.sort_unstable();
         tasks.dedup();
         for task in tasks {
-            let Some(stat) = self.diff_stat(task) else { continue };
+            let writing = self.live.status.iter().any(|(key, code)| key.task == task && code == "running");
+            let Some(stat) = self.counted_diff(task, if writing { Need::Live } else { Need::Idle }) else { continue };
             if self.live.diff.get(&task) != Some(&stat) {
                 self.live.diff.insert(task, stat);
                 let kind =

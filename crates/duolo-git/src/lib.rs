@@ -988,14 +988,65 @@ pub fn clone_at(url: &str, rev: Option<&str>, dest: &Path) -> Result<String> {
     Ok(commit)
 }
 
-/// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。和改动列表
-/// （[`changed_files`]）同一个算法：相对同一个提交、比到 worktree 现在的样子、认得出改名，两处的数一样。
+/// The task's changes against `base`, uncommitted edits and files not added to git yet included. Counted the same way
+/// as the list of changes ([`changed_files`]): from the same commit to the worktree as it is now, with renames
+/// detected, so both show the same numbers.
 pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
-    // 没有共同的提交（例如任务新建了孤立分支）时直接和 base 比。
-    let from = fork_point(worktree, base).unwrap_or_else(|_| base_ref(worktree, base));
+    diff_stat_from(worktree, &diff_origin(worktree, base))
+}
+
+/// The commit [`diff_stat`] counts from. It only moves when [`RefsStamp`] changes, so it can be kept until then.
+pub fn diff_origin(worktree: &Path, base: &str) -> String {
+    // With no common commit (the task started an orphan branch, say) compare with base itself.
+    fork_point(worktree, base).unwrap_or_else(|_| base_ref(worktree, base))
+}
+
+/// [`diff_stat`] from a commit [`diff_origin`] gave.
+pub fn diff_stat_from(worktree: &Path, from: &str) -> Result<DiffStat> {
     let to = snapshot_tree(worktree)?;
-    let args = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--shortstat", "--find-renames", &from, &to];
+    let args = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--shortstat", "--find-renames", from, &to];
     Ok(parse_shortstat(&git(worktree, &args)?))
+}
+
+/// What a worktree's change count depends on besides its files, read without starting git: the checked-out commit,
+/// the index, the base branch and its upstream (through the config). Equal stamps mean git did nothing there in
+/// between (no commit, checkout, staging, merge or fetch of the base), so [`diff_origin`] is unchanged and only
+/// edited files can change the count. Compare for equality only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefsStamp {
+    head: String,
+    files: Vec<Option<(std::time::SystemTime, u64)>>,
+}
+
+/// [`RefsStamp`] of `worktree` for `base`; `None` when its git folder isn't where git usually puts it.
+pub fn refs_stamp(worktree: &Path, base: &str) -> Option<RefsStamp> {
+    let dot_git = worktree.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        // A linked worktree: `.git` is a file that says where its folder is.
+        let text = std::fs::read_to_string(&dot_git).ok()?;
+        worktree.join(text.trim().strip_prefix("gitdir:")?.trim())
+    };
+    let common = match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(dir) => git_dir.join(dir.trim()),
+        Err(_) => git_dir.clone(),
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let mut paths = vec![
+        git_dir.join("index"),
+        common.join("packed-refs"),
+        common.join("config"),
+        common.join("reftable").join("tables.list"),
+        common.join("refs").join("heads").join(base),
+        common.join("refs").join("remotes").join("origin").join(base),
+        common.join("refs").join("remotes").join(base),
+    ];
+    if let Some(branch) = head.trim().strip_prefix("ref:") {
+        paths.push(common.join(branch.trim()));
+    }
+    let stat = |path: &Path| std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    Some(RefsStamp { head, files: paths.iter().map(|p| stat(p)).collect() })
 }
 
 /// 解析 `git diff --shortstat` 的输出，例如
@@ -1634,6 +1685,32 @@ mod tests {
         commit_all(&wt, "more").unwrap();
         git(&wt, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", &main]).unwrap();
         assert_eq!(diff_stat(&wt, &main).unwrap().files, 4);
+    }
+
+    /// Editing files leaves the stamp alone; staging, committing and the base branch moving each change it.
+    #[test]
+    fn refs_stamp_changes_with_what_git_does_not_with_edits() {
+        let (_dir, repo, wt) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        let stamp = || refs_stamp(&wt, &main).expect("a linked worktree has a stamp");
+        let first = stamp();
+        assert_eq!(diff_stat_from(&wt, &diff_origin(&wt, &main)).unwrap(), diff_stat(&wt, &main).unwrap());
+
+        std::fs::write(wt.join("edited.txt"), "1\n").unwrap();
+        assert_eq!(stamp(), first, "an edit is not something git did");
+
+        git(&wt, &["add", "-A"]).unwrap();
+        let staged = stamp();
+        assert_ne!(staged, first);
+
+        commit_all(&wt, "mine").unwrap();
+        let committed = stamp();
+        assert_ne!(committed, staged);
+
+        std::fs::write(repo.join("other.txt"), "1\n").unwrap();
+        commit_all(&repo, "others").unwrap();
+        assert_ne!(stamp(), committed, "the base branch moved");
+        assert!(refs_stamp(&repo, &main).is_some(), "the main checkout has one too");
     }
 
     /// The changes are what merging into the base brings: a task based on a feature branch that merged main shows

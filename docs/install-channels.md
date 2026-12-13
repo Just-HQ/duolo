@@ -1,6 +1,6 @@
 # 安装渠道
 
-用户怎么装上 Duolo。已经能用的写在 README 的"安装"一节；这里记它们怎么实现、还没上线的渠道要做什么。
+用户怎么装上 Duolo。已经能用的写在 README 的"安装"一节和 [guide.md](guide.md) 的"Install"一节；这里记它们怎么实现、还没上线的渠道要做什么。
 发版流程见 [release.md](release.md)。
 
 ## 已经有的

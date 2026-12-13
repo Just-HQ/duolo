@@ -14,7 +14,7 @@
 
 <p align="center"><img src="docs/images/duolo.png" width="900" alt="Duolo：侧边栏是各个任务和状态，主区域是 Claude Code，下面是 Codex 对改动的审阅"></p>
 
-Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己的 git 分支和 worktree，里面跑的是 Agent 原生的 CLI。写完由另一个模型审阅，这些事也可以全交给一个 Bot 去安排。一切都在你自己的电脑上、用你自己的账号运行。支持 macOS、Windows、Linux，还有 iPhone 和 Android 应用。
+Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己的 git 分支和 worktree，里面跑的是 Agent 原生的 CLI。写完由另一个模型审阅，这些事也可以全交给一个 Bot 去安排。一切都在你自己的电脑上、用你自己的账号运行。支持 macOS、Windows、Linux，还有 [iPhone](https://apps.apple.com/cn/app/duolo/id6839929556) 和 [Android](https://play.google.com/store/apps/details?id=io.duolo.app) 应用。
 
 ## 为什么选 Duolo
 
@@ -36,7 +36,7 @@ Duolo Bot 置顶在侧边栏最上面，是你开始干活的地方。告诉它�
 
 ### 轻到可以一直开着
 
-Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView，不自带一份 Chromium。安装包 Windows 上 12 MB，Mac 上 33 MB（Apple 芯片和 Intel 共用一个包）。窗口收起来后，动画、定时刷新和画面更新都会停下，CPU 和 GPU 留给 Agent。后台的检查（比如找出构建产物占磁盘的任务目录）用的是固定代码，不花 token。
+Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView，不自带一份 Chromium。安装包 Windows 上 12 MB，Mac 上 33 MB（Apple 芯片和 Intel 共用一个包）。开着 10 个 Claude Code 任务时，内存约 170–270 MB，同样的任务 Orca 要用三倍左右。手机端也是原生的：iPhone 版 10.5 MB，Android 版 4.5 MB。窗口收起来后，动画、定时刷新和画面更新都会停下，CPU 和 GPU 留给 Agent。后台的检查（比如找出构建产物占磁盘的任务目录）用的是固定代码，不花 token。
 
 ### 还有
 
@@ -57,6 +57,8 @@ Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView，不�
 |---|---|---|---|
 | 安装包（macOS / Windows） | 33 MB / 12 MB | 262 MB / 208 MB | 249 MB / 415 MB |
 | 技术栈 | Rust 加系统 WebView | Electron | Electron |
+| 开 10 个 Claude Code 任务时的内存 | 170–270 MB | 770–810 MB | 没有测 |
+| 手机端（iPhone / Android） | 10.5 MB / 4.5 MB，原生 | 37.6 MB / 127 MB，React Native | 126.7 MB / 148 MB，React Native |
 | 另一个模型审阅改动，意见一键交回 | ✓ 按轮次，直到收敛 | 你自己看 diff、按行评论 | 你自己看 diff |
 | 一个 Bot 管所有项目的任务 | ✓ 会跟进，对外的事先问你 | 一个总控 Agent 把一件事分给几个干活的 | – |
 | 语音输入认得任务里的代码名字 | ✓ 自动 | 听写，词表要自己维护 | – |
@@ -68,7 +70,7 @@ Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView，不�
 | Slack、GitHub、Linear 里的机器人 | – | ✓ | – |
 | 网页版 | – | – | ✓ |
 
-安装包大小对应 Duolo 0.2.30（Mac 通用包）、Orca 1.4.309 和 T3 Code 0.1.16（Apple 芯片的 Mac 包）。功能依据各项目 2026 年 12 月的 README 和官网，"–"表示我们在那里没找到。它们更新很快，最新情况以各自官网为准。
+安装包大小对应 Duolo 0.2.30（Mac 通用包）、Orca 1.4.309 和 T3 Code 0.1.16（Apple 芯片的 Mac 包）。内存是在 Apple 芯片的 Mac 上用 [scripts/measure-resources.py](scripts/measure-resources.py) 量的：Duolo 0.2.32 和 Orca 1.4.301 各用一个空的数据目录重新启动，各开 10 个任务，每个任务里的 Claude Code 回过一条消息，窗口分别在最前面、被挡住和收起时测。手机端是 App Store 上的大小和 GitHub 上的通用 APK（从 Google Play 装只下载适合你手机的部分，React Native 的应用会小一些）。功能依据各项目 2026 年 12 月的 README 和官网，"–"表示我们在那里没找到。它们更新很快，最新情况以各自官网为准。
 
 ## 安装
 
@@ -91,6 +93,8 @@ irm https://duolo.ottermind.cn/install.ps1 | iex
 ```
 
 脚本按你的系统挑安装包、做校验、装好应用，并把 `duolo` 命令加到 PATH。也可以从[最新发布](https://github.com/OtterMind/duolo/releases/latest)下载安装包（`.dmg`、`.exe`、`.msi`、`.AppImage`、`.deb`、`.rpm`）。Duolo 会自己更新。
+
+**手机**：从 [App Store](https://apps.apple.com/cn/app/duolo/id6839929556) 或 [Google Play](https://play.google.com/store/apps/details?id=io.duolo.app) 安装（也可以用最新发布里的 `.apk`），然后扫电脑上 设置 → 手机 里的二维码。
 
 还需要 git，以及至少一个 Agent CLI。Duolo 可以替你装好 Claude Code 和 Codex，并用你的 Claude 或 ChatGPT 账号登录。安装选项、各个安装包、服务器上只装命令行、从源码构建，见[使用指南](docs/guide.zh-CN.md#安装)。
 
@@ -119,7 +123,7 @@ duolo tui                                 # 在终端里打开（适合 SSH 远�
 - 没有独立的守护进程：退出会结束所有 Agent（也可以让 Duolo 在后台继续运行），重新打开任务时自动恢复会话。
 - OpenCode 还不报告自己的状态，它的状态靠看画面识别，可能慢一点。
 - 还不能在远程机器上跑 Agent；可以在那台机器上通过 SSH 用 `duolo tui`。
-- iPhone 版在 App Store 审核中，Android 版正在上架 Google Play（[docs/mobile.md](docs/mobile.md)）。
+- Agent 在跑时，Duolo 每隔几秒用 git 重新统计每个任务的改动，文件没变也照样统计，会占用 CPU。正在修。
 
 ## 参与开发
 

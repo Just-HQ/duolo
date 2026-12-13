@@ -20,7 +20,7 @@ use duolo_core::{
 use duolo_git::DiffStat;
 use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
 
-use crate::diffs::Diffs;
+use crate::diffs::{Diffs, Need};
 use crate::live::LiveState;
 use crate::review::ReviewJob;
 use crate::status::{AgentStatus, Summary};
@@ -274,7 +274,7 @@ pub struct Engine {
     /// The dispatch bot's switch, cached like `voice`.
     dispatch: std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
     on_output: Option<OutputHook>,
-    diffs: Diffs,
+    pub(crate) diffs: Diffs,
     /// 正在关闭的任务：不再启动它的 Agent。
     closing: HashSet<TaskId>,
     /// 事件流和远程命令用到的状态，见 `live.rs`。
@@ -1860,11 +1860,16 @@ impl Engine {
             || self.chats.values_mut().any(|c| c.poll_exit().is_none())
     }
 
-    /// 任务相对基准分支的改动统计。在后台算，这里马上返回最近一次的结果；第一次还没算完时是 None，
-    /// 见 [`Engine::diff_pending`]。
+    /// The task's changes against its base branch, for someone looking at them. Counted in the background: this
+    /// returns the latest count at once, `None` until the first is done (see [`Engine::diff_pending`]).
     pub fn diff_stat(&mut self, task: TaskId) -> Option<DiffStat> {
+        self.counted_diff(task, Need::Live)
+    }
+
+    /// [`Engine::diff_stat`] for a caller that needs it only as fresh as `need`, such as a check nobody watches.
+    pub(crate) fn counted_diff(&mut self, task: TaskId, need: Need) -> Option<DiffStat> {
         let t = self.state.task(task).filter(|t| !t.in_place)?;
-        self.diffs.get(task, &t.worktree, &t.base)
+        self.diffs.get(task, &t.worktree, &t.base, need)
     }
 
     pub fn diff_pending(&self, task: TaskId) -> bool {

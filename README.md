@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>Every coding agent on your computer, run from one place.</b><br>Claude Code, Codex, Gemini CLI, GitHub Copilot and 12 more, side by side, with the subscriptions you already pay for.<br>One writes, another reviews, and Duolo Bot keeps every task moving.<br>Native Rust, not Electron: a 12–33 MB download that stays out of your agents' way.</p>
+<p align="center"><b>Every coding agent on your computer, run from one place.</b><br>Claude Code, Codex, Gemini CLI, GitHub Copilot and 12 more, side by side, with the subscriptions you already pay for.<br>One writes, another reviews, and Duolo Bot keeps every task moving.<br>Native Rust, not Electron: a seventh of the size or less, and about a third of the memory.</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>
@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
 </p>
 
-<p align="center"><a href="https://duolo.ottermind.cn">Website</a> · <a href="#install">Install</a> · <a href="#why-duolo">Why Duolo</a> · <a href="#coming-from-orca-or-t3-code">Coming from Orca or T3 Code?</a> · <a href="docs/guide.md">Guide</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><a href="https://duolo.ottermind.cn">Website</a> · <a href="#install">Install</a> · <a href="#why-duolo">Why Duolo</a> · <a href="#duolo-vs-orca-and-t3-code">Duolo vs. Orca and T3 Code</a> · <a href="docs/guide.md">Guide</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center"><img src="docs/images/duolo.png" width="900" alt="Duolo: tasks with their state in the sidebar, Claude Code in the main pane and a Codex review of its changes"></p>
 
@@ -36,7 +36,7 @@ Pinned at the top of the sidebar, Duolo Bot is where you start. Tell it what you
 
 ### Light enough to leave running
 
-Duolo is a Rust core in a Tauri shell. It uses the system's own WebView instead of shipping a copy of Chromium. The download is 12 MB on Windows and 33 MB on a Mac (one build for Apple silicon and Intel). With ten Claude Code tasks open it uses about 170–270 MB of memory, a third of what Orca uses for the same tasks. The phone apps are native too: 10.5 MB on iPhone and 4.5 MB on Android. When the window is hidden, its animations, timers and screen updates stop, so the CPU and GPU go to your agents. Background checks, such as finding task folders whose build output takes disk space, are plain code and cost no tokens.
+Duolo is a Rust core in a Tauri shell that uses the system's own WebView, and its phone apps are native Swift and Kotlin. That makes it a fraction of the size of tools built on Electron and React Native: a 33 MB download on a Mac and 12 MB on Windows, 10.5 MB on iPhone and 4.5 MB on Android. With ten Claude Code tasks open it uses about 170–270 MB of memory: a third of what Orca uses for the same tasks, and under a quarter with the window hidden. Idle tasks stay cheap. When the window is hidden, its animations, timers and screen updates stop, and a task's changes are counted again only when something could have changed them, so the CPU and GPU go to your agents. Background checks, such as finding task folders whose build output takes disk space, are plain code and cost no tokens.
 
 ### And more
 
@@ -49,28 +49,50 @@ Duolo is a Rust core in a Tauri shell. It uses the system's own WebView instead 
 
 Every feature, shortcut and setting is in the [Guide](docs/guide.md).
 
-## Coming from Orca or T3 Code?
+## Duolo vs. Orca and T3 Code
 
-[Orca](https://github.com/stablyai/orca) and [T3 Code](https://github.com/pingdotgg/t3code) are good open-source tools, and switching is cheap. All three run the agents' real CLIs with your own subscriptions, in git worktrees, with a phone app. Duolo can use the accounts you're already signed in to in Orca, and you can keep both installed while you try it.
+[Orca](https://github.com/stablyai/orca) and [T3 Code](https://github.com/pingdotgg/t3code) are good open-source tools, and switching is cheap. All three run the agents' real CLIs with your own subscriptions, in git worktrees, with a phone app. Duolo can use the accounts you're already signed in to in Orca, and you can keep both installed while you try it. Where Duolo is ahead: it is a fraction of their size, it uses about a third of the memory, and it does more of the work around the agents for you.
+
+### A fraction of the size and memory
 
 | | Duolo | Orca | T3 Code |
 |---|---|---|---|
-| Download (macOS / Windows) | 33 MB / 12 MB | 262 MB / 208 MB | 249 MB / 415 MB |
-| Built on | Rust and the system WebView | Electron | Electron |
-| Memory with 10 Claude Code tasks | 170–270 MB | 770–810 MB | Not measured |
-| Phone app (iPhone / Android) | 10.5 MB / 4.5 MB, native | 37.6 MB / 127 MB, React Native | 126.7 MB / 148 MB, React Native |
+| Download, macOS | **33 MB** | 262 MB (8×) | 249 MB (7.5×) |
+| Download, Windows | **12 MB** | 208 MB (17×) | 415 MB (34×) |
+| Installed on a Mac | **75 MB** | 650 MB (9×) | 636 MB (8.5×) |
+| Memory with 10 Claude Code tasks | **170–270 MB** | 770–810 MB (3–4.5×) | Not measured |
+| iPhone app | **10.5 MB** | 37.6 MB (3.6×) | 126.7 MB (12×) |
+| Android app | **4.5 MB** | 127 MB (28×) | 148 MB (33×) |
+| Desktop app built on | Rust and the system WebView | Electron | Electron |
+| Phone app built on | Native Swift and Kotlin | React Native | React Native |
+
+Why the gap: an Electron app ships its own copy of Chromium and Node.js and runs its window in them. Duolo's core is Rust, and its window uses the WebView the system already has (WebKit on macOS and Linux, WebView2 on Windows). On the phone, a React Native app carries a JavaScript engine, the React Native runtime and its native modules, and on Android one copy of the native parts for each of four CPU types; Duolo's apps are plain Swift and Kotlin.
+
+### The same basics, and more on top
+
+| | Duolo | Orca | T3 Code |
+|---|---|---|---|
+| **The basics** | | | |
+| The agents' real CLIs, with your own subscriptions | ✓ | ✓ | ✓ |
+| A git worktree per task, tasks in parallel | ✓ | ✓ | ✓ |
+| Many agents, and room for your own | ✓ 16 built in, add one with a file | ✓ any CLI agent | ✓ any ACP agent |
+| Diff, merge and pull requests | ✓ | ✓ | ✓ |
+| Phone app | ✓ native | ✓ | ✓ |
+| **Where Duolo does more** | | | |
 | A second model reviews the change, findings go back in one click | ✓ in rounds, until settled | You review the diff and comment on lines | You review the diff |
 | One bot that runs tasks across all your projects | ✓ follows up, asks before anything leaves your computer | An orchestrator agent splits a job among workers | – |
 | Voice input that knows the task's code names | ✓ automatic | Dictation with a vocabulary you maintain | – |
+| Hand a task to another agent halfway, with the conversation | ✓ in the same folder, or forked to run side by side | – | ✓ change models in a thread |
 | Next account at a usage limit, same conversation | ✓ | Usage tracking and account switching | – |
 | Terminal and chat views of the same session | ✓ | ✓ | – |
 | Scheduled automations | ✓ | ✓ | – |
 | Terminal UI and command line | ✓ | Command line | – |
+| **Where they do more** | | | |
 | Agents on remote machines | – | SSH hosts, remote server, cloud VMs | Local network, Tailscale, T3 Connect |
 | Bots in Slack, GitHub and Linear | – | ✓ | – |
 | Web client | – | – | ✓ |
 
-Download sizes are for Duolo 0.2.30 (universal Mac build), Orca 1.4.309 and T3 Code 0.1.16 (Apple silicon Mac build). Memory was measured on an Apple silicon Mac with [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.32 and Orca 1.4.301, each started fresh with an empty data folder, ten tasks each running Claude Code that had answered one message, with the window in front, covered or hidden. Phone sizes are the App Store size and the universal APK on GitHub (Google Play downloads only the part for your phone, which is smaller for the React Native apps). Features are taken from each project's README and website in December 2026; "–" means we couldn't find it there. They move fast, so check their sites for the latest.
+Download sizes are for Duolo 0.2.30 (one Mac build for both Apple silicon and Intel), Orca 1.4.309 and T3 Code 0.1.16 (Apple silicon Mac builds). Installed sizes are Duolo 0.2.32, Orca 1.4.301 and T3 Code 0.1.16 on an Apple silicon Mac. Memory was measured on an Apple silicon Mac with [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.32 and Orca 1.4.301, each started fresh with an empty data folder, ten tasks each running Claude Code that had answered one message, with the window in front, covered or hidden. Phone sizes are the App Store size and the universal APK on GitHub (Google Play downloads only the part for your phone, which is smaller for the React Native apps). Features are taken from each project's README and website in December 2026; "–" means we couldn't find it there. They move fast, so check their sites for the latest.
 
 ## Install
 
@@ -123,7 +145,6 @@ duolo tui                                          # terminal UI, handy over SSH
 - There is no separate daemon: quitting stops all agents (or keep Duolo running in the background), and their sessions resume when you reopen a task.
 - OpenCode doesn't report its state yet, so its state is read from the screen and can lag.
 - No agents on remote machines yet; use `duolo tui` over SSH on the machine itself.
-- While agents run, Duolo recounts every task's changes with git every few seconds, which uses CPU even when nothing changed. A fix is under way.
 
 ## Contributing
 

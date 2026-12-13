@@ -105,7 +105,7 @@ versionCode 是这次运行的编号加 101，versionName 取标签。
   确认是有意的变化（比如快照里加了字段）后，用 `--update` 存成新的基线并提交。
 - 桌面应用要跑起来才能测的，手动和上一个版本比：
   - 冷启动：从双击到窗口出现；
-  - 空闲 30 秒后的 CPU 和内存（"活动监视器" / 任务管理器）；
+  - 空闲 30 秒后的 CPU、内存和 GPU（macOS 上用 `scripts/measure-resources.py Duolo`，同样的条件也能量别的应用；Windows 用任务管理器）；
   - 在任务终端里 `cat` 一个大文件，看输出是否跟得上。
 
 ## 仓库里的密钥（Settings → Secrets and variables → Actions）

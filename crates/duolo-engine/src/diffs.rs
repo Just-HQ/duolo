@@ -17,9 +17,9 @@ use duolo_git::{DiffStat, RefsStamp};
 
 /// The shortest wait between two counts of a task, when something it depends on changed ([`Slot::stale`]).
 const GAP: Duration = Duration::from_secs(3);
-/// Otherwise the wait starts at this...
 /// Slow repositories are counted less often: the wait is at least this many times the last count's duration.
 const REST_FACTOR: u32 = 5;
+/// Otherwise the wait starts at this...
 const REFRESH: Duration = Duration::from_secs(10);
 /// ...and each count that comes out the same doubles it, up to this while the task is [`Need::Live`]...
 const LIVE_MAX: Duration = Duration::from_secs(30);

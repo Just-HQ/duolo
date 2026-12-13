@@ -1018,11 +1018,63 @@ pub fn diff_stat_from(worktree: &Path, from: &str) -> Result<DiffStat> {
 /// [`diff_origin`] is most likely unchanged and only edited files can change the count. Not the index: staging
 /// doesn't change the count, and editors rewrite it whenever they ask `git status`. Refs it doesn't cover, such as
 /// the default branch [`base_ref`] falls back to once the base is deleted, can still move: keep what depends on it
-/// only for a while. Compare for equality only.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// only for a while, and only once [`RefsStamp::settled`]. Compare for equality only.
+#[derive(Debug, Clone)]
 pub struct RefsStamp {
-    head: String,
-    files: Vec<Option<(std::time::SystemTime, u64)>>,
+    /// HEAD and loose refs by content: a commit id settles a ref whatever the file's times say.
+    refs: Vec<Option<String>>,
+    /// Other files by their times, size and inode: two writes within one timestamp tick can look the same.
+    files: Vec<Option<FileStamp>>,
+    /// The latest time any of `files` was written or changed, and when the stamp was taken.
+    newest: Option<std::time::SystemTime>,
+    taken: std::time::SystemTime,
+}
+
+impl PartialEq for RefsStamp {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.refs, &self.files) == (&other.refs, &other.files)
+    }
+}
+
+impl Eq for RefsStamp {}
+
+/// How long after a file was last written its stamp can tell a later write apart: FAT and network shares keep
+/// times to 2 seconds.
+const RACY_WRITE: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl RefsStamp {
+    /// Whether nothing it stamps was written so recently that another write could share its timestamp. Only then
+    /// does an equal stamp later prove that git did nothing.
+    pub fn settled(&self) -> bool {
+        self.newest.is_none_or(|newest| self.taken.duration_since(newest).is_ok_and(|age| age >= RACY_WRITE))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    modified: std::time::SystemTime,
+    len: u64,
+    /// The inode and the time of the last change to it: a file replaced, or rewritten keeping its modified time.
+    #[cfg(unix)]
+    inode: (u64, i64, i64),
+}
+
+impl FileStamp {
+    fn read(path: &Path) -> Option<(Self, std::time::SystemTime)> {
+        let meta = std::fs::metadata(path).ok()?;
+        let modified = meta.modified().ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let changed = u64::try_from(meta.ctime())
+                .ok()
+                .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::new(secs, meta.ctime_nsec() as u32));
+            let stamp = FileStamp { modified, len: meta.len(), inode: (meta.ino(), meta.ctime(), meta.ctime_nsec()) };
+            Some((stamp, changed.map_or(modified, |changed| changed.max(modified))))
+        }
+        #[cfg(not(unix))]
+        Some((FileStamp { modified, len: meta.len() }, modified))
+    }
 }
 
 /// The git folder of the checkout at `worktree`, found without starting git; `None` when it isn't where git usually
@@ -1039,27 +1091,30 @@ fn git_dir(worktree: &Path) -> Option<PathBuf> {
 
 /// [`RefsStamp`] of `worktree` for `base`; `None` when its git folder isn't where git usually puts it.
 pub fn refs_stamp(worktree: &Path, base: &str) -> Option<RefsStamp> {
+    let taken = std::time::SystemTime::now();
     let git_dir = git_dir(worktree)?;
     let common = match std::fs::read_to_string(git_dir.join("commondir")) {
         Ok(dir) => git_dir.join(dir.trim()),
         Err(_) => git_dir.clone(),
     };
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
-    let mut paths = vec![
-        git_dir.join("FETCH_HEAD"),
-        common.join("FETCH_HEAD"),
-        common.join("packed-refs"),
-        common.join("config"),
-        common.join("reftable").join("tables.list"),
+    let mut refs = vec![
         common.join("refs").join("heads").join(base),
         common.join("refs").join("remotes").join("origin").join(base),
         common.join("refs").join("remotes").join(base),
+        common.join("reftable").join("tables.list"),
     ];
     if let Some(branch) = head.trim().strip_prefix("ref:") {
-        paths.push(common.join(branch.trim()));
+        refs.push(common.join(branch.trim()));
     }
-    let stat = |path: &Path| std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-    Some(RefsStamp { head, files: paths.iter().map(|p| stat(p)).collect() })
+    // A missing loose ref is in packed-refs (or reftable), stamped below.
+    let read = |path: &PathBuf| std::fs::read_to_string(path).ok().map(|text| text.trim().to_string());
+    let refs = std::iter::once(Some(head.trim().to_string())).chain(refs.iter().map(read)).collect();
+    let files =
+        [git_dir.join("FETCH_HEAD"), common.join("FETCH_HEAD"), common.join("packed-refs"), common.join("config")]
+            .map(|path| FileStamp::read(&path));
+    let newest = files.iter().flatten().map(|(_, at)| *at).max();
+    Some(RefsStamp { refs, files: files.into_iter().map(|f| f.map(|(stamp, _)| stamp)).collect(), newest, taken })
 }
 
 /// 解析 `git diff --shortstat` 的输出，例如
@@ -1729,6 +1784,18 @@ mod tests {
         git(&wt, &["fetch", "-q", &repo.display().to_string(), &main]).unwrap();
         assert_ne!(stamp(), moved, "fetched");
         assert!(refs_stamp(&repo, &main).is_some(), "the main checkout has one too");
+    }
+
+    /// A stamp proves nothing while a file it stamps was just written: another write could share its timestamp.
+    #[test]
+    fn a_stamp_settles_once_its_files_are_old_enough() {
+        let (_dir, repo, wt) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        let stamp = refs_stamp(&wt, &main).unwrap();
+        assert!(!stamp.settled(), "the repository was just made");
+        let later = RefsStamp { taken: stamp.taken + RACY_WRITE, ..stamp.clone() };
+        assert!(later.settled());
+        assert_eq!(later, stamp, "when it was taken doesn't count");
     }
 
     /// The changes are what merging into the base brings: a task based on a feature branch that merged main shows

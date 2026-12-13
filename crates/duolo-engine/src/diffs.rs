@@ -129,7 +129,11 @@ impl Diffs {
                 let (from, origin) = match origin {
                     Some(origin) => (origin.from.clone(), Some(origin)),
                     None => match duolo_git::fork_point(&worktree, &base) {
-                        Ok(from) => (from.clone(), stamp.map(|stamp| Origin { stamp, from, found: started })),
+                        // Kept only if the refs were old enough to tell a later write apart.
+                        Ok(from) => {
+                            let stamp = stamp.filter(RefsStamp::settled);
+                            (from.clone(), stamp.map(|stamp| Origin { stamp, from, found: started }))
+                        }
                         Err(_) => (duolo_git::base_ref(&worktree, &base), None),
                     },
                 };

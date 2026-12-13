@@ -160,7 +160,7 @@ pub(crate) fn action(engine: Engine, cwd: &Path, cmd: ActionCmd) -> Result<()> {
                 }
                 None => json!({}),
             };
-            let by_bot = crate::current_task(&engine, cwd).is_some_and(|task| engine.is_bot(task));
+            let by_bot = crate::run_by_bot(&engine, cwd);
             let engine = Mutex::new(engine);
             let note = duolo_engine::actions::run_direct(&engine, &kind, params, reason, by_bot)?;
             println!("{note}");

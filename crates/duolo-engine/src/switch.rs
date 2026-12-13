@@ -270,6 +270,7 @@ carry over, so you get this handoff instead."
             plan: None,
             images: parent.images,
             inbox: Vec::new(),
+            inbox_by_bot: Vec::new(),
             answers: Vec::new(),
             account,
         };
@@ -439,7 +440,7 @@ mod tests {
         let (_dir, mut engine, project) = engine();
         let id = engine.create_task(&project, "Keep this context").unwrap();
         let first = engine.writer_key(id).unwrap();
-        engine.post_message(id, "Queued before launch").unwrap();
+        engine.post_message(id, "Queued before launch", false).unwrap();
         engine.set_agent_packages(|id| id != "duolo.agent-claude");
         assert!(engine.deliver_inbox().is_empty());
         assert_eq!(engine.state().task(id).unwrap().inbox, ["Queued before launch"]);

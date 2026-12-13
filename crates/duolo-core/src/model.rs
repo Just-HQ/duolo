@@ -287,6 +287,10 @@ pub struct Task {
     /// 别的进程（命令行、调度 bot）要发给写代码的 Agent 的话，由桌面应用取出来发送（Agent 进程属于它）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inbox: Vec<String>,
+    /// Whether each `inbox` message, in the same order, was sent by the dispatch bot: only those make Duolo follow the
+    /// task for the bot. A missing entry (data from older versions) counts as not the bot's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_by_bot: Vec<bool>,
     /// Answers other processes (the dispatch bot's `duolo answer`) give to the prompt the agent waits on; the desktop app
     /// gives them like the inbox, and drops one whose prompt was answered meanwhile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

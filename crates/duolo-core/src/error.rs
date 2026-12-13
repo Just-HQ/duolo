@@ -53,6 +53,8 @@ pub enum UserError {
     PlanNotFound { plan: u64 },
     #[error("plan {plan} was already approved or discarded")]
     PlanDecided { plan: u64 },
+    #[error("plan {plan} is the dispatch bot's and cannot be replaced from outside it")]
+    PlanNotYours { plan: u64 },
     #[error("plan item {item} needs a project or an existing task")]
     PlanItemIncomplete { item: u32 },
     #[error("this is the dispatch bot's own task")]
@@ -320,6 +322,7 @@ impl UserError {
             Self::FindingNotFound { .. } => "findingNotFound",
             Self::PlanNotFound { .. } => "planNotFound",
             Self::PlanDecided { .. } => "planDecided",
+            Self::PlanNotYours { .. } => "planNotYours",
             Self::PlanItemIncomplete { .. } => "planItemIncomplete",
             Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
@@ -453,7 +456,7 @@ impl UserError {
             Self::FindingNotFound { item } | Self::PlanItemIncomplete { item } => {
                 params.insert("item", item.to_string());
             }
-            Self::PlanNotFound { plan } | Self::PlanDecided { plan } => {
+            Self::PlanNotFound { plan } | Self::PlanDecided { plan } | Self::PlanNotYours { plan } => {
                 params.insert("plan", plan.to_string());
             }
             Self::UnknownAgent { kind } => {
@@ -653,6 +656,7 @@ mod tests {
             UserError::FindingNotFound { item: 1 },
             UserError::PlanNotFound { plan: 1 },
             UserError::PlanDecided { plan: 1 },
+            UserError::PlanNotYours { plan: 1 },
             UserError::PlanItemIncomplete { item: 1 },
             UserError::BotTask,
             UserError::AgentNotRunning,

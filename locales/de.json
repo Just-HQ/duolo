@@ -1466,7 +1466,7 @@
   "plan.askPr": "Öffne Pull Requests für {tasks}.",
   "error.planNotFound": "Plan {plan} nicht gefunden.",
   "error.planDecided": "Plan {plan} wurde bereits freigegeben oder verworfen.",
-  "error.planNotYours": "Plan {plan} wurde von jemand anderem vorgeschlagen und kann von hier aus nicht ersetzt werden. Schlag einen neuen Plan ohne „replaces“ vor.",
+  "error.planNotYours": "Plan {plan} gehört Duolo Bot und kann von hier aus nicht ersetzt werden. Schlag einen neuen Plan ohne „replaces“ vor oder bitte Duolo Bot, ihn zu ändern.",
   "error.planItemIncomplete": "Punkt {item} des Plans braucht einen Titel, eine Anfrage und ein Projekt oder eine bestehende Aufgabe.",
   "error.botTask": "Das ist die Aufgabe des Verteil-Bots selbst.",
   "cli.help.status": "Alle Projekte und Aufgaben anzeigen: Status, Prüfung und Plan",

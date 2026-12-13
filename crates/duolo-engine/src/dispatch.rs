@@ -243,8 +243,8 @@ impl Engine {
         new >= BIG_PLAN_TASKS || projects.len() > 1
     }
 
-    /// Checks each item of a plan: a continued task must exist, a new one needs a project, agents must be known. A plan only
-    /// replaces one from the same side (the bot's, or someone else's).
+    /// Checks each item of a plan: a continued task must exist, a new one needs a project, agents must be known. The bot may
+    /// replace any waiting plan ("Change" on a plan asks the bot for the new version); anyone else only one not the bot's.
     fn check_plan(&mut self, draft: &PlanDraft, by_bot: bool) -> Result<()> {
         self.require_dispatch()?;
         if draft.items.is_empty() && draft.automations.is_empty() && draft.actions.is_empty() {
@@ -309,7 +309,7 @@ impl Engine {
                 Some(plan) if plan.status != PlanStatus::Proposed => {
                     return Err(UserError::PlanDecided { plan: old }.into())
                 }
-                Some(plan) if plan.by_others == by_bot => return Err(UserError::PlanNotYours { plan: old }.into()),
+                Some(plan) if !by_bot && !plan.by_others => return Err(UserError::PlanNotYours { plan: old }.into()),
                 Some(_) => {}
             }
         }
@@ -1162,14 +1162,16 @@ mod tests {
         assert_eq!(theirs.started, None);
         let theirs = plan(&engine, theirs.waiting.unwrap());
         assert!(theirs.by_others && theirs.status == PlanStatus::Proposed);
-        // Neither side replaces the other's plan.
+        // Only the bot's own plans are off limits to others; the bot revises anyone's when the user asks it to ("Change").
         let mine = engine.submit_plan(PlanDraft { ask: true, ..tasks(1) }, true).unwrap().waiting.unwrap();
-        for (old, by_bot) in [(theirs.id, true), (mine, false)] {
-            let err = engine.submit_plan(PlanDraft { replaces: Some(old), ..tasks(1) }, by_bot).unwrap_err();
-            assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::PlanNotYours { plan: old }));
-        }
-        engine.submit_plan(PlanDraft { replaces: Some(theirs.id), ..tasks(1) }, false).unwrap();
+        let err = engine.submit_plan(PlanDraft { replaces: Some(mine), ..tasks(1) }, false).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::PlanNotYours { plan: mine }));
+        let again = engine.submit_plan(PlanDraft { replaces: Some(theirs.id), ..tasks(1) }, false).unwrap();
         assert_eq!(plan(&engine, theirs.id).status, PlanStatus::Discarded);
+        let revised = PlanDraft { ask: true, replaces: again.waiting, ..tasks(1) };
+        let revised = engine.submit_plan(revised, true).unwrap().waiting.unwrap();
+        assert_eq!(plan(&engine, again.waiting.unwrap()).status, PlanStatus::Discarded);
+        assert!(!plan(&engine, revised).by_others, "the bot's version is the bot's");
 
         let big = engine.submit_plan(tasks(BIG_PLAN_TASKS), true).unwrap();
         assert_eq!(big.started, None);

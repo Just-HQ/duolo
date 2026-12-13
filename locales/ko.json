@@ -1466,7 +1466,7 @@
   "plan.askPr": "{tasks}의 PR을 열어 줘.",
   "error.planNotFound": "계획 {plan}을 찾을 수 없습니다.",
   "error.planDecided": "계획 {plan}은 이미 승인되었거나 취소되었습니다.",
-  "error.planNotYours": "계획 {plan}은 다른 쪽에서 낸 것이라 여기서 바꿀 수 없습니다. \"replaces\" 없이 새 계획을 내세요.",
+  "error.planNotYours": "계획 {plan}은 Duolo Bot의 것이라 여기서 바꿀 수 없습니다. \"replaces\" 없이 새 계획을 내거나 Duolo Bot에게 바꿔 달라고 하세요.",
   "error.planItemIncomplete": "계획의 {item}번 항목에는 제목, 요청, 그리고 프로젝트나 기존 작업이 필요합니다.",
   "error.botTask": "디스패치 bot 자신의 작업입니다.",
   "cli.help.status": "모든 프로젝트와 작업 보기: 상태, 리뷰, 계획",

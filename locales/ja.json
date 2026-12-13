@@ -1466,7 +1466,7 @@
   "plan.askPr": "{tasks} の PR を作成して。",
   "error.planNotFound": "プラン {plan} が見つかりません。",
   "error.planDecided": "プラン {plan} はすでに承認または取り消されています。",
-  "error.planNotYours": "プラン {plan} は別の人が出したものなので、ここからは置き換えられません。\"replaces\" を付けずに新しいプランを出してください。",
+  "error.planNotYours": "プラン {plan} は Duolo Bot のものなので、ここからは置き換えられません。\"replaces\" を付けずに新しいプランを出すか、Duolo Bot に変更を頼んでください。",
   "error.planItemIncomplete": "プランの {item} 番目には、タイトル・依頼内容と、プロジェクトか既存のタスクが必要です。",
   "error.botTask": "これはディスパッチ bot 自身のタスクです。",
   "cli.help.status": "すべてのプロジェクトとタスクを表示（状態・レビュー・プラン）",

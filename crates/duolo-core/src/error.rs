@@ -53,7 +53,7 @@ pub enum UserError {
     PlanNotFound { plan: u64 },
     #[error("plan {plan} was already approved or discarded")]
     PlanDecided { plan: u64 },
-    #[error("plan {plan} was proposed by someone else and cannot be replaced from here")]
+    #[error("plan {plan} is the dispatch bot's and cannot be replaced from outside it")]
     PlanNotYours { plan: u64 },
     #[error("plan item {item} needs a project or an existing task")]
     PlanItemIncomplete { item: u32 },

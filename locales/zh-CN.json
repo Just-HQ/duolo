@@ -1466,7 +1466,7 @@
   "plan.askPr": "给 {tasks} 开 PR。",
   "error.planNotFound": "找不到方案 {plan}。",
   "error.planDecided": "方案 {plan} 已经批准或取消过了。",
-  "error.planNotYours": "方案 {plan} 是别人提的，不能从这里替换。请提一份不带 \"replaces\" 的新方案。",
+  "error.planNotYours": "方案 {plan} 是 Duolo Bot 的，不能从这里替换。请提一份不带 \"replaces\" 的新方案，或者让 Duolo Bot 改。",
   "error.planItemIncomplete": "方案第 {item} 项要有标题、需求，以及项目或已有的任务。",
   "error.botTask": "这是调度 bot 自己的任务。",
   "cli.help.status": "列出所有项目和任务：状态、审阅和方案",

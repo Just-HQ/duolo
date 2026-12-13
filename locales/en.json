@@ -1466,7 +1466,7 @@
   "plan.askPr": "Open pull requests for {tasks}.",
   "error.planNotFound": "Plan {plan} not found.",
   "error.planDecided": "Plan {plan} has already been approved or discarded.",
-  "error.planNotYours": "Plan {plan} was proposed by someone else, so it can't be replaced from here. Propose a new plan without \"replaces\".",
+  "error.planNotYours": "Plan {plan} is Duolo Bot's, so it can't be replaced from here. Propose a new plan without \"replaces\", or ask Duolo Bot to change it.",
   "error.planItemIncomplete": "Plan item {item} needs a title, a request, and a project or an existing task.",
   "error.botTask": "This is the dispatch bot's own task.",
   "cli.help.status": "Show every project and task: state, review and plan",

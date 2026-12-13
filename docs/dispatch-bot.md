@@ -59,8 +59,8 @@ Duolo Bot（调度 bot）是用户进 Duolo 之后的总入口：说一句要做
   bot 可以写 `"ask": true` 要求这一份先给你看。命令行的输出告诉 bot 哪些已开工、哪些在等。
   档位只管 bot：`duolo plan propose` 不是在 bot 的任务里运行时（普通任务里的 Agent、用户自己在终端里），方案一律记成等你批准，
   出现在"待你确认"里，不按档位直接开工（命令行用 `run_by_bot` 判断调用的任务是不是 bot）。这种方案记着 `Plan.by_others`：
-  批准、取消都不告诉 bot，建出的任务 bot 也不跟进；`"replaces"` 只能撤同一边的方案（bot 撤 bot 的，别人撤别人的），
-  否则报 `planNotYours`。
+  批准、取消都不告诉 bot，建出的任务 bot 也不跟进。`"replaces"`：别人不能撤 bot 的方案（报 `planNotYours`）；bot 能撤任何
+  等批准的方案，因为方案上的"改一改"就是请 bot 出新版本，新版本算 bot 的，按档位处理。
 - bot 用 `duolo action run <kind> '<参数>'` 直接做动作时，同样按档位判断，要批准的报 `actionNeedsApproval`，让它放进方案。
   bot 直接 `duolo close` 按 `task.archive` 的等级处理。普通任务里的 Agent 和用户自己在终端里用这些命令不受档位限制，
   只有提方案例外：不是 bot 提的方案不会自己开工，都等你批准（见上一条）。

@@ -579,29 +579,37 @@ pub fn snapshot_tree(worktree: &Path) -> Result<String> {
     let git_dir = git_dir(worktree);
     // A linked worktree (one Duolo made) is snapshotted often, by the change count; see `refreshed_index`.
     let linked = git_dir.as_deref().filter(|dir| dir.join("commondir").is_file());
-    let temp = match linked {
-        // Next to where the refreshed index is kept, so it can be renamed there.
-        Some(dir) => tempfile::Builder::new().prefix("duolo-index").tempdir_in(dir),
-        None => tempfile::Builder::new().prefix("duolo-index").tempdir(),
-    }
-    .context("cannot create a temporary index")?;
+    let mut temp = tempfile::Builder::new();
+    let temp = temp.prefix("duolo-index");
+    // Next to where the refreshed index is kept, so it can be renamed there; elsewhere if that folder can't be written.
+    let temp = linked
+        .and_then(|dir| temp.tempdir_in(dir).ok())
+        .map_or_else(|| temp.tempdir(), Ok)
+        .context("cannot create a temporary index")?;
     let index = temp.path().join("index");
     // Start from the current index: what git already knows about the files isn't worked out again.
     let current = match &git_dir {
         Some(dir) => dir.join("index"),
         None => worktree.join(git(worktree, &["rev-parse", "--git-path", "index"])?),
     };
-    let start = linked.and_then(|dir| refreshed_index(worktree, dir, &current, temp.path())).unwrap_or(current);
-    if std::fs::copy(&start, &index).is_ok() {
-        // Keep the index's own time: git rechecks a file written in the same second as the index was ("racily
-        // clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
-        if let Ok(modified) = std::fs::metadata(&start).and_then(|m| m.modified()) {
-            let _ = std::fs::File::options().write(true).open(&index).and_then(|f| f.set_modified(modified));
-        }
+    let refreshed = linked.and_then(|dir| refreshed_index(worktree, dir, &current, temp.path()));
+    // The refreshed one may be gone already, replaced by a snapshot running alongside: then the real one. With
+    // neither, `add -A` would start from nothing and leave out files tracked despite being ignored.
+    let copied = refreshed.is_some_and(|refreshed| copy_index(&refreshed, &index)) || copy_index(&current, &index);
+    if !copied && current.exists() {
+        anyhow::bail!("cannot copy the index of {}", worktree.display());
     }
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     git_with(worktree, &["add", "-A"], &env)?;
     git_with(worktree, &["write-tree"], &env)
+}
+
+/// Copies an index keeping its own time: git rechecks a file written in the same second as the index was ("racily
+/// clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
+fn copy_index(from: &Path, to: &Path) -> bool {
+    let Ok(modified) = std::fs::metadata(from).and_then(|m| m.modified()) else { return false };
+    std::fs::copy(from, to).is_ok()
+        && std::fs::File::options().write(true).open(to).and_then(|f| f.set_modified(modified)).is_ok()
 }
 
 /// The prefix of the index [`refreshed_index`] keeps in a linked worktree's git folder.
@@ -628,9 +636,9 @@ fn refreshed_index(worktree: &Path, git_dir: &Path, current: &Path, temp: &Path)
         return Some(kept);
     }
     let fresh = temp.join("refreshed");
-    std::fs::copy(current, &fresh).ok()?;
-    let modified = std::fs::metadata(current).and_then(|m| m.modified()).ok()?;
-    std::fs::File::options().write(true).open(&fresh).and_then(|f| f.set_modified(modified)).ok()?;
+    if !copy_index(current, &fresh) {
+        return None;
+    }
     // `-q` goes on past modified files (they stay as they are, for `add -A` to hash) and still writes the index.
     let env = [("GIT_INDEX_FILE", fresh.as_os_str())];
     let _ = git_with(worktree, &["update-index", "-q", "--ignore-submodules", "--refresh"], &env);
@@ -1586,6 +1594,21 @@ mod tests {
         snapshot_tree(&wt).unwrap();
         assert_eq!(kept().len(), 1);
         assert_ne!(kept(), refreshed, "made again once the real index changed");
+    }
+
+    /// A worktree whose git folder can't be written (a read-only mount, say) is snapshotted as before.
+    #[cfg(unix)]
+    #[test]
+    fn a_snapshot_works_without_writing_the_git_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        let folder = git_dir(&wt).unwrap();
+        let mode = |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let tree = snapshot_tree(&wt);
+        mode(0o755);
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{}:a.txt", tree.unwrap())]).unwrap(), "changed");
     }
 
     /// A file left out of git since the last snapshot (newly ignored) is left out of the next one too.

@@ -7,6 +7,7 @@ started in a terminal are left out: this is the app's own cost, not its agents'.
 
     scripts/measure-resources.py Duolo Orca            # 60 seconds
     scripts/measure-resources.py Duolo --seconds 120
+    scripts/measure-resources.py 84429 12345         # main processes by pid, for two copies of one app
 
 Memory is the physical footprint (Activity Monitor's "Memory" column) at the end. CPU and GPU are averaged over the
 interval, as a percentage of one core and of the GPU. Wakeups per second are how often the app wakes the CPU,
@@ -71,12 +72,20 @@ def processes():
 
 
 def app_pids(app):
-    bundle = f"/{app}.app/Contents/"
     all_procs = list(processes())
-    mains = [pid for pid, path in all_procs if f"{bundle}MacOS/" in path and responsible_for(pid) == pid]
-    if not mains:
-        sys.exit(f"{app} isn't running")
-    main = min(mains)
+    if app.isdigit():
+        # A main process's pid, for when two copies of the same app run side by side.
+        main = int(app)
+        path = dict(all_procs).get(main)
+        if path is None or ".app/Contents/MacOS/" not in path:
+            sys.exit(f"process {app} isn't an app's main process")
+        bundle = path[path.rindex("/", 0, path.index(".app/Contents/MacOS/")):path.index("MacOS/")]
+    else:
+        bundle = f"/{app}.app/Contents/"
+        mains = [pid for pid, path in all_procs if f"{bundle}MacOS/" in path and responsible_for(pid) == pid]
+        if not mains:
+            sys.exit(f"{app} isn't running")
+        main = min(mains)
     return [pid for pid, path in all_procs
             if (bundle in path or path.startswith(WEBKIT)) and responsible_for(pid) == main]
 
@@ -107,8 +116,8 @@ def snapshot(pids):
     return {pid: u for pid, u in usage.items() if u is not None}, gpu_ns(), time.monotonic()
 
 
-def measure(app, seconds):
-    pids = app_pids(app)
+def measure(app, seconds, also=()):
+    pids = app_pids(app) + list(also)
     before, gpu_before, t0 = snapshot(pids)
     time.sleep(seconds)
     after, gpu_after, t1 = snapshot(pids)
@@ -130,12 +139,14 @@ def measure(app, seconds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("apps", nargs="+", help="app names as in /Applications, such as Duolo or Orca")
+    parser.add_argument("apps", nargs="+", help="app names as in /Applications, such as Duolo or Orca, or main process ids")
     parser.add_argument("--seconds", type=float, default=60)
+    parser.add_argument("--also", type=int, action="append", default=[], metavar="PID",
+                        help="count this process with the first app too, such as a daemon it started on its own")
     args = parser.parse_args()
     print(f"{'App':<12}{'Processes':>10}{'Memory':>12}{'CPU':>9}{'GPU':>9}{'Wakeups/s':>11}")
-    for app in args.apps:
-        r = measure(app, args.seconds)
+    for i, app in enumerate(args.apps):
+        r = measure(app, args.seconds, args.also if i == 0 else ())
         print(f"{app:<12}{r['processes']:>10}{r['memory_mb']:>9.0f} MB{r['cpu_pct']:>8.1f}%"
               f"{r['gpu_pct']:>8.1f}%{r['wakeups_per_s']:>11.0f}")
 

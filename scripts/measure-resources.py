@@ -8,11 +8,16 @@ started in a terminal are left out: this is the app's own cost, not its agents'.
     scripts/measure-resources.py Duolo Orca            # 60 seconds
     scripts/measure-resources.py Duolo --seconds 120
     scripts/measure-resources.py 84429 12345         # main processes by pid, for two copies of one app
+    scripts/measure-resources.py Duolo --by-process  # which process: the app itself, its children, WebKit's
 
 Memory is the physical footprint (Activity Monitor's "Memory" column) at the end. CPU and GPU are averaged over the
 interval, as a percentage of one core and of the GPU. CPU includes short-lived children the app reaped meanwhile
-(git, for example), but not agents still running; an agent that exits during the interval adds all its time. Wakeups per second are how often the app wakes the CPU,
-which is what costs battery when it sits idle.
+(git, for example), but not agents still running; an agent that exits during the interval adds all its time. Wakeups
+per second are how often the app wakes the CPU, which is what costs battery when it sits idle.
+
+With --by-process each process gets a line too, its reaped children's CPU apart from its own: a busy main process
+points at background work, busy children at the commands it starts, a busy WebKit GPU or web content process at the
+page repainting.
 
 For numbers that can be compared, start each app fresh with the same project and the same tasks open, leave it idle
 for two minutes, then measure: once with the window in front and once with it hidden.
@@ -123,20 +128,29 @@ def measure(app, seconds, also=()):
     time.sleep(seconds)
     after, gpu_after, t1 = snapshot(pids)
     wall_ns = (t1 - t0) * 1e9
-    common = before.keys() & after.keys()
-    # Children the app started and already reaped, such as git, count too: their time moves into child_*.
-    cpu = sum((after[p].user_time + after[p].system_time + after[p].child_user_time + after[p].child_system_time
-               - before[p].user_time - before[p].system_time - before[p].child_user_time
-               - before[p].child_system_time) for p in common) * TICK_NS
-    wakeups = sum((after[p].pkg_idle_wkups + after[p].interrupt_wkups - before[p].pkg_idle_wkups
-                   - before[p].interrupt_wkups) for p in common)
-    gpu = sum(gpu_after.get(p, 0) - gpu_before.get(p, 0) for p in common)
+    names = dict(processes())
+    rows = []
+    for p in sorted(before.keys() & after.keys()):
+        b, a = before[p], after[p]
+        rows.append({
+            "pid": p,
+            "name": names.get(p, "?").rsplit("/", 1)[-1],
+            "memory_mb": a.phys_footprint / 2**20,
+            "own_pct": 100 * (a.user_time + a.system_time - b.user_time - b.system_time) * TICK_NS / wall_ns,
+            # Children the process started and already reaped, such as git: their time moves into child_*.
+            "children_pct": 100 * (a.child_user_time + a.child_system_time - b.child_user_time - b.child_system_time)
+            * TICK_NS / wall_ns,
+            "gpu_pct": 100 * (gpu_after.get(p, 0) - gpu_before.get(p, 0)) / wall_ns,
+            "wakeups_per_s": (a.pkg_idle_wkups + a.interrupt_wkups - b.pkg_idle_wkups - b.interrupt_wkups)
+            / (wall_ns / 1e9),
+        })
     return {
         "processes": len(after),
         "memory_mb": sum(u.phys_footprint for u in after.values()) / 2**20,
-        "cpu_pct": 100 * cpu / wall_ns,
-        "gpu_pct": 100 * gpu / wall_ns,
-        "wakeups_per_s": wakeups / (wall_ns / 1e9),
+        "cpu_pct": sum(r["own_pct"] + r["children_pct"] for r in rows),
+        "gpu_pct": sum(r["gpu_pct"] for r in rows),
+        "wakeups_per_s": sum(r["wakeups_per_s"] for r in rows),
+        "rows": rows,
     }
 
 
@@ -146,12 +160,19 @@ def main():
     parser.add_argument("--seconds", type=float, default=60)
     parser.add_argument("--also", type=int, action="append", default=[], metavar="PID",
                         help="count this process with the first app too, such as a daemon it started on its own")
+    parser.add_argument("--by-process", action="store_true",
+                        help="also print each process, with the CPU of the children it reaped apart from its own")
     args = parser.parse_args()
     print(f"{'App':<12}{'Processes':>10}{'Memory':>12}{'CPU':>9}{'GPU':>9}{'Wakeups/s':>11}")
     for i, app in enumerate(args.apps):
         r = measure(app, args.seconds, args.also if i == 0 else ())
         print(f"{app:<12}{r['processes']:>10}{r['memory_mb']:>9.0f} MB{r['cpu_pct']:>8.1f}%"
               f"{r['gpu_pct']:>8.1f}%{r['wakeups_per_s']:>11.0f}")
+        if args.by_process:
+            for row in r["rows"]:
+                print(f"  {row['pid']:>6} {row['name'][:28]:<28}{row['memory_mb']:>7.0f} MB  CPU {row['own_pct']:5.1f}%"
+                      f" + children {row['children_pct']:5.1f}%  GPU {row['gpu_pct']:5.1f}%"
+                      f"  wakeups/s {row['wakeups_per_s']:4.0f}")
 
 
 if __name__ == "__main__":

@@ -1466,6 +1466,7 @@
   "plan.askPr": "Buka pull request untuk {tasks}.",
   "error.planNotFound": "Rencana {plan} tidak ditemukan.",
   "error.planDecided": "Rencana {plan} sudah disetujui atau dibatalkan.",
+  "error.planNotYours": "Rencana {plan} diajukan oleh pihak lain, jadi tidak bisa diganti dari sini. Ajukan rencana baru tanpa \"replaces\".",
   "error.planItemIncomplete": "Butir {item} rencana perlu judul, permintaan, serta proyek atau tugas yang sudah ada.",
   "error.botTask": "Ini tugas milik bot pembagian sendiri.",
   "cli.help.status": "Tampilkan semua proyek dan tugas: status, tinjauan, dan rencana",

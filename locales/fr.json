@@ -1466,6 +1466,7 @@
   "plan.askPr": "Ouvre des pull requests pour {tasks}.",
   "error.planNotFound": "Plan {plan} introuvable.",
   "error.planDecided": "Le plan {plan} a déjà été approuvé ou abandonné.",
+  "error.planNotYours": "Le plan {plan} a été proposé par quelqu’un d’autre et ne peut pas être remplacé d’ici. Propose un nouveau plan sans « replaces ».",
   "error.planItemIncomplete": "Le point {item} du plan doit avoir un titre, une demande, et un projet ou une tâche existante.",
   "error.botTask": "C’est la tâche du bot de répartition lui-même.",
   "cli.help.status": "Afficher tous les projets et tâches : état, relecture et plan",

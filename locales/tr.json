@@ -1466,6 +1466,7 @@
   "plan.askPr": "{tasks} için pull request aç.",
   "error.planNotFound": "{plan} planı bulunamadı.",
   "error.planDecided": "{plan} planı zaten onaylandı ya da iptal edildi.",
+  "error.planNotYours": "{plan} planını başka biri önerdi, bu yüzden buradan değiştirilemez. \"replaces\" olmadan yeni bir plan öner.",
   "error.planItemIncomplete": "Planın {item}. maddesi için başlık, istek ve bir proje ya da mevcut görev gerekir.",
   "error.botTask": "Bu, dağıtım botunun kendi görevi.",
   "cli.help.status": "Tüm projeleri ve görevleri göster: durum, inceleme ve plan",

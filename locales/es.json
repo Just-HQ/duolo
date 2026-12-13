@@ -1466,6 +1466,7 @@
   "plan.askPr": "Abre pull requests para {tasks}.",
   "error.planNotFound": "No se encontró el plan {plan}.",
   "error.planDecided": "El plan {plan} ya se aprobó o se descartó.",
+  "error.planNotYours": "El plan {plan} lo propuso otra persona, así que no se puede reemplazar desde aquí. Propón un plan nuevo sin \"replaces\".",
   "error.planItemIncomplete": "El punto {item} del plan necesita un título, una petición y un proyecto o una tarea existente.",
   "error.botTask": "Es la tarea del propio bot de reparto.",
   "cli.help.status": "Mostrar todos los proyectos y tareas: estado, revisión y plan",

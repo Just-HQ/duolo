@@ -1466,6 +1466,7 @@
   "plan.askPr": "給 {tasks} 開 PR。",
   "error.planNotFound": "找不到方案 {plan}。",
   "error.planDecided": "方案 {plan} 已經核准或取消過了。",
+  "error.planNotYours": "方案 {plan} 是別人提的，不能從這裡替換。請提一份不帶 \"replaces\" 的新方案。",
   "error.planItemIncomplete": "方案第 {item} 項要有標題、需求，以及專案或既有任務。",
   "error.botTask": "這是調度 bot 自己的任務。",
   "cli.help.status": "列出所有專案和任務：狀態、審閱和方案",

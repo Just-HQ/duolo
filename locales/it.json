@@ -1466,6 +1466,7 @@
   "plan.askPr": "Apri le pull request per {tasks}.",
   "error.planNotFound": "Piano {plan} non trovato.",
   "error.planDecided": "Il piano {plan} è già stato approvato o scartato.",
+  "error.planNotYours": "Il piano {plan} è stato proposto da qualcun altro, quindi non si può sostituire da qui. Proponi un nuovo piano senza \"replaces\".",
   "error.planItemIncomplete": "Il punto {item} del piano richiede un titolo, una richiesta e un progetto o un’attività esistente.",
   "error.botTask": "È l’attività del bot di smistamento stesso.",
   "cli.help.status": "Mostra tutti i progetti e le attività: stato, revisione e piano",

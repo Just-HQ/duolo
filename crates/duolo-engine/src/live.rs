@@ -717,6 +717,8 @@ impl Engine {
                     // Its turn is over: count what it changed now rather than when the count is next due.
                     if was.as_deref() == Some("running") {
                         self.diffs.touch(key.task);
+                    } else if code == "running" {
+                        self.diffs.wake(key.task);
                     }
                     if was.as_deref() == Some("running") && self.live.dispatched.contains_key(&key.task) {
                         self.live.stopped.push((key, code));

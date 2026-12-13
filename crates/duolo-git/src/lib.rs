@@ -998,7 +998,8 @@ pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
     diff_stat_from(worktree, &diff_origin(worktree, base))
 }
 
-/// The commit [`diff_stat`] counts from. It only moves when [`RefsStamp`] changes, so it can be kept until then.
+/// The commit [`diff_stat`] counts from: the [`fork_point`], or the base itself when there is none. A fork point
+/// mostly moves when [`RefsStamp`] changes, so it can be kept a while.
 pub fn diff_origin(worktree: &Path, base: &str) -> String {
     // With no common commit (the task started an orphan branch, say) compare with base itself.
     fork_point(worktree, base).unwrap_or_else(|_| base_ref(worktree, base))
@@ -1012,9 +1013,12 @@ pub fn diff_stat_from(worktree: &Path, from: &str) -> Result<DiffStat> {
 }
 
 /// What a worktree's change count depends on besides its files, read without starting git: the checked-out commit,
-/// the index, the base branch and its upstream (through the config). Equal stamps mean git did nothing there in
-/// between (no commit, checkout, staging, merge or fetch of the base), so [`diff_origin`] is unchanged and only
-/// edited files can change the count. Compare for equality only.
+/// the base branch and its upstream (through the config and the last fetch from any remote). Equal stamps mean git
+/// most likely did nothing there in between (no commit, checkout, merge, or fetch or update of the base), so
+/// [`diff_origin`] is most likely unchanged and only edited files can change the count. Not the index: staging
+/// doesn't change the count, and editors rewrite it whenever they ask `git status`. Refs it doesn't cover, such as
+/// the default branch [`base_ref`] falls back to once the base is deleted, can still move: keep what depends on it
+/// only for a while. Compare for equality only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefsStamp {
     head: String,
@@ -1042,7 +1046,8 @@ pub fn refs_stamp(worktree: &Path, base: &str) -> Option<RefsStamp> {
     };
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     let mut paths = vec![
-        git_dir.join("index"),
+        git_dir.join("FETCH_HEAD"),
+        common.join("FETCH_HEAD"),
         common.join("packed-refs"),
         common.join("config"),
         common.join("reftable").join("tables.list"),
@@ -1695,7 +1700,8 @@ mod tests {
         assert_eq!(diff_stat(&wt, &main).unwrap().files, 4);
     }
 
-    /// Editing files leaves the stamp alone; staging, committing and the base branch moving each change it.
+    /// Editing files and staging them leave the stamp alone; committing, the base branch moving and fetching from
+    /// any remote each change it.
     #[test]
     fn refs_stamp_changes_with_what_git_does_not_with_edits() {
         let (_dir, repo, wt) = repo_with_worktree();
@@ -1708,16 +1714,20 @@ mod tests {
         assert_eq!(stamp(), first, "an edit is not something git did");
 
         git(&wt, &["add", "-A"]).unwrap();
-        let staged = stamp();
-        assert_ne!(staged, first);
+        assert_eq!(stamp(), first, "staging doesn't change the count");
 
         commit_all(&wt, "mine").unwrap();
         let committed = stamp();
-        assert_ne!(committed, staged);
+        assert_ne!(committed, first);
 
         std::fs::write(repo.join("other.txt"), "1\n").unwrap();
         commit_all(&repo, "others").unwrap();
-        assert_ne!(stamp(), committed, "the base branch moved");
+        let moved = stamp();
+        assert_ne!(moved, committed, "the base branch moved");
+
+        // A remote other than origin, as when the base tracks `upstream/main`.
+        git(&wt, &["fetch", "-q", &repo.display().to_string(), &main]).unwrap();
+        assert_ne!(stamp(), moved, "fetched");
         assert!(refs_stamp(&repo, &main).is_some(), "the main checkout has one too");
     }
 

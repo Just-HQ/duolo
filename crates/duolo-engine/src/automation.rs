@@ -30,6 +30,7 @@ use duolo_core::{
     RunStatus, Settings, State, Store, TaskId, UserError,
 };
 
+use crate::diffs::Need;
 use crate::engine::{Engine, TaskOptions};
 use crate::status::AgentStatus;
 
@@ -189,7 +190,7 @@ pub fn archive_quiet(engine: &Mutex<Engine>) {
                     matches!(engine.agent_status(key), AgentStatus::Running | AgentStatus::NeedsInput)
                 });
                 let touched = engine.digest(task).user_at > at * 1000;
-                let unchanged = engine.diff_stat(task).is_some_and(|stat| stat.files == 0);
+                let unchanged = engine.counted_diff(task, Need::Idle).is_some_and(|stat| stat.files == 0);
                 !busy && !touched && unchanged
             })
             .map(|(task, _)| task)

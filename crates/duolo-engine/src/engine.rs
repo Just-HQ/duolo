@@ -1864,6 +1864,7 @@ impl Engine {
         self.counted_diff(task, Need::Live)
     }
 
+    /// [`Engine::diff_stat`] for a caller that needs it only as fresh as `need`, such as a check nobody watches.
     pub(crate) fn counted_diff(&mut self, task: TaskId, need: Need) -> Option<DiffStat> {
         let t = self.state.task(task).filter(|t| !t.in_place)?;
         self.diffs.get(task, &t.worktree, &t.base, need)

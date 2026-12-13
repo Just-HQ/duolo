@@ -3,7 +3,7 @@
 //!
 //! A count starts several git processes, so a task is counted only as often as its count is likely to change: every
 //! ten seconds while its agent writes or the user looks at it, then less and less often while the count stays the
-//! same. What git does there (a commit, a checkout, staging, the base branch moving) shows in [`duolo_git::refs_stamp`]
+//! same. What git does there (a commit, a checkout, a fetch, the base branch moving) shows in [`duolo_git::refs_stamp`]
 //! without starting git and is counted within seconds, as is an agent's turn ending ([`Diffs::touch`]).
 
 use std::collections::HashMap;
@@ -27,6 +27,9 @@ const LIVE_MAX: Duration = Duration::from_secs(30);
 const IDLE_MAX: Duration = Duration::from_secs(300);
 /// How often to look at the refs for something git did.
 const STAMP_EVERY: Duration = Duration::from_secs(1);
+/// How long the commit counted from is kept while the refs look the same: the stamp doesn't cover every ref it can
+/// come from (another remote's branch, the default branch once the base is gone).
+const ORIGIN_KEEP: Duration = Duration::from_secs(60);
 
 /// How fresh a caller needs the count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,13 +57,22 @@ struct Slot {
     stamp: Option<RefsStamp>,
     stamp_at: Option<Instant>,
     /// The commit counted from, while the refs stay as they were when it was found.
-    origin: Option<(RefsStamp, String)>,
+    origin: Option<Origin>,
     /// Something the count depends on changed since the last count started: count again as soon as the wait allows.
     stale: bool,
 }
 
+/// A fork point found by a count, for the next ones.
+#[derive(Debug, Clone)]
+struct Origin {
+    /// The refs before it was found.
+    stamp: RefsStamp,
+    from: String,
+    found: Instant,
+}
+
 impl Slot {
-    fn due(&self, need: Need) -> bool {
+    fn due(&self, need: Need, now: Instant) -> bool {
         let Some(done) = self.done else { return true };
         let gap = GAP.max(self.took * REST_FACTOR);
         let max = match need {
@@ -68,7 +80,7 @@ impl Slot {
             Need::Idle => IDLE_MAX,
         };
         let wait = REFRESH.saturating_mul(2u32.saturating_pow(self.unchanged)).min(max).max(gap);
-        let elapsed = done.elapsed();
+        let elapsed = now.saturating_duration_since(done);
         elapsed >= gap && (self.stale || elapsed >= wait)
     }
 }
@@ -98,16 +110,29 @@ impl Diffs {
             slot.stamp = stamp;
             slot.stamp_at = Some(Instant::now());
         }
-        if slot.due(need) {
+        if slot.due(need, Instant::now()) {
             slot.running = true;
             slot.stale = false;
-            let stamp = slot.stamp.clone();
-            let origin =
-                slot.origin.as_ref().filter(|(at, _)| Some(at) == stamp.as_ref()).map(|(_, from)| from.clone());
+            // Looked at again: git may have just moved something (a merge, say) that the last look missed.
+            let stamp = duolo_git::refs_stamp(worktree, base);
+            slot.stamp = stamp.clone();
+            slot.stamp_at = Some(Instant::now());
+            let origin = slot
+                .origin
+                .clone()
+                .filter(|origin| Some(&origin.stamp) == stamp.as_ref() && origin.found.elapsed() < ORIGIN_KEEP);
             let (diffs, worktree, base, epoch) = (self.clone(), worktree.to_path_buf(), base.to_string(), slot.epoch);
             thread::spawn(move || {
                 let started = Instant::now();
-                let from = origin.unwrap_or_else(|| duolo_git::diff_origin(&worktree, &base));
+                // Only a fork point is kept. Without one (no common commit, or git failing this once) the count is
+                // from the base itself, and the next count looks again.
+                let (from, origin) = match origin {
+                    Some(origin) => (origin.from.clone(), Some(origin)),
+                    None => match duolo_git::fork_point(&worktree, &base) {
+                        Ok(from) => (from.clone(), stamp.map(|stamp| Origin { stamp, from, found: started })),
+                        Err(_) => (duolo_git::base_ref(&worktree, &base), None),
+                    },
+                };
                 let stat = duolo_git::diff_stat_from(&worktree, &from).ok();
                 // The task may have closed meanwhile, or its base changed: then this count is not kept.
                 if let Some(slot) = diffs.lock().get_mut(&id).filter(|slot| slot.epoch == epoch) {
@@ -116,7 +141,7 @@ impl Diffs {
                     slot.done = Some(Instant::now());
                     slot.took = started.elapsed();
                     slot.running = false;
-                    slot.origin = stamp.map(|stamp| (stamp, from));
+                    slot.origin = origin;
                 }
             });
         }
@@ -127,6 +152,13 @@ impl Diffs {
     pub(crate) fn touch(&self, id: TaskId) {
         if let Some(slot) = self.lock().get_mut(&id) {
             slot.stale = true;
+        }
+    }
+
+    /// Its agent started writing: count at the starting pace again, however long the count stayed the same before.
+    pub(crate) fn wake(&self, id: TaskId) {
+        if let Some(slot) = self.lock().get_mut(&id) {
+            slot.unchanged = 0;
         }
     }
 
@@ -144,31 +176,48 @@ impl Diffs {
 mod tests {
     use super::*;
 
-    fn counted(ago: Duration, unchanged: u32) -> Slot {
-        Slot { done: Some(Instant::now() - ago), unchanged, ..Slot::default() }
+    /// Whether a count that finished `ago` seconds before, after `unchanged` same ones, is due.
+    fn due(slot: Slot, ago: u64, need: Need) -> bool {
+        // Counted now, asked later: no `Instant` before the clock's start, which may be recent (a fresh CI machine).
+        let done = Instant::now();
+        Slot { done: Some(done), ..slot }.due(need, done + Duration::from_secs(ago))
+    }
+
+    fn counted(unchanged: u32) -> Slot {
+        Slot { unchanged, ..Slot::default() }
     }
 
     #[test]
     fn unchanged_counts_wait_longer_up_to_a_limit() {
-        assert!(Slot::default().due(Need::Idle), "never counted");
-        assert!(!counted(Duration::from_secs(9), 0).due(Need::Live));
-        assert!(counted(Duration::from_secs(10), 0).due(Need::Idle));
+        assert!(Slot::default().due(Need::Idle, Instant::now()), "never counted");
+        assert!(!due(counted(0), 9, Need::Live));
+        assert!(due(counted(0), 10, Need::Idle));
         // Two unchanged counts in a row: 40 seconds, but no more than 30 while live.
-        assert!(!counted(Duration::from_secs(29), 2).due(Need::Live));
-        assert!(counted(Duration::from_secs(30), 2).due(Need::Live));
-        assert!(!counted(Duration::from_secs(39), 2).due(Need::Idle));
+        assert!(!due(counted(2), 29, Need::Live));
+        assert!(due(counted(2), 30, Need::Live));
+        assert!(!due(counted(2), 39, Need::Idle));
         // Many: five minutes when idle.
-        assert!(!counted(Duration::from_secs(299), 40).due(Need::Idle));
-        assert!(counted(Duration::from_secs(300), 40).due(Need::Idle));
+        assert!(!due(counted(40), 299, Need::Idle));
+        assert!(due(counted(40), 300, Need::Idle));
     }
 
     #[test]
     fn a_change_counts_once_the_shortest_wait_is_over() {
-        let stale = |ago| Slot { stale: true, ..counted(ago, 40) };
-        assert!(!stale(Duration::from_secs(1)).due(Need::Idle));
-        assert!(stale(Duration::from_secs(3)).due(Need::Idle));
+        let stale = || Slot { stale: true, ..counted(40) };
+        assert!(!due(stale(), 1, Need::Idle));
+        assert!(due(stale(), 3, Need::Idle));
         // A slow repository rests longer, changed or not.
-        let slow = Slot { took: Duration::from_secs(2), ..stale(Duration::from_secs(9)) };
-        assert!(!slow.due(Need::Live));
+        let slow = Slot { took: Duration::from_secs(2), ..stale() };
+        assert!(!due(slow, 9, Need::Live));
+    }
+
+    #[test]
+    fn an_agent_writing_again_counts_at_the_starting_pace() {
+        let diffs = Diffs::default();
+        let id = TaskId(1);
+        diffs.lock().insert(id, counted(40));
+        diffs.wake(id);
+        let slot = diffs.lock().remove(&id).unwrap();
+        assert!(due(slot, 10, Need::Live));
     }
 }

@@ -576,24 +576,44 @@ pub fn snapshot_commit(worktree: &Path, message: &str) -> Result<String> {
 /// worktree 现在的样子（包括没提交的改动和新文件，不包括被 git 忽略的）写成一个 tree 对象，返回它的编号。
 /// 用一份临时的暂存区，不改 worktree、分支和暂存区。
 pub fn snapshot_tree(worktree: &Path) -> Result<String> {
-    let temp = tempfile::Builder::new().prefix("duolo-index").tempdir().context("cannot create a temporary index")?;
+    let git_dir = git_dir(worktree);
+    // A linked worktree (one Duolo made) keeps the index a snapshot refreshes, and the next starts from it. Started
+    // from the real index each time, files written in the same instant as it ("racily clean", as in a worktree just
+    // checked out that nobody ran `git status` in) would be hashed again by every snapshot. Git removes the file with
+    // the worktree.
+    let kept = git_dir.as_ref().filter(|dir| dir.join("commondir").is_file()).map(|dir| dir.join(SNAPSHOT_INDEX));
+    let temp = match kept.as_ref().and_then(|kept| kept.parent()) {
+        // Next to where it's kept, so it can be renamed there.
+        Some(dir) => tempfile::Builder::new().prefix("duolo-index").tempdir_in(dir),
+        None => tempfile::Builder::new().prefix("duolo-index").tempdir(),
+    }
+    .context("cannot create a temporary index")?;
     let index = temp.path().join("index");
-    // Start from the current index: what git already knows about the files isn't worked out again.
-    let current = match git_dir(worktree) {
+    // Start from an index: what git already knows about the files isn't worked out again.
+    let current = match &git_dir {
         Some(dir) => dir.join("index"),
         None => worktree.join(git(worktree, &["rev-parse", "--git-path", "index"])?),
     };
-    if std::fs::copy(&current, &index).is_ok() {
+    let start = kept.as_ref().filter(|kept| kept.is_file()).unwrap_or(&current);
+    if std::fs::copy(start, &index).is_ok() {
         // Keep the index's own time: git rechecks a file written in the same second as the index was ("racily
         // clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
-        if let Ok(modified) = std::fs::metadata(&current).and_then(|m| m.modified()) {
+        if let Ok(modified) = std::fs::metadata(start).and_then(|m| m.modified()) {
             let _ = std::fs::File::options().write(true).open(&index).and_then(|f| f.set_modified(modified));
         }
     }
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     git_with(worktree, &["add", "-A"], &env)?;
-    git_with(worktree, &["write-tree"], &env)
+    let tree = git_with(worktree, &["write-tree"], &env)?;
+    if let Some(kept) = &kept {
+        // Two snapshots at once each rename their own; either one is a good start for the next.
+        let _ = std::fs::rename(&index, kept);
+    }
+    Ok(tree)
 }
+
+/// The index [`snapshot_tree`] keeps in a linked worktree's git folder.
+const SNAPSHOT_INDEX: &str = "duolo-snapshot-index";
 
 /// 把 worktree 现在的样子检出到 `dest`，给审阅这样只读的事用，返回检出的提交（见 [`snapshot_commit`]）。
 /// `dest` 是一个独立的克隆：对象借用原仓库的（不复制），但分支、配置都是自己的，也没有远程，
@@ -1507,6 +1527,27 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1300));
         let tree = snapshot_tree(repo).unwrap();
         assert_eq!(git(repo, &["cat-file", "-p", &format!("{tree}:t.txt")]).unwrap(), "v2");
+    }
+
+    /// A worktree's snapshots start from the index the last one refreshed, and still see each change, even one of
+    /// the same size made right after.
+    #[test]
+    fn snapshots_of_a_worktree_start_from_the_last_one() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        let kept = git_dir(&wt).unwrap().join(SNAPSHOT_INDEX);
+        let first = snapshot_tree(&wt).unwrap();
+        assert!(kept.is_file());
+        assert_eq!(snapshot_tree(&wt).unwrap(), first);
+        std::fs::write(wt.join("a.txt"), "b\n").unwrap();
+        let changed = snapshot_tree(&wt).unwrap();
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{changed}:a.txt")]).unwrap(), "b");
+        std::fs::write(wt.join("new.txt"), "new\n").unwrap();
+        assert_ne!(snapshot_tree(&wt).unwrap(), changed);
+        assert_eq!(
+            git(&wt, &["status", "--porcelain"]).unwrap(),
+            "M a.txt\n?? new.txt",
+            "the real index is left alone"
+        );
     }
 
     #[test]

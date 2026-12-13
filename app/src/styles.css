@@ -689,11 +689,14 @@ body.is-resizing * {
 }
 .state-arc {
   stroke-linecap: round;
-  transform-origin: 8px 8px;
+}
+/* Turn the whole <svg> (the track is a full circle, so it looks the same): browsers composite a box's transform but
+   repaint the icon every frame when it is an element inside the SVG. */
+.state-badge.is-spinning {
   animation: spin 1.6s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .state-arc {
+  .state-badge.is-spinning {
     animation: none;
   }
 }
@@ -6076,7 +6079,7 @@ body.is-dragging-pane * {
 
 /* Pause only Duolo's looping indicators. Keep the current frame until the window returns. */
 html[data-page-hidden] :is(
-  .state-arc,
+  .state-badge.is-spinning,
   .icon-btn.is-recording,
   .account-head .spinning,
   .status-running,

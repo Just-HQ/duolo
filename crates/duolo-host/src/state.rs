@@ -20,6 +20,7 @@ pub struct HostState {
     pub hosts: OnceLock<Arc<crate::hosts::Hosts>>,
     /// What this one keeps of its remote hosts for reminders, phones and plugins.
     pub remote: crate::remote::Remote,
+    changes: Arc<duolo_core::wake::Signal>,
 }
 
 impl HostState {
@@ -29,15 +30,30 @@ impl HostState {
     }
 
     pub fn with_settings(engine: Engine, settings: &duolo_core::Settings) -> Self {
+        let changes = engine.changes();
+        let remote = crate::remote::Remote::default();
+        remote.raise_on_change(changes.clone());
         Self {
+            changes,
             engine: Mutex::new(engine),
             projects_by_recent: AtomicBool::new(settings.projects_by_recent()),
             clone_cancel: AtomicBool::new(false),
             phone: Default::default(),
             usage: Default::default(),
             hosts: OnceLock::new(),
-            remote: Default::default(),
+            remote,
         }
+    }
+
+    /// Something this host shows may have changed: the snapshot loop looks now rather than at its idle pace (see
+    /// `duolo_engine::Engine::changes`). For changes the engine can't see itself, such as a command just run.
+    pub fn changed(&self) {
+        self.changes.raise();
+    }
+
+    /// The engine's [`duolo_engine::Engine::changes`], at hand without its lock.
+    pub fn changes(&self) -> &Arc<duolo_core::wake::Signal> {
+        &self.changes
     }
 
     pub fn engine(&self) -> MutexGuard<'_, Engine> {

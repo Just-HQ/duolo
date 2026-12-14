@@ -11,7 +11,7 @@
 //! bot 只在收到消息时干活：它派的活（批准的方案、`duolo send`）这一轮停下来时（做完、等你选、出错），
 //! 由 Duolo 告诉它（[`Engine::follow_up_dispatched`]），它好接着审阅、汇报。
 
-pub use crate::task_status::{read_live, write_live, LiveTask, LIVE_EVERY_MS};
+pub use crate::task_status::{read_live, write_live, LiveTask, LiveWriter, LIVE_EVERY_MS};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 

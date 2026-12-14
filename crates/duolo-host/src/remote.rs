@@ -23,6 +23,8 @@ pub struct Remote(Arc<Mutex<Inner>>);
 struct Inner {
     hosts: BTreeMap<String, HostCache>,
     events: Vec<TaskEvent>,
+    /// Raised when a host reports something, for the snapshot loop (see [`Remote::raise_on_change`]).
+    changes: Option<Arc<duolo_core::wake::Signal>>,
 }
 
 #[derive(Default)]
@@ -45,6 +47,17 @@ impl Remote {
         self.0.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Raise `changes` whenever a host reports new states, events or a changed snapshot.
+    pub fn raise_on_change(&self, changes: Arc<duolo_core::wake::Signal>) {
+        self.lock().changes = Some(changes);
+    }
+
+    fn raise(inner: &Inner) {
+        if let Some(changes) = &inner.changes {
+            changes.raise();
+        }
+    }
+
     /// Each host's tasks' states, for reminders.
     pub fn states(&self) -> Vec<(String, StatesReport)> {
         self.lock().hosts.iter().map(|(host, c)| (host.clone(), c.states.clone())).collect()
@@ -62,23 +75,31 @@ impl Remote {
 
     /// The host's snapshot changed (or it connected): its share of the phones' overview is asked again.
     pub fn changed(&self, host: &str) {
-        self.lock().hosts.entry(host.to_string()).or_default().stale = true;
+        let mut inner = self.lock();
+        inner.hosts.entry(host.to_string()).or_default().stale = true;
+        Self::raise(&inner);
     }
 
     /// The host went away: its tasks stop counting.
     pub fn forget(&self, host: &str) {
-        self.lock().hosts.remove(host);
+        let mut inner = self.lock();
+        inner.hosts.remove(host);
+        Self::raise(&inner);
     }
 
     /// The host's `task-states`.
     pub fn set_states(&self, host: &str, states: StatesReport) {
-        self.lock().hosts.entry(host.to_string()).or_default().states = states;
+        let mut inner = self.lock();
+        inner.hosts.entry(host.to_string()).or_default().states = states;
+        Self::raise(&inner);
     }
 
     /// The host's `task-events`, in its own numbering.
     pub fn add_events(&self, host: &str, events: Vec<TaskEvent>) {
         let events = events.into_iter().map(|e| crate::phone::remote_event(host, e));
-        self.lock().events.extend(events);
+        let mut inner = self.lock();
+        inner.events.extend(events);
+        Self::raise(&inner);
     }
 
     /// The connected hosts' projects, tasks and agents for phones. A host whose snapshot changed is asked again in the
@@ -131,6 +152,7 @@ impl Remote {
             // Asked again next time.
             None => cache.stale = true,
         }
+        Self::raise(&inner);
         part
     }
 }

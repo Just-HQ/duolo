@@ -44,11 +44,14 @@ pub(crate) fn run(
         if found.is_some() {
             *session.lock().unwrap_or_else(|p| p.into_inner()) = found;
         }
-        // 分小段睡，丢掉 Watch 时很快就停。
-        let mut slept = Duration::ZERO;
-        while slept < wait && !stop.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_millis(200));
-            slept += Duration::from_millis(200);
+        // Dropping the Watch wakes this thread (`Pace::wake`), so it stops at once; a wake for no reason waits again.
+        let until = std::time::Instant::now() + wait;
+        while !stop.load(Ordering::Relaxed) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            thread::park_timeout(left);
         }
     }
 }

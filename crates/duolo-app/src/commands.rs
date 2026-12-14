@@ -34,6 +34,12 @@ pub fn snapshot(state: State<'_, AppState>) -> Snapshot {
     state.snapshot(&mut state.engine())
 }
 
+/// The page went on or off screen (see `AppState::page_visible`).
+#[tauri::command]
+pub fn page_visible(state: State<'_, AppState>, visible: bool) {
+    state.page_visible.store(visible, Ordering::Relaxed);
+}
+
 /// 启动时发现的问题（数据文件损坏后恢复了、配置写错了），界面提示一次。
 #[tauri::command]
 pub fn startup_notices(state: State<'_, AppState>) -> Vec<crate::Error> {

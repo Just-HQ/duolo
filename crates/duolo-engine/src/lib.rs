@@ -48,7 +48,7 @@ pub use duolo_agent::{Account, AccountSource, Extra, Plugin, Registry, UsageWind
 pub use duolo_chat::Draft;
 pub use duolo_git::DiffStat;
 pub use duolo_pty::{Session, Size};
-pub use engine::{repos_in, Closed, Closing, Engine, NewTask, TaskOptions};
+pub use engine::{repos_in, Closed, Closing, Engine, NewTask, OutsideStamp, TaskOptions};
 pub use env::{check_environment, Check, CheckKind};
 pub use handoff::{LOG_LIMIT, LOG_MESSAGE_CHARS};
 pub use live::{Digest, FreshSession, Switched};

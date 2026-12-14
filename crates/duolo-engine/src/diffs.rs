@@ -86,11 +86,19 @@ impl Slot {
 }
 
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Diffs(Arc<Mutex<HashMap<TaskId, Slot>>>);
+pub(crate) struct Diffs {
+    slots: Arc<Mutex<HashMap<TaskId, Slot>>>,
+    /// Raised when a count finishes, for whoever shows it (see [`crate::Engine::changes`]).
+    counted: Arc<duolo_core::wake::Signal>,
+}
 
 impl Diffs {
+    pub(crate) fn new(counted: Arc<duolo_core::wake::Signal>) -> Self {
+        Self { slots: Default::default(), counted }
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<TaskId, Slot>> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.slots.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// The latest count; when it is due, a new one starts in the background.
@@ -147,6 +155,7 @@ impl Diffs {
                     slot.running = false;
                     slot.origin = origin;
                 }
+                diffs.counted.raise();
             });
         }
         slot.stat

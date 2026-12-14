@@ -118,6 +118,8 @@ pub struct Spec {
     pub images: Vec<Attachment>,
     /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
     pub permission: Permission,
+    /// Raised on every line the program writes, for whoever shows what the chat says (see `duolo_core::wake`).
+    pub changes: Option<Arc<duolo_core::wake::Signal>>,
 }
 
 /// An image sent with a message: what it is, and its file (see `duolo_core::Paths::image`).
@@ -398,10 +400,10 @@ impl Chat {
                 }
             }
         })?;
-        let (reader_link, reader_driver) = (link.clone(), driver.clone());
+        let (reader_link, reader_driver, changes) = (link.clone(), driver.clone(), spec.changes.clone());
         thread::Builder::new()
             .name("duolo-chat-reader".into())
-            .spawn(move || read(stdout, &reader_link, reader_driver.as_ref(), record.as_deref()))?;
+            .spawn(move || read(stdout, &reader_link, reader_driver.as_ref(), record.as_deref(), changes.as_deref()))?;
         let stderr_shared = shared.clone();
         thread::Builder::new().name("duolo-chat-stderr".into()).spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
@@ -586,13 +588,22 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> bool {
 }
 
 /// 读线程：回复交给等着的人，别的交给协议处理。
-fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Option<&Recorder>) {
+fn read(
+    stdout: impl std::io::Read,
+    link: &Link,
+    driver: &dyn Driver,
+    record: Option<&Recorder>,
+    changes: Option<&duolo_core::wake::Signal>,
+) {
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         if let Some(record) = record {
             record.line("<< ", &line);
         }
         if let Some(message) = link.rpc.dispatch(&line) {
             driver.incoming(link, message);
+        }
+        if let Some(changes) = changes {
+            changes.raise();
         }
     }
     let mut inner = link.inner();
@@ -601,6 +612,9 @@ fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Op
     drop(inner);
     link.rpc.close();
     link.shared.wake.notify_all();
+    if let Some(changes) = changes {
+        changes.raise();
+    }
 }
 
 /// 写完的对话交出去；在重放以前的对话时先攒着。

@@ -405,6 +405,19 @@ impl Engine {
         std::mem::take(&mut self.live.fresh)
     }
 
+    /// Work that is due by the clock rather than by a [`Engine::changes`] raise: a status settling before it is
+    /// recorded, an Enter still to press, a review running. Whoever calls [`Engine::poll_events`] keeps calling it
+    /// often while this is true.
+    pub fn busy(&self) -> bool {
+        !self.live.settling.is_empty() || !self.live.submitting.is_empty() || self.reviews_running()
+    }
+
+    /// How long since any agent's terminal last wrote; None without one. Statuses change by the clock for a while
+    /// after (see `duolo_pty::detect`), with nothing to raise [`Engine::changes`].
+    pub fn output_quiet_for(&self) -> Option<Duration> {
+        self.sessions.values().map(duolo_pty::Session::quiet_for).min()
+    }
+
     /// 别的进程（命令行、调度 bot 叫的审阅）记的事件：更新摘要，和这里记的一样交给界面。
     fn poll_foreign_events(&mut self) {
         let tasks: Vec<TaskId> = self.state.tasks.iter().map(|t| t.id).collect();
@@ -555,7 +568,10 @@ impl Engine {
             .ok()
             .and_then(|plugin| plugin.watch(&task.worktree, &self.home_of(key), sessions, self.agents.env_remove()))
         {
-            Some(watch) => self.live.watchers.insert(key, watch),
+            Some(watch) => {
+                watch.raise_on_entries(self.changes());
+                self.live.watchers.insert(key, watch)
+            }
             None => self.live.watchers.remove(&key),
         };
     }
@@ -699,6 +715,12 @@ impl Engine {
         for key in keys {
             let status = self.agent_status(key);
             let code = status.code();
+            // At work: what it says goes into its record now, read as it comes rather than at the idle pace.
+            if status == AgentStatus::Running {
+                if let Some(watch) = self.live.watchers.get(&key) {
+                    watch.nudge();
+                }
+            }
             if self.live.status.get(&key).map(String::as_str) == Some(code) {
                 self.live.settling.remove(&key);
             } else {

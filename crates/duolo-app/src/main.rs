@@ -63,6 +63,9 @@ pub struct AppState {
     /// Keeps the computer from idle sleep while agents work (see `awake`), and whether that is on in Settings.
     awake: platform::KeepAwake,
     keep_awake: AtomicBool,
+    /// The page is on screen (`document.hidden`, which covers a minimized, hidden or covered window): the snapshot loop
+    /// waits longer while it isn't and no phone is connected.
+    page_visible: AtomicBool,
 }
 
 impl AppState {
@@ -81,6 +84,7 @@ impl AppState {
             background: background::Background::default(),
             awake: platform::KeepAwake::default(),
             keep_awake: AtomicBool::new(settings.keep_awake()),
+            page_visible: AtomicBool::new(true),
         }
     }
 }
@@ -269,8 +273,9 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(with_changes(tauri::generate_handler![
             commands::snapshot,
+            commands::page_visible,
             hosts::hosts_list,
             hosts::host_call,
             hosts::host_attach,
@@ -450,7 +455,7 @@ fn main() {
             commands::notification_settings,
             commands::set_notification_settings,
             commands::set_viewing,
-        ])
+        ]))
         .build({
             let context = context();
             // 要在建窗口之前：窗口一建好，WebKit 就在新位置开始存东西了。
@@ -483,6 +488,22 @@ fn context() -> tauri::Context {
 
 /// 第一次打开（还没记过窗口大小）时铺满屏幕的可用区域（不含菜单栏、Dock、任务栏），和 Orca 一样；
 /// 以后按上次关闭时的大小打开。屏幕信息拿不到时保持配置里的 1280×820（和 Warp 的默认差不多）。
+/// The UI's commands, each also raising the host's [`duolo_host::HostState::changed`]: what a command changes shows in
+/// the next snapshot without waiting for the snapshot loop's idle pace.
+fn with_changes(
+    handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let app = invoke.message.webview().app_handle().clone();
+        let handled = handler(invoke);
+        // After a command that ran right here; one that runs on in the background shows once it changes something.
+        if let Some(state) = app.try_state::<AppState>() {
+            state.changed();
+        }
+        handled
+    }
+}
+
 fn first_launch_size(app: &tauri::App) {
     let saved = app.path().app_config_dir().map(|dir| dir.join(tauri_plugin_window_state::DEFAULT_FILENAME));
     if saved.is_ok_and(|file| file.exists()) {

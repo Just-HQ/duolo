@@ -18,7 +18,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -301,12 +301,43 @@ pub struct Watch {
     session: Arc<Mutex<Option<String>>>,
     others: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
+    pace: Arc<Pace>,
+}
+
+/// How often the watching thread looks, shared with it: nothing new for a while, it looks less and less often, until
+/// [`Watch::nudge`] (the agent is at work) or something new brings it back to [`POLL_EVERY`].
+#[derive(Debug, Default)]
+struct Pace {
+    /// Raised when there are new entries (see [`Watch::raise_on_entries`]).
+    changes: OnceLock<Arc<duolo_core::wake::Signal>>,
+    nudged: AtomicBool,
+    /// Waiting longer than [`POLL_EVERY`]: a nudge wakes it.
+    resting: AtomicBool,
+    thread: OnceLock<thread::Thread>,
+}
+
+impl Pace {
+    fn wake(&self) {
+        if let Some(thread) = self.thread.get() {
+            thread.unpark();
+        }
+    }
+
+    /// Sleeps `wait`, or until nudged or stopped.
+    fn rest(&self, wait: Duration) {
+        self.resting.store(wait > POLL_EVERY, Ordering::Relaxed);
+        thread::park_timeout(wait);
+    }
 }
 
 /// 多久看一次有没有新内容。
 const POLL_EVERY: Duration = Duration::from_millis(250);
+/// Nothing new, the wait doubles up to this: an agent at work is nudged back to [`POLL_EVERY`] by its owner.
+const POLL_IDLE: Duration = Duration::from_secs(2);
 /// 多久找一次新的会话文件（Agent 刚启动时文件还没建好，或者换了会话）。
 const LOCATE_EVERY: Duration = Duration::from_secs(2);
+/// The same once its file is found and nothing new came for a while: a new session starts with the agent at work.
+const LOCATE_IDLE: Duration = Duration::from_secs(10);
 
 /// 认会话时最多读文件开头多少。
 const HEAD_BYTES: u64 = 1024 * 1024;
@@ -315,27 +346,39 @@ impl Watch {
     pub(crate) fn start(format: &'static dyn Format, worktree: &Path, data: PathBuf, sessions: Sessions) -> Self {
         let (sender, entries) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let pace = Arc::new(Pace::default());
         let mut reader = Reader::new(format, worktree, data, SystemTime::now());
         *reader.others.lock().unwrap_or_else(|p| p.into_inner()) = sessions.others;
         reader.own = sessions.own;
         let session = Arc::clone(&reader.session);
         let others = Arc::clone(&reader.others);
-        let stopped = Arc::clone(&stop);
+        let (stopped, paced) = (Arc::clone(&stop), Arc::clone(&pace));
         let spawned = thread::Builder::new().name("duolo-transcript".into()).spawn(move || {
             // 找文件可能要翻很多目录，不占用调用方的时间。Agent 刚启动，这时还没往里写。
             reader.find_resumed();
+            let mut wait = POLL_EVERY;
             while !stopped.load(Ordering::Relaxed) {
-                for entry in reader.poll() {
+                let locate = if wait >= POLL_IDLE && reader.file.is_some() { LOCATE_IDLE } else { LOCATE_EVERY };
+                let found = reader.poll_locating(locate);
+                let new = !found.is_empty();
+                for entry in found {
                     if sender.send(entry).is_err() {
                         return;
                     }
                 }
-                thread::sleep(POLL_EVERY);
+                if let Some(changes) = paced.changes.get().filter(|_| new) {
+                    changes.raise();
+                }
+                let nudged = paced.nudged.swap(false, Ordering::Relaxed);
+                wait = if new || nudged { POLL_EVERY } else { (wait * 2).min(POLL_IDLE) };
+                paced.rest(wait);
             }
         });
         // 线程都建不了时只是没有对话记录，不影响 Agent。
-        drop(spawned);
-        Self { entries, session, others, stop }
+        if let Ok(handle) = spawned {
+            let _ = pace.thread.set(handle.thread().clone());
+        }
+        Self { entries, session, others, stop, pace }
     }
 
     /// 不读会话记录，只用 Agent 自己的命令列出会话、认出会话编号（见 `listing`）。
@@ -347,19 +390,35 @@ impl Watch {
     ) -> Self {
         let (_sender, entries) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let pace = Arc::new(Pace::default());
         let session = Arc::new(Mutex::new(None));
         let others = Arc::new(Mutex::new(sessions.others.clone()));
         let (s, o, st, wt) = (Arc::clone(&session), Arc::clone(&others), Arc::clone(&stop), worktree.to_path_buf());
         let spawned = thread::Builder::new()
             .name("duolo-sessions".into())
             .spawn(move || listing::run(command, spec, wt, sessions, o, s, st));
-        drop(spawned);
-        Self { entries, session, others, stop }
+        if let Ok(handle) = spawned {
+            let _ = pace.thread.set(handle.thread().clone());
+        }
+        Self { entries, session, others, stop, pace }
     }
 
     /// 上次之后新写进会话记录的内容，马上返回。
     pub fn take(&self) -> Vec<Entry> {
         self.entries.try_iter().collect()
+    }
+
+    /// Raise `changes` whenever new entries come in, so whoever takes them needn't keep asking.
+    pub fn raise_on_entries(&self, changes: Arc<duolo_core::wake::Signal>) {
+        let _ = self.pace.changes.set(changes);
+    }
+
+    /// The agent is at work: look at its record often again.
+    pub fn nudge(&self) {
+        self.pace.nudged.store(true, Ordering::Relaxed);
+        if self.pace.resting.load(Ordering::Relaxed) {
+            self.pace.wake();
+        }
     }
 
     /// 正在跟着的会话的编号；还没找到时为 None。
@@ -376,6 +435,7 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.pace.wake();
     }
 }
 
@@ -489,8 +549,14 @@ impl Reader {
     }
 
     /// 新写进会话记录的内容。
+    #[cfg(test)]
     fn poll(&mut self) -> Vec<Entry> {
-        let due = self.located_at.is_none_or(|t| t.elapsed().unwrap_or_default() >= LOCATE_EVERY);
+        self.poll_locating(LOCATE_EVERY)
+    }
+
+    /// The same, looking for another session file when the last look is `locate` ago.
+    fn poll_locating(&mut self, locate: Duration) -> Vec<Entry> {
+        let due = self.located_at.is_none_or(|t| t.elapsed().unwrap_or_default() >= locate);
         if due {
             self.located_at = Some(SystemTime::now());
             match self.locate() {
@@ -517,6 +583,10 @@ impl Reader {
         let Some(file) = &self.file else { return Vec::new() };
         // Only the session id is known from this format (it may not even be text): nothing to read.
         if !self.format.has_entries() {
+            return Vec::new();
+        }
+        // Nothing written since: a look at its size, not an open and a read.
+        if fs::metadata(file).is_ok_and(|m| m.len() == self.offset) {
             return Vec::new();
         }
         let Ok(mut f) = File::open(file) else { return Vec::new() };

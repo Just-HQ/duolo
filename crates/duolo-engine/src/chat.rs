@@ -197,6 +197,7 @@ impl Engine {
             prompt: prompt.clone(),
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
+            changes: Some(self.changes()),
         };
         spec.env.extend(self.tool_session(key));
         self.launch_env.insert(key, spec.env.clone());

@@ -89,6 +89,25 @@ pub struct Closed {
     pub left_at: Option<PathBuf>,
 }
 
+/// See [`Engine::outside_stamp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutsideStamp {
+    state: Option<Stamp>,
+    hooks: Vec<(AgentKey, Option<FileStamp>)>,
+}
+
+/// A folder's or file's modification time, size and inode (a hook event is a file renamed into its agent's folder).
+type FileStamp = (Option<std::time::SystemTime>, u64, u64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some((meta.modified().ok(), meta.len(), inode))
+}
+
 /// 准备好、还没建 worktree 的新任务，见 [`Engine::prepare_task`]。
 #[derive(Debug, Clone)]
 pub struct NewTask {
@@ -274,6 +293,8 @@ pub struct Engine {
     /// The dispatch bot's switch, cached like `voice`.
     dispatch: std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
     on_output: Option<OutputHook>,
+    /// Raised whenever something the views show may have changed (see [`Engine::changes`]).
+    changes: std::sync::Arc<duolo_core::wake::Signal>,
     pub(crate) diffs: Diffs,
     /// 正在关闭的任务：不再启动它的 Agent。
     closing: HashSet<TaskId>,
@@ -349,6 +370,7 @@ impl Engine {
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
+        let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
         Ok(Self {
             tools: Default::default(),
             paths,
@@ -381,7 +403,8 @@ impl Engine {
             voice: std::sync::Mutex::new((None, settings.voice_enabled())),
             dispatch: std::sync::Mutex::new((None, settings.dispatch_enabled())),
             on_output: None,
-            diffs: Diffs::default(),
+            diffs: Diffs::new(changes.clone()),
+            changes,
             closing: HashSet::new(),
             live,
             prompt_hooks: None,
@@ -520,6 +543,22 @@ impl Engine {
         Ok(result)
     }
 
+    /// Raised whenever something the views show may have changed: the state (here or by another process, once
+    /// [`Engine::sync`] reads it), an agent's output, its transcript or chat, a change count. The desktop's snapshot
+    /// loop sleeps on it instead of looking every quarter second (docs/performance.md).
+    pub fn changes(&self) -> std::sync::Arc<duolo_core::wake::Signal> {
+        self.changes.clone()
+    }
+
+    /// What other processes may change, read without starting any or reading files: `state.json` (`duolo new`,
+    /// `duolo send`, plans) and the agents' hook folders. A different value means [`Engine::sync`] and
+    /// [`Engine::poll_events`] have something to read; the same value says nothing about the clock-driven work.
+    pub fn outside_stamp(&self) -> OutsideStamp {
+        let mut hooks: Vec<_> = self.sessions.keys().map(|key| (*key, file_stamp(&self.hook_dir(*key)))).collect();
+        hooks.sort_unstable_by_key(|(key, _)| (key.task, key.agent));
+        OutsideStamp { state: self.store.stamp(), hooks }
+    }
+
     /// 读进别的进程做的修改。界面定期调用；没有变化时只看一眼文件时间。
     pub fn sync(&mut self) {
         let stamp = self.store.stamp();
@@ -536,6 +575,7 @@ impl Engine {
     fn adopt(&mut self, state: State, stamp: Option<Stamp>) {
         let old = std::mem::replace(&mut self.state, state);
         self.stamp = stamp;
+        self.changes.raise();
         for id in old.tasks.iter().map(|t| t.id).filter(|id| self.state.task(*id).is_none()).collect::<Vec<_>>() {
             self.sessions.retain(|key, _| key.task != id);
             self.chats.retain(|key, _| key.task != id);
@@ -575,6 +615,17 @@ impl Engine {
     /// Agent 有新输出时调用，界面层用来触发重绘。
     pub fn set_output_hook(&mut self, hook: OutputHook) {
         self.on_output = Some(hook);
+    }
+
+    /// What an agent's terminal calls on new output: [`Engine::changes`], then the hook set above.
+    fn output_hook(&self) -> OutputHook {
+        let (changes, hook) = (self.changes.clone(), self.on_output.clone());
+        std::sync::Arc::new(move || {
+            changes.raise();
+            if let Some(hook) = &hook {
+                hook();
+            }
+        })
     }
 
     /// 设置 Agent 窗格的尺寸，并同步给所有运行中的会话（只有一个窗格的终端界面用）。
@@ -1848,6 +1899,11 @@ impl Engine {
         summary
     }
 
+    /// A review is preparing, running or not yet stored.
+    pub(crate) fn reviews_running(&self) -> bool {
+        self.reviews.values().any(ReviewJob::is_running)
+    }
+
     /// Sessions and reviews an explicit quit would interrupt, including reviews preparing their snapshot.
     pub fn live_agent_count(&mut self) -> usize {
         self.sessions.values_mut().map(|s| usize::from(s.poll_exit().is_none())).sum::<usize>()
@@ -2039,7 +2095,7 @@ impl Engine {
             env_remove: self.agents.env_remove(),
             size: self.sizes.get(&key).copied().unwrap_or(self.pane),
             rules: Rules { approval: screen.approval.clone(), busy: screen.busy.clone() },
-            on_output: self.on_output.clone(),
+            on_output: Some(self.output_hook()),
         };
         Ok((spec, launch.paste))
     }

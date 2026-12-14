@@ -16,10 +16,8 @@ use serde_json::{json, Value};
 use crate::rpc::{Hello, Incoming, Out};
 use crate::{commands, live, Error, HostState};
 
-/// How often the host checks for a new snapshot and task events, as the desktop does.
-const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(250);
-/// How often it looks for plans that start without approval.
-const PLAN_CHECK_EVERY: Duration = Duration::from_secs(1);
+/// The plan loop's look when nothing woke it, as the desktop's.
+const PLAN_CHECK_EVERY: Duration = Duration::from_secs(30);
 
 /// Serves the desktop on `input` and `output` until the input ends or the desktop asks to shut down; the agents
 /// are stopped either way.
@@ -60,6 +58,8 @@ pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, 
         thread::spawn(move || {
             let result = handle(&host, &out, &method, message.params);
             let _ = out.respond(id, result);
+            // What it changed shows in the next snapshot now, not at the idle pace.
+            host.changed();
         });
     }
     stop.store(true, Ordering::Relaxed);
@@ -114,24 +114,39 @@ fn projects_by_recent(host: &HostState) -> bool {
 }
 
 /// The snapshot loop (new snapshots and task events pushed as notifications, the live state file for `duolo
-/// status`), the plan loop and the automation loop, until `stop`.
+/// status`), the plan loop and the automation loop, until `stop`. Rounds run when something changed, as the desktop's
+/// (see `crate::pace`).
 fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
-    let (h, o, s) = (host.clone(), out.clone(), stop.clone());
+    let plans = Arc::new(duolo_core::wake::Signal::new());
+    let (h, o, s, p) = (host.clone(), out.clone(), stop.clone(), plans.clone());
     thread::spawn(move || {
         let mut last = None;
         let mut last_states = None;
-        let mut live_at = Instant::now() - Duration::from_secs(60);
+        let paths = h.engine().paths().clone();
+        let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
+        let mut pace = crate::pace::Pace::new(Instant::now());
         let by_recent = projects_by_recent(&h);
         while !s.load(Ordering::Relaxed) {
-            let ((snapshot, events), live) = {
+            let ((snapshot, events), count, busy, quiet, seen, starting) = {
                 let mut engine = h.engine();
-                (live::poll(&mut engine, by_recent), engine.live_agent_count())
+                let polled = live::poll(&mut engine, by_recent);
+                let starting = engine.state().plans.iter().any(|p| p.starting);
+                (
+                    polled,
+                    engine.live_agent_count(),
+                    engine.busy(),
+                    engine.output_quiet_for(),
+                    engine.outside_stamp(),
+                    starting,
+                )
             };
-            if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
-                live_at = Instant::now();
-                live::write_live(&h.engine().paths().clone(), &snapshot);
+            if starting {
+                p.raise();
             }
-            let states = live::states_report(&snapshot, live);
+            live::write_live(&mut live, &paths, &snapshot);
+            let states = live::states_report(&snapshot, count);
+            let changed =
+                busy || !events.is_empty() || last.as_ref() != Some(&snapshot) || last_states.as_ref() != Some(&states);
             let sent = (events.is_empty() || o.notify("task-events", json!(events)).is_ok())
                 && (last.as_ref() == Some(&snapshot) || o.notify("snapshot", json!(snapshot)).is_ok())
                 && (last_states.as_ref() == Some(&states) || o.notify("task-states", json!(states)).is_ok());
@@ -141,14 +156,16 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
                 break;
             }
             last = Some(snapshot);
-            thread::sleep(SNAPSHOT_INTERVAL);
+            pace.ran(Instant::now(), changed, quiet);
+            let max = live.due_in().map_or(crate::pace::IDLE_MAX, |due| crate::pace::IDLE_MAX.min(due));
+            live::wait_for_round(&h, &pace, max, &seen, || s.load(Ordering::Relaxed));
         }
     });
     let (h, s) = (host.clone(), stop.clone());
     thread::spawn(move || {
         while !s.load(Ordering::Relaxed) {
             live::start_plans(&h);
-            thread::sleep(PLAN_CHECK_EVERY);
+            plans.wait(PLAN_CHECK_EVERY);
         }
     });
     let (h, s) = (host.clone(), stop.clone());

@@ -1012,10 +1012,12 @@ export function App() {
             onSizes={setSizes}
             onActivate={openTask}
             render={(id) => {
-              const task = panes.find((p) => p.task.id === id)!.task;
+              const { task, project } = panes.find((p) => p.task.id === id)!;
               const active = id === current.task.id;
               return (
                 <TaskView
+                  key={task.id}
+                  project={project.id}
                   task={task}
                   bot={
                     snap && task.id === snap.bot

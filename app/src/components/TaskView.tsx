@@ -13,6 +13,8 @@ import type { Voice, VoiceTarget } from "../lib/voice";
 import { ChangesPanel } from "./ChangesPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { ShellPanel, useShellPanel } from "./ShellPanel";
+import { TaskContext, useTaskContext } from "./TaskContext";
+import { TerminalFooter } from "./TaskFooter";
 import { ChatView } from "./ChatView";
 import { StatusIcon } from "./StatusIcon";
 import { AgentIcon } from "./AgentIcon";
@@ -33,6 +35,7 @@ import { AccountNoteBar } from "./AccountNoteBar";
 import { FreshSessionBar } from "./FreshSessionBar";
 
 interface Props {
+  project: string;
   task: Task;
   voice: Voice;
   /** 聊天模式下，语音文字插到对话的输入框里。 */
@@ -63,10 +66,18 @@ const BOTH_PANELS_MIN = 1060;
 
 /** 任务页：顶部一行任务信息和审阅入口，下面就是写代码的 Agent 自己的命令行。 */
 export function TaskView(props: Props) {
+  const writer = writerOf(props.task) ?? props.task.agents[0];
+  return <TaskContext key={writer.id} task={props.task}><TaskBody {...props} /></TaskContext>;
+}
+
+function TaskBody(props: Props) {
+  const { active, setActive } = useTaskContext();
   const { task, voice, reviewOpen, agents, onReviewOpenChange, onClose, onError } = props;
   const t = useT();
   const agent = writerOf(task) ?? task.agents[0];
   const chat = agent.surface === "chat";
+  // Remote hosts do not provide the tool session required to resolve references.
+  const localAgent = !task.host && !props.bot && agent.kind !== "shell";
   const ref = { task: task.id, agent: agent.id };
   const diff = useDiff(task.inPlace ? null : task.id);
   const [changesOpen, setChangesOpen] = useState(false);
@@ -83,6 +94,15 @@ export function TaskView(props: Props) {
   useEffect(() => {
     if (changesOpen && reviewOpen && narrow()) onReviewOpenChange(false);
   }, [changesOpen]);
+  useEffect(() => {
+    if (active && narrow()) {
+      setChangesOpen(false);
+      if (reviewOpen) onReviewOpenChange(false);
+    }
+  }, [active]);
+  useEffect(() => {
+    if ((changesOpen || reviewOpen) && narrow()) setActive(null);
+  }, [changesOpen, reviewOpen]);
   const { shells, shellOpen, setShellOpen, shellHeight, setShellHeight, shellPicked, setShellPicked, newShell } =
     useShellPanel(task, onError);
   const focusTerminal = () => {
@@ -218,8 +238,9 @@ export function TaskView(props: Props) {
               />
             </>
           )}
+          {!chat && localAgent && <TerminalFooter agent={agent} onError={onError} />}
         </div>
-        <PluginTaskPanel key={task.id} task={task.id} onNative={(view) => openViewFor(view, task.id)} />
+        <PluginTaskPanel key={task.id} project={props.project} enabled={localAgent} task={task.id} onNative={(view) => openViewFor(view, task.id)} />
         {changesOpen && !task.inPlace && (
           <>
             <PaneDivider

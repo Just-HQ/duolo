@@ -45,6 +45,7 @@ pub struct Runtime {
     shared: Arc<HostState>,
     pub link: OnceLock<(duolo_link::Link, Arc<phone::AppHost>)>,
     pub plugins: OnceLock<duolo_plugin_host::Host>,
+    activity_ui: OnceLock<std::sync::Weak<dyn Ui>>,
     pub confirmations: confirmations::Confirmations,
     pending: Mutex<Vec<reminders::Notice>>,
 }
@@ -62,6 +63,7 @@ impl Runtime {
             shared: Arc::new(HostState::with_settings(engine, settings)),
             link: OnceLock::new(),
             plugins: OnceLock::new(),
+            activity_ui: OnceLock::new(),
             confirmations: Default::default(),
             pending: Default::default(),
         }

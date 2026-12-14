@@ -1,3 +1,5 @@
+import { TASK_VIEWS } from "../plugins/views";
+import { useTaskSources } from "./TaskContext";
 // The buttons above a task's terminal, as a slot (docs/plugin-p0.md, "Task toolbar"). Which buttons show and in
 // which order is decided by lib/toolbar.ts from registered entries; this file draws them. Right-click the
 // toolbar to hide buttons or move them; Duolo's layout buttons and the "More" menu always stay.
@@ -81,7 +83,8 @@ export function TaskToolbar(props: Props) {
   const t = useT();
   const [prefs, savePrefs] = useToolbarPrefs(onError);
   // The registered entries: the built-ins and the buttons of the plugins that are on.
-  const actions = usePluginActions();
+  const sources = useTaskSources();
+  const actions = usePluginActions().filter(a => !a.panel?.native || !TASK_VIEWS.has(a.panel.native) || !!sources[a.id]);
   const statuses = useActionStatuses();
   const entries = registered(actions);
   const runAction = (action: TaskAction) => void runPluginAction(task.id, agent.id, action, (err) => errorMessage(t, err), onError);

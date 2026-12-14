@@ -91,7 +91,7 @@
 .db-section h4 { margin: 0; padding: 0 2px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .db-card { border: 1px solid var(--line); border-radius: 10px; background: var(--raised); overflow: hidden; }
 .db-default { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
-.db-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.db-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; }
 .db-levels button { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border); text-align: left; }
 .db-levels button:hover { background: var(--hover); }
 .db-levels button strong { font-weight: 500; font-size: 13px; }
@@ -165,3 +165,44 @@
 .db-record-meta .ok { color: var(--ins); }
 .db-record-meta .bad { color: var(--danger); }
 .db-record code { font: 12px/1.5 var(--mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* The same editor in a task dock. Only one of the tables, editor or report takes up space. */
+.db-dock { display: flex; flex-direction: column; height: 100%; min-height: 0; font-size: 12.5px; }
+.db-dock .db-head { padding: 12px 12px 0; gap: 6px; }
+.db-dock .db-target { margin: 5px 12px 0; color: var(--muted); font: 11.5px/1.4 var(--mono);
+  overflow-wrap: anywhere; max-height: 6em; overflow: auto; flex: none; }
+.db-dock .db-head svg { flex: none; }
+.db-dock select { min-width: 0; max-width: 47%; border: 1px solid var(--line-strong); border-radius: 6px;
+  font-size: 12px; height: 29px; padding: 0 5px; background: var(--input); color: var(--text); }
+.db-dock .db-head select:first-of-type { max-width: none; }
+.db-dock .db-tabs { padding: 8px 10px 0; overflow-x: auto; flex: none; }
+.db-dock .db-tabs button { padding: 0 8px; flex: none; }
+.db-dock .db-tabs button.is-on { border-color: var(--brand); }
+.db-dock .db-tables { width: 100%; border-right: none; }
+.db-dock .db-table-list button { min-height: 31px; }
+.db-dock .db-columns-list button { width: auto; font: 12px var(--sans); color: var(--link); }
+.db-dock .db-pane { padding: 14px; gap: 12px; }
+.db-dock .db-pane > * { flex: none; }
+.db-dock .db-grid { flex: 1 0 158px; max-height: 40vh; }
+.db-dock .db-grid tbody tr { cursor: pointer; }
+.db-dock .db-grid tbody tr.is-chosen td { background: rgba(var(--brand-rgb),.14); }
+.db-dock .db-grid button { color: var(--muted); }
+.db-dock .db-record { min-width: 0; }
+.db-dock .db-record-meta { flex-wrap: wrap; }
+.db-dock .db-saved { min-width: 0; max-width: 88%; font: 12px var(--mono); text-align: left; color: var(--link); }
+.db-source, .db-plot { padding: 10px; border-radius: 8px; background: var(--raised); }
+.db-source summary { color: var(--muted); cursor: pointer; }
+.db-source pre, .db-approval pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.6 var(--mono);
+  max-height: 28vh; overflow: auto; margin: 6px 0; }
+.db-plot svg { display: block; width: 100%; cursor: crosshair; touch-action: none; }
+.db-plot small { max-width: 45%; overflow-wrap: anywhere; }
+.db-plot .db-stats { max-width: 100%; }
+.db-plot select { max-width: 100%; }
+.db-approval { margin: 10px 12px 0; padding: 10px 12px; max-height: 40%; overflow: auto; flex: none;
+  border-radius: 8px; border: 1px solid var(--need-deep); background: rgba(var(--need-rgb),.08); overflow-wrap: anywhere; }
+.db-approval strong { color: var(--need-text); }
+.db-approval .db-actions { margin-top: 8px; }
+.db-access { flex-wrap: wrap; max-width: 60%; }
+.db-approval p { overflow-wrap: anywhere; }
+.db-latest { display: flex; justify-content: space-between; gap: 8px; margin: 10px 14px 0; padding: 6px 8px;
+  background: var(--hover); color: var(--link); border-radius: 6px; }

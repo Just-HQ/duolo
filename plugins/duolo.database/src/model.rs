@@ -59,12 +59,17 @@ impl Target {
 #[serde(rename_all = "lowercase")]
 pub enum Access {
     Read,
+    Ask,
     Write,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Operation {
     pub action: Action,
+    #[serde(default)]
+    pub offset: u32,
+    #[serde(default)]
+    pub search: String,
     #[serde(default)]
     pub table: Option<String>,
     #[serde(default)]

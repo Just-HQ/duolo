@@ -580,6 +580,14 @@ host_commands! {
         host.engine().newline(key(task, agent))
     }
 
+    fn send_chat_context(host, task:u64, agent:u32, text:String, refs:Vec<serde_json::Value>,images:Vec<duolo_core::Image>) -> () {
+        ops::send_chat_context(&host.engine,key(task,agent),&text,refs,&images)
+    }
+
+    fn insert_context(host, task: u64, agent: u32, session: u64, refs: Vec<serde_json::Value>) -> () {
+        host.engine().insert_context(key(task, agent), session, refs)
+    }
+
     fn send_text(host, task: u64, agent: u32, text: String, submit: bool) -> () {
         let key = key(task, agent);
         if submit {

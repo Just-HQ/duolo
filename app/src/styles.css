@@ -712,16 +712,19 @@ body.is-resizing * {
   align-items: center;
   gap: 6px;
 }
-.sidebar-foot {
+.sidebar-foot,
+.task-footer {
   flex: none;
-  height: 40px;
+  height: 34px;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 8px 0 14px;
   border-top: 1px solid var(--line);
   color: var(--dim);
   font-size: 12px;
+}
+.sidebar-foot {
+  gap: 4px;
+  padding: 0 8px 0 14px;
 }
 .icon-btn {
   flex: none;
@@ -4188,7 +4191,7 @@ body.is-dragging-pane * {
   max-width: 760px;
   width: 100%;
   margin: 0 auto;
-  padding: 6px 24px 18px;
+  padding: 6px clamp(10px, 4%, 24px) 18px;
 }
 .chat-ended {
   display: flex;
@@ -4203,13 +4206,15 @@ body.is-dragging-pane * {
   color: var(--muted);
 }
 .chat-input {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
   padding: 8px 8px 8px 14px;
   border-radius: 12px;
   background: var(--composer);
   border: 1px solid var(--line-strong);
+}
+.chat-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
 }
 .chat-input:focus-within {
   border-color: var(--line-focus);
@@ -6085,6 +6090,104 @@ html[data-page-hidden] :is(
 ) {
   animation-play-state: paused;
 }
+
+/* Chat and the terminal reference bar share a picker and removable references. */
+.native-task-panel[hidden] { display: none; }
+.native-task-panel { min-width: 0; overflow: hidden; }
+.ctx-bar { position: relative; min-width: 0; }
+.ctx-chips, .ctx-activity, .ctx-trigger {
+  display: flex; align-items: center; gap: 6px; flex: none; font-size: 12px; color: var(--muted);
+}
+.ctx-chips { padding-bottom: 6px; }
+.ctx-chips button, .ctx-trigger, .ctx-activity {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 7px;
+  border: 1px solid var(--border); background: var(--raised); border-radius: 6px; font-size: 12px;
+}
+.ctx-chips svg { flex: none; }
+.ctx-ref-list { display: flex; min-width: 0; gap: 6px; }
+.chat-input .ctx-ref-list { flex-wrap: wrap; max-height: min(18vh, 90px); overflow-y: auto; }
+.chat-input .ctx-chips { align-items: flex-end; }
+.chat-input .ctx-preview-toggle { flex: none; height: 26px; }
+.ctx-chip { display: inline-flex; max-width: 100%; min-width: 0; min-height: 26px; flex: none;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--raised); }
+.ctx-chips .ctx-chip button { min-width: 0; padding: 0 6px; border: 0; background: transparent; color: var(--text-soft); }
+.ctx-chips .ctx-chip .ctx-remove { flex: none; color: var(--muted); }
+.ctx-chip-label svg { color: var(--link); }
+.ctx-chip-label .ellipsis {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  white-space: normal; overflow-wrap: anywhere; text-align: left; line-height: 16px; padding-block: 3px;
+}
+.ctx-chips .ctx-chip button:is(:hover, [aria-expanded="true"]), .chat-input .ctx-preview-toggle[aria-expanded="true"] {
+  background: var(--control-hover); color: var(--text-strong);
+}
+.chat-input .ctx-preview { position: absolute; bottom: calc(100% + 12px); width: 100%; margin: 0;
+  z-index: 7; background: var(--popover); border: 1px solid var(--border); max-height: min(32vh, 240px);
+  box-shadow: 0 8px 24px rgba(var(--shadow-rgb), .28); }
+.chat-input .ctx-menu { bottom: calc(100% + 12px); }
+.chat-input .ctx-menu.from-button { left: auto; right: 0; }
+.ctx-chips button:hover, .ctx-trigger:hover, .ctx-activity:hover { background: var(--hover); color: var(--text); }
+/* Show one task update at a time. The remaining panels are always reachable. */
+.task-activity { position: relative; display: flex; align-items: center; min-width: 0; gap: 4px; }
+.chat-composer .task-activity { margin: 4px 0 6px; }
+.task-activity .ctx-activity { min-width: 0; flex-shrink: 1; height: 26px; }
+.ctx-activity svg { flex: none; }
+.ctx-activity svg:first-child { display: none; }
+.activity-more { flex: none; padding: 0 6px; height: 26px; border-radius: 6px; color: var(--muted); }
+.activity-more:hover, .activity-more[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+.activity-list { bottom: calc(100% + 5px); width: min(320px, 100%); max-height: min(36vh, 320px); overflow: auto; }
+.activity-list .menu-item { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 28px; padding-block: 5px; }
+.ctx-activity.is-pending { color: var(--need-text); border-color: var(--need-deep); }
+
+.ctx-preview { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 132px; margin: 0 0 8px;
+  padding: 10px; font: 12px/1.5 var(--mono); background: var(--code-block); border-radius: 8px; }
+.ctx-item + .ctx-item { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
+.ctx-item pre { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font: inherit; }
+.ctx-item table { border-collapse: collapse; margin-top: 6px; width: 100%; }
+.ctx-item td, .ctx-item th { border: 1px solid var(--border); text-align: left; padding: 3px 6px; min-width: 60px; }
+.ctx-item th { background: var(--raised); }
+.ctx-menu { position: absolute; left: 0; bottom: calc(100% + 5px); width: min(360px,100%); max-height: min(36vh,320px);
+  background: var(--popover); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(var(--shadow-rgb),.28);
+  border-radius: 9px; z-index: 7; padding: 5px; overflow: auto; }
+.ctx-menu button, .ctx-menu small { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 9px;
+  border-radius: 5px; color: var(--text-soft); text-align: left; font-size: 12.5px; }
+.ctx-menu button:hover, .ctx-menu .is-on { background: var(--control-hover); color: var(--text-strong); }
+.task-footer {
+  position: relative; min-width: 0; gap: 8px; padding: 0 10px;
+  container-type: inline-size;
+}
+.task-footer-main { display: flex; align-items: center; min-width: 0; gap: 6px; flex: 1; }
+.task-footer .task-activity { position: static; max-width: 42%; }
+.task-footer .activity-list { right: 10px; width: min(320px, 100% - 20px); }
+.task-footer .ctx-trigger { height: 26px; background: transparent; border-color: transparent; }
+.task-footer .ctx-trigger:is(:hover, [aria-expanded="true"]) { background: var(--hover); color: var(--text); }
+.task-footer .ctx-bar { position: static; }
+.task-footer .ctx-chips { flex-wrap: nowrap; padding: 0; overflow: visible; }
+.task-footer .ctx-ref-list { overflow-x: auto; scrollbar-width: none; }
+.task-footer .ctx-chips button { flex: none; height: 26px; max-width: min(195px, 85%); }
+.task-footer .ctx-chips .ctx-preview-toggle { max-width: none; }
+.task-footer .ctx-insert { color: var(--link); white-space: nowrap; }
+.task-footer .ctx-menu, .task-footer .ctx-preview { position: absolute; bottom: 100%; left: 10px; width: min(390px, 100% - 20px); z-index: 8; }
+.task-footer .ctx-preview { margin: 0; max-height: 34vh; border: 1px solid var(--border); background: var(--popover); }
+.ctx-search {
+  display: flex; align-items: center; gap: 8px; position: sticky; top: -5px; background: var(--popover);
+  padding: 7px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--dim);
+}
+.ctx-search input { width: 0; flex: 1; border: 0; padding: 0; outline: 0; color: var(--text); background: transparent; }
+.ctx-search kbd { font-size: 11px; }
+@container (max-width: 475px) {
+  .task-footer .ctx-trigger span { display: none; }
+  .task-footer:has(.ctx-chips) .ctx-activity :is(span, svg:last-child) { display: none; }
+  .task-footer:has(.ctx-chips) .ctx-activity svg:first-child { display: block; }
+}
+@container (max-width: 340px) {
+  .task-footer .ctx-ref-list button { padding-inline: 4px; max-width: 100%; gap: 2px; }
+  .task-footer .ctx-ref-list svg:first-child, .task-footer .ctx-insert span { display: none; }
+  .task-footer .ctx-preview-toggle { padding-inline: 4px; gap: 2px; }
+  .task-footer .ctx-insert { padding-inline: 6px; }
+}
+.ctx-sent { margin-top: 6px; font-size: 12px; }
+.ctx-sent summary { cursor: pointer; overflow-wrap: anywhere; }
+.ctx-sent .ctx-preview { margin: 6px 0 0; }
 
 .access-scrim {
   z-index: 55;

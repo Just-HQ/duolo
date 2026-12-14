@@ -252,6 +252,12 @@ pub enum UserError {
     /// A plugin's tool was used from outside the agent of a Duolo task (no token, or a stale one).
     #[error("only an agent working in a Duolo task can use plugin tools")]
     ToolAccess,
+    #[error("wait for the terminal input prompt")]
+    ContextWait,
+    #[error("the reference has expired")]
+    ContextExpired,
+    #[error("too many references or too much data")]
+    ContextSize,
     /// The dispatch bot is turned off in settings.
     #[error("the dispatch bot is off")]
     DispatchOff,
@@ -421,6 +427,9 @@ impl UserError {
             Self::VoiceOff => "voiceOff",
             Self::VoiceNotBuilt => "voiceNotBuilt",
             Self::ToolAccess => "toolAccess",
+            Self::ContextWait => "contextWait",
+            Self::ContextExpired => "contextExpired",
+            Self::ContextSize => "contextSize",
             Self::DispatchOff => "dispatchOff",
             Self::ToolNotFound { .. } => "toolNotFound",
             Self::HostNotConnected { .. } => "hostNotConnected",
@@ -752,6 +761,9 @@ mod tests {
             UserError::VoiceOff,
             UserError::VoiceNotBuilt,
             UserError::ToolAccess,
+            UserError::ContextWait,
+            UserError::ContextExpired,
+            UserError::ContextSize,
             UserError::DispatchOff,
             UserError::ToolNotFound { tool: "t".into() },
             UserError::HostNotConnected { host: "h".into() },

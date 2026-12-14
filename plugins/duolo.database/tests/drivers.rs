@@ -3,7 +3,7 @@ use duolo_db::{Access, Action, Connection, Operation, Target};
 use serde_json::{json, Value};
 
 fn op(action: Action, sql: &str, params: Vec<Value>) -> Operation {
-    Operation { action, sql: sql.into(), params, schema: None, table: None }
+    Operation { action, offset: 0, search: String::new(), sql: sql.into(), params, schema: None, table: None }
 }
 
 fn exercise(c: &Connection, password: &str, insert: &str) {
@@ -19,6 +19,13 @@ fn exercise(c: &Connection, password: &str, insert: &str) {
         .rows
         .iter()
         .any(|r| r[1].as_deref() == Some("driver_rows")));
+    schema.search = "DRIVER_ROWS".into();
+    let matches = run(c, password, &schema, Access::Read).unwrap();
+    assert!(matches.rows.iter().any(|r| r[1].as_deref() == Some("driver_rows")));
+    schema.offset = matches.rows.len() as u32;
+    assert!(run(c, password, &schema, Access::Read).unwrap().rows.is_empty());
+    schema.offset = 0;
+    schema.search.clear();
     schema.table = Some("driver_rows".into());
     let columns = run(c, password, &schema, Access::Read).unwrap();
     assert_eq!(columns.rows[0][0].as_deref(), Some("id"));

@@ -75,7 +75,10 @@ pub fn run(connection: &Connection, password: &str, op: &Operation, access: Acce
     }
     let start = Instant::now();
     let result = (|| {
-        ensure!(op.sql.len() <= 128 * 1024 && op.params.len() <= 256, "SQL request exceeds limit");
+        ensure!(
+            op.sql.len() <= 128 * 1024 && op.params.len() <= 256 && op.search.len() <= 1024,
+            "SQL request exceeds limit"
+        );
         ensure!(op.action == Action::Schema || !op.sql.trim().is_empty(), "Empty SQL statement");
         match &connection.target {
             Target::Mysql { host, port, database, user, tls } | Target::Mariadb { host, port, database, user, tls } => {
@@ -92,20 +95,33 @@ pub fn run(connection: &Connection, password: &str, op: &Operation, access: Acce
     Ok(output)
 }
 
-fn statement<'a>(op: &'a Operation, tables: &'a str, columns: &'a str, schema: Option<&str>) -> (&'a str, Vec<Value>) {
+/// Only plugin-owned metadata statements receive paging clauses. The lookahead row
+/// distinguishes a full last page from a page that has a successor.
+fn statement(
+    op: &Operation,
+    tables: &str,
+    columns: &str,
+    schema: Option<&str>,
+    predicate: &str,
+) -> (String, Vec<Value>) {
     if op.action != Action::Schema {
-        return (&op.sql, op.params.clone());
+        return (op.sql.clone(), op.params.clone());
     }
-    match &op.table {
-        None => (tables, vec![]),
+    let (sql, params) = match &op.table {
+        None if !op.search.is_empty() => (
+            format!("SELECT * FROM ({tables}) AS catalog WHERE {predicate} ORDER BY 1,2"),
+            vec![Value::String(op.search.clone())],
+        ),
+        None => (tables.to_owned(), vec![]),
         Some(table) => {
             let mut params = vec![Value::String(table.clone())];
             if let Some(schema) = schema {
                 params.push(Value::String(schema.into()));
             }
-            (columns, params)
+            (columns.to_owned(), params)
         }
-    }
+    };
+    (format!("{sql} LIMIT {} OFFSET {}", MAX_ROWS + 1, op.offset), params)
 }
 
 fn hex(bytes: &[u8]) -> String {

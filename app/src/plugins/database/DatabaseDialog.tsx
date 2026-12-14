@@ -7,6 +7,7 @@ import type { Project } from "../../lib/api";
 import "./database.css";
 import {
   databaseApi,
+  targetAddress,
   type DatabaseApi,
   type DatabaseAccess,
   type DatabaseCheck,
@@ -23,7 +24,7 @@ import { kbd, matches } from "../../lib/platform";
 import type { PanelContext } from "../../ui";
 
 /** The plugin's commands, called as the plugin drawing this window. */
-const Db = createContext<DatabaseApi | null>(null);
+export const Db = createContext<DatabaseApi | null>(null);
 
 function useDatabase(): DatabaseApi {
   const db = useContext(Db);
@@ -116,7 +117,10 @@ export function DatabaseDialog({
   const entry = entries?.find((c) => c.id === selected);
   const driverName = (c: DatabaseConnection) => drivers.find((d) => d.kind === c.target.kind)?.name ?? c.target.kind;
   const form = mode !== "view" || !entry;
-  const changed = () => refresh((v) => v + 1);
+  const changed = () => {
+    refresh((v) => v + 1);
+    window.dispatchEvent(new CustomEvent("duolo:connections-changed", { detail: project.id }));
+  };
   return createPortal(
     <Db.Provider value={db}>
       <div className="scrim">
@@ -149,7 +153,7 @@ export function DatabaseDialog({
                     <strong className="ellipsis">{c.name}</strong>
                     <small className="ellipsis">
                       {driverName(c)} ·{" "}
-                      {t(c.default_access === "write" ? "db.tasksWrite" : c.default_access === "read" ? "db.tasksRead" : "db.tasksNone")}
+                      {t(c.default_access === "write" ? "db.tasksWrite" : c.default_access === "ask" ? "db.ask" : c.default_access === "read" ? "db.tasksRead" : "db.tasksNone")}
                     </small>
                   </span>
                 </button>
@@ -588,6 +592,9 @@ function Connect({
             </>
           )}
 
+          {editing && Object.entries(target()).some(([key, v]) => v !== Reflect.get(editing.target, key)) && (
+            <p className="db-warn">{t("db.retarget")}</p>
+          )}
           <div className="db-grid2 db-name-row">
             <label className="db-field">
               <span className="db-label">{t("db.name")}</span>
@@ -645,7 +652,7 @@ function Connect({
         {!removing && !busy && checked && (
           <small className="db-checked" role="status">
             <Check size={13} strokeWidth={2.4} />
-            {t("db.tested", { driver: driverName, version: checked.version, ms: checked.elapsedMs, count: checked.tables })}
+            {t("db.tested", { driver: driverName, version: checked.version, ms: checked.elapsedMs, count: checked.truncated ? checked.tables + "+" : checked.tables })}
           </small>
         )}
         <span className="grow" />
@@ -715,8 +722,7 @@ function Workbench({
       live = false;
     };
   }, [active, project.id, c.id, revision, t]);
-  const address =
-    c.target.kind === "sqlite" ? c.target.path : `${c.target.user}@${c.target.host}:${c.target.port}/${c.target.database}`;
+  const address = targetAddress(c.target);
   const allowed = grants?.filter((g) => g.access !== null).length ?? 0;
   const tabs: [Tab, string, string | null][] = [
     ["query", t("db.tabQuery"), null],
@@ -779,14 +785,15 @@ function Workbench({
   );
 }
 
-/** No access / read only / read and write, with what each means. */
-const LEVELS: [DatabaseAccess, "db.noAccess" | "db.read" | "db.write", "db.noneHint" | "db.readHint" | "db.writeHint"][] = [
+/** Agent access levels and their descriptions. */
+export const LEVELS: [DatabaseAccess, "db.noAccess" | "db.read" | "db.ask" | "db.write", "db.noneHint" | "db.readHint" | "db.askHint" | "db.writeHint"][] = [
   [null, "db.noAccess", "db.noneHint"],
   ["read", "db.read", "db.readHint"],
+  ["ask", "db.ask", "db.askHint"],
   ["write", "db.write", "db.writeHint"],
 ];
 
-/** 不能用 / 只读 / 可读写，一排三个。 */
+/** Override the project default for one task. */
 function AccessPicker({ value, onChange, label }: { value: DatabaseAccess; onChange(a: DatabaseAccess): void; label: string }) {
   const t = useT();
   return (
@@ -941,7 +948,8 @@ interface TableItem {
 /** The query tab: the connection's tables on the left (open one for its columns, double-click for its first
  *  rows), the SQL and its results on the right. ⌘↵ runs read-only, ⌘⇧↵ may write; with text selected only the
  *  selection runs. Stays mounted, so the SQL, results and tables survive switching tabs. */
-function QueryPane({
+export function QueryPane({
+  dock,
   project,
   connection: c,
   active,
@@ -953,12 +961,20 @@ function QueryPane({
   active: boolean;
   sql: string;
   setSql(sql: string): void;
+  dock?: {
+    tables: boolean;
+    reference(table: TableItem): void;
+    result(sql: string, data: DatabaseResult, reveal: boolean): void;
+    error(sql: string, error: string): void;
+    editor(): void;
+  };
 }) {
   const db = useDatabase();
   const t = useT();
   const [result, setResult] = useState<DatabaseResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [failedSql, setFailedSql] = useState("");
   const [selection, setSelection] = useState(false);
   const [copied, setCopied] = useState(false);
   const [tables, setTables] = useState<TableItem[] | null>(null);
@@ -968,58 +984,97 @@ function QueryPane({
   const [columns, setColumns] = useState<Record<string, [string, string][] | undefined>>({});
   const editor = useRef<HTMLTextAreaElement>(null);
   const colors = useRef<HTMLPreElement>(null);
-  const loaded = useRef(false);
+  const [offset, setOffset] = useState(0);
+  const [more, setMore] = useState(false);
+  const running = useRef(false);
+  const mounted = useRef(false);
+  const showEditor = active && !dock?.tables;
+  const showTables = active && (!dock || dock.tables);
+  const reveal = useRef(showEditor);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    reveal.current = showEditor;
+    if (showEditor) editor.current?.focus();
+  }, [showEditor]);
 
   useEffect(() => {
-    if (!active) return;
-    editor.current?.focus();
-    if (loaded.current) return;
-    loaded.current = true;
-    db.run(project, c.id, { action: "schema" }).then(
-      (r) => setTables(r.rows.map((row) => ({ schema: row[0] ?? "", table: row[1] ?? "" }))),
-      (e) => setTablesError(errorMessage(t, e)),
-    );
-  }, [active, project, c.id, t]);
+    if (!showTables) return;
+    let live = true;
+    setTablesError("");
+    setMore(false);
+    const timer = window.setTimeout(() => {
+      db.run(project, c.id, { action: "schema", search: filter.trim(), offset }).then(
+        (r) => {
+          if (!live) return;
+          const page = r.rows.map((row) => ({ schema: row[0] ?? "", table: row[1] ?? "" }));
+          setTables((old) => [...(old ?? []).slice(0, offset), ...page]);
+          setMore(r.truncated && page.length > 0);
+        },
+        (e) => { if (live) setTablesError(errorMessage(t, e)); },
+      );
+    }, filter && !offset ? 180 : 0);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [db, showTables, project, c.id, t, filter, offset]);
 
   const run = useCallback(
     async (action: "query" | "execute", text: string) => {
-      if (!text.trim()) return;
+      if (!text.trim() || running.current) return;
+      running.current = true;
       setBusy(true);
       setError("");
       try {
-        setResult(await db.run(project, c.id, { action, sql: text }));
+        const data = await db.run(project, c.id, { action, sql: text });
+        if (!mounted.current) return;
+        setResult(data);
+        dock?.result(text, data, reveal.current);
       } catch (e) {
         setResult(null);
+        setFailedSql(text);
         setError(errorMessage(t, e));
       } finally {
+        running.current = false;
         setBusy(false);
       }
     },
-    [project, c.id, t],
+    [db, project, c.id, t, dock],
   );
   /** The selected text, or all of it. */
   const statement = () => {
     const el = editor.current;
     return el && el.selectionStart !== el.selectionEnd ? sql.slice(el.selectionStart, el.selectionEnd) : sql;
   };
-  // 各家给名字加引号的写法不同；SQLite 的 main 和 PostgreSQL 的 public 不用写出来。
+  // Qualify previews to avoid relying on the session search path.
   const quote = (name: string) =>
     c.target.kind === "mysql" || c.target.kind === "mariadb" ? `\`${name.replace(/`/g, "``")}\`` : `"${name.replace(/"/g, '""')}"`;
   const plain = (schema: string) => ["main", "public", ""].includes(schema);
-  const qualified = (p: TableItem) => (plain(p.schema) ? quote(p.table) : `${quote(p.schema)}.${quote(p.table)}`);
-  const keyOf = (p: TableItem) => `${p.schema}.${p.table}`;
+  const qualified = (p: TableItem) => (!p.schema ? quote(p.table) : `${quote(p.schema)}.${quote(p.table)}`);
+  const keyOf = (p: TableItem) => JSON.stringify([p.schema, p.table]);
   const toggle = (p: TableItem) => {
     const key = keyOf(p);
     setOpenTable((k) => (k === key ? null : key));
     if (columns[key]) return;
-    db.run(project, c.id, { action: "schema", schema: p.schema, table: p.table }).then(
-      (r) => setColumns((all) => ({ ...all, [key]: r.rows.map((row) => [row[0] ?? "", row[1] ?? ""]) })),
-      (e) => setTablesError(errorMessage(t, e)),
-    );
+    const describe = async () => {
+      const fields: [string, string][] = [];
+      while (mounted.current) {
+        const page = await db.run(project, c.id, { action: "schema", schema: p.schema, table: p.table, offset: fields.length });
+        for (const row of page.rows) fields.push([row[0] ?? "", row[1] ?? ""]);
+        if (!page.truncated || !page.rows.length) break;
+      }
+      setColumns((all) => ({ ...all, [key]: fields }));
+    };
+    void describe().catch((e) => setTablesError(errorMessage(t, e)));
   };
   const preview = (p: TableItem) => {
+    if (running.current) return;
     const text = `SELECT * FROM ${qualified(p)} LIMIT 100`;
     setSql(text);
+    dock?.editor();
     void run("query", text);
   };
   const copy = () => {
@@ -1031,20 +1086,22 @@ function QueryPane({
       window.setTimeout(() => setCopied(false), 1500);
     });
   };
-  const needle = filter.trim().toLowerCase();
-  const shown = (tables ?? []).filter((p) => !needle || keyOf(p).toLowerCase().includes(needle));
-
   return (
     <div className="db-query" hidden={!active}>
-      <aside className="db-tables" aria-label={t("db.tabSchema")}>
+      <aside hidden={!!dock && !dock.tables} className="db-tables" aria-label={t("db.tabSchema")}>
         <label className="db-filter">
           <Search size={12} strokeWidth={2} />
-          <input value={filter} placeholder={t("db.filterTables")} aria-label={t("db.filterTables")} onChange={(e) => setFilter(e.target.value)} />
+          <input value={filter} placeholder={t("db.filterTables")} aria-label={t("db.filterTables")} onChange={(e) => {
+            setFilter(e.target.value);
+            setTables(null);
+            setOffset(0);
+            setMore(false);
+          }} />
         </label>
         <div className="db-table-list">
           {!tables && !tablesError && <small className="db-hint">{t("common.pleaseWait")}</small>}
           {tablesError && <small className="db-hint is-bad">{tablesError}</small>}
-          {shown.map((p) => {
+          {tables?.map((p) => {
             const key = keyOf(p);
             const isOpen = openTable === key;
             return (
@@ -1064,6 +1121,10 @@ function QueryPane({
                 </button>
                 {isOpen && (
                   <div className="db-columns-list">
+                    {dock && <div className="db-actions">
+                      <button onClick={() => dock.reference(p)}>{t("context.add")}</button>
+                      <button disabled={busy} onClick={() => preview(p)}>{t("db.preview")}</button>
+                    </div>}
                     {!columns[key] && <small className="db-hint">{t("common.pleaseWait")}</small>}
                     {columns[key]?.map(([name, type]) => (
                       <span key={name}>
@@ -1076,9 +1137,10 @@ function QueryPane({
               </div>
             );
           })}
+          {more && <button onClick={() => setOffset(tables?.length ?? 0)}>{t("common.more")}</button>}
         </div>
       </aside>
-      <section className="db-editor">
+      <section hidden={dock?.tables} className="db-editor">
         <div className="db-sql-box">
         <pre className="db-sql db-sql-colors" aria-hidden="true" ref={colors}>
           {highlight(sql)}
@@ -1102,7 +1164,7 @@ function QueryPane({
             if (matches(e.nativeEvent, "⌘↵")) {
               e.preventDefault();
               void run("query", statement());
-            } else if (matches(e.nativeEvent, "⌘⇧↵")) {
+            } else if (!dock && matches(e.nativeEvent, "⌘⇧↵")) {
               e.preventDefault();
               void run("execute", statement());
             }
@@ -1115,7 +1177,7 @@ function QueryPane({
             {t("db.run")}
             <kbd>{kbd("⌘↵")}</kbd>
           </button>
-          <button
+          {!dock && (<button
             className="btn db-write-btn"
             title={t("db.executeHint")}
             disabled={busy || !sql.trim()}
@@ -1124,7 +1186,7 @@ function QueryPane({
             <SquarePen size={12} strokeWidth={2} />
             {t("db.executeWrite")}
             <kbd>{kbd("⌘⇧↵")}</kbd>
-          </button>
+          </button>)}
           {selection && <small className="db-hint">{t("db.selectionHint")}</small>}
           <span className="grow" />
           {busy ? (
@@ -1151,6 +1213,7 @@ function QueryPane({
             {error}
           </p>
         )}
+        {error && dock && <button className="link-btn" onClick={() => dock.error(failedSql, error)}>{t("context.add")}</button>}
         {result ? <ResultTable result={result} /> : !error && <div className="db-empty">{t("db.emptyResult")}</div>}
       </section>
     </div>
@@ -1188,8 +1251,12 @@ function highlight(sql: string) {
   return parts;
 }
 
-/** 查询结果：表头固定，带行号，NULL 单独标出，长内容截断（悬停看全文）。 */
-function ResultTable({ result }: { result: DatabaseResult }) {
+/** A result grid with optional row selection in the task workspace. */
+export function ResultTable({ result, selected, onPick }: {
+  result: DatabaseResult;
+  selected?: number[];
+  onPick?(row: number, extend: boolean): void;
+}) {
   if (result.columns.length === 0) return null;
   return (
     <div className="db-grid selectable">
@@ -1204,8 +1271,8 @@ function ResultTable({ result }: { result: DatabaseResult }) {
         </thead>
         <tbody>
           {result.rows.map((r, i) => (
-            <tr key={i}>
-              <td className="db-rownum">{i + 1}</td>
+            <tr key={i} className={selected?.includes(i) ? "is-chosen" : ""} onClick={onPick ? e => onPick(i, e.shiftKey) : undefined}>
+              <td className="db-rownum">{onPick ? <button aria-pressed={selected?.includes(i)}>{i + 1}</button> : i + 1}</td>
               {r.map((v, j) => (
                 <td key={j} title={v ?? "NULL"}>
                   {v === null ? <em>NULL</em> : v}
@@ -1226,8 +1293,13 @@ function HistoryList({ project, connection, onPick }: { project: string; connect
   const [history, setHistory] = useState<DatabaseRecord[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    db.history(project, connection).then(setHistory, (e) => setError(errorMessage(t, e)));
-  }, [project, connection, t]);
+    let live = true;
+    db.history(project, connection).then(
+      (records) => { if (live) setHistory(records); },
+      (e) => { if (live) setError(errorMessage(t, e)); },
+    );
+    return () => { live = false; };
+  }, [db, project, connection, t]);
   if (error)
     return (
       <p role="alert" className="db-error db-main-error">
@@ -1239,9 +1311,11 @@ function HistoryList({ project, connection, onPick }: { project: string; connect
   return (
     <div className="db-pane db-history">
       {history.map((h, i) => (
-        <button key={i} className="db-record" disabled={!h.sql} onClick={() => onPick(h.sql)}>
+        <button key={i} className="db-record" disabled={!h.sql || !h.complete || h.parameterized} onClick={() => onPick(h.sql)}>
           <span className="db-record-meta">
             <span className={h.success ? "ok" : "bad"}>{h.success ? "✓" : "✕"}</span>
+            {!h.complete && t("db.limited") + " · "}
+            {h.parameterized && t("db.parametersOmitted") + " · "}
             {new Date(h.time * 1000).toLocaleTimeString()} · {h.task ? `#${h.task}` : t("db.fromYou")}
           </span>
           <code>{h.sql || t("db.tabSchema")}</code>

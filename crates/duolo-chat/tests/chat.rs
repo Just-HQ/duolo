@@ -69,7 +69,7 @@ fn a_message_with_its_image_gone_raises_the_changes() {
         key: None,
     };
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/no-such-image.png");
-    c.send(Outgoing { text: "Look".into(), images: vec![Attachment { image, path }] });
+    c.send(Outgoing { text: "Look".into(), images: vec![Attachment { image, path }], ..Outgoing::default() });
     assert!(changes.wait(Duration::from_secs(10)), "not raised");
     assert!(c.error().is_some());
 }

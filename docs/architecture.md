@@ -203,6 +203,10 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - `duolo-app/src/main.rs`：原生菜单只在 macOS 上用；关窗口在 macOS 上是隐藏，在 Windows / Linux 上按"退出"处理（可以选在后台继续运行）；
   登录时启动、防止睡眠在 `platform.rs`（`set_launch_at_login`、`KeepAwake`）；
 - `duolo-core/src/process.rs`：按 PATH / PATHEXT 找可执行文件（Windows 上 npm 装的 `claude` 是 `claude.cmd`）、家目录；
+  npm 装的命令认出 shim 后直接用 node 运行它的脚本（`npm_shim`），不经过 cmd.exe，参数里才能带换行（Agent 的补充说明）；
+- Windows 的伪终端：发布的安装包在 `duolo-app.exe` 旁边放微软的 ConPTY（`conpty.dll`、`x64\OpenConsole.exe`，release.yml
+  里按固定版本下载并校验），portable-pty 优先用它；Windows 自带的会重画 Agent 的输出，Claude Code 干活时画面跳、
+  暗色字带黑底。粘贴之后的回车在 Windows 上至少等 300ms 再按（ConPTY 会把它和粘贴的内容一起交给 Agent）；
 - `app/src/lib/platform.ts`：快捷键。统一按 macOS 写法定义，Windows / Linux 上 ⌘ 换成 Ctrl，⌘ 加字母再加 Shift，
   文案里的快捷键也自动换算（Rust 侧见 `duolo_core::i18n::pc_keys`）；
 - 打包配置：`tauri.conf.json` 是公共部分，`tauri.{macos,windows,linux}.conf.json` 是各系统的安装包格式和资源。

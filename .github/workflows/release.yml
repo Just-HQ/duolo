@@ -178,11 +178,23 @@ jobs:
         working-directory: app
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Microsoft's ConPTY next to duolo-app.exe (portable-pty prefers a conpty.dll there): the one in Windows
+      # re-renders what agents print, so Claude Code's screen jumps while it works and dim text gets black boxes.
+      # A pinned, checked version; a build without it falls back to Windows' own.
+      - name: ConPTY
+        run: |
+          v=1.25.261109001
+          curl -fsSL -o conpty.nupkg \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/$v/microsoft.windows.console.conpty.$v.nupkg"
+          echo "3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09  conpty.nupkg" | sha256sum -c -
+          mkdir -p crates/duolo-app/gen/conpty/x64
+          unzip -j -o conpty.nupkg runtimes/win-x64/native/conpty.dll -d crates/duolo-app/gen/conpty
+          unzip -j -o conpty.nupkg build/native/runtimes/x64/OpenConsole.exe -d crates/duolo-app/gen/conpty/x64
       # 版本号和自动更新的包同 Mac 版。
       - name: 打包
         working-directory: app
         run: |
-          config='{}'
+          config='{"bundle":{"resources":{"gen/conpty/conpty.dll":"conpty.dll","gen/conpty/x64/OpenConsole.exe":"x64/OpenConsole.exe"}}}'
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             config=$(jq -c --arg v "${GITHUB_REF#refs/tags/v}" '.version = $v' <<< "$config")
           fi

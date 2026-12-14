@@ -638,6 +638,11 @@ fn request_full_quit(app: AppHandle) {
     if !options.confirm_full_quit() {
         return quit_now(&app);
     }
+    // The tray menu still works while the dialog is up: a second "Quit" doesn't stack another one.
+    static ASKING: AtomicBool = AtomicBool::new(false);
+    if ASKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let count = options.live;
     let buttons =
         MessageDialogButtons::OkCancelCustom(duolo_core::t("confirm.quitAction"), duolo_core::t("common.cancel"));
@@ -648,6 +653,7 @@ fn request_full_quit(app: AppHandle) {
         .buttons(buttons)
         .kind(MessageDialogKind::Warning)
         .show(move |yes| {
+            ASKING.store(false, Ordering::SeqCst);
             if yes {
                 quit_now(&handle);
             }

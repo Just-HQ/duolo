@@ -94,6 +94,7 @@ pub struct Closed {
 pub struct OutsideStamp {
     state: Option<Stamp>,
     hooks: Vec<(AgentKey, Option<FileStamp>)>,
+    refs: Vec<(TaskId, Option<duolo_git::RefsStamp>)>,
 }
 
 /// A folder's or file's modification time, size and inode (a hook event is a file renamed into its agent's folder).
@@ -550,13 +551,22 @@ impl Engine {
         self.changes.clone()
     }
 
-    /// What other processes may change, read without starting any or reading files: `state.json` (`duolo new`,
-    /// `duolo send`, plans) and the agents' hook folders. A different value means [`Engine::sync`] and
+    /// What other processes may change, read without starting any: `state.json` (`duolo new`, `duolo send`, plans),
+    /// the agents' hook folders, and the git refs of the tasks with an agent (a commit or checkout in a terminal, which
+    /// the change count follows, see [`duolo_git::refs_stamp`]). A different value means [`Engine::sync`] and
     /// [`Engine::poll_events`] have something to read; the same value says nothing about the clock-driven work.
     pub fn outside_stamp(&self) -> OutsideStamp {
         let mut hooks: Vec<_> = self.sessions.keys().map(|key| (*key, file_stamp(&self.hook_dir(*key)))).collect();
         hooks.sort_unstable_by_key(|(key, _)| (key.task, key.agent));
-        OutsideStamp { state: self.store.stamp(), hooks }
+        let mut tasks: Vec<TaskId> = self.sessions.keys().chain(self.chats.keys()).map(|k| k.task).collect();
+        tasks.sort_unstable();
+        tasks.dedup();
+        let refs = tasks
+            .into_iter()
+            .filter_map(|id| self.state.task(id).filter(|t| !t.in_place))
+            .map(|t| (t.id, duolo_git::refs_stamp(&t.worktree, &t.base)))
+            .collect();
+        OutsideStamp { state: self.store.stamp(), hooks, refs }
     }
 
     /// 读进别的进程做的修改。界面定期调用；没有变化时只看一眼文件时间。

@@ -56,13 +56,16 @@ pub struct LiveWriter {
 
 impl LiveWriter {
     pub fn open(paths: &Paths) -> Self {
-        let file = OpenOptions::new().create(true).truncate(false).write(true).open(paths.live_lock());
-        let lock = file.ok().filter(|file| file.try_lock().is_ok());
-        Self { lock, last: None, written_at: None }
+        Self { lock: take_lock(paths), last: None, written_at: None }
     }
 
     /// Writes the states when they changed since the last write (or the heartbeat is due, see [`LiveWriter::due_in`]).
+    /// Without the lock it tries to take it again first: right after a restart (an update) the old process may hold it
+    /// for a moment still.
     pub fn write(&mut self, paths: &Paths, tasks: impl IntoIterator<Item = (TaskId, LiveTask)>) -> Result<()> {
+        if self.lock.is_none() {
+            self.lock = take_lock(paths);
+        }
         let tasks: BTreeMap<u64, LiveTask> = tasks.into_iter().map(|(id, live)| (id.0, live)).collect();
         if self.last.as_ref() == Some(&tasks) && self.due_in().is_none_or(|due| !due.is_zero()) {
             return Ok(());
@@ -82,6 +85,11 @@ impl LiveWriter {
         let every = Duration::from_millis(LIVE_EVERY_MS);
         Some(self.written_at.map_or(Duration::ZERO, |at| every.saturating_sub(at.elapsed())))
     }
+}
+
+fn take_lock(paths: &Paths) -> Option<File> {
+    let file = OpenOptions::new().create(true).truncate(false).write(true).open(paths.live_lock()).ok()?;
+    file.try_lock().is_ok().then_some(file)
 }
 
 /// The live states the desktop wrote; None when it isn't open (nobody holds the lock and the file is old, or there is
@@ -136,5 +144,18 @@ mod tests {
         std::fs::write(paths.live_file(), old.to_string()).unwrap();
         drop(writer);
         assert!(read_live(&paths).is_none(), "closed: the lock is gone and the file is old");
+    }
+
+    #[test]
+    fn a_restarted_desktop_takes_the_lock_once_the_old_one_lets_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let old = LiveWriter::open(&paths);
+        let mut new = LiveWriter::open(&paths);
+        assert!(new.due_in().is_some(), "still held by the process being replaced: a heartbeat meanwhile");
+        drop(old);
+        let idle = LiveTask { state: TaskState::Written, reviewing: false };
+        new.write(&paths, [(TaskId(1), idle)]).unwrap();
+        assert_eq!(new.due_in(), None, "taken at the next write");
     }
 }

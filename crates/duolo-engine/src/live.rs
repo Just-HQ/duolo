@@ -406,10 +406,13 @@ impl Engine {
     }
 
     /// Work that is due by the clock rather than by a [`Engine::changes`] raise: a status settling before it is
-    /// recorded, an Enter still to press, a review running. Whoever calls [`Engine::poll_events`] keeps calling it
-    /// often while this is true.
+    /// recorded, an Enter still to press, a review running, a change count waiting out the gap after the last one.
+    /// Whoever calls [`Engine::poll_events`] keeps calling it often while this is true.
     pub fn busy(&self) -> bool {
-        !self.live.settling.is_empty() || !self.live.submitting.is_empty() || self.reviews_running()
+        !self.live.settling.is_empty()
+            || !self.live.submitting.is_empty()
+            || self.reviews_running()
+            || self.diffs.waiting()
     }
 
     /// How long since any agent's terminal last wrote; None without one. Statuses change by the clock for a while

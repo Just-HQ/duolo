@@ -181,7 +181,14 @@ impl Session {
         let pair = native_pty_system().openpty(spec.size.to_pty()).context("cannot open a pseudo terminal")?;
 
         let program = duolo_core::process::resolve(&spec.program);
-        let mut cmd = if duolo_core::process::is_batch_file(&program) {
+        let mut cmd = if let Some((node, script)) = duolo_core::process::npm_shim(&program) {
+            // An npm shim only runs node on the package's script: started directly, arguments with line breaks
+            // (an agent's instructions) get through, which cmd.exe cannot pass.
+            let mut cmd = CommandBuilder::new(node);
+            cmd.arg(script);
+            cmd.args(&spec.args);
+            cmd
+        } else if duolo_core::process::is_batch_file(&program) {
             // Windows 的批处理文件（npm 装的 claude.cmd）要交给 cmd.exe。portable-pty 会按普通程序的规则给参数加引号，
             // cmd.exe 不认，所以把整条命令放进环境变量，让 cmd 自己展开（见 process::batch_command_line）。
             let line = duolo_core::process::batch_command_line(program.as_os_str(), &spec.args)

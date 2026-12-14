@@ -376,8 +376,9 @@ impl Plugin {
 
     /// 在终端里启动它的命令。
     pub fn launch(&self, start: Start<'_>) -> Launch {
-        // Windows 上 npm 装的命令是批处理文件，要经过 cmd.exe，带不了换行，也容易被特殊字符打乱。
-        self.launch_as(start, process::is_batch_file(process::resolve(self.command())))
+        // A Windows batch file goes through cmd.exe, which cannot carry line breaks and mangles special characters
+        // (an npm shim does not: node is started directly).
+        self.launch_as(start, process::runs_through_cmd(self.command()))
     }
 
     fn launch_as(&self, start: Start<'_>, batch: bool) -> Launch {
@@ -544,10 +545,10 @@ impl Plugin {
     }
 
     /// [`Plugin::instructions_args`] for chat mode: `[chat].instructions_args`, or the terminal's when that is not
-    /// written. Empty through a Windows batch file, which cannot carry the multi-line text.
+    /// written. Empty through a Windows batch file other than an npm shim, which cannot carry the multi-line text.
     pub fn chat_instructions_args(&self, text: &str) -> Vec<String> {
         let Some(spec) = &self.manifest.chat else { return Vec::new() };
-        if process::is_batch_file(process::resolve(self.command())) {
+        if process::runs_through_cmd(self.command()) {
             return Vec::new();
         }
         let args = spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args);

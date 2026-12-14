@@ -98,8 +98,14 @@ pub struct OutsideStamp {
     refs: Vec<(TaskId, duolo_git::Glance)>,
 }
 
-/// A task's git files to look at, and what was seen there last (see [`Engine::outside_stamp`]).
-type RefsLook = (Vec<PathBuf>, Option<duolo_git::Glance>);
+/// A task's git files to look at, found for its worktree and base, and what was seen there last (see
+/// [`Engine::outside_stamp`]).
+struct RefsLook {
+    worktree: PathBuf,
+    base: String,
+    paths: Vec<PathBuf>,
+    last: duolo_git::Glance,
+}
 
 /// 准备好、还没建 worktree 的新任务，见 [`Engine::prepare_task`]。
 #[derive(Debug, Clone)]
@@ -567,14 +573,19 @@ impl Engine {
             .into_iter()
             .filter_map(|id| self.state.task(id).filter(|t| !t.in_place))
             .map(|t| {
-                let (paths, last) = known
-                    .entry(t.id)
-                    .or_insert_with(|| (duolo_git::refs_paths(&t.worktree, &t.base).unwrap_or_default(), None));
-                let glance = duolo_git::glance(paths);
-                if last.as_ref().is_some_and(|last| *last != glance) {
+                // Found again for another worktree or base; a lookup that failed (no worktree yet) is tried next time.
+                let found = known.get(&t.id).filter(|look| look.worktree == t.worktree && look.base == t.base);
+                let paths = match found {
+                    Some(look) => look.paths.clone(),
+                    None => duolo_git::refs_paths(&t.worktree, &t.base).unwrap_or_default(),
+                };
+                let glance = duolo_git::glance(&paths);
+                if found.is_some_and(|look| look.last != glance) || paths.is_empty() {
                     known.remove(&t.id);
                 } else {
-                    *last = Some(glance.clone());
+                    let look =
+                        RefsLook { worktree: t.worktree.clone(), base: t.base.clone(), paths, last: glance.clone() };
+                    known.insert(t.id, look);
                 }
                 (t.id, glance)
             })
@@ -1323,6 +1334,8 @@ impl Engine {
         job.focus = focus;
         job.base = Some(task.base.clone());
         self.reviews.insert(id, job);
+        // Running: whoever polls looks often from now on (see `Engine::busy`), the event recorded or not.
+        self.changes.raise();
         let run = self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
         if let Some(job) = self.reviews.get_mut(&id) {
             job.run = run;
@@ -1888,6 +1901,9 @@ impl Engine {
             if retry.is_some() || delay > 0 {
                 let (delay, process) = (Duration::from_millis(delay), self.session_id(key));
                 self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay, process, working));
+                // Pressed by the clock: whoever polls looks often from now on (see `Engine::busy`), though the
+                // terminal may echo nothing to raise it.
+                self.changes.raise();
             }
         }
         Ok(())

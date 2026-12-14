@@ -1012,6 +1012,12 @@ impl Link {
         images::receive(&self.inner.options.paths, &Server(self), command, &|line| self.log(line))
     }
 
+    /// Reminders held back in a burst wait for a phone's window to have room (see [`Link::notify`]): whoever calls it
+    /// keeps calling while this is true, with no notices too.
+    pub fn holds_pushes(&self) -> bool {
+        self.shared().pushed.values().any(notify::Burst::holds)
+    }
+
     /// 有没有配好对的手机（没有时不用写推送的内容）。
     pub fn has_phones(&self) -> bool {
         !self.inner.options.server.is_empty() && !self.shared().saved.phones.is_empty()
@@ -1021,7 +1027,7 @@ impl Link {
     /// Called on every snapshot, with no notices too: reminders held back in a burst go once a phone's window has room.
     pub fn notify(&self, notices: Vec<Notice>) {
         let generation = self.inner.remote_generation.load(Ordering::SeqCst);
-        if generation % 2 == 1 || (notices.is_empty() && !self.shared().pushed.values().any(notify::Burst::holds)) {
+        if generation % 2 == 1 || (notices.is_empty() && !self.holds_pushes()) {
             return;
         }
         let link = self.clone();

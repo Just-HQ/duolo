@@ -147,7 +147,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
         loop {
             let link = state.link.get();
             let phones = |link: Option<&(duolo_link::Link, Arc<phone::AppHost>)>| {
-                link.map(|(link, _)| (link.wants_updates(), link.has_phones()))
+                link.map(|(link, _)| (link.wants_updates(), link.holds_pushes()))
             };
             let looked = phones(link);
             let held = std::time::Instant::now();
@@ -261,9 +261,10 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
                 last = Some(snapshot);
             }
             pace.ran(std::time::Instant::now(), changed, quiet);
-            // Someone looks (the window, a phone): no longer than a few seconds between rounds. Without the live
-            // file's lock, its heartbeat sets the longest wait too.
-            let watched = ui.visible() || looked.is_some_and(|(_, phones)| phones);
+            // Someone looks (the window, a phone online), or reminders held back for an offline phone wait for its
+            // window to have room: no longer than a few seconds between rounds. Without the live file's lock, its
+            // heartbeat sets the longest wait too.
+            let watched = ui.visible() || looked.is_some_and(|(online, held)| online || held);
             let max = if watched { pace::IDLE_MAX } else { pace::HIDDEN_MAX };
             let max = live.due_in().map_or(max, |due| max.min(due));
             live::wait_for_round(&state, &pace, max, &seen, || phones(state.link.get()) != looked);

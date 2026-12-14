@@ -1519,6 +1519,34 @@ mod tests {
     }
 
     #[test]
+    fn the_outside_stamp_follows_the_base_the_task_is_switched_to() {
+        let (dir, mut engine, project) = engine("sleep 30");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let repo = dir.path().join("shop");
+        git(&repo, &["branch", "release"]);
+        engine.outside_stamp();
+        engine.set_base(task, "release").unwrap();
+        let before = engine.outside_stamp();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // Only the new base moves on.
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "release"])
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        let commit = String::from_utf8(out.stdout).unwrap();
+        git(&repo, &["update-ref", "refs/heads/release", commit.trim()]);
+        assert_ne!(engine.outside_stamp(), before, "the release branch moved on");
+    }
+
+    #[test]
     fn images_go_on_the_record_of_the_message_they_were_typed_with() {
         let (_dir, mut engine, project) = engine("sleep 30");
         let task = engine.create_task(&project, "").unwrap();

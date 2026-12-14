@@ -298,6 +298,8 @@ impl std::fmt::Debug for Chat {
 struct Shared {
     inner: Mutex<Inner>,
     wake: Condvar,
+    /// Raised when what [`Chat::status`] and [`Chat::take_updates`] tell changes (see [`Spec::changes`]).
+    changes: Option<Arc<duolo_core::wake::Signal>>,
 }
 
 #[derive(Debug, Default)]
@@ -373,7 +375,7 @@ impl Chat {
 
         let (out, lines) = mpsc::channel::<String>();
         let rpc = Rpc::new(out, spec.protocol.framing());
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared { changes: spec.changes.clone(), ..Shared::default() });
         {
             let mut inner = lock(&shared.inner);
             inner.conversation = Conversation::new(&spec.cwd);
@@ -400,10 +402,10 @@ impl Chat {
                 }
             }
         })?;
-        let (reader_link, reader_driver, changes) = (link.clone(), driver.clone(), spec.changes.clone());
+        let (reader_link, reader_driver) = (link.clone(), driver.clone());
         thread::Builder::new()
             .name("duolo-chat-reader".into())
-            .spawn(move || read(stdout, &reader_link, reader_driver.as_ref(), record.as_deref(), changes.as_deref()))?;
+            .spawn(move || read(stdout, &reader_link, reader_driver.as_ref(), record.as_deref()))?;
         let stderr_shared = shared.clone();
         thread::Builder::new().name("duolo-chat-stderr".into()).spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
@@ -588,13 +590,7 @@ fn wait_exit(child: &mut Child, timeout: Duration) -> bool {
 }
 
 /// 读线程：回复交给等着的人，别的交给协议处理。
-fn read(
-    stdout: impl std::io::Read,
-    link: &Link,
-    driver: &dyn Driver,
-    record: Option<&Recorder>,
-    changes: Option<&duolo_core::wake::Signal>,
-) {
+fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Option<&Recorder>) {
     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         if let Some(record) = record {
             record.line("<< ", &line);
@@ -602,9 +598,7 @@ fn read(
         if let Some(message) = link.rpc.dispatch(&line) {
             driver.incoming(link, message);
         }
-        if let Some(changes) = changes {
-            changes.raise();
-        }
+        link.changed();
     }
     let mut inner = link.inner();
     inner.closed = true;
@@ -612,9 +606,7 @@ fn read(
     drop(inner);
     link.rpc.close();
     link.shared.wake.notify_all();
-    if let Some(changes) = changes {
-        changes.raise();
-    }
+    link.changed();
 }
 
 /// 写完的对话交出去；在重放以前的对话时先攒着。
@@ -633,6 +625,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         return;
     }
     link.inner().ready = true;
+    link.changed();
     loop {
         let message = {
             let mut inner = link.inner();
@@ -657,6 +650,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             inner.error = None;
             inner.turn_end = None;
         }
+        link.changed();
         let result = driver.prompt(link, &message);
         let mut inner = link.inner();
         inner.conversation.finish_turn();
@@ -666,6 +660,8 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         if let Err(reason) = result {
             inner.error = Some(reason);
         }
+        drop(inner);
+        link.changed();
     }
 }
 
@@ -693,6 +689,13 @@ struct Link {
 impl Link {
     fn inner(&self) -> MutexGuard<'_, Inner> {
         lock(&self.shared.inner)
+    }
+
+    /// The reader or the driver changed what the chat tells: whoever shows it looks again.
+    fn changed(&self) {
+        if let Some(changes) = &self.shared.changes {
+            changes.raise();
+        }
     }
 
     /// 改对话；写完的交出去。
@@ -829,6 +832,8 @@ impl Link {
                 Failure::Closed => String::new(),
             });
         }
+        drop(inner);
+        self.changed();
     }
 }
 

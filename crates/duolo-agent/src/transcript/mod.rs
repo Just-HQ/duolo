@@ -317,6 +317,13 @@ struct Pace {
 }
 
 impl Pace {
+    /// Something for the owner to take: see [`Watch::raise_on_entries`].
+    fn raise(&self) {
+        if let Some(changes) = self.changes.get() {
+            changes.raise();
+        }
+    }
+
     fn wake(&self) {
         if let Some(thread) = self.thread.get() {
             thread.unpark();
@@ -360,6 +367,7 @@ impl Watch {
             let mut wait = POLL_EVERY;
             while !stopped.load(Ordering::Relaxed) {
                 let locate = if wait >= POLL_IDLE && reader.file.is_some() { LOCATE_IDLE } else { LOCATE_EVERY };
+                let session = reader.session.lock().unwrap_or_else(|p| p.into_inner()).clone();
                 let found = reader.poll_locating(locate);
                 let new = !found.is_empty();
                 for entry in found {
@@ -367,8 +375,9 @@ impl Watch {
                         return;
                     }
                 }
-                if let Some(changes) = paced.changes.get().filter(|_| new) {
-                    changes.raise();
+                // New entries, or the session it reads changed (its id is kept for resuming): tell the owner now.
+                if new || *reader.session.lock().unwrap_or_else(|p| p.into_inner()) != session {
+                    paced.raise();
                 }
                 let nudged = paced.nudged.swap(false, Ordering::Relaxed);
                 wait = if new || nudged { POLL_EVERY } else { (wait * 2).min(POLL_IDLE) };
@@ -395,9 +404,10 @@ impl Watch {
         let session = Arc::new(Mutex::new(None));
         let others = Arc::new(Mutex::new(sessions.others.clone()));
         let (s, o, st, wt) = (Arc::clone(&session), Arc::clone(&others), Arc::clone(&stop), worktree.to_path_buf());
+        let paced = Arc::clone(&pace);
         let spawned = thread::Builder::new()
             .name("duolo-sessions".into())
-            .spawn(move || listing::run(command, spec, wt, sessions, o, s, st));
+            .spawn(move || listing::run(command, spec, wt, sessions, (o, s), st, &paced));
         if let Ok(handle) = spawned {
             let _ = pace.thread.set(handle.thread().clone());
         }
@@ -409,7 +419,7 @@ impl Watch {
         self.entries.try_iter().collect()
     }
 
-    /// Raise `changes` whenever new entries come in, so whoever takes them needn't keep asking.
+    /// Raise `changes` whenever new entries come in or the session changes, so whoever takes them needn't keep asking.
     pub fn raise_on_entries(&self, changes: Arc<duolo_core::wake::Signal>) {
         let _ = self.pace.changes.set(changes);
     }
@@ -827,6 +837,28 @@ mod tests {
         }
         assert_eq!(r.session.lock().unwrap().as_deref(), Some("e2766e87-6bd5-46ed-a5d3-37d2c0b1a85a"));
         assert_eq!((r.offset, r.partial.as_str()), (0, ""), "nothing read");
+    }
+
+    /// The id is what the owner keeps for resuming: it is told as soon as the id is found, with no entries to read.
+    #[test]
+    fn a_session_id_found_raises_the_owners_changes() {
+        let data = tempfile::tempdir().unwrap();
+        let watch = Watch::start(
+            super::format("dsh").unwrap(),
+            Path::new("/w/shop/1-x"),
+            data.path().to_path_buf(),
+            Sessions::default(),
+        );
+        let changes = Arc::new(duolo_core::wake::Signal::new());
+        watch.raise_on_entries(Arc::clone(&changes));
+        let folder = data.path().join("sessions/--w-shop-1-x--/e2766e87-6bd5-46ed-a5d3-37d2c0b1a85a");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("session.v4.jsonl.zstd"), [0x28, 0xb5, 0x2f, 0xfd, 0xff, 0x00, b'\n']).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while watch.session().is_none() {
+            assert!(changes.wait(deadline.saturating_duration_since(std::time::Instant::now())), "not raised");
+        }
+        assert!(watch.take().is_empty(), "no entries");
     }
 
     #[test]

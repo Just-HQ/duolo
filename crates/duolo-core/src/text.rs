@@ -159,6 +159,7 @@ fn decode_line(line: &[u8]) -> std::borrow::Cow<'_, str> {
 
 /// `bytes` in the system's ANSI code page (Windows only; None elsewhere, or when they are not valid in it).
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn ansi_code_page(bytes: &[u8]) -> Option<String> {
     use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS};
     let len = i32::try_from(bytes.len()).ok()?;

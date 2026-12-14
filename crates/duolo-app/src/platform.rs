@@ -385,28 +385,39 @@ pub fn invoked_as_cli(argv0: &std::ffi::OsStr) -> bool {
     cfg!(unix) && Path::new(argv0).file_name().is_some_and(|name| name == "duolo")
 }
 
-/// 在 `dir` 里放一个叫 `duolo` 的小脚本，带上 `__cli` 运行桌面应用自己（`exe`）：Agent 的 PATH 里有这个目录，
-/// 在对话里就能用 `duolo automation add` 之类的命令。每次启动都重写，应用换了位置也跟得上。
+/// Puts a small script named `duolo` in `dir` that runs the desktop app itself (`exe`) with `__cli`: agents have this
+/// folder on their PATH, so `duolo automation add` and the like work in a conversation. Rewritten on every start, so
+/// it follows the app when it moves.
+///
+/// Windows gets `duolo.cmd` for cmd.exe and PowerShell, and also the sh script, as npm does for its commands: Claude
+/// Code and Codex run commands in Git Bash there, which doesn't find `duolo.cmd` by the name `duolo`.
 pub fn install_cli(dir: &Path, exe: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let exe = exe.display().to_string();
     if cfg!(windows) {
-        // 批处理里 % 要写成 %%。
+        // `%` is written `%%` in a batch file.
         let script = format!("@\"{}\" {} %*\r\n@exit /b %ERRORLEVEL%\r\n", exe.replace('%', "%%"), duolo_cli::CLI_ARG);
-        return write_if_changed(&dir.join("duolo.cmd"), &script);
+        write_if_changed(&dir.join("duolo.cmd"), &script)?;
     }
-    // 单引号里的单引号写成 '\''。
-    let quoted = format!("'{}'", exe.replace('\'', "'\\''"));
-    let script =
-        format!("#!/bin/sh\n# Duolo 的命令行，由桌面应用生成。\nexec {quoted} {} \"$@\"\n", duolo_cli::CLI_ARG);
     let file = dir.join("duolo");
-    write_if_changed(&file, &script)?;
+    write_if_changed(&file, &sh_script(&exe))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
     }
     Ok(())
+}
+
+/// The sh script for [`install_cli`]. A Windows path is written with `/` (`D:/Apps/Duolo.exe`), which Git Bash runs.
+fn sh_script(exe: &str) -> String {
+    let exe = if cfg!(windows) { exe.replace('\\', "/") } else { exe.to_string() };
+    // A single quote inside single quotes is written '\''.
+    let quoted = format!("'{}'", exe.replace('\'', "'\\''"));
+    format!(
+        "#!/bin/sh\n# Duolo's command line, written by the desktop app.\nexec {quoted} {} \"$@\"\n",
+        duolo_cli::CLI_ARG
+    )
 }
 
 fn write_if_changed(file: &Path, text: &str) -> io::Result<()> {
@@ -1356,6 +1367,35 @@ mod cli_tests {
         std::process::Command::new("chmod").arg("+x").arg(&exe).status().unwrap();
         let out = std::process::Command::new(bin.join("duolo")).args(["automation", "add", "a b"]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "__cli|automation|add|a b|");
+    }
+}
+
+/// On Windows both scripts are there, and Git Bash (where Claude Code and Codex run commands) runs the one named
+/// `duolo`, path with a space and a quote included.
+#[cfg(all(test, windows))]
+mod windows_cli_tests {
+    use super::install_cli;
+
+    #[test]
+    fn git_bash_finds_duolo() {
+        let dir = tempfile::tempdir().unwrap();
+        let app_dir = dir.path().join("It's an app");
+        std::fs::create_dir(&app_dir).unwrap();
+        // Stands in for Duolo.exe: Git Bash runs it the same way.
+        let exe = app_dir.join("Duolo");
+        std::fs::write(&exe, "#!/bin/sh\nprintf '%s|' \"$@\"\n").unwrap();
+        let bin = dir.path().join("bin");
+        install_cli(&bin, &exe).unwrap();
+        assert!(bin.join("duolo.cmd").is_file());
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("PATH=\"$(cygpath -u \"$1\"):$PATH\" duolo automation add 'a b'")
+            .arg("sh")
+            .arg(bin.display().to_string().replace('\\', "/"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "__cli|automation|add|a b|", "{stderr}");
     }
 }
 

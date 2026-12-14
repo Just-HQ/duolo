@@ -67,7 +67,7 @@ struct ClaudeJson;
 impl Store for ClaudeJson {
     fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
-        let key = dir.display().to_string();
+        let key = claude_key(dir);
         let Some(projects) =
             config.as_object_mut().map(|c| c.entry("projects").or_insert_with(|| Value::Object(Default::default())))
         else {
@@ -83,19 +83,33 @@ impl Store for ClaudeJson {
         replace(file, &text, &serde_json::to_string_pretty(&config)?)
     }
 
-    /// The whole project entry: what Claude Code kept in it was about the folder that is gone.
+    /// The whole project entry: what Claude Code kept in it was about the folder that is gone. Also the entry an
+    /// older Duolo filed under the backslash form on Windows.
     fn forget(&self, file: &Path, dir: &Path) -> Result<()> {
         let Some((text, mut config)) = read_json(file)? else { return Ok(()) };
-        let key = dir.display().to_string();
-        let removed = config
-            .get_mut("projects")
-            .and_then(Value::as_object_mut)
-            .and_then(|projects| projects.shift_remove(&key))
-            .is_some();
+        let Some(projects) = config.get_mut("projects").and_then(Value::as_object_mut) else { return Ok(()) };
+        let mut removed = false;
+        for key in [claude_key(dir), dir.display().to_string()] {
+            removed |= projects.shift_remove(&key).is_some();
+        }
         if removed {
             replace(file, &text, &serde_json::to_string_pretty(&config)?)?;
         }
         Ok(())
+    }
+}
+
+/// The key Claude Code files a folder under: on Windows it writes the path with forward slashes (`C:/Users/…`),
+/// and a backslash key is never matched, so the trust question would still be asked.
+fn claude_key(dir: &Path) -> String {
+    forward_slashes(&dir.display().to_string(), cfg!(windows))
+}
+
+fn forward_slashes(path: &str, windows: bool) -> String {
+    if windows {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
     }
 }
 
@@ -489,6 +503,13 @@ mod tests {
             serde_json::from_str::<Value>(split_header(&text).1).unwrap()["trustedFolders"],
             serde_json::json!([])
         );
+    }
+
+    #[test]
+    fn claude_keys_use_forward_slashes_on_windows() {
+        assert_eq!(forward_slashes(r"D:\DuoloQA\wt\shop\1-x", true), "D:/DuoloQA/wt/shop/1-x");
+        assert_eq!(forward_slashes(r"\\nas\work\shop", true), "//nas/work/shop");
+        assert_eq!(forward_slashes(r"/w/odd\name", false), r"/w/odd\name");
     }
 
     #[test]

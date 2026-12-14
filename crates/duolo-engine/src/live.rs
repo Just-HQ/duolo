@@ -2706,11 +2706,14 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(home.join(".claude.json")).unwrap())
                 .unwrap()
         };
-        assert_eq!(read()["projects"][worktree.display().to_string()]["hasTrustDialogAccepted"], true);
+        // Claude Code files Windows folders with forward slashes.
+        let entry = worktree.display().to_string();
+        let entry = if cfg!(windows) { entry.replace('\\', "/") } else { entry };
+        assert_eq!(read()["projects"][&entry]["hasTrustDialogAccepted"], true);
         assert_eq!(read()["numStartups"], 1);
         assert!(engine.launch_env.contains_key(&key));
         engine.close_task(task).unwrap();
-        assert!(read()["projects"].get(worktree.display().to_string()).is_none(), "任务关了，信任也删掉");
+        assert!(read()["projects"].get(&entry).is_none(), "trust is removed when the task is closed");
         assert!(engine.launch_env.is_empty(), "its agents' environments are not kept");
     }
 

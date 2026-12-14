@@ -91,6 +91,19 @@ pub struct AccountSpec {
     pub limit_errors: Vec<String>,
     /// Usage source id resolved against enabled providers. Missing sources leave the account usable.
     pub usage: Option<String>,
+    /// A model provider of the user's own set in its config (an API key from an environment variable): then it
+    /// needs no sign-in, and the sign-in check, which knows only its own accounts, is not asked.
+    pub own_provider: Option<OwnProviderSpec>,
+}
+
+/// Where the config names the model provider: a top-level `key` of the TOML `file` in the account's folder. A
+/// value not in `builtin` is a provider of the user's own.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OwnProviderSpec {
+    pub file: String,
+    pub key: String,
+    pub builtin: Vec<String>,
 }
 
 /// 一个桌面客户端：名字和各系统上可能装在哪里。路径里 `~` 是家目录，`{变量名}` 换成环境变量。

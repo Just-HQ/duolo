@@ -558,6 +558,9 @@ pub struct AccountStatus {
 
 /// 查一个账号的登录状态。要一小会儿，不要拿着引擎的锁调用。
 pub fn account_status(agents: &Registry, kind: &AgentKind, account: &Account) -> AccountStatus {
+    if agents.get(kind).is_ok_and(|p| p.uses_own_provider(account)) {
+        return AccountStatus { signed_in: Some(true), email: None };
+    }
     let Some(status) = agents.get(kind).ok().and_then(|p| p.account_status_of(account)) else {
         return AccountStatus::default();
     };

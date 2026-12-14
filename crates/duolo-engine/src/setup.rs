@@ -63,7 +63,11 @@ pub fn start_setup(
 /// 现在登录了没有：登录时浏览器授权完，有的 CLI（Windows 上的 Codex）不会自己退出，界面靠这个判断已经好了。
 /// 插件不知道怎么查、查不出来时为 None。要一小会儿，不要拿着引擎的锁调用。
 pub fn signed_in(agents: &Registry, kind: &AgentKind) -> Option<bool> {
-    let status = agents.get(kind).ok()?.account_status()?;
+    let plugin = agents.get(kind).ok()?;
+    if plugin.uses_own_provider(&duolo_agent::Account::default_account()) {
+        return Some(true);
+    }
+    let status = plugin.account_status()?;
     crate::env::signed_in(duolo_core::process::OneShot { env_remove: agents.env_remove(), ..status })
 }
 

@@ -51,6 +51,9 @@ import = [                 # 别的软件里登录好的账号文件夹，一段
 ]
 limit_errors = ["rate_limit"]  # 额度用完时它报的错误类型（钩子、聊天协议里的）：自动换下一个账号接着做，见下面「额度用完换账号」
 usage = "claude"           # Quota source in duolo-agent/src/usage_sources/ (part of Duolo, not a plugin).
+own_provider = { file = "config.toml", key = "model_provider", builtin = ["openai"] }
+                           # A model provider of the user's own in the account folder's config (API key in an env var):
+                           # counts as signed in, status_args is not run. Codex declares this.
                            # A disabled or missing source leaves account management available.
 
 [start]                    # 在终端里启动

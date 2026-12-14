@@ -37,6 +37,9 @@ import = [
 limit_errors = ["usageLimitExceeded"]
 # 左下角的额度：用 ChatGPT 登录时读 auth.json 里的令牌（只读、不刷新），查 /status 用的同一个接口。
 usage = "codex"
+# A provider of the user's own in config.toml (`model_provider` with its API key in an environment variable)
+# needs no ChatGPT sign-in, which `codex login status` would report missing.
+own_provider = { file = "config.toml", key = "model_provider", builtin = ["openai"] }
 
 [start]
 mcp_http_args = ["-c", 'mcp_servers.{name}.url={url_json}', "-c", 'mcp_servers.{name}.bearer_token_env_var="DUOLO_TOOLS_SESSION"']

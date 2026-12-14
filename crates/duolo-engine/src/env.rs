@@ -101,10 +101,14 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
                 },
                 minimum: too_old.unwrap_or_default().to_string(),
                 app: plugin.installed_app().unwrap_or_default().to_string(),
-                signed_in: plugin
-                    .account_status()
-                    .filter(|_| check.ok)
-                    .and_then(|status| signed_in(OneShot { env_remove: agents.env_remove(), ..status })),
+                signed_in: if check.ok && plugin.uses_own_provider(&duolo_agent::Account::default_account()) {
+                    Some(true)
+                } else {
+                    plugin
+                        .account_status()
+                        .filter(|_| check.ok)
+                        .and_then(|status| signed_in(OneShot { env_remove: agents.env_remove(), ..status }))
+                },
                 can_install: plugin.install_runnable().is_some(),
                 can_update: too_old.is_some() && plugin.update_command(Some(&check.version)).is_some(),
                 updatable: plugin.update_command(Some(&check.version)).is_some(),

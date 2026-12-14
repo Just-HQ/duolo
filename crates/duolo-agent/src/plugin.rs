@@ -203,6 +203,25 @@ impl Plugin {
         })
     }
 
+    /// The account uses a model provider of the user's own (see `[account].own_provider`): it needs no sign-in.
+    pub fn uses_own_provider(&self, account: &Account) -> bool {
+        let Some(spec) = self.manifest.account.as_ref().and_then(|a| a.own_provider.as_ref()) else { return false };
+        let Some(folder) = self.account_folder(account) else { return false };
+        let Ok(text) = std::fs::read_to_string(folder.join(&spec.file)) else { return false };
+        let Ok(config) = text.parse::<toml::Table>() else { return false };
+        config.get(&spec.key).and_then(toml::Value::as_str).is_some_and(|v| !spec.builtin.iter().any(|b| b == v))
+    }
+
+    /// The account's folder: its own, or for the default one where `home_env` points, else `home`.
+    fn account_folder(&self, account: &Account) -> Option<std::path::PathBuf> {
+        if let Some(dir) = &account.dir {
+            return Some(dir.clone());
+        }
+        let spec = self.manifest.account.as_ref()?;
+        let from_env = spec.home_env.as_deref().and_then(process::var_os).filter(|v| !v.is_empty());
+        from_env.map(std::path::PathBuf::from).or_else(|| spec.home.as_deref().map(expand))
+    }
+
     /// 查某个账号有没有登录的命令。
     pub fn account_status_of(&self, account: &Account) -> Option<OneShot> {
         let mut status = self.account_status()?;
@@ -1228,6 +1247,21 @@ disable = ["--disable", "{feature}"]
         assert!(expand("~/Apps/Toy.app").starts_with(process::home_dir()));
         // 没写 [account] 的：不查登录，也不认客户端。
         assert!(plugin("").installed_app().is_none() && plugin("").account_status().is_none());
+    }
+
+    #[test]
+    fn a_provider_of_the_users_own_needs_no_sign_in() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[account]\nhome_env = \"X_HOME\"\nhome = \"~/.x\"\n\
+                    own_provider = { file = \"config.toml\", key = \"model_provider\", builtin = [\"openai\"] }\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account { dir: Some(dir.path().to_path_buf()), source: crate::AccountSource::Duolo };
+        assert!(!p.uses_own_provider(&account), "no config yet");
+        std::fs::write(dir.path().join("config.toml"), "model_provider = \"openai\"\n").unwrap();
+        assert!(!p.uses_own_provider(&account));
+        std::fs::write(dir.path().join("config.toml"), "model = \"m\"\nmodel_provider = \"azure\"\n[x]\n").unwrap();
+        assert!(p.uses_own_provider(&account));
+        assert!(!plugin("").uses_own_provider(&account), "not declared");
     }
 
     #[test]

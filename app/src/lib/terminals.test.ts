@@ -64,10 +64,10 @@ it("keeps the default font, CJK fallback, size, and row spacing when a plugin fo
 });
 
 it("keeps the terminal background transparent in the terminal's own color", () => {
-  expect(terminals.transparentOf("#161616")).toBe("rgba(22, 22, 22, 0)");
-  expect(terminals.transparentOf("#fff")).toBe("rgba(255, 255, 255, 0)");
-  expect(terminals.transparentOf("rgb(1, 2, 3)")).toBe("rgba(1, 2, 3, 0)");
-  expect(terminals.transparentOf("--bg")).toBe("rgba(0, 0, 0, 0)");
+  expect(terminals.transparentOf("#161616")).toBe("rgba(22, 22, 22, 0)"); // fixed: test data
+  expect(terminals.transparentOf("#fff")).toBe("rgba(255, 255, 255, 0)"); // fixed: test data
+  expect(terminals.transparentOf("rgb(1, 2, 3)")).toBe("rgba(1, 2, 3, 0)"); // fixed: test data
+  expect(terminals.transparentOf("--bg")).toBe("rgba(0, 0, 0, 0)"); // fixed: test data
 });
 
 it("ignores queued output after a session restarts or its task closes", async () => {

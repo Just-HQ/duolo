@@ -63,7 +63,7 @@ export function transparentOf(color: string): string {
     return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, 0)`;
   }
   const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(color);
-  return rgb ? `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)` : "rgba(0, 0, 0, 0)";
+  return rgb ? `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)` : "rgba(0, 0, 0, 0)"; // fixed: transparent, not a color
 }
 
 /** 终端字体：和 Warp 一样默认用 Hack；中文等字形回退到系统字体。 */

@@ -71,11 +71,15 @@ pub fn task_diff_text(engine: &Mutex<Engine>, id: TaskId) -> Result<String> {
     duolo_git::diff_text(&worktree, &base)
 }
 
-/// 没给提交信息时用的：任务的标题。
+/// The commit message when none is given: the task's title, in full where it was cut from the request.
 pub fn default_commit_message(engine: &Mutex<Engine>, id: TaskId) -> Result<String> {
     let engine = lock(engine);
     let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
-    Ok(if task.title.trim().is_empty() { format!("Duolo task #{}", id.0) } else { task.title.clone() })
+    Ok(if task.title.trim().is_empty() {
+        format!("Duolo task #{}", id.0)
+    } else {
+        duolo_core::text::full_title(&task.title, &task.prompt)
+    })
 }
 
 /// 合并的结果，加上有没有先提交没提交的改动。

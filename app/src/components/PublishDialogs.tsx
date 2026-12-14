@@ -44,7 +44,14 @@ function CommitField({ value, onChange }: { value: string; onChange(v: string): 
 function defaultMessage(task: Task) {
   // The issue title preserves text that may be truncated in the task title.
   if (task.issue) return task.issue.title;
-  return task.untitled ? `Duolo task #${task.id}` : task.title;
+  return task.untitled ? `Duolo task #${task.id}` : fullTitle(task.title, task.prompt);
+}
+
+/** A title cut from the request (it ends with "…"): the request's first line in full, as `text::full_title`. */
+function fullTitle(title: string, prompt: string) {
+  const line = prompt.split("\n").map((l) => l.trim()).find((l) => l) ?? "";
+  const cut = title.endsWith("…") ? title.slice(0, -1) : "";
+  return cut && line.startsWith(cut) ? line : title;
 }
 
 /** For issue tasks, link to the issue without publishing the agent prompt. */

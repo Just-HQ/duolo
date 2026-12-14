@@ -77,7 +77,8 @@ fn git_raw(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Resul
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(UserError::GitFailed { command: args.join(" "), detail }.into());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    // A file in the system's code page (GBK on Chinese Windows) shows as its text, not as replacement marks.
+    Ok(duolo_core::text::decode_local(&output.stdout))
 }
 
 /// 返回包含 `path` 的仓库根目录。

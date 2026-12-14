@@ -19,6 +19,16 @@ pub fn is_default_title(title: &str) -> bool {
 /// 早期版本的默认标题，只用来识别旧数据。
 const LEGACY_DEFAULT_TITLE: &str = "\u{65b0}\u{4efb}\u{52a1}";
 
+/// The title in full where it was cut from the request (see [`derive_title`]): the request's first line, for a
+/// commit message or a pull request rather than the sidebar. Any other title as it is.
+pub fn full_title(title: &str, prompt: &str) -> String {
+    let line = prompt.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    match title.strip_suffix('…') {
+        Some(cut) if !cut.is_empty() && line.starts_with(cut) => line.to_string(),
+        _ => title.to_string(),
+    }
+}
+
 /// 按字符数截断，截断时加省略号。
 pub fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -130,6 +140,47 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Text from a file or a program in the encoding it was written in: line by line, UTF-8 when it is, otherwise (old
+/// files on Windows, often GBK or Shift JIS) the system's ANSI code page there; elsewhere the bytes that are not
+/// UTF-8 become U+FFFD.
+pub fn decode_local(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => bytes.split_inclusive(|&b| b == b'\n').map(decode_line).collect(),
+    }
+}
+
+fn decode_line(line: &[u8]) -> std::borrow::Cow<'_, str> {
+    match std::str::from_utf8(line) {
+        Ok(text) => text.into(),
+        Err(_) => ansi_code_page(line).map_or_else(|| String::from_utf8_lossy(line), Into::into),
+    }
+}
+
+/// `bytes` in the system's ANSI code page (Windows only; None elsewhere, or when they are not valid in it).
+#[cfg(windows)]
+fn ansi_code_page(bytes: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MB_ERR_INVALID_CHARS};
+    let len = i32::try_from(bytes.len()).ok()?;
+    // SAFETY: the buffers are as long as the lengths given; the first call only measures.
+    let wide = unsafe {
+        let need = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, bytes.as_ptr(), len, std::ptr::null_mut(), 0);
+        if need <= 0 {
+            return None;
+        }
+        let mut wide = vec![0u16; need as usize];
+        let wrote = MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, bytes.as_ptr(), len, wide.as_mut_ptr(), need);
+        wide.truncate(usize::try_from(wrote).ok()?);
+        wide
+    };
+    String::from_utf16(&wide).ok()
+}
+
+#[cfg(not(windows))]
+fn ansi_code_page(_bytes: &[u8]) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +233,28 @@ mod tests {
         assert_eq!(format_elapsed(125), "2m");
         assert_eq!(format_elapsed(7200), "2h");
         assert_eq!(format_elapsed(200_000), "2d");
+    }
+
+    #[test]
+    fn local_text_keeps_utf8_and_decodes_the_rest_line_by_line() {
+        assert_eq!(decode_local("a\n中文\n".as_bytes()), "a\n中文\n");
+        // "中文" in GBK, after a UTF-8 line.
+        let mixed = [b"ok\n".as_slice(), &[0xd6, 0xd0, 0xce, 0xc4, b'\n']].concat();
+        let text = decode_local(&mixed);
+        assert!(text.starts_with("ok\n") && text.ends_with('\n'));
+        if !cfg!(windows) {
+            assert_eq!(text, "ok\n\u{fffd}\u{fffd}\u{fffd}\u{fffd}\n");
+        }
+    }
+
+    #[test]
+    fn full_title_undoes_the_cut() {
+        let prompt = "在 src/main.js 里加一个 toCsv(items) 函数，把订单导出成 CSV\n细节……";
+        assert_eq!(
+            full_title(&derive_title(prompt), prompt),
+            "在 src/main.js 里加一个 toCsv(items) 函数，把订单导出成 CSV"
+        );
+        assert_eq!(full_title("Renamed…", prompt), "Renamed…");
+        assert_eq!(full_title("Short", "Short"), "Short");
     }
 }

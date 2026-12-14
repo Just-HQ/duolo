@@ -17,7 +17,7 @@
 //! 结果正常、没改代码、你也没再管的任务，过几天自动归档（[`archive_quiet`]），侧边栏不被一串同名任务塞满。
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use anyhow::Result;
 use chrono::{DateTime, Local, TimeZone, Utc};
@@ -94,8 +94,9 @@ pub fn local_time(secs: u64) -> String {
         .unwrap_or_default()
 }
 
-fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
-    engine.lock().unwrap_or_else(|p| p.into_inner())
+#[track_caller]
+fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
+    crate::held::lock(engine)
 }
 
 /// 执行到点的定时任务，返回新建的任务；到了汇总的时间顺便汇总（[`send_digest`]）。桌面应用定期调用；

@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use duolo_engine::Engine;
 
@@ -56,8 +56,9 @@ impl HostState {
         &self.changes
     }
 
-    pub fn engine(&self) -> MutexGuard<'_, Engine> {
-        self.engine.lock().unwrap_or_else(|p| p.into_inner())
+    #[track_caller]
+    pub fn engine(&self) -> duolo_engine::held::Held<'_> {
+        duolo_engine::held::lock(&self.engine)
     }
 
     pub fn snapshot(&self, engine: &mut Engine) -> crate::view::Snapshot {

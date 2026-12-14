@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use duolo_core::{
@@ -19,8 +19,9 @@ pub use crate::changes::{
     MergeResult,
 };
 
-fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
-    engine.lock().unwrap_or_else(|p| p.into_inner())
+#[track_caller]
+fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
+    crate::held::lock(engine)
 }
 
 /// 别的设备发来的决定：还是要改时把这条交回给写代码的 Agent（桌面界面自己发这句话）。

@@ -13,7 +13,7 @@
 
 pub use crate::task_status::{read_live, write_live, LiveTask, LiveWriter, LIVE_EVERY_MS};
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use anyhow::Result;
 use duolo_core::text::truncate_chars;
@@ -75,8 +75,9 @@ pub struct Submitted {
     pub waiting: Option<PlanId>,
 }
 
-fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
-    engine.lock().unwrap_or_else(|p| p.into_inner())
+#[track_caller]
+fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
+    crate::held::lock(engine)
 }
 
 /// Stop the coordinator after it was turned off in settings. Keep its task, session id and plans on disk.

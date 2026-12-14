@@ -5,7 +5,7 @@
 //! to the bot, which judges and proposes a plan. No patrols while the bot is off. Adding a patrol is one entry in [`patrols`].
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use anyhow::Result;
 use chrono::Local;
@@ -35,8 +35,9 @@ pub fn patrols() -> Vec<Box<dyn Patrol>> {
     vec![Box::new(Worktrees)]
 }
 
-fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
-    engine.lock().unwrap_or_else(|p| p.into_inner())
+#[track_caller]
+fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
+    crate::held::lock(engine)
 }
 
 /// Called by the desktop app's background loop: runs once when today's hour has come and it hasn't run today.

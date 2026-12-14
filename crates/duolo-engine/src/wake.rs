@@ -5,7 +5,7 @@
 //! working since it was set (the bot usually sets one right after sending work, and the task may not have
 //! started yet); a task that never starts within [`START_GRACE_MS`] counts as stopped. An archived task fires too.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use anyhow::Result;
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
@@ -60,8 +60,9 @@ impl Engine {
     }
 }
 
-fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
-    engine.lock().unwrap_or_else(|p| p.into_inner())
+#[track_caller]
+fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
+    crate::held::lock(engine)
 }
 
 /// What a task is doing now, as far as a wake-up cares.

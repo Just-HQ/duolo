@@ -3,7 +3,7 @@
 //! git 要好几秒（大仓库、推送、`gh` 联网），都不拿着引擎的锁做：先拿锁读出任务的 worktree 和基准分支，再放开锁干活。
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 
 use anyhow::Result;
 use duolo_core::{TaskId, UserError};
@@ -11,8 +11,9 @@ use duolo_git::{Changes, FileDiff, Merged, PrTarget, PullRequest, PullRequestDra
 
 use crate::engine::Engine;
 
-fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
-    engine.lock().unwrap_or_else(|p| p.into_inner())
+#[track_caller]
+fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
+    crate::held::lock(engine)
 }
 
 /// 任务的 worktree 和基准分支；任务正在关闭时报错。

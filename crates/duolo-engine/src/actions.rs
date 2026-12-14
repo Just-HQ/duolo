@@ -6,7 +6,7 @@
 //! Plan cards, phones and the CLI need no change either way.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use duolo_core::wire::TaskState;
@@ -116,8 +116,9 @@ fn builtin_actions() -> [Arc<dyn Action>; 2] {
     [Arc::new(CleanWorktree), Arc::new(ArchiveTask)]
 }
 
-fn lock(engine: &Mutex<Engine>) -> MutexGuard<'_, Engine> {
-    engine.lock().unwrap_or_else(|p| p.into_inner())
+#[track_caller]
+fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
+    crate::held::lock(engine)
 }
 
 /// Reads params in the action's format; `actionInvalid` when they don't parse, so the bot sees what's wrong.

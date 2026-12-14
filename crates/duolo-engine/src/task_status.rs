@@ -49,45 +49,49 @@ fn write_file(paths: &Paths, tasks: BTreeMap<u64, LiveTask>) -> Result<()> {
 /// replaces exits, `duolo serve` beside the desktop) waits to take it.
 #[derive(Debug)]
 pub struct LiveWriter {
-    /// None while another process holds it, or where the file system has no locks.
+    /// None while another process holds it, or where it can't be taken (no locks on this file system).
     lock: Option<File>,
-    /// The file system has no locks: not tried again, and the file is the heartbeat.
-    no_locks: bool,
+    /// Without the lock: another process held it at the last try, so this one doesn't write.
+    held: bool,
     last: Option<BTreeMap<u64, LiveTask>>,
-    /// When the file was last written, or the lock last tried while another process holds it.
+    /// When the file was last written, or the lock last tried.
     at: Option<Instant>,
 }
 
 impl LiveWriter {
     pub fn open(paths: &Paths) -> Self {
-        let (lock, no_locks) = match take_lock(paths) {
+        let (lock, held) = match take_lock(paths) {
             Ok(lock) => (Some(lock), false),
-            Err(held) => (None, !held),
+            Err(held) => (None, held),
         };
-        Self { lock, no_locks, last: None, at: None }
+        Self { lock, held, last: None, at: None }
     }
 
     /// Writes the states when they changed since the last write (or the heartbeat is due, see [`LiveWriter::due_in`]).
-    /// While another process holds the lock it only tries to take it: right after a restart (an update) the old
-    /// process holds it for a moment still, and its states stand until then.
+    /// Without the lock it tries to take it again when due: right after a restart (an update) the old process holds
+    /// it for a moment still, and its states stand until then; where it can't be taken, the file is the heartbeat.
     pub fn write(&mut self, paths: &Paths, tasks: impl IntoIterator<Item = (TaskId, LiveTask)>) -> Result<()> {
-        if self.lock.is_none() && !self.no_locks {
+        if self.due_in().is_some_and(|due| due.is_zero()) {
             match take_lock(paths) {
                 Ok(lock) => {
                     self.lock = Some(lock);
                     self.last = None;
                 }
                 Err(held) => {
-                    self.no_locks = !held;
-                    if held {
-                        self.at = Some(Instant::now());
-                        return Ok(());
+                    self.held = held;
+                    self.at = Some(Instant::now());
+                    // Due again: the heartbeat goes now.
+                    if !held {
+                        self.last = None;
                     }
                 }
             }
         }
+        if self.lock.is_none() && self.held {
+            return Ok(());
+        }
         let tasks: BTreeMap<u64, LiveTask> = tasks.into_iter().map(|(id, live)| (id.0, live)).collect();
-        if self.last.as_ref() == Some(&tasks) && self.due_in().is_none_or(|due| !due.is_zero()) {
+        if self.last.as_ref() == Some(&tasks) {
             return Ok(());
         }
         write_file(paths, tasks.clone())?;
@@ -96,9 +100,9 @@ impl LiveWriter {
         Ok(())
     }
 
-    /// How soon [`LiveWriter::write`] must be called again though nothing changed: without the lock, to write the
-    /// heartbeat (no locks, where the file's time is how the command line tells the desktop is open) or to try to
-    /// take the lock again.
+    /// How soon [`LiveWriter::write`] must be called again though nothing changed: without the lock, to try to take
+    /// it again, and where it can't be taken to write the heartbeat (the file's time is how the command line tells
+    /// the desktop is open then).
     pub fn due_in(&self) -> Option<Duration> {
         if self.lock.is_some() {
             return None;
@@ -108,14 +112,15 @@ impl LiveWriter {
     }
 }
 
-/// The lock, or whether another process holds it (false: the file system has none, or the file can't be opened).
+/// The lock, or whether another process holds it. Where it can't be taken (no locks on this file system, the file
+/// can't be opened for writing), asked as the command line asks ([`desktop_open`]).
 fn take_lock(paths: &Paths) -> std::result::Result<File, bool> {
-    let file =
-        OpenOptions::new().create(true).truncate(false).write(true).open(paths.live_lock()).map_err(|_| false)?;
+    let opened = OpenOptions::new().create(true).truncate(false).write(true).open(paths.live_lock());
+    let Ok(file) = opened else { return Err(desktop_open(paths)) };
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(true),
-        Err(TryLockError::Error(_)) => Err(false),
+        Err(TryLockError::Error(_)) => Err(desktop_open(paths)),
     }
 }
 
@@ -230,7 +235,51 @@ mod tests {
         old.write(&paths, [(TaskId(1), writing)]).unwrap();
         drop(old);
         let_go(&paths);
+        new.at = None; // the next try is due
         new.write(&paths, [(TaskId(1), written)]).unwrap();
         assert_eq!(read_live(&paths).unwrap()[&TaskId(1)], written, "the old process's states are not left behind");
+    }
+
+    #[test]
+    fn the_lock_is_tried_again_only_every_couple_of_seconds() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let old = LiveWriter::open(&paths);
+        let mut new = LiveWriter::open(&paths);
+        let idle = LiveTask { state: TaskState::Written, reviewing: false };
+        new.write(&paths, [(TaskId(1), idle)]).unwrap();
+        drop(old);
+        let_go(&paths);
+        new.write(&paths, [(TaskId(1), idle)]).unwrap();
+        assert!(new.due_in().is_some_and(|due| due > Duration::from_secs(1)), "not tried again yet");
+        new.at = Some(Instant::now() - Duration::from_millis(LIVE_EVERY_MS));
+        new.write(&paths, [(TaskId(1), idle)]).unwrap();
+        assert_eq!(new.due_in(), None, "taken when due");
+    }
+
+    /// A lock file this process can't open for writing: another process holds it all the same, so it writes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_that_cant_be_opened_is_still_held_by_another() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let mut holder = LiveWriter::open(&paths);
+        let (writing, written) = (
+            LiveTask { state: TaskState::Writing, reviewing: false },
+            LiveTask { state: TaskState::Written, reviewing: false },
+        );
+        holder.write(&paths, [(TaskId(1), written)]).unwrap();
+        std::fs::set_permissions(paths.live_lock(), std::fs::Permissions::from_mode(0o444)).unwrap();
+        let mut other = LiveWriter::open(&paths);
+        other.write(&paths, [(TaskId(1), writing)]).unwrap();
+        assert_eq!(read_live(&paths).unwrap()[&TaskId(1)], written, "the other process wrote nothing");
+        // Nobody holds it any more: the file is the heartbeat.
+        drop(holder);
+        let_go(&paths);
+        other.at = None;
+        other.write(&paths, [(TaskId(1), writing)]).unwrap();
+        assert_eq!(read_live(&paths).unwrap()[&TaskId(1)], writing);
+        assert!(other.due_in().is_some());
     }
 }

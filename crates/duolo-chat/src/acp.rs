@@ -17,6 +17,25 @@ pub(crate) struct Acp {
     images: AtomicBool,
 }
 
+/// ACP stdio servers are configured on the session. Forward only the two bridge variables,
+/// never the agent account, API keys or the rest of the launch environment.
+fn servers(spec: &Spec) -> Vec<Value> {
+    use duolo_core::tools::{server_name, PORT_ENV, SESSION_ENV};
+    let Some((program, plugins)) = &spec.tool_bridge else { return vec![] };
+    let value = |key| spec.env.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v);
+    let (Some(port), Some(token)) = (value(PORT_ENV), value(SESSION_ENV)) else { return vec![] };
+    plugins
+        .iter()
+        .map(|plugin| {
+            json!({
+                "name": server_name(plugin), "command":program.to_string_lossy(),
+                "args":["__cli","tool","mcp",plugin],
+                "env":[{"name":PORT_ENV,"value":port},{"name":SESSION_ENV,"value":token}]
+            })
+        })
+        .collect()
+}
+
 impl Driver for Acp {
     fn incoming(&self, link: &Link, message: Incoming) {
         match message {
@@ -53,6 +72,7 @@ impl Driver for Acp {
         let caps = wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?["agentCapabilities"].clone();
         self.images.store(caps["promptCapabilities"]["image"].as_bool() == Some(true), Ordering::Relaxed);
         let cwd = spec.cwd.display().to_string();
+        let mcp = servers(spec);
         let earlier = match &spec.session {
             Some(id) => Some(id.clone()),
             None if spec.resume_latest && caps["sessionCapabilities"].get("list").is_some() => {
@@ -64,7 +84,7 @@ impl Driver for Acp {
         let resumes = caps["sessionCapabilities"].get("resume").is_some();
         if let Some(id) = earlier.as_deref().filter(|_| loads) {
             link.begin_history();
-            let load = json!({"sessionId": id, "cwd": cwd, "mcpServers": []});
+            let load = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
             let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT)).is_ok();
             link.end_history(loaded);
             if loaded {
@@ -75,7 +95,7 @@ impl Driver for Acp {
         // Picks the session up without replaying it: the only way some agents offer (DeepSeek Harness), and the
         // next try when replaying it failed.
         if let Some(id) = earlier.as_deref().filter(|_| resumes) {
-            let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": []});
+            let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
             if wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)).is_ok() {
                 link.set_session(id);
                 return Ok(());
@@ -85,7 +105,7 @@ impl Driver for Acp {
             return Err(crate::not_picked_up());
         }
         let created =
-            wait(&link.rpc.request("session/new", json!({"cwd": cwd, "mcpServers": []})), Some(SETUP_TIMEOUT))?;
+            wait(&link.rpc.request("session/new", json!({"cwd": cwd, "mcpServers": mcp})), Some(SETUP_TIMEOUT))?;
         let id = created["sessionId"]
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no sessionId".into() }))?;
@@ -184,6 +204,24 @@ fn permission(c: &mut Conversation, tool_call: &Value) -> (String, String) {
 mod tests {
     use super::*;
     use crate::Entry;
+
+    #[test]
+    fn session_servers_use_only_the_writer_bridge_environment() {
+        use duolo_core::tools::{PORT_ENV, SESSION_ENV};
+        let mut spec = Spec {
+            tool_bridge: Some(("a path/desktop".into(), vec!["acme.stats".into()])),
+            env: vec![("SECRET".into(), "private".into()), (PORT_ENV.into(), "1234".into())],
+            ..Default::default()
+        };
+        assert!(servers(&spec).is_empty());
+        spec.env.push((SESSION_ENV.into(), "token".into()));
+        let list = servers(&spec);
+        assert_eq!(list[0]["name"], "acme_stats");
+        assert_eq!(list[0]["args"], json!(["__cli", "tool", "mcp", "acme.stats"]));
+        assert_eq!(list[0]["env"].as_array().unwrap().len(), 2);
+        assert_eq!(list[0]["env"][1]["value"], "token");
+        assert!(!json!(list).to_string().contains("private"));
+    }
 
     /// 录下来的真实会话里 Agent 发来的 `session/update`。
     fn updates(fixture: &str) -> Vec<Value> {

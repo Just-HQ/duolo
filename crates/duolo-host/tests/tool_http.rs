@@ -69,6 +69,8 @@ fn writer() {
         let url = json!(format!("http://127.0.0.1:{port}/mcp/acme.keys")).to_string();
         assert!(std::env::args().any(|arg| arg == url));
     }
+    #[cfg(unix)]
+    std::io::stdout().write_all(b"\x1b[?2004hReady> \x1b]7501;state=idle\x1b\\").unwrap();
     let file = std::path::PathBuf::from(env("DUOLO_TASK_ID"));
     let pending = file.with_extension("tmp");
     fs::write(&pending, format!("{port} {}", env(SESSION_ENV))).unwrap();
@@ -144,10 +146,10 @@ env = {{ DUOLO_TEST_WRITER = "1" }}
     let (b, other, second) = start();
     assert_eq!(port, other);
     assert_ne!(first, second);
-    let with_auth = |auth: &str, extra: &str, body: Value| {
+    let endpoint = |server: &str, auth: &str, extra: &str, body: Value| {
         let body = body.to_string();
         let request = format!(
-            "POST /mcp/acme.keys HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth}\r\n\
+            "POST /mcp/{server} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth}\r\n\
              {extra}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
@@ -156,6 +158,7 @@ env = {{ DUOLO_TEST_WRITER = "1" }}
         let status = head.split_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
         (status, if data.is_empty() { Value::Null } else { serde_json::from_str(data).unwrap() })
     };
+    let with_auth = |auth: &str, extra: &str, body: Value| endpoint("acme.keys", auth, extra, body);
     let post = |token: &str, extra: &str, body: Value| with_auth(&format!("Bearer {token}"), extra, body);
     let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize"});
     let raw = |method: &str, path: &str| {
@@ -194,6 +197,44 @@ env = {{ DUOLO_TEST_WRITER = "1" }}
         assert_eq!(status, 200);
         reply["result"].clone()
     };
+    #[cfg(unix)]
+    {
+        let session = runtime.engine().session_id(a).unwrap();
+        let value = json!({"alias":"file:example.txt\r\n","data":{"file":"never-echo-this"}});
+        assert!(runtime.engine().insert_context(a, session + 1, vec![value.clone()]).is_err());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while runtime.engine().insert_context(a, session, vec![value.clone()]).is_err() {
+            assert!(Instant::now() < deadline, "writer never became ready");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let token = loop {
+            let screen = runtime.engine().session(a).unwrap().with_screen(|s| s.contents());
+            assert!(!screen.contains("never-echo-this"));
+            if let Some((_, suffix)) = screen.split_once("@file:example.txt~") {
+                let id = suffix.chars().take_while(|c| c.is_ascii_hexdigit()).collect::<String>();
+                if id.len() == 20 {
+                    break format!("@file:example.txt~{id}");
+                }
+            }
+            assert!(Instant::now() < deadline, "no token: {screen:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let read = |session: &str| {
+            let params = json!({"name":"resolve_context","arguments":{"reference":token}});
+            endpoint(
+                "duolo_context",
+                &format!("Bearer {session}"),
+                "",
+                json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":params}),
+            )
+            .1
+        };
+        assert_eq!(read(&second)["result"]["isError"], true);
+        assert_eq!(read(&first)["result"]["content"][0]["text"], value.to_string());
+        let request = json!({"session":first,"tool":"resolve_context","arguments":{"reference":token}});
+        let reply: Value = serde_json::from_str(&exchange(port, &format!("{request}\n"))).unwrap();
+        assert_eq!(reply["data"], value);
+    }
     let grant =
         |task, level| runtime.engine().set_plugin_grant("acme.keys", &project, Some(task), "c1", level).unwrap();
     grant(a.task, Some("read".into()));

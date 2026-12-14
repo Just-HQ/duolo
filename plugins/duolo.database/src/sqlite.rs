@@ -39,7 +39,7 @@ fn execute(db: &Connection, op: &Operation) -> Result<Output> {
     let write = op.action == Action::Execute;
     let (sql, values) = statement(op,
         "SELECT 'main' AS schema, name, type FROM sqlite_schema WHERE type IN ('table','view') AND name NOT GLOB 'sqlite_*' ORDER BY name",
-        "SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo(?1) ORDER BY cid", None);
+        "SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo(?1) ORDER BY cid", None, "instr(lower(name), lower(?1)) > 0");
     if op.action != Action::Schema {
         db.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
             AuthAction::Attach { .. }
@@ -53,7 +53,7 @@ fn execute(db: &Connection, op: &Operation) -> Result<Output> {
             _ => Authorization::Allow,
         }));
     }
-    let mut batch = Batch::new(db, sql);
+    let mut batch = Batch::new(db, &sql);
     let mut stmt = batch.next()?.ok_or_else(|| anyhow::anyhow!("Empty SQL statement"))?;
     ensure!(batch.next()?.is_none(), "Run one SQL statement at a time");
     ensure!(write || stmt.readonly(), "A read-only connection is required for queries");

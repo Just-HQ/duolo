@@ -103,6 +103,8 @@ pub struct Spec {
     pub resume_args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub env_remove: Vec<String>,
+    /// The desktop's own stdio bridge and the plugin IDs offered to this writer via ACP.
+    pub tool_bridge: Option<(PathBuf, Vec<String>)>,
     pub cwd: PathBuf,
     /// 接着这次会话；接不回来时新开。
     pub session: Option<String>,
@@ -127,9 +129,23 @@ pub struct Attachment {
     pub path: PathBuf,
 }
 
-/// One message for the agent: the words and the images with them.
+/// An opaque handle in the prompt and its in-memory snapshot. The value never goes on the wire.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ContextReference {
+    pub token: String,
+    pub value: Arc<Value>,
+}
+
+impl std::fmt::Debug for ContextReference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ContextReference(..)")
+    }
+}
+
+/// A queued message retains its attachments until the receiving process is known.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outgoing {
+    pub references: Vec<ContextReference>,
     pub text: String,
     pub images: Vec<Attachment>,
 }
@@ -170,7 +186,7 @@ fn image_unavailable() -> String {
 
 impl From<&str> for Outgoing {
     fn from(text: &str) -> Self {
-        Self { text: text.to_string(), images: Vec::new() }
+        Self { text: text.to_string(), ..Self::default() }
     }
 }
 
@@ -182,13 +198,13 @@ impl From<&String> for Outgoing {
 
 impl From<String> for Outgoing {
     fn from(text: String) -> Self {
-        Self { text, images: Vec::new() }
+        Self { text, ..Self::default() }
     }
 }
 
 impl PartialEq<&str> for Outgoing {
     fn eq(&self, other: &&str) -> bool {
-        self.images.is_empty() && self.text == *other
+        self.images.is_empty() && self.references.is_empty() && self.text == *other
     }
 }
 
@@ -209,7 +225,7 @@ pub(crate) fn with_png(text: &str) -> Outgoing {
         sha256: String::new(),
         key: None,
     };
-    Outgoing { text: text.into(), images: vec![Attachment { image, path }] }
+    Outgoing { text: text.into(), images: vec![Attachment { image, path }], ..Outgoing::default() }
 }
 
 fn base64_file(path: &Path) -> Option<String> {
@@ -341,6 +357,15 @@ struct PendingAsk {
 impl Chat {
     /// 启动。马上返回，握手、开会话在后台做。
     pub fn spawn(spec: Spec) -> Result<Self> {
+        Self::spawn_with_context(spec, |_| {})
+    }
+
+    /// Bind references just before the protocol writes a prepared prompt. This runs on the
+    /// driver thread and must not wait for the caller to poll updates or acquire the engine lock.
+    pub fn spawn_with_context(
+        spec: Spec,
+        deliver: impl Fn(&[ContextReference]) + Send + Sync + 'static,
+    ) -> Result<Self> {
         let mut args = spec.args.clone();
         match &spec.session {
             Some(id) => args.extend(spec.resume_session_args.iter().map(|a| a.replace("{session}", id))),
@@ -377,9 +402,9 @@ impl Chat {
             inner.conversation = Conversation::new(&spec.cwd);
             inner.permission = spec.permission;
         }
-        let link = Arc::new(Link { shared: shared.clone(), rpc });
+        let link = Arc::new(Link { shared: shared.clone(), rpc, deliver: Box::new(deliver) });
         let driver = spec.protocol.driver();
-        let record = Recorder::open();
+        let record = Recorder::open(&spec);
 
         let writer_record = record.clone();
         thread::Builder::new().name("duolo-chat-writer".into()).spawn(move || {
@@ -672,9 +697,12 @@ trait Driver: Send + Sync {
 
 /// 协议和共享的状态之间：读线程、流程线程、调用方都通过它改状态。
 struct Link {
+    deliver: Box<ContextDelivery>,
     shared: Arc<Shared>,
     rpc: Rpc,
 }
+
+type ContextDelivery = dyn Fn(&[ContextReference]) + Send + Sync;
 
 impl Link {
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -701,6 +729,9 @@ impl Link {
     /// The message is going to the agent now, whole: the driver says so once it has made it up, just before it writes
     /// it out (one it can't make up, an image that can't be read, isn't shown as sent).
     fn sent(&self, message: &Outgoing) {
+        if !message.references.is_empty() {
+            (self.deliver)(&message.references);
+        }
         let images = message.images.iter().map(|a| a.image.clone()).collect();
         self.inner().updates.push(Update::Sent { text: message.text.clone(), images });
     }
@@ -719,6 +750,7 @@ impl Link {
         let first = Outgoing {
             text: spec.prompt.as_deref().unwrap_or_default().trim().to_string(),
             images: spec.images.clone(),
+            references: Vec::new(),
         };
         if !first.is_empty() {
             self.inner().queue.push_front(first);
@@ -819,17 +851,28 @@ impl Link {
 }
 
 /// 设了 [`RECORD_ENV`] 时把收发记下来（`>> ` 是发的、`<< ` 是收的），用来做测试数据。
-struct Recorder(Mutex<std::fs::File>);
+struct Recorder {
+    file: Mutex<std::fs::File>,
+    token: Option<String>,
+}
 
 impl Recorder {
-    fn open() -> Option<Arc<Self>> {
+    fn open(spec: &Spec) -> Option<Arc<Self>> {
         let path = std::env::var_os(RECORD_ENV)?;
         let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
-        Some(Arc::new(Self(Mutex::new(file))))
+        let token = spec
+            .env
+            .iter()
+            .rev()
+            .find(|(k, v)| k == duolo_core::tools::SESSION_ENV && !v.is_empty())
+            .map(|(_, v)| v.clone());
+        Some(Arc::new(Self { file: Mutex::new(file), token }))
     }
 
     fn line(&self, prefix: &str, line: &str) {
-        let _ = writeln!(lock(&self.0), "{prefix}{line}");
+        let scrubbed = self.token.as_ref().map(|secret| line.replace(secret, "[redacted]"));
+        let line = scrubbed.as_deref().unwrap_or(line);
+        let _ = writeln!(lock(&self.file), "{prefix}{line}");
     }
 }
 

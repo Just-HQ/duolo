@@ -10,6 +10,9 @@ pub const PORT_ENV: &str = "DUOLO_TOOLS_PORT";
 /// The token of the agent's process: it tells the app which task is asking.
 pub const SESSION_ENV: &str = "DUOLO_TOOLS_SESSION";
 
+/// Host-side MCP route. The underscore keeps it outside the plugin id namespace.
+pub const CONTEXT_SERVER: &str = "duolo_context";
+
 /// The MCP server name of a plugin's tools: its id with anything but letters and digits as `_`
 /// (`duolo.database` → `duolo_database`), which every agent accepts as a name.
 pub fn server_name(plugin: &str) -> String {

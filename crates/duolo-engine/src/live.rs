@@ -92,7 +92,7 @@ pub(crate) struct LiveState {
 /// report says so. When that cannot be confirmed, Duolo stops and leaves the input box to the user ([`Held`]).
 #[derive(Debug)]
 pub(crate) struct Submitting {
-    pub(crate) text: String,
+    pub(crate) message: Outgoing,
     pub(crate) retry: Option<duolo_agent::SubmitRetry>,
     pub(crate) sent: Instant,
     pub(crate) pressed: Instant,
@@ -108,7 +108,7 @@ pub(crate) struct Submitting {
 
 impl Submitting {
     pub(crate) fn new(
-        text: &str,
+        message: impl Into<Outgoing>,
         retry: Option<duolo_agent::SubmitRetry>,
         delay: Duration,
         process: Option<u64>,
@@ -116,7 +116,7 @@ impl Submitting {
     ) -> Self {
         let now = Instant::now();
         let delay = (!delay.is_zero()).then_some(delay);
-        Self { text: text.to_string(), retry, sent: now, pressed: now, delay, written: None, process, working }
+        Self { message: message.into(), retry, sent: now, pressed: now, delay, written: None, process, working }
     }
 }
 
@@ -128,7 +128,7 @@ pub(crate) struct Held {
     /// Duolo's own message: the agent's working reports at the time; one more means it went after all.
     mine: Option<u64>,
     /// Duolo's own message, when its Enter was never pressed: not sent, it goes to the next process.
-    unsent: Option<String>,
+    unsent: Option<Outgoing>,
 }
 
 /// What some bytes written to an agent's terminal by the user do to its input box (see `Engine::user_typed`).
@@ -795,16 +795,18 @@ impl Engine {
     /// Duolo's message is in the input box and its Enter could not be confirmed: left to the user.
     fn hold_mine(&mut self, key: AgentKey) {
         let Some(submit) = self.live.submitting.remove(&key) else { return };
-        let unsent = submit.delay.is_some().then_some(submit.text);
+        let unsent = submit.delay.is_some().then_some(submit.message);
         self.live.held.insert(key, Held { process: submit.process, mine: Some(submit.working), unsent });
     }
 
     /// Duolo's message known not to be sent from this process (pasted, its Enter never pressed), taken off: it goes
     /// first to the process taking over. One whose Enter was pressed may have gone, so it is not sent twice.
-    pub(crate) fn take_unsent(&mut self, key: AgentKey) -> Option<String> {
-        let submitting = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.text);
+    pub(crate) fn take_unsent(&mut self, key: AgentKey) -> Vec<Outgoing> {
+        let submitting = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.message);
         let held = self.live.held.remove(&key).and_then(|h| h.unsent);
-        submitting.or(held)
+        let in_chat = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
+        let pending = self.live.pending.remove(&key).unwrap_or_default();
+        submitting.or(held).into_iter().chain(in_chat).chain(pending).collect()
     }
 
     /// Lets queued messages go again: the process changed, or Duolo's own message went after all (the agent
@@ -1046,7 +1048,10 @@ impl Engine {
     /// conversation keeps what the user said to it.
     fn type_message(&mut self, key: AgentKey, message: &Outgoing) -> Result<()> {
         let text = self.terminal_text(key, message);
-        self.paste(key, &text, true)?;
+        self.paste_into_terminal(key, &text, Some(message))?;
+        if !message.references.is_empty() {
+            self.context_delivery(key)(&message.references);
+        }
         let images: Vec<Image> = message.images.iter().map(|a| a.image.clone()).collect();
         if self.plugin_of(key).is_ok_and(|p| p.reads_conversation()) {
             self.remember_images(key, &message.text, &images);
@@ -1133,11 +1138,18 @@ impl Engine {
     /// [`Engine::send_message`] where the agent gets `sent` (the text after the prompt hooks) while the task is
     /// named after what the user wrote. A blank task's first message becomes its request as the user wrote it.
     pub(crate) fn send_message_as(&mut self, task: TaskId, text: &str, sent: &str) -> Result<()> {
-        self.send_message_with(task, text, sent, &[])
+        self.send_message_with(task, text, sent, &[], vec![])
     }
 
     /// [`Engine::send_message_as`] with images (files under `attachments/`); the text may then be empty.
-    pub(crate) fn send_message_with(&mut self, task: TaskId, text: &str, sent: &str, images: &[Image]) -> Result<()> {
+    pub(crate) fn send_message_with(
+        &mut self,
+        task: TaskId,
+        text: &str,
+        sent: &str,
+        images: &[Image],
+        references: Vec<duolo_chat::ContextReference>,
+    ) -> Result<()> {
         self.require_task_plugin(task)?;
         let text = text.trim();
         if text.is_empty() && images.is_empty() {
@@ -1168,7 +1180,7 @@ impl Engine {
             })?;
         }
         self.name_task_with_prompt(task, text, None, initial)?;
-        let message = Outgoing { text: sent.trim().to_string(), images: files };
+        let message = Outgoing { text: sent.trim().to_string(), images: files, references };
         if self.is_running(key) {
             self.submit(key, message)
         } else {
@@ -1318,14 +1330,7 @@ impl Engine {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
         }
         self.forget_sent_images(key);
-        let unsent = self.take_unsent(key);
-        let in_chat = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
-        let queued: Vec<Outgoing> = unsent
-            .into_iter()
-            .map(Outgoing::from)
-            .chain(in_chat)
-            .chain(self.live.pending.remove(&key).into_iter().flatten())
-            .collect();
+        let queued = self.take_unsent(key);
         if let Some(successor) = successor.filter(|_| !queued.is_empty()) {
             self.live.pending.entry(successor).or_default().extend(queued);
         }
@@ -1683,6 +1688,26 @@ mod tests {
         assert!(!screen(&engine, key).contains("got:"), "在等用户时不能发：{}", screen(&engine, key));
         wait_screen(&mut engine, key, "got:hgot:i");
         engine.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn context_is_inserted_as_an_edit_and_never_submitted() {
+        let script = r#"printf '\033[?2004hReady> \033]7501;state=idle\033\\'; read -r line; echo "submitted""#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.enable_agent_tools(12345);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "Ready>");
+        let session = engine.session_id(key).unwrap();
+        let value = serde_json::json!({"alias":"ref\n\r","data":{"name":"example"}});
+        assert!(engine.insert_context(key, session, vec![value.clone(); 13]).is_err());
+        engine.insert_context(key, session, vec![value]).unwrap();
+        wait_screen(&mut engine, key, "@ref~");
+        assert!(!screen(&engine, key).contains("submitted"));
+        engine.write(key, b"\r").unwrap();
+        wait_screen(&mut engine, key, "submitted");
     }
 
     #[test]

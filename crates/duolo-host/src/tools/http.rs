@@ -67,7 +67,11 @@ fn post(state: &Runtime, host: &Host, reader: &mut BufReader<TcpStream>) -> Resu
     if header("Origin")?.is_some() || header("Host")? != Some(address.as_str()) {
         return Err(FORBIDDEN);
     }
-    let plugin = req.path.and_then(|p| p.strip_prefix("/mcp/")).filter(|id| valid_plugin_id(id)).ok_or(NOT_FOUND)?;
+    let plugin = req
+        .path
+        .and_then(|p| p.strip_prefix("/mcp/"))
+        .filter(|id| *id == duolo_core::tools::CONTEXT_SERVER || valid_plugin_id(id))
+        .ok_or(NOT_FOUND)?;
     if req.method != Some("POST") {
         return Err(POST_ONLY);
     }
@@ -91,6 +95,6 @@ fn post(state: &Runtime, host: &Host, reader: &mut BufReader<TcpStream>) -> Resu
     reader.read_exact(&mut body).map_err(|_| BAD_REQUEST)?;
     let task = authorize(state, token).map_err(|_| UNAUTHORIZED)?;
     Ok(mcp::mcp_reply(plugin, &body, |tool, arguments| {
-        request(state, host, task, Some(plugin), tool, arguments).map_err(message)
+        request(state, host, task, token, Some(plugin), tool, arguments).map_err(message)
     }))
 }

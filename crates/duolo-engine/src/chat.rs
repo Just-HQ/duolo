@@ -103,22 +103,14 @@ impl Engine {
     pub(crate) fn relaunch(&mut self, key: AgentKey) -> Result<()> {
         // 丢掉就会在后台结束；还没发出去的话交给新的进程。
         self.available_agent(&self.plugin_of(key)?.kind())?;
-        let unsent = self.take_unsent(key);
-        // Those the chat took and hadn't sent yet go too, images and all.
-        let in_chat = self.chats.get(&key).map(Chat::take_queued).unwrap_or_default();
-        let queued: Vec<duolo_chat::Outgoing> = unsent
-            .into_iter()
-            .map(duolo_chat::Outgoing::from)
-            .chain(in_chat)
-            .chain(self.live.pending.remove(&key).into_iter().flatten())
-            .collect();
+        let queued = self.take_unsent(key);
         self.sessions.remove(&key);
         self.chats.remove(&key);
         self.forget_runtime(key);
         // Kept also when it fails to start: they go when it is started again.
         let started = self.start_agent(key);
-        for text in queued {
-            self.queue_message(key, text);
+        for message in queued {
+            self.queue_message(key, message);
         }
         started
     }
@@ -156,7 +148,10 @@ impl Engine {
         if let Some(text) = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer) {
             launch.args.extend(plugin.chat_instructions_args(&text));
         }
-        launch.args.extend(self.tool_args(key, plugin));
+        let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
+        if protocol != Protocol::Acp {
+            launch.args.extend(self.tool_args(key, plugin));
+        }
         let prefs = self.launch_prefs(key);
         let env: Vec<_> = [("DUOLO_TASK_ID".to_string(), task.id.to_string())]
             .into_iter()
@@ -179,8 +174,8 @@ impl Engine {
             })
             && self.chat_never_started(key.task);
         let resumed = !fresh && agent.launched && !empty_session;
-        let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         let mut spec = Spec {
+            tool_bridge: None,
             protocol,
             program: launch.program,
             args: launch.args,
@@ -198,10 +193,16 @@ impl Engine {
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
         };
-        spec.env.extend(self.tool_session(key));
+        let session_env = self.tool_session(key);
+        if protocol == Protocol::Acp && !session_env.is_empty() {
+            let mut plugins = self.tool_plugins();
+            plugins.push(duolo_core::tools::CONTEXT_SERVER.into());
+            spec.tool_bridge = self.hook_program.clone().map(|program| (program, plugins));
+        }
+        spec.env.extend(session_env);
         self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
-        let chat = Chat::spawn(spec)?;
+        let chat = Chat::spawn_with_context(spec, self.context_delivery(key))?;
         self.sessions.remove(&key);
         self.live.watchers.remove(&key);
         self.forget_runtime(key);
@@ -503,6 +504,82 @@ mod tests {
         engine.record(task, EventKind::ConversationStarted);
         assert!(engine.chat_never_started(task));
         engine.shutdown();
+    }
+
+    #[test]
+    #[ignore = "run as the child terminal in queued_context_follows_the_receiving_process"]
+    fn idle_terminal_fixture() {
+        println!("\x1b[?2004h");
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    #[test]
+    fn queued_context_follows_the_receiving_process() {
+        for switch_to_terminal in [false, true] {
+            let (_dir, mut engine, project) = engine_with_protocol(
+                "permission.txt",
+                "acp",
+                r#"[start]
+args = ["chat::tests::idle_terminal_fixture", "--exact", "--ignored", "--nocapture"]
+[keys]
+submit_delay_ms = 400
+"#,
+            );
+            engine.enable_agent_tools(8123);
+            let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+            let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+            let key = engine.writer_key(task).unwrap();
+            engine.set_surface(task, Surface::Chat).unwrap();
+            let engine = Mutex::new(engine);
+            let events = wait_for(&engine, "the first question", |events| {
+                events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+            });
+            let data = serde_json::json!({"label":"Report","data":{"value":"private sample".repeat(256)}});
+            crate::ops::send_chat_context(&engine, key, "Compare", vec![data.clone()], &[]).unwrap();
+            let session = |e: &Engine| {
+                e.launch_env[&key].iter().find(|(k, _)| k == duolo_core::tools::SESSION_ENV).unwrap().1.clone()
+            };
+            let (old, text) = {
+                let mut e = engine.lock().unwrap();
+                let old = session(&e);
+                let text = if switch_to_terminal {
+                    e.set_surface(task, Surface::Terminal).unwrap();
+                    assert_ne!(session(&e), old);
+                    e.queued_texts(key).unwrap().into_iter().find(|s| s.contains("Compare")).unwrap()
+                } else {
+                    let chat = &e.chats[&key];
+                    let queued = chat.take_queued().pop().unwrap();
+                    let text = queued.text.clone();
+                    chat.send(queued);
+                    text
+                };
+                (old, text)
+            };
+            assert!(!text.contains("private sample"));
+            let payload: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+            let token = payload["duoloContext"][0]["data"]["reference"].as_str().unwrap();
+            let current = session(&engine.lock().unwrap());
+            assert!(engine.lock().unwrap().resolve_context(&current, token).is_err());
+            if !switch_to_terminal {
+                let seq = events.iter().find(|e| matches!(e.kind, EventKind::Prompt { .. })).unwrap().seq;
+                assert!(crate::ops::execute(&engine, Command::Answer { task, option: 0, prompt: Some(seq) }).ok);
+            }
+            wait_for(&engine, "delivery of the queued message", |events| message(events, Speaker::User, &text));
+            let mut e = engine.into_inner().unwrap();
+            assert_eq!(e.resolve_context(&current, token).unwrap(), data);
+            if switch_to_terminal {
+                assert!(e.resolve_context(&old, token).is_err());
+                // The terminal has the paste but Enter is still due. A second handover keeps the snapshot.
+                let unsent = e.take_unsent(key);
+                assert_eq!(unsent.len(), 1);
+                assert_eq!(unsent[0].text, text);
+                assert_eq!(*unsent[0].references[0].value, data);
+            }
+            e.tool_session(key);
+            assert!(e.resolve_context(&current, token).is_err());
+            assert!(e.check_chat_session(key, &current).is_err());
+            e.shutdown();
+        }
     }
 
     #[test]

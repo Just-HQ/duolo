@@ -9,7 +9,12 @@
 //! setting over it; nothing unless granted. They are kept in `state.json` on projects and tasks, so they go
 //! with the task when it is closed and are backed up with the rest.
 
-use std::collections::{BTreeMap, HashMap};
+use duolo_chat::ContextReference;
+use duolo_core::tools::CONTEXT_SERVER;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_core::tools::{server_name, PORT_ENV, SESSION_ENV};
@@ -26,12 +31,37 @@ pub(crate) struct ToolAccess {
     port: Option<u16>,
     sessions: HashMap<AgentKey, String>,
     plugins: Option<ToolPlugins>,
+    references: Arc<Mutex<VecDeque<Delivered>>>,
+}
+
+struct Delivered {
+    key: AgentKey,
+    session: String,
+    created: Instant,
+    reference: ContextReference,
+}
+
+impl Delivered {
+    fn fresh(&self) -> bool {
+        self.created.elapsed() < Duration::from_secs(1800)
+    }
 }
 
 impl ToolAccess {
+    fn remove_references(&self, matches: impl Fn(AgentKey) -> bool) {
+        self.references.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| !matches(r.key) && r.fresh());
+    }
+
     pub(crate) fn forget(&mut self, task: TaskId) {
         self.sessions.retain(|k, _| k.task != task);
+        self.remove_references(|k| k.task == task);
     }
+}
+
+pub(crate) struct ChatContext {
+    pub text: String,
+    pub session: String,
+    pub references: Vec<ContextReference>,
 }
 
 /// A project's grants of one plugin's resources.
@@ -73,6 +103,8 @@ impl Engine {
         let http = std::env::var("DUOLO_MCP_STDIO").as_deref() != Ok("1");
         self.tool_plugins()
             .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(CONTEXT_SERVER))
             .flat_map(|id| {
                 let url = http.then(|| format!("http://127.0.0.1:{port}/mcp/{id}"));
                 plugin.mcp_server_args(exe, &server_name(id), id, url.as_deref())
@@ -87,6 +119,7 @@ impl Engine {
             return vec![];
         }
         let token = Uuid::new_v4().to_string();
+        self.tools.remove_references(|k| k == key);
         self.tools.sessions.insert(key, token.clone());
         vec![(PORT_ENV.into(), port.to_string()), (SESSION_ENV.into(), token)]
     }
@@ -100,6 +133,111 @@ impl Engine {
             return Err(UserError::ToolAccess.into());
         }
         Ok(key.task)
+    }
+
+    /// Explicit insertion is an edit to the user's draft. Never queue it or press Enter.
+    pub fn insert_context(&mut self, key: AgentKey, session: u64, refs: Vec<Value>) -> Result<()> {
+        let entries = Self::context_entries(refs)?;
+        if self.session_id(key) != Some(session)
+            || !self.tools.sessions.contains_key(&key)
+            || !self.is_writer(key)
+            || self.surface_of(key) != duolo_core::Surface::Terminal
+            || self.live.submitting.contains_key(&key)
+            || self.agent_status(key) != crate::AgentStatus::Idle
+            || !self.can_take_message(key)
+            || self.waits_for_user(key)
+        {
+            return Err(UserError::ContextWait.into());
+        }
+        let tokens = entries.iter().map(|r| r.token.as_str()).collect::<Vec<_>>().join(" ");
+        self.paste(key, &format!(" {tokens} "), false)?;
+        self.context_delivery(key)(&entries);
+        Ok(())
+    }
+
+    fn context_entries(refs: Vec<Value>) -> Result<Vec<ContextReference>> {
+        if refs.is_empty() || refs.len() > 12 || serde_json::to_vec(&refs)?.len() > 65536 {
+            return Err(UserError::ContextSize.into());
+        }
+        Ok(refs
+            .into_iter()
+            .map(|value| {
+                // Only an allowlisted hint and an opaque id reach the terminal.
+                let alias: String = value["alias"]
+                    .as_str()
+                    .unwrap_or("ref")
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || ".:_-".contains(*c))
+                    .take(40)
+                    .collect();
+                let token = format!("@{alias}~{}", &Uuid::new_v4().simple().to_string()[..20]);
+                ContextReference { token, value: Arc::new(value) }
+            })
+            .collect())
+    }
+
+    /// Each driver captures its own process session. A late callback from a retiring
+    /// driver can never make its references readable by the replacement process.
+    pub(crate) fn context_delivery(&self, key: AgentKey) -> impl Fn(&[ContextReference]) + Send + Sync + 'static {
+        let session = self.tools.sessions.get(&key).cloned();
+        let store = self.tools.references.clone();
+        move |entries| {
+            let Some(session) = &session else { return };
+            let mut delivered = store.lock().unwrap_or_else(|e| e.into_inner());
+            delivered.retain(Delivered::fresh);
+            let created = Instant::now();
+            delivered.extend(entries.iter().cloned().map(|reference| Delivered {
+                key,
+                session: session.clone(),
+                created,
+                reference,
+            }));
+            while delivered.len() > 128 {
+                delivered.pop_front();
+            }
+        }
+    }
+
+    pub(crate) fn check_chat_session(&mut self, key: AgentKey, session: &str) -> Result<()> {
+        self.check_open(key.task)?;
+        if self.surface_of(key) != duolo_core::Surface::Chat
+            || self.tools.sessions.get(&key).map(String::as_str) != Some(session)
+            || !self.is_writer(key)
+            || !self.is_running(key)
+        {
+            return Err(UserError::ContextExpired.into());
+        }
+        Ok(())
+    }
+
+    /// Create the short prompt for hooks and history. Queue the snapshots without starting their lifetime.
+    pub(crate) fn prepare_chat_context(&mut self, key: AgentKey, text: &str, refs: Vec<Value>) -> Result<ChatContext> {
+        let session = self.tools.sessions.get(&key).cloned().ok_or(UserError::ContextExpired)?;
+        self.check_chat_session(key, &session)?;
+        let entries = Self::context_entries(refs)?;
+        let links: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "label":entry.value["label"],"data":{"reference":entry.token, "tool":"resolve_context"}
+                })
+            })
+            .collect();
+        let payload = serde_json::json!({"duoloContext":links});
+        let text = format!("{text}\n\n{}\n{payload}", duolo_core::t("context.heading"));
+        Ok(ChatContext { text, session, references: entries })
+    }
+
+    /// Revalidate the caller under the same lock as lookup. No listing or lookup by display name.
+    pub fn resolve_context(&mut self, session: &str, token: &str) -> Result<Value> {
+        let task = self.tool_task(session)?;
+        let mut delivered = self.tools.references.lock().unwrap_or_else(|e| e.into_inner());
+        delivered.retain(Delivered::fresh);
+        let entry = delivered
+            .iter()
+            .find(|r| r.key.task == task && r.session == session && r.reference.token == token)
+            .ok_or(UserError::ContextExpired)?;
+        Ok((*entry.reference.value).clone())
     }
 
     /// The project's grants of `plugin`'s resources.

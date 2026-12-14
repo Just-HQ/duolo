@@ -81,13 +81,13 @@ pub fn send_findings(
         }
         // The hooks run without the lock: what to send is worked out again before it goes, and a round, item or
         // writer that changed meanwhile stops it (rule 5).
-        None => {
-            send_checked(engine, origin, key, &text, &[], |engine| match engine.findings_message(task, round, items) {
+        None => send_checked(engine, origin, key, &text, &[], vec![], |engine| {
+            match engine.findings_message(task, round, items) {
                 Ok(now) if now == text && engine.turn(key) == seen_turn => Ok(()),
                 Ok(_) => Err(UserError::ReviewChanged.into()),
                 Err(err) => Err(err),
-            })?
-        }
+            }
+        })?,
     }
     lock(engine).mark_findings_sent(task, round, &sent)
 }
@@ -423,7 +423,21 @@ fn send_message_from(
         return Ok(());
     }
     let key = lock(engine).writer_key(task)?;
-    send_checked(engine, origin, key, text, images, |_| Ok(()))
+    send_checked(engine, origin, key, text, images, vec![], |_| Ok(()))
+}
+
+/// Keep prompt hooks and the standard writer checks for messages with session references.
+pub fn send_chat_context(
+    engine: &Mutex<Engine>,
+    key: AgentKey,
+    text: &str,
+    refs: Vec<serde_json::Value>,
+    images: &[Image],
+) -> Result<()> {
+    let context = lock(engine).prepare_chat_context(key, text, refs)?;
+    send_checked(engine, None, key, &context.text, images, context.references, |engine| {
+        engine.check_chat_session(key, &context.session)
+    })
 }
 
 /// [`send_message_from`] that checks `still` again under the lock, after the hooks, before it delivers.
@@ -433,7 +447,8 @@ fn send_checked(
     key: AgentKey,
     text: &str,
     images: &[Image],
-    still: impl Fn(&Engine) -> Result<()>,
+    references: Vec<duolo_chat::ContextReference>,
+    still: impl Fn(&mut Engine) -> Result<()>,
 ) -> Result<()> {
     let text = text.trim();
     if text.is_empty() && images.is_empty() {
@@ -448,8 +463,10 @@ fn send_checked(
     if engine.writer_key(task)? != key {
         return Err(UserError::AgentNotRunning.into());
     }
-    still(&engine)?;
-    engine.send_transformed(key, text, transform, |engine, sent| engine.send_message_with(task, text, sent, images))
+    still(&mut engine)?;
+    engine.send_transformed(key, text, transform, |engine, sent| {
+        engine.send_message_with(task, text, sent, images, references)
+    })
 }
 
 /// Runs a task-creating command a remote host got through the desktop, once per id: the desktop sends it again when

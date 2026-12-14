@@ -1179,6 +1179,7 @@ export const api = {
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
   /** Keeps an image for a message on this computer; the body goes as raw bytes. */
   saveImage: (data: Uint8Array) => invokeLocal<Image>("save_image", data),
+  exportCsv: (data: string) => invokeLocal<void>("export_csv", { data }),
   saveImageFile: (path: string) => invokeLocal<Image>("save_image_file", { path }),
   /** Deletes an image taken out of a message before it was sent; never one a task has. */
   discardImage: (id: string) => void invokeLocal<void>("discard_image", { id }).catch(() => {}),
@@ -1308,6 +1309,10 @@ export const api = {
     invoke<void>("decide_finding", { task, item, decision }),
   write: (r: AgentRef, data: string) => invoke<void>("write", { ...r, data }),
   newline: (r: AgentRef) => invoke<void>("newline", { ...r }),
+  sendChatContext: (r: AgentRef, text: string, refs: import("../ui/context").Reference[], images: Image[]) =>
+    invokeLocal<void>("send_chat_context", { ...r, text, refs, images }),
+  insertContext: (r: AgentRef, session: number, refs: import("../ui/context").Reference[]) =>
+    invoke<void>("insert_context", { ...r, session, refs }),
   sendText: (r: AgentRef, text: string, submit: boolean) => invoke<void>("send_text", { ...r, text, submit }),
   resize: (r: AgentRef, rows: number, cols: number) => invoke<void>("resize", { ...r, rows, cols }),
   diffStat: (task: number) => invoke<Diff | null>("diff_stat", { task }),

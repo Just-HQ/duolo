@@ -3,167 +3,259 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Duolo 数据面板原型</title>
+<title>Duolo · 任务工作区</title>
 <style>
-body{margin:0;background:#0e0e0e;color:#e4e4e4;font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",system-ui,sans-serif}
-a{color:#8fb2f7;cursor:pointer;text-decoration:none}
-code,.mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
-.page{padding:32px;display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start}
-.note{white-space:pre-wrap;background:#2a2615;color:#e8d9a0;padding:12px 16px;border-radius:8px;max-width:340px;line-height:1.7}
-.app{width:1440px;max-width:100%;height:900px;display:flex;background:#161616;border-radius:12px;overflow:hidden;border:1px solid #2a2a2a}
-.side{flex:0 0 200px;display:flex;flex-direction:column;gap:4px;padding:14px 10px;background:#1b1b1b;border-right:1px solid #2a2a2a;box-sizing:border-box}
-.brand{display:flex;align-items:center;gap:8px;padding:2px 6px 12px;color:#f2f2f2;font-size:14px;font-weight:600}
-.brand i{width:18px;height:18px;border-radius:5px;background:#07c160}
-.proj{display:flex;align-items:center;gap:6px;padding:4px 6px;color:#a3a3a3;font-size:12px}
-.t{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;color:#cfcfcf;white-space:nowrap;overflow:hidden}
-.t.on{background:#2e2e2e;color:#f2f2f2}
-.dot{width:7px;height:7px;border-radius:50%;flex:none}
-.reset{display:flex;align-items:center;gap:6px;padding:6px 8px;color:#a3a3a3;font-size:12px}
-main{flex:1;min-width:0;display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid #2a2a2a}
-header strong{color:#f2f2f2;font-size:14px}
-.agent{display:flex;align-items:center;gap:6px;padding:2px 8px;border:1px solid #353535;border-radius:999px;color:#dcdcdc;font-size:12px}
-.agent i{width:8px;height:8px;border-radius:2px;background:#d97757}
-.tool{display:flex;align-items:center;gap:4px;padding:6px;border-radius:6px;color:#a3a3a3}
-.tool.on{background:#2e2e2e;color:#f2f2f2}
-.body{flex:1;min-height:0;display:flex}
-.chat{flex:1;min-width:0;display:flex;flex-direction:column}
-.timeline{flex:1;min-height:0;overflow-y:auto;padding:20px 24px;display:flex;flex-direction:column;gap:14px}
-.timeline>*,.panel-scroll>*{flex-shrink:0}
-.user{align-self:flex-end;max-width:78%;background:#262626;border-radius:12px;padding:8px 12px;color:#f2f2f2;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
-.say{display:flex;gap:10px}
-.say>i{width:18px;height:18px;border-radius:5px;background:#d97757;flex:none;margin-top:2px}
-.say code{color:#e8c08a}
-.card{border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-width:560px;border:1px solid #2a2a2a;background:#1b1b1b}
-.card.ask{border-color:rgba(210,153,34,.5);background:rgba(210,153,34,.08)}
-.card-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.card-title strong{color:#f2f2f2}
-.dim{color:#767676}.muted{color:#a3a3a3}.ok{color:#3fb950}.warn{color:#e3b341}
-.tag{padding:0 6px;border-radius:4px;font-size:11px;background:#2a2a2a;color:#a3a3a3}
-.tag.prod{background:rgba(248,81,73,.15);color:#ffa198}
-.tag.pk{background:rgba(210,153,34,.15);color:#e3b341}
-.tag.fk{background:rgba(56,139,253,.15);color:#8fb2f7}
-.btns{display:flex;gap:8px;flex-wrap:wrap}
-.btn{padding:5px 12px;border-radius:6px;background:#2a2a2a;color:#e4e4e4}
-.btn.primary{background:#e4e4e4;color:#161616;font-weight:600}
-.btn.small{padding:4px 10px;font-size:12px}
-.sql{padding:8px 12px;font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace;color:#cfcfcf;white-space:pre;overflow-x:auto;background:#1d1d1d;border-radius:6px}
-.call{border:1px solid #2a2a2a;border-radius:8px;background:#1b1b1b;overflow:hidden}
-.call-head{display:flex;align-items:center;gap:8px;padding:7px 10px;color:#cfcfcf}
-.call-head .grow{flex:1}
-.call-body{border-top:1px solid #2a2a2a}
-.call-body .sql{border-radius:0}
-.chev{display:flex;transition:transform .15s}.chev.open{transform:rotate(90deg)}
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:5px 12px;border-top:1px solid #2a2a2a;font-size:12px;font-variant-numeric:tabular-nums}
-.grid span+span{text-align:right}
-.grid.head{color:#a3a3a3}
-.chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px}
-.chip{padding:1px 7px;border-radius:4px;background:#232323;color:#cfcfcf;font:12px ui-monospace,"SF Mono",Menlo,monospace}
-.chart{border:1px solid #2a2a2a;border-radius:8px;padding:12px 14px;background:#1b1b1b;display:flex;flex-direction:column;gap:8px;max-width:520px}
-.bar-row{display:flex;align-items:center;gap:10px}
-.bar-row .label{width:56px;flex:none;color:#cfcfcf}
-.bar-row .track{flex:1;height:10px;background:#232323;border-radius:3px;overflow:hidden}
-.bar-row .fill{height:10px;background:#07c160;border-radius:3px}
-.bar-row .num{width:44px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
-.composer-wrap{padding:0 24px 18px}
-.composer{border:1px solid #343434;border-radius:12px;background:#1e1e1e;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
-.attach{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 8px;border-radius:6px;background:#262626;border:1px solid #353535;color:#dcdcdc;font-size:12px;align-self:flex-start}
-.attach a{color:#767676;display:flex}
-.input-row{display:flex;align-items:flex-end;gap:8px}
-.input-row .text{flex:1;min-height:22px;padding:2px 0;color:#6f6f6f}
-.input-row .text.filled{color:#e4e4e4}
-.send{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:#2a2a2a;color:#555;flex:none;cursor:default}
-.send.on{background:#e4e4e4;color:#161616;cursor:pointer}
-.panel{flex:0 0 420px;max-width:420px;min-width:0;border-left:1px solid #2a2a2a;background:#1b1b1b;display:flex;flex-direction:column;min-height:0}
-.panel-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid #2a2a2a}
-.panel-head strong{color:#f2f2f2}
-.panel-head .x{display:flex;padding:4px;border-radius:5px;color:#a3a3a3;margin-left:auto}
-.panel-scroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
-.conns{padding:10px 14px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid #2a2a2a}
-.conn-row{display:flex;align-items:center;gap:8px}
-.picker{position:relative;flex:1;min-width:0}
-.select{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:6px;background:#232323;border:1px solid #343434;color:#a3a3a3}
-.select:hover{border-color:#4a4a4a}
-.select .name,.menu-item .name{font-weight:600;color:#f2f2f2}
-.select .down{margin-left:auto;display:flex;color:#767676}
-.menu{position:absolute;top:calc(100% + 4px);left:0;right:-150px;z-index:5;background:#262626;border:1px solid #343434;border-radius:8px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
-.menu-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px;color:#a3a3a3}
-.menu-item:hover{background:#2e2e2e}
-.menu-item.on{background:#2e2e2e}
-.menu-item .lvl{margin-left:auto;font-size:12px;color:#767676}
-.menu-item .lvl.read{color:#cfcfcf}
-.menu-item .lvl.write{color:#ffa198}
-.menu-foot{margin-top:4px;padding:6px 8px 4px;border-top:1px solid #333;color:#767676;font-size:12px}
-.seg{display:flex;padding:2px;border-radius:6px;background:#232323;border:1px solid #303030;flex:none}
-.seg a{padding:2px 8px;border-radius:4px;font-size:12px;color:#767676}
-.seg a.on{background:#343434;color:#f2f2f2}
-.seg a.on.danger{color:#ffa198}
-.asking{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;background:rgba(210,153,34,.1);color:#e3b341;font-size:12px}
-.tlist{border:1px solid #2a2a2a;border-radius:8px;overflow:hidden}
-.trow{display:flex;align-items:center;gap:8px;padding:6px 10px;color:#cfcfcf;border-top:1px solid #2a2a2a}
-.trow:first-child{border-top:0}
-.trow:hover{background:#222}
-.trow.on{background:#232323;color:#f2f2f2}
-.trow .n{font:12px ui-monospace,"SF Mono",Menlo,monospace}
-.trow .count{margin-left:auto;color:#767676;font-size:12px;font-variant-numeric:tabular-nums}
-.tdetail{background:#1f1f1f;border-top:1px solid #2a2a2a}
-.tdetail.cols .col{padding-left:32px}
-.tdetail .acts{display:flex;gap:14px;padding:6px 10px 8px 32px;font-size:12px;border-top:1px solid #2a2a2a}
-.tdetail .acts a{display:flex;align-items:center;gap:4px}
-.asking span{flex:1}.asking a{color:#f2f2f2;font-weight:600}
-.pending{margin:10px 14px 0;padding:10px;border-radius:8px;border:1px solid rgba(210,153,34,.5);background:rgba(210,153,34,.08);display:flex;flex-direction:column;gap:6px}
-.pending .sql{background:none;padding:0;font-size:11.5px}
-.tabs{display:flex;gap:2px;padding:10px 14px 0;border-bottom:1px solid #2a2a2a}
-.tabs a{padding:6px 10px;font-size:12.5px;margin-bottom:-1px;color:#a3a3a3;border-bottom:2px solid transparent}
-.tabs a.on{color:#f2f2f2;border-bottom-color:#07c160}
-.empty{padding:28px 14px;color:#767676;text-align:center}
-.entry{padding:10px 14px;border-bottom:1px solid #2a2a2a;display:flex;flex-direction:column;gap:6px}
-.entry-head{display:flex;align-items:center;gap:8px;font-size:12px}
-.entry-head .meta{margin-left:auto;color:#a3a3a3}
-.entry .sql{max-height:52px;overflow:hidden;padding:6px 8px;font-size:11.5px;background:#1f1f1f}
-.preview{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:#a3a3a3}
-.preview b{color:#e4e4e4;font-weight:400}
-.links{display:flex;gap:14px;font-size:12px}
-.links a{display:flex;align-items:center;gap:4px}
-.pane{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
-.editor{min-height:120px;padding:10px;border-radius:6px;background:#232323;border:1px solid #343434;font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace;white-space:pre;overflow-x:auto}
-.result{border:1px solid #2a2a2a;border-radius:8px;overflow:hidden}
-.result-head{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px;color:#a3a3a3;background:#1f1f1f}
-.result-head a{margin-left:auto;display:flex;align-items:center;gap:4px}
-.result .grid{padding:5px 10px}
-.cols .col{display:flex;align-items:center;gap:8px;padding:4px 10px;border-top:1px solid #2a2a2a;font-size:12px}
-.cols .col .n{width:96px;flex:none}
-.cols .col .ty{flex:1;min-width:0;color:#a3a3a3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root {
+  color-scheme:dark;
+  --bg:#161616; --side:#1b1b1b; --raised:#232323; --hover:#2a2a2a;
+  --line:#303030; --edge:#393939; --fg:#ebebeb; --soft:#c9c9c9; --dim:#9d9d9d;
+  --mint:#53d9a2; --blue:#92b9ff; --rose:#ff9389; --gold:#edbd69;
+  --mono:"SF Mono",Menlo,Consolas,monospace;
+  font:13px/1.55 "SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--bg); color:var(--fg); font-variant-numeric:tabular-nums;
+}
+* {box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#414141 transparent}
+body,h1,h2,h3,p,pre {margin:0}
+button,input,textarea {font:inherit;color:inherit;border:none;background:transparent;padding:0}
+button {display:inline-flex;gap:7px;align-items:center;justify-content:center;cursor:pointer;
+  border-radius:6px;line-height:1.45;transition:background .12s,color .12s}
+button:hover:not(:disabled) {background:var(--hover);color:white}
+button:disabled {cursor:default;opacity:.45}
+button:focus-visible,input:focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+textarea {display:block;width:100%;resize:none;outline:none}
+textarea::placeholder {color:#929292}
+svg {flex-shrink:0;display:block}
+strong,h2,h3 {font-weight:600;color:var(--fg)}
+h2 {font-size:16px;letter-spacing:.1px}
+h3 {font-size:14px}
+small,.small {font-size:12px}
+code,pre,.mono {font-family:var(--mono);font-size:12px}
+code {background:#282828;border-radius:4px;padding:2px 5px;color:#e4c69b}
+pre {background:#131313;padding:12px;border-radius:7px;line-height:1.7;overflow:auto;max-height:300px}
+hr {border:none;border-top:1px solid var(--line);margin:5px 0}
+.row,.spread,.stack,.wrap {display:flex;align-items:center;gap:8px;min-width:0}
+.spread {justify-content:space-between}
+.stack {flex-direction:column;align-items:stretch}
+.wrap {flex-wrap:wrap}
+.grow {flex:1;min-width:0}
+.ellipsis {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dim {color:var(--dim)}
+.soft {color:var(--soft)}
+.mint {color:var(--mint)}
+.rose {color:var(--rose)}
+.gold {color:var(--gold)}
+.blue,.link {color:var(--blue)}
+.link:hover:not(:disabled) {background:none;color:#c3d9ff}
+.ic {width:29px;height:29px;flex:none;color:var(--dim)}
+.btn {padding:6px 11px;background:#2b2b2b;color:var(--fg);font-size:12px;font-weight:500}
+.btn:hover:not(:disabled) {background:#383838}
+.outline {border:1px solid var(--edge);background:transparent}
+.primary,.primary:hover:not(:disabled) {color:#131313;background:#eeeeee}
+.primary:hover:not(:disabled) {background:white}
+.tag {padding:1px 6px;border-radius:4px;font-size:11px;color:var(--soft);background:#303030}
+.prod {color:#f9a49c;background:#412827}
+.shell {display:flex;height:100dvh;overflow:hidden}
+#side {flex:none;width:clamp(184px,15vw,225px);background:var(--side);border-right:1px solid var(--line);
+  padding:0 12px;display:flex;flex-direction:column;overflow:auto}
+.brand {height:56px;flex:none;display:flex;align-items:center;padding:0 7px;gap:9px;font-size:17px;letter-spacing:-.4px}
+#side button:not(.ic) {min-height:34px;padding:6px 9px;justify-content:flex-start;width:100%;color:var(--soft);gap:10px;text-align:left}
+#side button.on {background:#2d2d2d;color:var(--fg)}
+#side .group {margin:25px 9px 6px;font-size:12px;color:var(--dim)}
+#side .sub {padding-left:17px;margin:2px 0}
+#side .project {font-weight:600;padding:6px 8px}
+#side .empty {padding:4px 9px;color:var(--dim);font-size:12px;line-height:1.8}
+#side footer,#native .rail {height:34px;flex:none;display:flex;align-items:center;border-top:1px solid var(--line);padding:0 10px}
+#side footer {margin:auto -12px 0;position:sticky;bottom:0;background:var(--side)}
+#side footer button:not(.ic) {min-height:26px;padding-block:0}
+#main {display:flex;flex-direction:column;min-width:0;flex:1}
+header {height:52px;border-bottom:1px solid var(--line);padding:0 17px;flex:none}
+header .active {color:var(--mint);background:#21362e}
+#body {display:flex;flex:1;min-height:0}
+#chat {flex:1;min-width:0;display:flex;flex-direction:column}
+#timeline {flex:1;overflow:auto;min-height:0}
+.thread,.compose {margin:auto;width:min(100%,790px);padding:0 clamp(18px,2.25vw,42px)}
+.thread {padding-top:30px;padding-bottom:28px;gap:26px}
+.user {align-self:flex-end;padding:11px 16px;border-radius:15px 15px 4px 15px;background:#282828;
+  max-width:91%;font-size:14px;line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap}
+.user .wrap {margin-bottom:6px}
+.agent {gap:13px;line-height:1.8;font-size:14px;color:#d8d8d8;overflow-wrap:anywhere}
+.agent-title {font-size:13px;gap:9px;line-height:22px}
+.agent-title small {margin-left:4px;color:#888}
+.agent-body {padding-left:32px;gap:13px}
+.process {color:var(--dim);font-size:12px;align-self:flex-start;flex-wrap:wrap;text-align:left;justify-content:flex-start}
+.step {border-left:1px solid var(--edge);padding:4px 0 4px 13px;font-size:12px}
+.step button {text-align:left;justify-content:flex-start;padding:5px 2px}
+.artifact {padding:15px 16px;text-align:left;border:1px solid var(--edge);border-radius:11px;
+  background:#1e1e1e;display:flex;flex-direction:column;align-items:stretch;gap:11px}
+.artifact:hover:not(:disabled) {background:#212422;border-color:#4b665a}
+.artifact .value {font-size:25px;line-height:1.2;font-weight:550;letter-spacing:-.6px}
+.artifact .mini {width:46%;max-width:225px;height:55px}
+.artifact .bottom {border-top:1px solid var(--line);padding-top:10px;color:var(--dim);font-size:12px}
+.suggestions button {padding:6px 10px;font-size:12px;color:var(--soft);border:1px solid var(--edge);border-radius:16px}
+.suggestions button svg {color:#aaa}
+.welcome {padding:clamp(10px,12vh,128px) 0 20px;gap:16px;max-width:470px;align-self:center}
+.welcome h2 {font-size:22px;font-weight:500}
+.welcome button {padding:13px;text-align:left;justify-content:flex-start}
+.notice {border:1px solid #625032;background:#231f19;border-radius:10px;padding:14px;gap:12px;font-size:13px}
+.compose {padding-bottom:16px;padding-top:6px}
+.draft {padding:12px 14px;border:1px solid #3d3d3d;border-radius:15px;
+  background:#1f1f1f;box-shadow:0 3px 16px #0002;gap:10px}
+.draft:focus-within {border-color:#656565}
+#input {min-height:48px;max-height:135px;font-size:14px;line-height:1.65}
+.chip {background:#303030;color:var(--soft);padding:3px 7px;font-size:12px;border-radius:6px;
+  display:inline-flex;align-items:center;gap:6px;max-width:100%;line-height:1.5}
+.chip svg:first-child {color:var(--mint)}
+.chip button {color:var(--dim)}
+#chips:empty {display:none}
+#chips {max-height:90px;overflow:auto}
+#chips .chip button:first-child {min-width:0;color:var(--fg)}
+.send {width:30px;height:30px;border-radius:50%;background:#eeeeee;color:#111}
+.send:hover:not(:disabled) {color:black;background:white}
+.hint {font-size:11px;color:#8c8c8c;text-align:center;margin-top:9px}
+#panel {width:clamp(420px,39vw,680px);flex:none;border-left:1px solid var(--line);background:var(--side);
+  display:flex;flex-direction:column;min-height:0}
+#panel[hidden],#side[hidden],#chat[hidden],[hidden] {display:none}
+#panel.wide {flex:1;width:100%}
+.panel-top {padding:13px 19px 0;flex:none}
+.picker {padding:5px 8px;margin-left:-6px;font-size:14px}
+.permission {font-size:12px;color:var(--soft);padding:6px 8px;border:1px solid var(--edge)}
+.tabs {gap:24px;margin-top:7px}
+.tabs button {border-radius:0;color:var(--dim);padding:9px 0 10px;border-bottom:2px solid transparent}
+.tabs button.on {color:var(--fg);border-bottom-color:var(--mint);font-weight:600}
+#workspace {overflow:auto;min-height:0;flex:1;border-top:1px solid var(--line)}
+.workspace {padding:18px 20px 25px;gap:15px;max-width:1050px;margin:auto}
+.segment {display:flex;background:#141414;border-radius:7px;padding:3px;align-self:flex-start}
+.segment button {padding:4px 11px;font-size:12px;color:var(--dim);border-radius:5px}
+.segment .on {color:var(--fg);background:#353535;box-shadow:0 1px 3px #0003}
+.kpis {display:grid;grid-template-columns:1.12fr 1fr 1fr;gap:10px}
+.kpis>div+div {padding-left:18px;border-left:1px solid var(--line)}
+.kpis b {display:block;font-size:clamp(22px,1.8vw,29px);letter-spacing:-.65px;font-weight:550;line-height:1.3;margin-top:4px}
+.plot {position:relative;touch-action:none;cursor:crosshair;user-select:none;margin-top:5px}
+.plot>svg {width:100%;height:auto;overflow:visible}
+.plot text {font:11px "SF Pro Text","PingFang SC",sans-serif;fill:#999}
+.plot .axis {stroke:#343434;stroke-dasharray:3 4}
+.legend {color:var(--dim);font-size:12px;gap:17px}
+.legend span {gap:6px}
+.legend i {width:15px;border-top:2px solid var(--mint)}
+.legend .prev {border-color:#8e939d;border-top-style:dashed}
+.tip {position:absolute;pointer-events:none;top:3px;padding:8px 10px;background:#272727;
+  box-shadow:0 6px 18px #0005;border:1px solid #454545;font-size:12px;border-radius:7px;z-index:2}
+.selection {padding:10px 12px;border-radius:8px;background:#222d29;border:1px solid #34574a}
+.selection .link {color:var(--mint)}
+.insight {font-size:12px;line-height:1.65;color:var(--soft);padding:10px 12px;border-radius:7px;background:#262626}
+.insight svg {color:var(--mint)}
+table {width:100%;border-collapse:collapse;white-space:nowrap;text-align:left;font-size:12px}
+td,th {padding:9px 8px;border-bottom:1px solid var(--line);font-weight:400}
+th {color:var(--dim);background:#202020}
+.nums :is(td,th):not(:first-child) {text-align:right}
+tbody tr[data-act] {cursor:pointer}
+tbody tr[data-act]:hover {background:#262626}
+tbody .chosen {background:#20332d}
+.table-wrap {overflow:auto}
+.search {border:1px solid var(--edge);border-radius:7px;padding:7px 10px;background:#202020}
+.search input {outline:0;min-width:0;width:100%}
+.schema {border-bottom:1px solid var(--line)}
+.schema>button {width:100%;padding:10px 6px}
+.schema .cols {padding:3px 6px 13px 27px;font-size:12px}
+.cols .row {min-height:28px}
+.cols .mono {width:36%}
+#sql {font:12.5px/1.8 var(--mono);background:#141414;border-radius:8px;min-height:185px;
+  border:1px solid var(--edge);padding:13px;color:#d1e2fb;resize:vertical}
+#sql:focus {border-color:#666}
+#menu {position:fixed;z-index:12;background:#252525;border:1px solid #414141;border-radius:11px;
+  box-shadow:0 16px 46px #0007;padding:5px;overflow:auto;max-width:calc(100vw - 20px)}
+#menu button {padding:8px 9px;width:100%;font-size:13px;justify-content:flex-start;text-align:left}
+#menu button:hover,#menu button.focused {background:#383838}
+#menu .group {font-size:11px;color:var(--dim);padding:7px 9px 4px}
+#toast {position:fixed;z-index:20;left:50%;bottom:30px;transform:translateX(-50%);border-radius:9px;
+  background:#333;border:1px solid #4a4a4a;padding:10px 16px;box-shadow:0 4px 20px #0005}
+.busy {animation:pulse 1s ease-in-out infinite alternate}
+@keyframes pulse {to {opacity:.35}}
+@media (max-width:1150px) {
+  #side {position:fixed;inset:0 auto 0 0;z-index:10;box-shadow:8px 0 36px #0006;width:220px}
+  .agent-body {padding-left:0}
+}
+@media (max-width:860px) {
+  #panel {width:100%;border:none}
+  #body:has(#panel:not([hidden])) #chat {display:none}
+  .thread,.compose {max-width:680px}
+  .desktop {display:none}
+  .workspace {max-width:670px}
+}
+@media (max-width:520px) {
+  .agent-body {padding:0}
+  .workspace {padding:15px 12px}
+  .panel-top {padding:10px 12px 0}
+  .kpis>div+div {padding-left:10px}
+  .btn {padding:6px 8px}
+  .agent {font-size:13px}
+  .artifact {padding:12px}
+  header {padding:0 10px}
+  .picker .kind {display:none}
+  .segment button {padding:4px 8px}
+}
+
+.terminal #timeline {background:#121212}
+.terminal .thread {font-family:var(--mono);max-width:none;gap:19px;padding:22px}
+.terminal .user {align-self:stretch;border-radius:4px;max-width:none;font-size:13px;background:#242424}
+.terminal .user:before {content:"❯  ";color:var(--mint)}
+.terminal .agent {font-size:13px}
+.terminal .agent-title {display:none}
+.terminal .agent-body {padding:0 0 0 14px;border-left:2px solid #384a42}
+.terminal .artifact {border-radius:4px;display:grid;grid-template-columns:1fr;padding:10px;background:#171717}
+.terminal .artifact .mini {display:none}
+.terminal .artifact .value {font-size:16px}
+.terminal .suggestions {display:none}
+.terminal .compose {display:flex;flex-direction:column;width:100%;max-width:none;margin:0;padding:0;container-type:inline-size}
+.terminal .hint {order:-1;margin:0;padding:6px}
+#native {border-top:1px solid #454545;padding-top:12px;gap:10px}
+#native > .row:first-child {padding-inline:16px}
+#native input {font:13px var(--mono);outline:none}
+#payload {max-height:135px;white-space:pre-wrap;overflow-wrap:anywhere}
+#refSearch {display:block;width:100%;background:var(--bg);padding:8px;outline:none;position:sticky;top:0}
+#native .rail {font-size:12px;gap:6px}
+#native .rail button {white-space:nowrap;flex:none}
+#native .rail > button {height:26px;padding:0 7px}
+#native .rail .wrap {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+#native .rail .chip {flex:none;max-width:min(195px,100%)}
+@container (max-width:475px) {#native [data-act="terminalRefs"] span {display:none}}
+@media(max-width:690px){header h3,header .tag {display:none}}
+@media (min-width:861px) and (max-height:810px) {
+  .thread {padding-top:19px;gap:18px}
+  .agent-body {gap:10px}
+  .artifact {padding:12px 14px;gap:7px}
+  .compose {padding-bottom:8px}
+  .draft {padding:10px 12px;gap:6px}
+  .workspace {gap:12px}
+}
 </style>
 </head>
 <body>
-<div class="page">
-  <div id="app"></div>
-  <div class="note">数据面板原型（示例数据）
-现在的数据库插件见 docs/plugin-database.md。
-
-试一试
-1. 对话里点「允许本任务只读」
-2. 展开或收起查询卡片
-3. 右侧「Agent 的查询」里点「发给 Agent」，再点发送
-4. 对写操作点「允许执行」或「拒绝」
-5. 右侧顶部的下拉框切换连接，旁边改这个任务的权限
-6. 切到「表」点一张表展开字段，切到「编辑器」重跑 Agent 的 SQL
-7. 右上角数据库图标开关面板；左下角「重新演示」</div>
+<div class="shell">
+  <aside id="side"></aside>
+  <main id="main">
+    <header class="row" id="header"></header>
+    <div id="body">
+      <section id="chat">
+        <div id="timeline"><div class="thread stack" id="messages"></div></div>
+        <div class="compose">
+          <div id="native" class="stack"></div>
+          <div class="draft stack" id="draft">
+            <div id="chips" class="wrap"></div>
+            <textarea id="input" rows="2" placeholder="给 Agent 发送消息，输入 @ 引用上下文…" aria-label="给 Agent 的消息"></textarea>
+            <div id="tools" class="row"></div>
+          </div>
+          <div class="hint">本地交互原型 · 仅使用示例内容，不执行真实操作</div>
+        </div>
+      </section>
+      <aside id="panel"></aside>
+    </div>
+  </main>
 </div>
+<div id="menu" hidden></div>
+<div id="toast" role="status" hidden></div>
 <script>
-// A self-contained, clickable prototype: one state object, re-rendered on every action.
-const SQL = {
-  q: "SELECT platform,\n       count(*) AS new_devices,\n       round(avg((push_token IS NOT NULL)::int) * 100, 1) AS push_rate\nFROM device\nWHERE created_at >= now() - interval '30 days'\nGROUP BY 1\nORDER BY 2 DESC",
-  w: "UPDATE device\nSET push_token = NULL, push_kind = NULL\nWHERE last_seen < now() - interval '90 days'\n  AND push_token IS NOT NULL",
-  d: "-- db_describe\ndevice",
-};
-const ROWS = [
-  { platform: "ios", n: "1,284", rate: "71.3", pct: 100 },
-  { platform: "android", n: "962", rate: "58.0", pct: 75 },
-  { platform: "mac", n: "415", rate: "34.2", pct: 32 },
-  { platform: "windows", n: "188", rate: "12.8", pct: 15 },
-];
+
 const COLUMNS = [
   ["id", "text", [["pk", "主键"]]],
   ["user_id", "text", [["fk", "→ user.id"], ["", "索引"]]],
@@ -184,9 +276,6 @@ const CONNS = [
   { id: "staging", name: "staging", kind: "PostgreSQL", env: "开发" },
   { id: "local", name: "cache.db", kind: "SQLite", env: "本机" },
 ];
-const LEVELS = [["none", "不可用"], ["read", "只读"], ["write", "读写"]];
-const DRAFT = "把 90 天没上线的设备的推送 token 清掉";
-
 const icon = {
   db: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg>',
   table: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>',
@@ -194,261 +283,976 @@ const icon = {
   down: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
   x: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
   up: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>',
-  lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e3b341" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
-  shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e3b341" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>',
+  lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
   open: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
   msg: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
   play: '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>',
   reset: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>',
-  diff: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6"/><path d="M12 7v6"/><path d="M9 17h6"/></svg>',
-  review: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>',
-  term: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>',
 };
 
+const paths = {
+  panel:"M3 4h18v16H3z M9 4v16", data:"M3 4h18v16H3z M15 4v16",
+  plus:"M12 5v14M5 12h14", folder:"M3 6h7l2 2h9v11H3z",
+  chart:"M3 3v18h18M7 15l4-5 4 3 6-8", check:"m5 12 4 4L19 6",
+  expand:"M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5",
+  shrink:"M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5",
+  star:"m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5-4.7-4.6 6.5-.9z",
+  history:"M3 5v5h5M3.5 10a9 9 0 1 1 1 7M12 7v5l3 2",
+  download:"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
+  code:"m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
+  search:"M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
+  arrow:"M4 12h16m-6-6 6 6-6 6", ask:"M4 6h9a6 6 0 0 1 0 12H5m4-4-4 4 4 4",
+  spark:"m10 4 2.5 7 6.5 2-6.5 2-2.5 7-2.5-7L1 13l6.5-2zM19 2v6m-3-3h6",
+  stop:"M6 6h12v12H6z", dot:"M12 8a4 4 0 1 1 0 8 4 4 0 1 1 0-8",
+  at:"M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 8v6a2.5 2.5 0 0 0 5 0v-2a9 9 0 1 0-5 8",
+};
+function ico(name,size=16,fill=false) {
+  if (icon[name]) return icon[name].replace(/ (width|height)="\d+"/g,` $1="${size}"`);
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill?'currentColor':'none'}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
+}
+const $ = id => document.getElementById(id);
+const esc = value => String(value).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const btn = (act,html,arg="",cls="",title="") =>
+  `<button class="${cls}" data-act="${act}" data-arg="${esc(arg)}" ${title?`title="${esc(title)}" aria-label="${esc(title)}"`:""}>${html}</button>`;
+const ib = (act,name,title,arg="",cls="") => btn(act,ico(name),arg,"ic "+cls,title);
+const number = n => n.toLocaleString("en-US");
+const sum = (rows,key) => rows.reduce((total,r)=>total+r[key],0);
+const delta = (n,base) => base ? (n>=base?"+":"")+((n/base-1)*100).toFixed(1)+"%" : "—";
+const change = (n,base) => `<span class="${n<base?'rose':'mint'}">${delta(n,base)}</span>`;
+const shortDate = day => new Date(Date.UTC(2026,5,day)).toISOString().slice(5,10).replace("-","/");
+const dateLabel = days => days.map(shortDate).join("、");
+const period = n => `${shortDate(31-n)} – 06/30`;
+const ranges = [7,14,30];
+const modes = {none:"未授权",read:"只读",ask:"写入前确认",write:"读写"};
+const prompts = {
+  project:"概括这个项目的主要模块。",
+  review:"帮我审阅设备注册逻辑。",
+  git:"总结最近的提交，哪些地方需要回归测试？",
+  trend:"最近两周新增设备有什么变化？帮我找出异常的日期和平台。",
+  split:"按平台拆分新增设备，哪个平台贡献了最多的降幅？",
+  code:"结合注册代码和发布记录，排查这两天 Android 新增设备下降的原因。",
+  clean:"清掉 90 天没上线的设备的推送 token。",
+};
+const sqlWrite = `UPDATE device
+SET push_token = NULL, push_kind = NULL
+WHERE last_seen < now() - interval '90 days'
+  AND push_token IS NOT NULL`;
+const schema = {
+  device:COLUMNS, account:[["id","text"],["user_id","text"],["provider","text"]],
+  mailbox:[["id","text"],["device_id","text"],["created_at","timestamptz"]],
+  pairing:[["id","text"],["expires_at","timestamptz"]],
+  relay_transient:[["id","text"],["payload","bytea"]],
+  session:[["id","text"],["user_id","text"],["expires_at","timestamptz"]],
+  user:[["id","text"],["name","text"],["created_at","timestamptz"]],
+  verification:[["id","text"],["expires_at","timestamptz"]],
+  voice_usage:[["id","text"],["user_id","text"],["duration_ms","integer"]],
+  cache:[["key","text"],["value","blob"],["expires_at","integer"]],
+};
+const tables = id => id==="local" ? [["cache","36"]] : id==="staging" ? [["device","128"],["session","64"]] : TABLES;
+const byId = id => CONNS.find(c=>c.id===id);
+const level = () => state.access[state.conn];
+const demoDb = () => state.conn==="duolo";
+const nameOf = type => type==="split" ? "各平台新增设备" : "新增设备趋势";
+const platforms = ["Android","iOS","macOS","Windows"];
+
+// A fixed June snapshot keeps the chart, comparisons, CSV and chat in sync.
+function counts(day) {
+  const offset = day + 30;
+  const loss = day===25 ? 121 : day===26 ? 132 : 0;
+  return [151+Math.round(16*Math.sin(offset*1.14))-loss,65+offset*7%18,22+offset*3%11,8+offset%5];
+}
+function series(n) {
+  return Array.from({length:n},(_,i)=>{
+    const day=31-n+i, current=counts(day), previous=counts(day-n);
+    return {day, current, previous, value:current.reduce((a,b)=>a+b), base:previous.reduce((a,b)=>a+b)};
+  });
+}
+function totals(rows) {
+  return platforms.map((name,i)=>({name,value:sum(rows.map(r=>r.current),i),base:sum(rows.map(r=>r.previous),i)}));
+}
+function query(n,type="trend") {
+  return `SELECT date_trunc('day', created_at) AS day,${type==="split"?"\n       platform,":""}
+       count(*) AS new_devices
+FROM device
+WHERE created_at >= DATE '2026-07-01' - ${n*2}
+  AND created_at < DATE '2026-07-01'
+GROUP BY 1${type==="split"?", 2":""}
+ORDER BY 1${type==="split"?", 2":""}`;
+}
+function tableHtml(head,rows,cls="") {
+  return `<div class="table-wrap"><table class="${cls}"><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+}
+const cells = values => `<tr>${values.map(v=>`<td>${v}</td>`).join("")}</tr>`;
+const storageKey = "duolo.database-panel.saved.v2";
+let saved=[];
+try {
+  saved=JSON.parse(localStorage.getItem(storageKey)||"[]").filter(k=>/^(trend|split)-(7|14|30)$/.test(k));
+} catch { saved=[]; }
+let sideOpen=innerWidth>1150, timer, toastTimer;
 const fresh = () => ({
-  step: 0, // 0: waiting for access, 1: answered, 2: the follow-up was sent
-  access: { duolo: "none", staging: "none", local: "read" },
-  request: "pending",
-  tab: "queries",
-  openD: false,
-  openQ: true,
-  attached: null,
-  sentAttachment: null,
-  write: null,
-  editorSql: SQL.q,
-  editorRan: false,
-  table: "device", // the table opened in the list, or null
-  conn: "duolo", // the connection the panel shows
-  menuOpen: false,
-  panelOpen: true,
+  conn:"duolo", access:{duolo:"read",staging:"none",local:"read"}, panel:true, wide:false,
+  tab:"report", view:"chart", type:"trend", days:14, selected:[], history:[], runs:[],
+  openTable:null, search:"", sql:query(14), result:null, chips:[], messages:[], pending:null,
+  inserted:new Map(), recent:[], caret:null, updated:"14:32", busy:null, finished:false, cleaned:false,
 });
-let s = fresh();
-
-function set(patch) {
-  s = { ...s, ...patch };
+let state=fresh();
+const tasks=new Map();
+let taskId=212;
+let nextId=213;
+function title() {
+  if(taskId===212) return "设备增长分析";
+  if(taskId===211) return "审阅注册逻辑";
+  return state.messages.find(m=>m.user)?.user.slice(0,16)||"新任务";
+}
+function switchTask(id) {
+  if(id===taskId) return currentChat();
+  if(state.busy) return toast("请先停止当前演示，或等它完成");
+  tasks.set(taskId,{state,name:title(),mode,preview,rawInput,input:$("input").value,scroll:$("timeline").scrollTop});
+  taskId=id;
+  const t=tasks.get(id);
+  if(!t) return begin(id===211?"review":"new");
+  state=t.state;
+  mode=t.mode;
+  preview=t.preview;
+  rawInput=t.rawInput;
+  $("input").value=t.input;
+  if(innerWidth<=1150) sideOpen=false;
+  render(false,true);
+  $("timeline").scrollTop=t.scroll;
+}
+const key = () => state.type+"-"+state.days;
+const isMobile = () => innerWidth<=860;
+function toast(message) {
+  $("toast").textContent=message;
+  $("toast").hidden=false;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>$("toast").hidden=true,2400);
+}
+function chip(ref,index) {
+  return `<span class="chip">${ico(ref.icon,13)}<span class="ellipsis">${esc(ref.label)}</span>${index==null?"":ibRemove(index)}</span>`;
+}
+const ibRemove = i => btn("remove",ico("x",12),i,"","移除引用");
+const dbRef = id => ({icon:"db",label:byId(id).name,conn:id});
+const tableRef = name => ({icon:"table",label:byId(state.conn).name+" · "+name,conn:state.conn,table:name});
+const reportRef = (type,n) => ({icon:"chart",label:nameOf(type)+" · "+n+" 天",type,n,conn:"duolo"});
+const codeRef = {icon:"code",label:"register.kt · 示例代码",code:true};
+function selectedRef() {
+  return {icon:"chart",conn:"duolo",n:state.days,days:state.selected.slice(),
+    label:"新增设备 · "+(state.selected.length>3?state.selected.length+" 天":dateLabel(state.selected))};
+}
+function addRef(ref) {
+  if (ref.conn&&state.chips.some(r=>r.conn&&r.conn!==ref.conn)) {
+    state.chips=state.chips.filter(r=>!r.conn);
+    toast("已切换到 "+byId(ref.conn).name+"，移除了其他连接的引用");
+  }
+  if (ref.days) state.chips=state.chips.filter(r=>!r.days);
+  if (!state.chips.some(r=>r.label===ref.label)) state.chips.push(ref);
+  state.recent=[ref,...state.recent.filter(r=>r.label!==ref.label)].slice(0,3);
+}
+function draft(text="",refs=[]) {
+  refs.forEach(addRef);
+  if(text && mode==="term") {
+    if(!rawInput.trim()) rawInput=text;
+  } else if(text) {
+    if(!$("input").value.trim()) $("input").value=text;
+    else if($("input").value!==text) toast("已保留当前草稿，发送前请核对问题和引用");
+  }
+  state.wide=false;
+  if(innerWidth<=1150) sideOpen=false;
+  if(isMobile()) state.panel=false;
   render();
+  if(mode==="term") {
+    $("nativeInput").focus();
+    const pos=state.caret??rawInput.length;
+    $("nativeInput").setSelectionRange(pos,pos);
+  } else $("input").focus();
+}
+function renderSidebar() {
+  $("side").hidden=!sideOpen;
+  $("side").innerHTML=`<div class="brand"><svg width="26" height="26" viewBox="0 0 26 26"><rect x=".5" y=".5" width="25" height="25" rx="7" fill="#090909" stroke="#424242"/><circle cx="11" cy="13" r="6" fill="#fff"/><circle cx="15" cy="13" r="5.5" fill="none" stroke="#fff" stroke-width="1.4"/></svg><strong>Duolo</strong></div>
+    ${btn("new",ico("plus")+"新建任务","","btn outline")}
+    <div class="group">项目</div><div class="row project">${ico("folder")} duolo</div>
+    <div class="sub">${[...new Set([taskId,...tasks.keys(),211])].sort((a,b)=>b-a).map(id=>{
+      const label=id===taskId?title():tasks.get(id)?.name||"审阅注册逻辑";
+      return btn("task",`<span class="${id===taskId?"mint":"dim"}">${ico("dot",12,true)}</span><span class="ellipsis">${esc(label)}</span>`,id,id===taskId?"on":"");
+    }).join("")}</div>
+    ${saved.length?'<div class="group">收藏</div>':""}
+    ${saved.length?saved.map(k=>{
+      const [type,n]=k.split("-");
+      return btn("report",ico("chart")+`<span class="ellipsis">${nameOf(type)} · ${n} 天</span>`,k);
+    }).join(""):""}
+    <footer>
+      ${btn("demo",ico("play",13)+"演示场景"+ico("down",12))}
+    </footer>`;
+}
+function renderFrame() {
+  renderSidebar();
+  $("header").innerHTML=`${ib("side","panel","切换侧栏")}<span class="dim desktop">duolo　/</span>
+    <h3 class="ellipsis">${esc(title())}</h3><span class="dim small desktop">#${taskId}</span><span class="grow"></span>
+    <div class="segment" style="align-self:center">${btn("mode","Chat","chat",mode==="chat"?"on":"")}${btn("mode","终端","term",mode==="term"?"on":"")}</div>
+    ${state.panel||state.finished||taskId===212?btn("toggle",ico("data")+"数据"+(state.pending?'<span class="gold">●</span>':""),"","btn "+(state.panel?"active":"")):btn("tools",ico("data")+"工具","","btn")}`;
+  $("chat").hidden=state.panel&&state.wide;
+  $("chips").innerHTML=state.chips.map((ref,i)=>`<span class="chip">${btn("inspectRef",ico("at",13)+'<span class="ellipsis">'+esc(ref.label)+'</span>',i,"",ref.label)}${ibRemove(i)}</span>`).join("");
+  $("chips").scrollTop=$("chips").scrollHeight;
+  $("tools").innerHTML=`${btn("examples",ico("spark",14)+"示例问题"+ico("down",12),"","dim small")}
+    <span class="grow"></span><span class="dim small desktop">Agent</span>${ib("refs","plus","引用上下文")}
+    ${state.busy?btn("stop",ico("stop",16,true),"","send","停止"):btn("send",ico("up",17),"","send","发送消息")}`;
+  updateInput();
+}
+function updateInput() {
+  const input=$("input");
+  input.style.height="auto";
+  input.style.height=input.scrollHeight+"px";
+  const send=$("tools").querySelector('[data-act="send"]');
+  if(send) send.disabled=!!state.pending||!input.value.trim();
 }
 
-function grantRead() {
-  set({ access: { ...s.access, duolo: "read" }, request: "allowed", step: Math.max(s.step, 1) });
+
+function linePath(rows,field,width,height) {
+  return rows.map((r,i)=>`${i?"L":"M"}${(i*width/(rows.length-1)).toFixed(1)} ${(height-r[field]*height/320).toFixed(1)}`).join(" ");
 }
-
-function entries() {
-  const list = [];
-  if (s.write === "allow") list.push({ id: "w", tool: "db_execute", time: "14:06", meta: "46 行受影响 · 38 ms", sql: SQL.w, color: "#e3b341", label: "db_execute · duolo · 46 行受影响" });
-  if (s.step >= 1) {
-    list.push({ id: "q", tool: "db_query", time: "14:02", meta: "4 行 · 31 ms", sql: SQL.q, color: "#3fb950", rows: true, label: "db_query · duolo · 4 行" });
-    list.push({ id: "d", tool: "db_describe", time: "14:02", meta: "device · 12 列 · 18 ms", sql: SQL.d, color: "#3fb950", label: "表结构 · device · 12 列" });
-  }
-  return list;
+function artifact(n,type) {
+  const rows=series(n),total=sum(rows,"value"),base=sum(rows,"base");
+  const preview=type==="trend"?`<svg class="mini" viewBox="0 0 180 55" preserveAspectRatio="none">
+    <defs><linearGradient id="fade${n}" x2="0" y2="1"><stop stop-color="#53d9a2" stop-opacity=".25"/><stop offset="1" stop-color="#53d9a2" stop-opacity="0"/></linearGradient></defs>
+    <path d="${linePath(rows,'value',180,55)} L180 55H0Z" fill="url(#fade${n})"/>
+    <path d="${linePath(rows,'value',180,55)}" fill="none" stroke="#53d9a2" stroke-width="2" stroke-linejoin="round"/></svg>`:
+    `<div class="mini stack">${totals(rows).map(r=>`<i style="height:7px;width:${r.value/total*170}%;background:var(--mint);border-radius:2px"></i>`).join("")}</div>`;
+  return btn("report",`<div class="spread"><div class="row"><span class="mint">${ico("chart",17)}</span><strong>${nameOf(type)}</strong></div><span class="dim small">${period(n)}</span></div>
+    <div class="spread"><div class="stack" style="gap:4px"><div class="value">${number(total)} <small class="dim">台</small></div>
+    <span class="small dim">较前 ${n} 天　${change(total,base)}</span></div>${preview}</div>
+    <div class="spread bottom"><span class="row">${ico("db",13)} duolo · device</span><span class="row blue">查看分析 ${ico("open",13)}</span></div>`,type+"-"+n,"artifact");
 }
-
-// Every clickable element carries data-act (and data-arg when it needs one).
-const actions = {
-  allowRead: grantRead,
-  denyRequest: () => set({ request: "denied" }),
-  allowWrite: () => set({ write: "allow" }),
-  denyWrite: () => set({ write: "deny" }),
-  toggleD: () => set({ openD: !s.openD }),
-  toggleQ: () => set({ openQ: !s.openQ }),
-  togglePanel: () => set({ panelOpen: !s.panelOpen }),
-  showQueries: () => set({ panelOpen: true, tab: "queries" }),
-  tab: (id) => set({ tab: id }),
-  table: (name) => set({ table: s.table === name ? null : name }),
-  toggleMenu: () => set({ menuOpen: !s.menuOpen }),
-  pickConn: (id) => set({ conn: id, menuOpen: false }),
-  peek: (name) => set({ tab: "editor", editorSql: `SELECT *\nFROM ${name}\nLIMIT 100`, editorRan: false }),
-  run: () => set({ editorRan: true }),
-  attach: (label) => set({ attached: label }),
-  detach: () => set({ attached: null }),
-  send: () => { if (s.step === 1) set({ step: 2, sentAttachment: s.attached, attached: null }); },
-  reset: () => { s = fresh(); render(); },
-  level: (arg) => {
-    const [conn, level] = arg.split(":");
-    const patch = { access: { ...s.access, [conn]: level } };
-    if (conn === "duolo" && s.request === "pending" && level !== "none") {
-      patch.request = "allowed";
-      patch.step = Math.max(s.step, 1);
-    }
-    set(patch);
-  },
-  openEntry: (id) => {
-    if (id === "d") set({ tab: "tables", table: "device" });
-    else set({ tab: "editor", editorSql: id === "w" ? SQL.w : SQL.q, editorRan: false });
-  },
-};
-
-document.addEventListener("click", (e) => {
-  const el = e.target.closest("[data-act]");
-  // A click anywhere outside the connection picker closes its menu.
-  if (s.menuOpen && !e.target.closest(".picker")) s = { ...s, menuOpen: false };
-  if (el) actions[el.dataset.act](el.dataset.arg);
-  else render();
-});
-
-const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const when = (cond, html) => (cond ? html : "");
-const grid = () => `<div class="grid head"><span>platform</span><span>new_devices</span><span>push_rate</span></div>` +
-  ROWS.map((r) => `<div class="grid"><span>${r.platform}</span><span>${r.n}</span><span>${r.rate}</span></div>`).join("");
-const say = (html) => `<div class="say"><i></i><div style="min-width:0;flex:1">${html}</div></div>`;
-
-function chat() {
-  const writePending = s.step >= 2 && s.write === null;
-  const canSend = s.step === 1;
-  return `
-  <div class="timeline">
-    <div class="user">最近 30 天各平台新增了多少设备？顺便看下推送开通率。</div>
-    ${say("要查 <code>duolo</code> 库，这个任务还没有权限，我先申请只读。")}
-    <div class="card ${s.request === "pending" ? "ask" : ""}">
-      <div class="card-title">${icon.lock}<strong>Agent 请求使用数据库</strong><span class="dim mono" style="font-size:12px">db_request_access</span></div>
-      <div class="card-title"><strong>duolo</strong><span class="dim">PostgreSQL</span><span class="tag prod">生产</span><span class="muted">· 只读</span></div>
-      <div class="muted">用途：统计最近 30 天各平台的新增设备和推送开通率</div>
-      ${when(s.request === "pending", `<div class="btns"><a class="btn primary" data-act="allowRead">允许本任务只读</a><a class="btn" data-act="denyRequest">拒绝</a></div>`)}
-      ${when(s.request === "allowed", `<div class="ok">✓ 已允许只读 · 在右侧「数据」面板里随时可以改</div>`)}
-      ${when(s.request === "denied", `<div class="muted">已拒绝 · Agent 不会访问这个连接</div>`)}
-    </div>
-    ${when(s.request === "denied", say("好的，不访问数据库。需要的话可以在右侧「数据」面板给这个任务开只读。"))}
-    ${when(s.step >= 1, `
-      <div class="call">
-        <a class="call-head" data-act="toggleD">${icon.table}<span style="color:#e4e4e4">查看表结构</span><span class="dim">duolo · device</span><span class="grow"></span><span class="dim" style="font-size:12px">12 列 · 18 ms</span><span class="chev ${s.openD ? "open" : ""}">${icon.chev}</span></a>
-        ${when(s.openD, `<div class="call-body chips">${COLUMNS.map((c) => `<span class="chip">${c[0]}</span>`).join("")}</div>`)}
-      </div>
-      <div class="call">
-        <a class="call-head" data-act="toggleQ">${icon.db}<span style="color:#e4e4e4">查询</span><span class="dim">duolo</span><span class="grow"></span><span class="dim" style="font-size:12px">4 行 · 31 ms</span><span class="chev ${s.openQ ? "open" : ""}">${icon.chev}</span></a>
-        ${when(s.openQ, `<div class="call-body"><div class="sql">${esc(SQL.q)}</div>${grid()}</div>`)}
-      </div>
-      ${say(`
-        <div style="display:flex;flex-direction:column;gap:10px">
-          <div>最近 30 天新增 <strong style="color:#f2f2f2">2,849</strong> 台设备，iOS 最多，占 45%。推送开通率 iOS 71%、Android 58%；桌面端明显偏低，macOS 34%、Windows 只有 13%，大多数桌面用户没开推送。</div>
-          <div class="chart">
-            <div><strong style="color:#f2f2f2">最近 30 天新增设备</strong> <span class="dim" style="font-size:12px">按平台 · 右侧为推送开通率</span></div>
-            ${ROWS.map((r) => `<div class="bar-row"><span class="label">${r.platform}</span><div class="track"><div class="fill" style="width:${r.pct}%"></div></div><span class="num">${r.n}</span><span class="num muted">${r.rate}%</span></div>`).join("")}
-          </div>
-          <a style="font-size:12px" data-act="showQueries">用到 2 次查询 · 在「数据」面板里查看</a>
-        </div>`)}
-    `)}
-    ${when(s.step >= 2, `
-      <div class="user">
-        ${when(s.sentAttachment, `<span class="attach">${icon.db}${esc(s.sentAttachment || "")}</span>`)}
-        <span>${DRAFT}</span>
-      </div>
-      ${say(`我先在事务里试跑了一遍并已回滚：会影响 <strong style="color:#f2f2f2">46</strong> 行。这个任务对 duolo 只有只读权限，这条写操作需要你确认。`)}
-      <div class="card ${writePending ? "ask" : ""}">
-        <div class="card-title">${icon.shield}<strong>Agent 想修改数据</strong><span class="dim">duolo</span><span class="tag prod">生产</span></div>
-        <div class="sql">${esc(SQL.w)}</div>
-        <div class="muted">试跑结果（已回滚）：<span class="warn">将影响 46 行</span> · 都是 90 天内没上线过的设备</div>
-        ${when(writePending, `<div class="btns"><a class="btn primary" data-act="allowWrite">允许执行这一次</a><a class="btn" data-act="denyWrite">拒绝</a></div>`)}
-        ${when(s.write === "allow", `<div class="ok">✓ 已执行 · 46 行受影响 · 38 ms</div>`)}
-        ${when(s.write === "deny", `<div class="muted">已拒绝 · 数据没有改动</div>`)}
-      </div>
-      ${when(s.write === "allow", say("已清掉 46 台设备的推送 token，以后不会再给这些设备推送。"))}
-      ${when(s.write === "deny", say("好的，没有改动数据。"))}
-    `)}
-  </div>
-  <div class="composer-wrap"><div class="composer">
-    ${when(s.attached, `<span class="attach">${icon.db}${esc(s.attached || "")}<a title="移除" data-act="detach">${icon.x}</a></span>`)}
-    <div class="input-row">
-      <div class="text ${canSend ? "filled" : ""}">${canSend ? DRAFT : s.step === 0 ? "等你回复上面的授权请求…" : "让 Agent 继续…"}</div>
-      <a class="send ${canSend ? "on" : ""}" title="发送" data-act="send">${icon.up}</a>
-    </div>
-  </div></div>`;
+function processLog(m,i) {
+  if(!m.steps) return "";
+  return `<div class="stack">${btn("log",`<span class="mint">${ico("check",15)}</span>${m.summary} <span>·</span> ${m.time} ${ico(m.open?"down":"chev",13)}`,i,"process")}
+    ${m.open?`<div class="step stack">${m.steps.map(([label,sql,meta],j)=>`<div>
+      ${btn("step",ico(m.step===j?"down":"chev",12)+label+`<span class="dim">${meta}</span>`,i+"-"+j)}
+      ${m.step===j?`<pre>${esc(sql)}</pre>${sql.startsWith("SELECT")?btn("edit","在 SQL 编辑器打开",i+"-"+j,"link small"):""}`:""}</div>`).join("")}</div>`:""}</div>`;
 }
+function agent(html) {
+  return `<div class="agent stack"><div class="agent-title row"><span class="mint">${ico("spark",22,true)}</span><strong>Duolo Agent</strong></div>
+    <div class="agent-body stack">${html}</div></div>`;
+}
+const suggestion = (id,label) => btn("suggest",ico("ask",13)+label,id);
+function answer(type,n,days) {
+  const rows=series(n), slice=rows.filter(r=>days.includes(r.day));
+  const chosen=slice.length?slice:rows;
+  const android=totals(chosen)[0];
+  const total=sum(chosen,"value"),base=sum(chosen,"base");
+  const anomaly=days.some(d=>d===25||d===26);
+  const range=days.length?dateLabel(days):period(n);
+  const steps=[
+    ["查看 device 表结构",COLUMNS.map(([name,ty])=>name+" · "+ty).join("\n"),"12 列"],
+    ["对比每日新增设备",query(n),n*2+" 行 · 31 ms"],
+    ["按平台核对变化",query(n,"split"),n*8+" 行 · 42 ms"],
+  ];
+  const m={steps,summary:"已查看 1 张表，执行 2 次查询",time:"2.4 秒"};
+  if(type==="code") {
+    m.steps.push(["查看 Android 注册逻辑和发布记录",`// Demo: register.kt
+if (notificationsEnabled) registerDevice()
 
-function panel() {
-  const list = entries();
-  const writePending = s.step >= 2 && s.write === null;
-  const tabs = [["queries", "Agent 的查询" + (list.length ? " " + list.length : "")], ["editor", "编辑器"], ["tables", "表"]];
-  const cur = CONNS.find((c) => c.id === s.conn);
-  const levelName = (level) => LEVELS.find(([id]) => id === level)[1];
-  let pane = "";
-  if (s.tab === "queries") {
-    pane = list.length === 0
-      ? `<div class="empty">Agent 还没有查询数据。它每跑一条 SQL，这里会实时多一条。</div>`
-      : list.map((e) => `
-        <div class="entry">
-          <div class="entry-head"><span class="dot" style="background:${e.color}"></span><span class="mono">${e.tool}</span><span class="dim">${e.time}</span><span class="meta">${e.meta}</span></div>
-          <div class="sql">${esc(e.sql)}</div>
-          ${when(e.rows, `<div class="preview">${ROWS.map((r) => `<span>${r.platform} <b>${r.n}</b></span>`).join("")}</div>`)}
-          <div class="links"><a data-act="openEntry" data-arg="${e.id}">${icon.open}在编辑器打开</a><a data-act="attach" data-arg="${e.label}">${icon.msg}发给 Agent</a></div>
-        </div>`).join("");
-  } else if (s.tab === "editor") {
-    pane = `<div class="pane">
-      <div class="dim" style="font-size:12px">在 ${cur.name} 上运行 · 你在这里运行的 SQL 不受任务权限限制</div>
-      <div class="editor">${esc(s.editorSql)}</div>
-      <div class="btns" style="align-items:center"><a class="btn primary" data-act="run" style="display:flex;align-items:center;gap:6px">${icon.play}运行</a><span class="dim" style="font-size:12px">⌘↵</span></div>
-      ${when(s.editorRan, `<div class="result"><div class="result-head"><span>4 行 · 29 ms</span><a data-act="attach" data-arg="编辑器结果 · duolo · 4 行">${icon.msg}发给 Agent</a></div>${grid()}</div>`)}
-    </div>`;
+06/25  2.4.0  ·  Gate registration on push permission
+06/27  2.4.1  ·  Register devices independently`,"示例"]);
+    m.summary="已核对 2 次查询、注册代码和发布记录";
+    m.html=`<p><strong>最值得排查的是 Android 2.4.0 的注册条件。</strong>${range} 的 Android 新增为 ${number(android.value)} 台，对比期为 ${number(android.base)} 台。</p>
+      <div class="stack insight"><strong class="row">${ico("code",15)} register.kt · 示例发布记录</strong>
+      <span>6 月 25 日　2.4.0 将设备注册放进了推送权限判断。</span>
+      <pre>if (notificationsEnabled) registerDevice()</pre>
+      <span>6 月 27 日　2.4.1 恢复独立注册，新增量同日回升。</span></div>
+      <p>这可能是注册漏记。仅凭时间重合还不能确认原因，建议对比各版本的首次启动日志与注册成功数。</p>
+      <div class="wrap suggestions">${suggestion("split","查看平台对比")}${suggestion("trend","回到增长趋势")}</div>`;
+  } else if(type==="selection") {
+    m.html=`<p>选中的 ${days.length} 天共新增 <strong>${number(total)} 台</strong>，与前 ${n} 天的对应日期相比 ${change(total,base)}。</p>
+      ${tableHtml(["平台","新增","对比期","变化"],totals(chosen).map(r=>cells([r.name,number(r.value),number(r.base),change(r.value,r.base)])),"nums")}
+      <p>${anomaly?"选区包含 Android 注册量骤降的日期。可以对照这次发布的注册逻辑，确认是否有漏记。":"选区没有覆盖 6 月 25–26 日的低谷，可以选择这两天继续排查。"}</p>
+      <div class="wrap suggestions">${anomaly?suggestion("code","结合代码排查"):""}${suggestion("split","查看整期平台分布")}</div>`;
   } else {
-    const detail = (name) => `<div class="tdetail cols">
-      ${name === "device"
-        ? COLUMNS.map(([n, ty, tags]) => `<div class="col"><span class="n mono">${n}</span><span class="ty">${ty}</span>${(tags || []).map(([k, t]) => `<span class="tag ${k}">${t}</span>`).join("")}</div>`).join("")
-        : `<div class="col dim">原型里只展开了 device 这张表</div>`}
-      <div class="acts"><a data-act="attach" data-arg="表结构 · ${name}">${icon.msg}问 Agent 这张表</a><a data-act="peek" data-arg="${name}">${icon.open}查看前 100 行</a></div>
-    </div>`;
-    pane = s.conn !== "duolo"
-      ? `<div class="empty">原型里只有 duolo 的表</div>`
-      : `<div class="pane"><div class="tlist">${TABLES.map(([name, n]) => `
-          <a class="trow ${s.table === name ? "on" : ""}" data-act="table" data-arg="${name}"><span class="chev ${s.table === name ? "open" : ""}">${icon.chev}</span>${icon.table}<span class="n">${name}</span><span class="count">${n} 行</span></a>
-          ${when(s.table === name, detail(name))}`).join("")}
-        </div></div>`;
+    const diff=base-total;
+    m.html=`<p>近 ${n} 天共新增 <strong>${number(total)} 台设备</strong>，比前 ${n} 天少了 ${diff} 台，下降 <strong class="rose">${delta(total,base).slice(1)}</strong>。降幅主要来自 Android。</p>
+      ${artifact(n,type)}
+      <p><strong>6 月 25 日和 26 日出现明显低谷。</strong>这两天 Android 只新增了 28 台和 33 台，27 日已恢复到 ${counts(27)[0]} 台。</p>
+      <p>整个周期内，Android 少了 ${android.base-android.value} 台，占净降幅的 ${Math.round((android.base-android.value)/diff*100)}%。建议先核对当时的版本发布记录。</p>
+      <div class="wrap suggestions">${suggestion("code","结合代码排查")}${type==="trend"?suggestion("split","按平台拆分"):suggestion("trend","查看趋势")}${btn("focus",ico("chart",13)+"定位低谷",n)}</div>`;
   }
-  return `
-  <aside class="panel">
-    <div class="panel-head">${icon.db}<strong>数据</strong><span class="dim" style="font-size:12px">项目 duolo 的 3 个连接</span><a class="x" title="收起" data-act="togglePanel">${icon.x}</a></div>
-    <div class="panel-scroll">
-      <div class="conns">
-        <div class="conn-row">
-          <div class="picker">
-            <a class="select" data-act="toggleMenu">${icon.db}<span class="name">${cur.name}</span><span style="font-size:12px">${cur.kind}</span><span class="tag ${cur.prod ? "prod" : ""}">${cur.env}</span><span class="down">${icon.down}</span></a>
-            ${when(s.menuOpen, `<div class="menu">
-              ${CONNS.map((c) => `<a class="menu-item ${c.id === s.conn ? "on" : ""}" data-act="pickConn" data-arg="${c.id}"><span class="name">${c.name}</span><span style="font-size:12px">${c.kind}</span><span class="tag ${c.prod ? "prod" : ""}">${c.env}</span><span class="lvl ${s.access[c.id]}">本任务${levelName(s.access[c.id])}</span></a>`).join("")}
-              <div class="menu-foot">添加或管理连接在「项目设置 › 数据库」</div>
-            </div>`)}
-          </div>
-          <div class="seg" title="这个任务对 ${cur.name} 的权限">${LEVELS.map(([lv, label]) => `<a class="${s.access[cur.id] === lv ? "on" : ""} ${cur.prod && lv === "write" ? "danger" : ""}" data-act="level" data-arg="${cur.id}:${lv}">${label}</a>`).join("")}</div>
-        </div>
-        ${when(s.request === "pending", `<div class="asking"><span>Agent 请求只读 duolo</span><a data-act="allowRead">允许</a></div>`)}
-      </div>
-      ${when(writePending, `<div class="pending"><div class="warn" style="font-weight:600">待你确认 · 写操作</div><div class="sql">${esc(SQL.w)}</div><div class="muted" style="font-size:12px">试跑：将影响 46 行</div><div class="btns"><a class="btn primary small" data-act="allowWrite">允许执行</a><a class="btn small" data-act="denyWrite">拒绝</a></div></div>`)}
-      <div class="tabs">${tabs.map(([id, label]) => `<a class="${s.tab === id ? "on" : ""}" data-act="tab" data-arg="${id}">${label}</a>`).join("")}</div>
-      ${pane}
-    </div>
-  </aside>`;
+  return m;
+}
+function requestCard() {
+  const p=state.pending;
+  if(!p) return "";
+  const db=byId(p.conn);
+  const write=p.write&&(p.once||state.access[p.conn]!=="none");
+  const heading=`<div class="row"><span class="gold">${ico("lock")}</span><strong>${write?"确认单次写入":"Agent 申请只读访问"}</strong>
+    <span class="mono">${db.name}</span><span class="tag ${db.prod?"prod":""}">${db.env}</span></div>`;
+  const buttons=write?btn("approve","确认本次写入","","btn primary"):
+    btn("once","仅本次","","btn primary")+btn("grant","允许本任务只读","","btn");
+  return agent(`<div class="stack notice">${heading}${write?`<p>预计清除 46 台超过 90 天未上线设备的推送信息。仅按条件估算，尚未执行写入。</p>
+    ${tableHtml(["字段","修改前","修改后"],["push_token","push_kind"].map(k=>cells([k,k==="push_token"?"••••••":"apns","NULL"])))}
+    <details><summary>查看 SQL</summary><pre>${esc(sqlWrite)}</pre></details>`:
+    `<p>需要读取 ${esc(p.table||"device")} 的表结构和示例数据，回答刚才的问题。本次授权仅用于这一条消息。</p>`}
+    <div class="wrap">${buttons}${btn("deny","拒绝","","btn outline")}</div></div>`);
+}
+function renderChat(bottom=false) {
+  const t=$("timeline"),y=t.scrollTop;
+  const welcome=`<div class="stack welcome"><span class="mint">${ico("spark",32,true)}</span><h2>今天想做什么？</h2>
+    <p class="dim">输入 @ 添加上下文，或从一个示例任务开始。</p>
+    ${["project","review","git"].map(id=>btn("suggest",ico(id==="git"?"history":"code")+prompts[id],id,"btn outline")).join("")}</div>`;
+  const messages=state.messages.map((m,i)=>m.user?
+    `<div class="user">${m.refs.length?`<div class="wrap">${m.refs.map(r=>chip(r)).join("")}</div>`:""}${esc(m.user)}</div>`:
+    agent(processLog(m,i)+m.html)).join("");
+  const running=state.busy?agent(`<div class="row busy mint">${ico("spark")} ${state.busy}</div>`):"";
+  $("messages").innerHTML=(messages||welcome)+requestCard()+running;
+  t.scrollTop=bottom?t.scrollHeight:y;
 }
 
-function render() {
-  const count = entries().length;
-  const pending = s.request === "pending" || (s.step >= 2 && s.write === null);
-  document.getElementById("app").innerHTML = `
-  <div class="app">
-    <aside class="side">
-      <div class="brand"><i></i>Duolo</div>
-      <div class="proj">duolo</div>
-      <div class="t on"><span class="dot" style="background:#4493f8"></span>分析设备增长</div>
-      <div class="t"><span class="dot" style="background:#9198a1"></span>修复推送失败</div>
-      <div class="t"><span class="dot" style="background:#3fb950"></span>手机端登录页</div>
-      <div style="flex:1"></div>
-      <a class="reset" data-act="reset">${icon.reset}重新演示</a>
-    </aside>
-    <main>
-      <header>
-        <strong>分析设备增长</strong><span class="dim">#212</span>
-        <span class="agent"><i></i>Claude Code</span>
-        <span style="flex:1"></span>
-        <span class="tool" title="改动">${icon.diff}</span>
-        <span class="tool" title="审阅">${icon.review}</span>
-        <span class="tool" title="终端">${icon.term}</span>
-        <a class="tool ${s.panelOpen ? "on" : ""}" title="数据" data-act="togglePanel">${icon.db}${when(count, `<span style="font-size:11px;color:#a3a3a3">${count}</span>`)}${when(pending, `<span class="dot" style="background:#d29922"></span>`)}</a>
-      </header>
-      <div class="body">
-        <section class="chat">${chat()}</section>
-        ${when(s.panelOpen, panel())}
-      </div>
-    </main>
+
+function chart(rows) {
+  const width=404,height=177,stride=width/(rows.length-1);
+  const x = i => i*stride, y = v => height-v*height/320;
+  const current=linePath(rows,"value",width,height);
+  const labels=rows.length===30?[0,5,10,15,20,25,29]:rows.length===14?[0,3,6,9,13]:[0,1,2,3,4,5,6];
+  return `<div>
+    <div class="row legend"><span class="row"><i></i>近 ${rows.length} 天</span><span class="row"><i class="prev"></i>前 ${rows.length} 天</span>
+    <span class="grow"></span><small>拖选日期追问</small></div>
+    <div class="plot" id="plot">
+    <svg viewBox="0 0 458 221" role="img" aria-label="新增设备折线图，6 月 25 日和 26 日出现低谷，数据页可用键盘选择日期">
+      <defs><linearGradient id="area" x2="0" y2="1"><stop stop-color="#3edc9f" stop-opacity=".24"/><stop offset="1" stop-color="#3edc9f" stop-opacity=".015"/></linearGradient></defs>
+      <g transform="translate(34 15)">
+        ${[0,80,160,240,320].map(v=>`<path class="axis" d="M0 ${y(v)}H404"/><text x="-10" y="${y(v)+4}" text-anchor="end">${v}</text>`).join("")}
+        ${labels.map(i=>`<text x="${x(i)}" y="198" text-anchor="middle">${shortDate(rows[i].day)}</text>`).join("")}
+        <path d="${current} L404 177H0Z" fill="url(#area)"/>
+        <g id="brush">${selectionBands(rows,state.selected)}</g>
+        <path d="${linePath(rows,"base",width,height)}" stroke="#93979f" stroke-width="1.6" fill="none" stroke-dasharray="5 5"/>
+        <path d="${current}" fill="none" stroke="#53d9a2" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+        ${rows.map((r,i)=>`<circle cx="${x(i)}" cy="${y(r.value)}" r="${r.value<160?4:2.1}" fill="${r.value<160?"#ff9d91":"#53d9a2"}" stroke="#1b1b1b" stroke-width="${r.value<160?1.5:0}"/>`).join("")}
+        <path id="cursor" d="" stroke="#aaa" stroke-dasharray="3 3"/>
+      </g>
+    </svg><div class="tip" hidden id="tip"></div></div>
   </div>`;
 }
+function selectionBands(rows,days) {
+  const stride=404/(rows.length-1);
+  return rows.map(({day},i)=>days.includes(day)?`<rect x="${Math.max(0,(i-.5)*stride)}" width="${stride*(i===0||i===rows.length-1?.5:1)}" height="177" fill="#53d9a2" opacity=".14"/>`:"").join("");
+}
+function bindPlot(rows) {
+  const plot=$("plot");
+  if(!plot) return;
+  let start=null;
+  const position=e=>{
+    const rect=plot.getBoundingClientRect();
+    return Math.max(0,Math.min(rows.length-1,Math.round(((e.clientX-rect.left)*458/rect.width-34)/404*(rows.length-1))));
+  };
+  const slice=i=>rows.slice(Math.min(i,start),Math.max(i,start)+1).map(r=>r.day);
+  plot.onpointerdown=e=>{
+    start=position(e);
+    plot.setPointerCapture(e.pointerId);
+  };
+  plot.onpointermove=e=>{
+    const i=position(e),r=rows[i],x=i*404/(rows.length-1);
+    if(start!=null) $("brush").innerHTML=selectionBands(rows,slice(i));
+    $("cursor").setAttribute("d",`M${x} 0v177`);
+    $("tip").hidden=false;
+    $("tip").innerHTML=`<strong>${shortDate(r.day)}</strong>　${change(r.value,r.base)}<br>新增 ${r.value} 台 · 对比期 ${r.base} 台`;
+    $("tip").style.left=Math.max(0,Math.min(plot.clientWidth-$("tip").offsetWidth,(x+34)*plot.clientWidth/458+(x>202?-$("tip").offsetWidth-10:10)))+"px";
+  };
+  plot.onpointerup=e=>{
+    if(start==null) return;
+    state.selected=slice(position(e));
+    start=null;
+    renderPanel();
+  };
+  plot.onpointercancel=()=>{start=null;renderPanel()};
+  plot.onpointerleave=()=>{if($("tip")) {$("tip").hidden=true;$("cursor").setAttribute("d","")}};
+}
+function platformTable(rows) {
+  return tableHtml(["平台","新增设备","对比期","变化"],totals(rows).map(r=>
+    cells([r.name,number(r.value),number(r.base),change(r.value,r.base)])),"nums");
+}
+function selectionTools(rows) {
+  const subset=rows.filter(r=>state.selected.includes(r.day));
+  if(!subset.length) return `<div class="insight wrap">${ico("chart",15)}<span class="grow">6 月 25–26 日新增明显下降</span>
+    ${btn("focus","选中这两天"+ico("arrow",14),state.days,"link")}</div>`;
+  return `<div class="selection stack small"><div class="spread">
+    <strong>${subset.length>3?"已选 "+subset.length+" 天":dateLabel(state.selected)} · ${number(sum(subset,"value"))} 台</strong>
+    ${btn("clearSelection","取消选择","","dim")}</div>
+    <div class="wrap">${btn("analyze",ico("spark",14)+"分析所选数据","","link")}${btn("citeReport",ico("at",13)+"引用完整分析","","soft")}</div></div>`;
+}
+function dailyTable(rows) {
+  return tableHtml(["日期","新增设备","对比期","变化"],rows.map(r=>{
+    const on=state.selected.includes(r.day);
+    return `<tr data-act="day" data-arg="${r.day}" class="${on?"chosen":""}"><td>
+      ${btn("day",`<span class="${on?"mint":"dim"}">${on?"☑":"☐"}</span> ${shortDate(r.day)}`,r.day)}</td>
+      <td>${r.value}</td><td>${r.base}</td><td>${change(r.value,r.base)}</td></tr>`;
+  }),"nums");
+}
+function reportPane() {
+  if(!demoDb()||!state.finished) return `<div class="welcome stack">
+    <span class="dim">${ico("chart",25)}</span><h2>还没有分析结果</h2>
+    <p class="dim">${demoDb()?"向 Agent 提问后，在这里查看图表、明细和来源。":"当前连接只提供示例表结构。切换到 duolo 体验增长分析。"}</p>
+    ${demoDb()?btn("suggest","分析新增设备趋势","trend","btn outline"):btn("tab","浏览当前连接的数据表","tables","btn outline")}</div>`;
+  const n=state.days,rows=series(n),total=sum(rows,"value"),base=sum(rows,"base"),split=state.type==="split";
+  const views={chart:"图表",data:"数据",sql:"SQL",source:"来源"};
+  let content;
+  if(state.view==="chart") {
+    content=split?`<div class="stack">${totals(rows).map(r=>`<div class="row small">
+      <span style="width:60px">${r.name}</span><div class="grow" style="height:10px;background:#333;border-radius:3px">
+      <div style="height:100%;background:var(--mint);width:${r.value/total*100}%;border-radius:3px"></div></div>
+      <span style="width:43px;text-align:right">${(r.value/total*100).toFixed(1)}%</span></div>`).join("")}</div>`:chart(rows);
+    content+=selectionTools(rows)+`<div class="spread"><h3>${state.selected.length?"选区":"全期"}平台分布</h3>
+      ${btn("view","查看每日明细"+ico("chev",12),"data","dim small")}</div>`+
+      platformTable(state.selected.length?rows.filter(r=>state.selected.includes(r.day)):rows);
+  } else if(state.view==="data") {
+    content=selectionTools(rows)+dailyTable(rows);
+  } else if(state.view==="sql") {
+    content=`<div class="spread"><strong>按日${split?"及平台":""}汇总</strong>${btn("reportSql",ico("open",13)+"在编辑器打开","","link small")}</div>
+      <pre>${esc(query(n,state.type))}</pre><p class="dim small">同时读取本期与上一等长周期，按日期顺序一一对比。</p>`;
+  } else {
+    content=`<h3>数据来源</h3>${tableHtml(["项目","内容"],[
+      ["连接","duolo · PostgreSQL · 生产（模拟）"],["数据表","public.device"],["字段","created_at、platform"],
+      ["口径","按设备创建日期计数，每行一台设备"],["对比期",shortDate(31-2*n)+" – "+shortDate(30-n)],
+      ["时区","UTC · 2026 年"],["更新时间",state.updated+" · 固定样例快照"],
+    ].map(cells))}${btn("schema","查看 device 表结构","device","btn outline")}`;
+  }
+  const starred=saved.includes(key());
+  return `<div class="spread"><div><h2>${nameOf(state.type)}</h2><small class="dim">${period(n)} · 更新于 ${state.updated}</small></div>
+    <div class="row">${btn("star",ico("star",17,starred),"","ic "+(starred?"gold":""),starred?"取消收藏":"收藏分析")}
+    ${ib("refresh","reset","刷新示例数据")}${ib("export","download",state.selected.length?"导出所选日期 CSV":"导出 CSV")}</div></div>
+    <div class="spread wrap"><div class="segment">${Object.entries(views).map(([v,label])=>btn("view",label,v,state.view===v?"on":"")).join("")}</div>
+      ${btn("period","近 "+n+" 天 "+ico("down",13),"","btn outline")}</div>
+    <div class="kpis">${[["新增设备",number(total)],["日均新增",number(Math.round(total/n))],["较前 "+n+" 天",change(total,base)]].map(([label,v])=>`<div><small class="dim">${label}</small><b>${v}</b></div>`).join("")}</div>
+    ${content}`;
+}
+function schemaPane() {
+  const filtered=tables(state.conn).filter(([name])=>name.includes(state.search.trim().toLowerCase()));
+  return filtered.map(([name,n])=>{
+    const open=state.openTable===name;
+    return `<div class="schema">
+      ${btn("table",`${ico(open?"down":"chev",13)}${ico("table",15)}<span class="grow mono" style="text-align:left">${name}</span><small class="dim">${n} 行</small>`,name)}
+      ${open?`<div class="cols stack">${schema[name].map(([field,ty,tags=[]])=>`<div class="row">
+        <span class="mono">${field}</span><span class="dim grow">${ty}</span>${tags.map(([kind,t])=>`<span class="tag ${kind==="pk"?"gold":kind==="fk"?"blue":""}">${t}</span>`).join("")}</div>`).join("")}
+        <div class="wrap">${btn("askTable",ico("at",13)+"问 Agent 这张表",name,"link")}${btn("peek",ico("open",13)+"预览数据",name,"link")}</div></div>`:""}
+    </div>`;
+  }).join("")||'<p class="dim">没有匹配的表</p>';
+}
+function sqlPane() {
+  const r=state.result;
+  const history=state.history.filter(h=>h.conn===state.conn);
+  return `<div class="spread"><h3>SQL 编辑器</h3><small class="dim">${byId(state.conn).name} · 仅模拟查询</small></div>
+    <textarea id="sql" spellcheck="false" aria-label="SQL 编辑器">${esc(state.sql)}</textarea>
+    <div class="spread">${btn("run",ico("play",12)+"运行","","btn primary")}
+      ${btn("askSql",ico("at",14)+"询问 Agent","","link small")}</div>
+    ${r?`<div id="sqlOutput" class="stack"><div class="spread"><strong>${r.error?"无法预览":r.rows.length+" 行 · 示例结果"}</strong>
+      ${btn("citeResult",ico("at",13)+"引用"+(r.error?"错误":"结果"),"","link small")}</div>
+      ${r.error?`<p class="rose">${r.error}</p>`:tableHtml(r.head,r.rows.map(cells))}</div>`:""}
+    <hr><h3>执行历史</h3>
+    ${history.map(({sql,label,meta})=>btn("historySql",`<div class="stack grow" style="text-align:left"><strong>${label}</strong><span class="mono ellipsis dim">${esc(sql)}</span></div><small class="dim">${meta}</small>`,sql,"btn outline")).join("")||'<p class="dim">还没有执行记录</p>'}`;
+}
+function renderPanel(reset=false) {
+  const el=$("panel"),scroll=reset?0:$("workspace")?.scrollTop||0;
+  el.hidden=!state.panel;
+  el.classList.toggle("wide",state.wide);
+  if(!state.panel) return;
+  const db=byId(state.conn),tabs={report:"分析结果",tables:"数据表",sql:"SQL"};
+  const active=state.tab==="report"&&demoDb()&&state.finished;
+  el.innerHTML=`<div class="panel-top">
+    <div class="spread">
+      ${btn("connections",`${ico("db")}${db.name}<small class="dim kind">${db.kind}</small><span class="tag ${db.prod?"prod":""}">${db.env}</span>${ico("down",13)}`,"","picker")}
+      ${btn("permissions",ico("lock",13)+modes[level()]+ico("down",12),"","permission","管理当前任务的 Agent 权限")}
+    </div>
+    ${state.pending?btn("pending",`待确认 · ${byId(state.pending.conn).name} ${state.pending.write&&(state.pending.once||state.access[state.pending.conn]!=="none")?"写入":"只读申请"} ${ico("arrow",14)}`,"","btn gold"):""}
+    <div class="row tabs">${Object.entries(tabs).map(([id,t])=>btn("tab",t,id,state.tab===id?"on":"")).join("")}
+      <span class="grow"></span>${ib("runs","history","分析历史")}${ib("wide",state.wide?"shrink":"expand","切换工作区宽度","","desktop")}${ib("toggle","x","收起面板")}</div>
+    </div>
+    <div id="workspace"><div class="workspace stack">
+    ${state.tab==="report"?reportPane():state.tab==="sql"?sqlPane():
+      `<label class="search row dim">${ico("search",15)}<input id="search" placeholder="搜索表名" value="${esc(state.search)}"></label>
+        <div id="tables">${schemaPane()}</div>`}
+    </div></div>
+    ${active?`<div class="spread" style="padding:12px 18px;border-top:1px solid var(--line)">
+      <span class="row dim small">${ico("db",13)} duolo · device</span>
+      ${state.selected.length?btn("citeDays",ico("at",14)+"引用所选 "+state.selected.length+" 天","","btn primary"):btn("citeReport",ico("at",14)+"引用分析结果","","btn primary")}</div>`:""}`;
+  $("workspace").scrollTop=scroll;
+  bindPlot(series(state.days));
+}
 
-render();
+
+let mode="chat", preview=false, rawInput="";
+function contextText(ref) {
+  if(ref.file||ref.git) return `[项目上下文 · ${ref.label}]`;
+  if(ref.sql) return `[${ref.label}]\n${ref.sql}${ref.sample?"\n"+ref.sample:""}`;
+  if(ref.code) return "[示例代码 register.kt] if (notificationsEnabled) registerDevice()";
+  if(ref.table) return `[表 ${ref.label}] ${schema[ref.table].map(c=>c[0]).join(", ")}`;
+  if(ref.days) return `[duolo.device · 新增设备 · 对比前 ${ref.n} 天]\n`+series(ref.n).filter(r=>ref.days.includes(r.day))
+    .map(r=>`${shortDate(r.day)}：${r.value} 台，对比期 ${r.base} 台`).join("\n");
+  if(ref.n) {
+    const rows=series(ref.n);
+    return `[duolo.device · ${ref.label} · ${period(ref.n)}] 新增 ${sum(rows,"value")} 台，对比期 ${sum(rows,"base")} 台\n${query(ref.n,ref.type)}`;
+  }
+  return `[数据库 ${ref.label} · ${byId(ref.conn).kind}] 请通过当前任务获授权的数据库工具查询。`;
+}
+function renderMode() {
+  const terminal=mode==="term";
+  $("chat").classList.toggle("terminal",terminal);
+  $("draft").hidden=terminal;
+  $("native").hidden=!terminal;
+  if(!terminal) return updateInput();
+  $("native").innerHTML=`<div class="row"><span class="mint">❯</span><input id="nativeInput" placeholder="Agent 原生输入（模拟）" value="${esc(rawInput)}" class="grow"></div>
+    ${preview&&state.chips.length?`<pre id="payload">${esc(state.chips.map(contextText).join("\n\n"))}</pre>`:""}
+    <div class="row rail">${btn("terminalRefs",ico("at",14)+"<span>引用上下文</span>","","soft","引用上下文 · ⌘⇧U / Ctrl+Shift+U")}
+      <div class="wrap">${state.chips.map(chip).join("")}</div>
+      ${state.chips.length?btn("preview",preview?"收起":"预览","","link")+btn("insertRefs","插入 ↗","","btn outline"):""}
+      <span class="grow"></span>${state.busy?btn("stop","停止","","btn"):""}</div>`;
+}
+function insertRefs() {
+  if (state.busy||state.pending) return toast("请等终端恢复输入后再插入");
+  const tokens=state.chips.map(ref=>{
+    const name=ref.table?"db:"+byId(ref.conn).name+"."+ref.table:ref.icon==="db"?"db:"+ref.label:ref.conn?"result:"+byId(ref.conn).name:"ref";
+    const token="@"+name+"~"+(state.inserted.size+1).toString(16).padStart(4,"0");
+    state.inserted.set(token,ref);
+    return token;
+  });
+  const box=$("nativeInput");
+  const offset=state.caret??rawInput.length;
+  box.setRangeText(" "+tokens.join(" ")+" ",offset,offset,"end");
+  const pos=state.caret=box.selectionStart;
+  rawInput=box.value;
+  state.chips=[];
+  preview=false;
+  renderFrame();
+  renderMode();
+  $("nativeInput").focus();
+  $("nativeInput").setSelectionRange(pos,pos);
+}
+function render(bottom=false,reset=false) {
+  renderFrame();
+  renderMode();
+  renderChat(bottom);
+  renderPanel(reset);
+}
+function chooseConn(id) {
+  if(id===state.conn) return;
+  Object.assign(state,{conn:id,selected:[],openTable:null,search:"",result:null,
+    sql:`SELECT * FROM "${tables(id)[0][0]}" LIMIT 5`,tab:id==="duolo"?"report":"tables"});
+}
+function openReport(type,n) {
+  chooseConn("duolo");
+  Object.assign(state,{panel:true,tab:"report",type,days:n,selected:[],view:"chart",finished:true});
+  if(innerWidth<=1150) sideOpen=false;
+  render(false,true);
+}
+function editSql(sql) {
+  Object.assign(state,{panel:true,tab:"sql",sql,result:null});
+  render(false,true);
+}
+function runSample() {
+  const sql=state.sql.trim().replace(/;$/,"").trim();
+  const peek=sql.match(/^select\s+\*\s+from\s+"?(\w+)"?\s+limit\s+(\d+)$/i);
+  const preset=ranges.find(n=>[query(n),query(n,"split")].includes(sql));
+  let result;
+  if(preset&&demoDb()) {
+    const split=sql.includes("platform");
+    const rows=series(2*preset).flatMap(r=>split?platforms.map((p,i)=>[shortDate(r.day),p,r.current[i]]):[[shortDate(r.day),r.value]]);
+    result={head:split?["day","platform","new_devices"]:["day","new_devices"],rows};
+  } else if(peek&&tables(state.conn).some(([t])=>t===peek[1])) {
+    const name=peek[1],head=schema[name].map(c=>c[0]);
+    const rows=Array.from({length:name==="relay_transient"?0:Math.min(+peek[2],5)},(_,i)=>head.map(field=>({
+      id:"demo_"+(i+1),name:"Sample "+(i+1),platform:platforms[i%4],created_at:shortDate(30-i),
+      duration_ms:(i+1)*500,push_token:"••••",key:"item_"+i,value:"demo"
+    })[field]||"—"));
+    result={head,rows};
+  } else if(/^select\s+1$/i.test(sql)) result={head:["1"],rows:[[1]]};
+  else result={error:"原型只预览内置分析 SQL、SELECT 1 和 SELECT * FROM 表名 LIMIT 5。没有执行此语句。"};
+  state.result={...result,sql};
+  if(!result.error) state.history.unshift({conn:state.conn,label:"手动查询",sql,meta:result.rows.length+" 行"});
+  renderPanel(true);
+}
+function recordAnalysis(n,type) {
+  state.finished=true;
+  state.runs.unshift({n,type,time:state.updated});
+  for(const t of ["trend","split"]) state.history.unshift({conn:"duolo",sql:query(n,t),label:"Agent · "+nameOf(t),meta:t==="trend"?n*2+" 行":n*8+" 行"});
+}
+function complete(p) {
+  state.busy=null;
+  if(p.write) {
+    state.cleaned=true;
+    state.messages.push({html:'<p>模拟写入已完成，46 行受影响。没有连接真实数据库。</p>'});
+    state.history.unshift({conn:"duolo",sql:sqlWrite,label:"Agent · 模拟写入",meta:"46 行"});
+  } else if(p.type==="catalog") {
+    const list=tables(p.conn);
+    state.messages.push({html:`<p>${byId(p.conn).name} 有 ${list.length} 张示例表。点击表名可查看结构。</p>
+      <div class="wrap">${list.map(([name])=>btn("gotoTable",ico("table",14)+name,p.conn+":"+name,"btn")).join("")}</div>`});
+  } else if(p.type==="table") {
+    state.messages.push({html:`<p><strong>${byId(p.conn).name} · ${p.table}</strong> 有 ${schema[p.table].length} 个示例字段。</p>
+      ${tableHtml(["字段","类型"],schema[p.table].map(([name,ty])=>cells([name,ty])))}
+      ${btn("gotoTable","打开数据表"+ico("arrow",13),p.conn+":"+p.table,"link small")}`});
+  } else if(p.type==="result") {
+    state.messages.push({html:`<p>已收到 ${esc(p.result.label)}。以下是这次引用的内容。</p><pre>${esc(contextText(p.result))}</pre>
+      <p>本地原型仅演示引用传递。可以用示例问题体验预设分析。</p>`});
+  } else {
+    const t=p.type==="split"?"split":"trend";
+    state.messages.push(answer(p.type,p.n,p.days));
+    state.updated=new Date().toTimeString().slice(0,5);
+    recordAnalysis(p.n,t);
+    chooseConn("duolo");
+    Object.assign(state,{type:t,days:p.n,selected:p.days,tab:"report",view:"chart",panel:!isMobile()});
+  }
+  render(true,true);
+}
+function runAgent(p) {
+  state.pending=null;
+  let i=0;
+  const steps=p.write?["正在模拟写入…"]:["catalog","table","result"].includes(p.type)?["正在读取引用…"]:
+    ["正在查看 device 表结构…","正在对比两个周期的新增设备…",p.type==="code"?"正在核对注册逻辑和发布记录…":"正在核对平台变化…"];
+  function tick() {
+    if(i===steps.length) return complete(p);
+    state.busy=steps[i++];
+    render(true);
+    timer=setTimeout(tick,470);
+  }
+  tick();
+}
+function genericAnswer(kind) {
+  const text={
+    review:`<p><strong>设备注册依赖了推送权限。</strong> 这会让拒绝通知的用户跳过注册。</p>
+      <pre>// register.kt\nif (notificationsEnabled) registerDevice()</pre>
+      <p>建议先注册设备，获得权限后再绑定推送令牌。补两个测试，分别覆盖拒绝权限和稍后开启权限的情况。</p>`,
+    git:`<p>示例提交调整了设备注册流程。建议回归首次启动、拒绝通知后重新启动，以及从旧版本升级的场景。</p>`,
+    project:`<p>Duolo 把项目、任务和 Agent 会话放在同一个工作区。</p><p>桌面界面在 <code>app/</code>，任务生命周期由 <code>duolo-engine</code> 管理，终端会话由 <code>duolo-pty</code> 管理。</p>`,
+  };
+  return {html:text[kind]+`<div class="suggestions wrap">${suggestion("git","查看近期变更")}${suggestion("review","审阅注册逻辑")}</div>`};
+}
+function send(native=false) {
+  if(state.busy||state.pending) return toast("请先处理当前步骤");
+  let text=(native?rawInput:$("input").value).trim();
+  const refs=native?[]:state.chips;
+  if(native) for(const [token,ref] of state.inserted) {
+    if(text.includes(token)) {refs.push(ref);text=text.replaceAll(token,"").trim()}
+  }
+  if(!text) return;
+  const selected=refs.find(r=>r.days);
+  const report=refs.find(r=>r.n);
+  const table=refs.find(r=>r.table)?.table;
+  const result=refs.find(r=>r.sql);
+  const conn=refs.find(r=>r.conn)?.conn||state.conn;
+  const write=/清掉|清除|清理|删除|update|delete/i.test(text)&&refs.some(r=>r.conn);
+  const code=refs.some(r=>r.code)||/排查|代码|发布/.test(text);
+  const split=/拆分|分布|平台对比/.test(text);
+  const n=selected?.n||Number(text.match(/(30|14|7)\s*天/)?.[1])||(/两周/.test(text)?14:report?.n||state.days);
+  const type=result?"result":!table&&!report&&refs.some(r=>r.icon==="db")&&/哪些表|表列表|有什么表|所有表|列出表/.test(text)?"catalog":conn!=="duolo"||table&&(!/新增|增长/.test(text)||table!=="device")?"table":
+    code?"code":split?"split":selected?"selection":"trend";
+  const p={write,type,n,conn,table:table||tables(conn)[0][0],result,days:selected?.days|| (code?[25,26]:[])};
+  state.messages.push({user:text,refs});
+  if(native) {rawInput="";state.caret=null;state.inserted.clear()}
+  else {
+    $("input").value="";
+    state.chips=[];
+  }
+  preview=false;
+  state.wide=false;
+  if(isMobile()) state.panel=false;
+  const hasData=refs.some(r=>r.conn)||/增长|降幅|新增|数据库|趋势/.test(text);
+  if(!hasData&&!write&&!text.includes("@")&&(code||refs.length||/提交|项目|审阅/.test(text))) {
+    state.messages.push(genericAnswer(refs.some(r=>r.git)||text.includes("提交")?"git":code||text.includes("审阅")?"review":"project"));
+  } else if(write&&(text!==prompts.clean||conn!=="duolo"||state.cleaned)) {
+    state.messages.push({html:state.cleaned?"示例清理已完成，无需重复执行。":"未执行操作。原型只演示「写入前确认」中的预设语句。"});
+  } else if(native&&text.includes("@")) {
+    state.messages.push({html:"终端原生 @ 由命令行 Agent 处理。点「@ 引用」可添加 Duolo 上下文。"});
+  } else if(!write&&!table&&!result&&!code&&!selected&&!report&&type!=="catalog"&&!/设备|增长|新增|分析|平台|趋势/.test(text)) {
+    state.messages.push({html:"这是离线演示，请从「示例问题」中选择一个场景。"});
+  } else if(state.access[conn]==="none"||write&&state.access[conn]!=="write") {
+    state.pending=p;
+  } else return runAgent(p);
+  render(true);
+}
+function begin(kind) {
+  clearTimeout(timer);
+  state=fresh();
+  $("input").value="";
+  rawInput="";
+  preview=false;
+  if(innerWidth<=1150) sideOpen=false;
+  if(kind==="example") {
+    state.messages=[{user:prompts.trend,refs:[dbRef("duolo")]},answer("trend",14,[])];
+    recordAnalysis(14,"trend");
+  } else if(kind==="reset") {
+    state.access.duolo="none";
+    state.chips=[dbRef("duolo")];
+    $("input").value=prompts.trend;
+    send();
+    return;
+  } else if(kind==="review") {
+    state.access.duolo="none";
+    state.messages=[{user:prompts.review,refs:[codeRef]},genericAnswer("review")];
+  } else if(kind==="new") {
+    state.access.duolo="none";
+    state.tab="tables";
+    }
+  state.panel=kind==="example"&&!isMobile();
+  render(false,true);
+  $("timeline").scrollTop=0;
+}
+
+
+let menuType="",items=[],focusIndex=0,mention=null;
+function closeMenu() {
+  $("menu").hidden=true;
+  menuType="";
+  mention=null;
+}
+function pop(el,html,type,width=280) {
+  const menu=$("menu");
+  menu.hidden=false;
+  menuType=type;
+  menu.innerHTML=html;
+  menu.style.width=width+"px";
+  const box=el.getBoundingClientRect();
+  const above=box.top>innerHeight*.52;
+  menu.style.maxHeight=Math.min(410,above?box.top-18:innerHeight-box.bottom-18)+"px";
+  menu.style.left=Math.min(innerWidth-menu.offsetWidth-10,Math.max(10,box.left))+"px";
+  menu.style.top=(above?box.top-menu.offsetHeight-6:box.bottom+6)+"px";
+  focusIndex=0;
+  menu.scrollTop=0;
+}
+const group=t=>`<div class="group">${esc(t)}</div>`;
+const option=(act,label,arg,on,sub="")=>btn(act,`<span class="grow">${label}</span><small class="dim">${sub}</small>${on?ico("check",14):""}`,arg);
+const fileRef={icon:"code",label:"README.md",file:true};
+const gitRef={icon:"history",label:"最近的提交",git:true};
+function references(typed=false,browseData=false,term="") {
+  const input=$("input"),cursor=input.selectionStart;
+  const hit=typed&&input.value.slice(0,cursor).match(/(?:^|\s|[\u4e00-\u9fff])@([^\s@]*)$/);
+  if(typed&&!hit) return closeMenu();
+  const search=(hit?hit[1]:term).toLowerCase();
+  if(!browseData) mention=hit?[cursor-search.length-1,cursor]:null;
+  const groups=[
+    ["文件与代码",[codeRef,fileRef,gitRef]],
+    ["数据库",CONNS.map(c=>dbRef(c.id))],
+    [byId(state.conn).name+" · 数据表",tables(state.conn).map(([name])=>tableRef(name))],
+  ];
+  const reports=[...new Set([...(state.finished?[key()]:[]),...state.runs.map(r=>r.type+"-"+r.n),...saved])];
+  if(reports.length) groups.splice(1,0,["分析结果",reports.map(k=>reportRef(k.split("-")[0],+k.split("-")[1]))]);
+  if(state.selected.length) groups.unshift(["当前选区",[selectedRef()]]);
+  if(state.result) groups.unshift(["SQL 编辑器",[resultRef()]]);
+  if(browseData) {
+    const files=groups.findIndex(([name])=>name==="文件与代码");
+    groups.splice(files,1);
+  } else if(!search&&!state.finished&&!state.panel&&!state.chips.some(r=>r.conn)) {
+    groups.splice(0,groups.length,["项目",[fileRef,codeRef,gitRef]],
+      ["更多上下文",[{icon:"db",label:"数据库、表与分析结果",browse:true}]]);
+  }
+  if(!search&&!browseData&&state.recent.length) groups.unshift(["最近使用",state.recent]);
+  items=[];
+  let html="";
+  for(const [title,refs] of groups) {
+    const matches=refs.filter(r=>(title+" "+r.label).toLowerCase().includes(search));
+    if(matches.length) html+=group(title)+matches.map(ref=>{
+      items.push(ref);
+      const meta=ref.browse?ico("chev",13):ref.icon==="db"?modes[state.access[ref.conn]]:"";
+      return btn("reference",`${ico(ref.icon,15)}<span class="grow ellipsis">${esc(ref.label)}</span><small class="dim">${meta}</small>`,items.length-1,items.length===1?"focused":"");
+    }).join("");
+  }
+  const terminal=mode==="term";
+  const searchBox=terminal?`<input id="refSearch" placeholder="搜索上下文" value="${esc(term)}">`:"";
+  pop($(terminal?"native":"draft"),searchBox+(html||group("没有匹配的上下文")),"refs",355);
+  if(terminal) $("refSearch").focus(); else input.focus();
+}
+function resultRef() {
+  const r=state.result;
+  return {icon:"table",label:byId(state.conn).name+(r.error?" · SQL 错误":" · 查询结果 "+r.rows.length+" 行"),conn:state.conn,
+    sql:r.sql,sample:r.error||"前 5 行预览\n"+[r.head,...r.rows.slice(0,5)].map(row=>row.join(" | ")).join("\n")};
+}
+function toggleSaved() {
+  const k=key(),remove=saved.includes(k);
+  saved=remove?saved.filter(id=>id!==k):[k,...saved];
+  try { localStorage.setItem(storageKey,JSON.stringify(saved));toast(remove?"已取消收藏":"已保存分析定义到本机"); }
+  catch { toast("当前浏览器仅在本次打开期间保留收藏"); }
+  renderSidebar();
+  renderPanel();
+}
+function download() {
+  const rows=series(state.days).filter(r=>!state.selected.length||state.selected.includes(r.day));
+  const data=state.type==="split"?
+    [["平台","新增设备","对比期"],...totals(rows).map(r=>[r.name,r.value,r.base])]:
+    [["日期","新增设备","对比期"],...rows.map(r=>[shortDate(r.day),r.value,r.base])];
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob(["\ufeff"+data.map(row=>row.join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}));
+  a.download="duolo-"+key()+(state.selected.length?"-selected":"")+".csv";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),500);
+}
+function suggest(id) {
+  if(id==="clean") return draft(prompts.clean,[dbRef("duolo")]);
+  if(id==="code") return draft(prompts.code,[{...selectedRef(),days:[25,26],label:"新增设备 · 06/25、06/26"},codeRef]);
+  if(id==="review") return draft(prompts.review,[codeRef]);
+  if(id==="git") return draft(prompts.git,[gitRef]);
+  if(id==="project") return draft(prompts.project,[fileRef]);
+  draft(prompts[id],[dbRef("duolo")]);
+}
+function currentChat() {
+  state.wide=false;
+  if(isMobile()) state.panel=false;
+  if(innerWidth<=1150) sideOpen=false;
+  render(true);
+}
+function approve(read,once=false) {
+  const p=state.pending;
+  if(read&&!once) state.access[p.conn]="read";
+  if(read&&p.write) {p.once=once;return render(true)}
+  runAgent(p);
+}
+const actions={
+  side(){sideOpen=!sideOpen;renderSidebar()},
+  new:()=>switchTask(nextId++),task:id=>switchTask(+id),
+  demo(_,el){pop(el,group("示例任务")+btn("task","审阅注册逻辑",211)+btn("example","设备增长分析")+btn("reset","从首次授权开始")+btn("clean","预览写入确认"),"demo",220)},
+  tools(_,el){pop(el,btn("refs",ico("at")+"引用上下文")+btn("toggle",ico("db")+"数据面板"),"tools",185)},
+  reset(){if(taskId!==212) switchTask(212);if(taskId===212)begin("reset")},
+  example(){if(taskId!==212) switchTask(212);if(taskId===212)begin("example")},
+  clean:()=>suggest("clean"),chat:currentChat,pending:currentChat,
+  mode(arg){
+    mode=arg;
+    render();
+  },
+  insertRefs,
+  preview(){preview=!preview;renderMode()},
+  terminalRefs(){preview=false;renderMode();references()},
+  refs(){preview=false;renderMode();references()},
+  inspectRef(i){pop($("draft"),`<pre>${esc(contextText(state.chips[i]))}</pre>`,"inspectRef",360)},
+  reference(arg) {
+    if(items[+arg].browse) return references(false,true);
+    if(mention) $("input").setRangeText("",...mention,"end");
+    const ref=items[+arg];
+    closeMenu();
+    draft("",[ref]);
+  },
+  remove(i){state.chips.splice(i,1);renderFrame();renderMode()},
+  examples(_,el){
+    const ids=state.finished?["code","split","trend","review","git","project"]:["review","project","git","trend"];
+    pop(el,ids.map(k=>btn("suggest",prompts[k],k)).join(""),"examples",320)
+  },
+  suggest,send:()=>send(),stop(){
+    clearTimeout(timer);state.busy=null;
+    state.messages.push({html:"已停止。"});render(true);
+  },
+  once:()=>approve(true,true),grant:()=>approve(true),approve:()=>approve(false),
+  deny(){
+    state.pending=null;
+    state.messages.push({html:"已拒绝本次申请，没有执行操作。"+btn("retry","重新申请","","link small")});
+    render(true);
+  },
+  retry(_,el) {
+    const idx=Array.from($("messages").children).indexOf(el.closest(".agent"));
+    const last=state.messages[idx-1];
+    if(last?.user) draft(last.user,last.refs);
+  },
+  log(i){const m=state.messages[i];m.open=!m.open;renderChat()},
+  step(arg){const [i,j]=arg.split("-").map(Number),m=state.messages[i];m.step=m.step===j?null:j;renderChat()},
+  edit(arg){const [i,j]=arg.split("-");chooseConn("duolo");editSql(state.messages[i].steps[j][1])},
+  toggle(){state.panel=!state.panel;state.wide=false;render()},
+  wide(){state.wide=!state.wide;render()},
+  tab(tab){state.tab=tab;renderPanel(true)},
+  connections(_,el){
+    pop(el,group("项目连接")+CONNS.map(c=>option("conn",ico("db",14)+" "+c.name,c.id,c.id===state.conn,c.env+" · "+modes[state.access[c.id]])).join(""),"connections");
+  },
+  conn(id){chooseConn(id);renderPanel(true)},
+  permissions(_,el){pop(el,group(byId(state.conn).name+" · 当前任务的 Agent 权限")+
+    Object.entries(modes).map(([id,label])=>option("permission",label,id,level()===id)).join(""),"permissions",237)},
+  permission(id) {
+    state.access[state.conn]=id;
+    if(state.pending?.conn===state.conn) state.pending.once=false;
+    if(state.pending?.conn===state.conn&&id!=="none"&&!state.pending.write) return runAgent(state.pending);
+    render();
+  },
+  runs(_,el){
+    pop(el,group("本任务 · 分析历史")+(state.runs.map(r=>option("report",nameOf(r.type)+" · "+r.n+" 天",r.type+"-"+r.n,false,r.time)).join("")||group("还没有分析记录")),"runs");
+  },
+  report(k){const [t,n]=k.split("-");openReport(t,+n)},
+  star:toggleSaved,export:download,
+  refresh(){
+    state.updated=new Date().toTimeString().slice(0,8);
+    recordAnalysis(state.days,state.type);
+    renderPanel();toast("已刷新固定示例快照");
+  },
+  period(_,el){pop(el,ranges.map(n=>option("range","近 "+n+" 天",n,n===state.days)).join(""),"period",140)},
+  range(n){state.days=+n;state.selected=[];recordAnalysis(state.days,state.type);renderPanel(true)},
+  view(v){state.view=v;renderPanel(true)},
+  focus(n){
+    chooseConn("duolo");
+    Object.assign(state,{panel:true,tab:"report",view:"chart",type:"trend",days:+n,selected:[25,26],finished:true});
+    render(false,true);
+  },
+  day(d){
+    state.selected=state.selected.includes(+d)?state.selected.filter(day=>day!==+d):[...state.selected,+d].sort((a,b)=>a-b);
+    renderPanel();
+  },
+  clearSelection(){state.selected=[];renderPanel()},
+  analyze(){draft("分析所选日期的新增变化，哪个平台差异最大？",[selectedRef()])},
+  citeDays(){draft("",[selectedRef()])},
+  citeReport(){draft("",[reportRef(state.type,state.days)])},
+  table(name){state.openTable=state.openTable===name?null:name;renderPanel()},
+  schema(name){state.tab="tables";state.openTable=name;state.search="";renderPanel(true)},
+  gotoTable(arg){const [id,t]=arg.split(":");chooseConn(id);state.panel=true;actions.schema(t);renderFrame()},
+  peek(name){editSql(`SELECT * FROM "${name}" LIMIT 5`);runSample()},
+  askTable(name){draft("帮我看看这张表有哪些字段。",[tableRef(name)])},
+  reportSql(){editSql(query(state.days,state.type))},
+  historySql:editSql,run:runSample,
+  citeResult(){draft("",[resultRef()])},
+  askSql(){draft("看看这条 SQL。",[{icon:"code",label:byId(state.conn).name+" · SQL",conn:state.conn,sql:state.sql}])},
+};
+document.addEventListener("focusout",e=>{
+  if(e.target.id==="nativeInput") state.caret=e.target.selectionStart;
+});
+document.addEventListener("click",e=>{
+  const el=e.target.closest("[data-act]");
+  if(innerWidth<=1150&&sideOpen&&!e.target.closest("#side,[data-act=side]")) {sideOpen=false;renderSidebar()}
+  if(el?.dataset.act==="reference") return actions.reference(el.dataset.arg);
+  if(e.target!==$("input")&&e.target.id!=="refSearch") closeMenu();
+  if(el) actions[el.dataset.act](el.dataset.arg,el);
+});
+document.addEventListener("input",e=>{
+  const target=e.target;
+  if(target.id==="input") {
+    updateInput();
+    references(true);
+  }
+  if(target.id==="search"){state.search=target.value;$("tables").innerHTML=schemaPane()}
+  if(target.id==="sql") {
+    state.sql=target.value;
+    if(state.result&&state.sql!==state.result.sql) {
+      state.result=null;
+      $("sqlOutput")?.remove();
+    }
+  }
+  if(target.id==="nativeInput") {rawInput=target.value;state.caret=target.selectionStart}
+  if(target.id==="refSearch"&&!e.isComposing) references(false,false,target.value);
+});
+document.addEventListener("keydown",e=>{
+  if(e.isComposing) return;
+  if(e.key==="Escape") {
+    if(menuType) {closeMenu();if(mode==="term") $("nativeInput").focus()}
+    else if(state.wide) actions.wide();
+    return;
+  }
+  if((e.ctrlKey||e.getModifierState("Meta"))&&e.shiftKey&&e.code==="KeyU") {
+    e.preventDefault();currentChat();actions.terminalRefs();return;
+  }
+  if(e.target.id==="sql"&&e.key==="Enter"&&(e.ctrlKey||e.getModifierState("Meta"))) {e.preventDefault();runSample();return}
+  if(e.target.id==="nativeInput"&&e.key==="Enter"){e.preventDefault();send(true);return}
+  if(e.target!==$("input")&&e.target.id!=="refSearch") return;
+  if(menuType==="refs"&&items.length) {
+    const buttons=$("menu").querySelectorAll("button");
+    if(e.key==="ArrowUp"||e.key==="ArrowDown") {
+      e.preventDefault();
+      buttons[focusIndex].classList.remove("focused");
+      focusIndex=(focusIndex+(e.key==="ArrowUp"?-1:1)+items.length)%items.length;
+      buttons[focusIndex].classList.add("focused");
+      buttons[focusIndex].scrollIntoView({block:"nearest"});
+      return;
+    }
+    if(e.key==="Enter"||e.key==="Tab") {e.preventDefault();actions.reference(focusIndex);return}
+  }
+  if(e.target===$("input")&&e.key==="Enter"&&!e.shiftKey) {e.preventDefault();closeMenu();send()}
+});
+window.addEventListener("resize",()=>{closeMenu();if(innerWidth<=1150){sideOpen=false;renderSidebar()}});
+begin("example");
 </script>
 </body>
 </html>

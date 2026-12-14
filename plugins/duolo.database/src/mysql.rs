@@ -53,8 +53,14 @@ async fn execute(conn: &mut MySqlConnection, database: &str, op: &Operation) -> 
         conn.execute("SET SESSION TRANSACTION READ ONLY").await?;
     }
     conn.execute("START TRANSACTION").await?;
-    let (sql, params) = statement(op, TABLES, COLUMNS, Some(op.schema.as_deref().unwrap_or(database)));
-    let stmt = conn.prepare(sql).await?;
+    let (sql, params) = statement(
+        op,
+        TABLES,
+        COLUMNS,
+        Some(op.schema.as_deref().unwrap_or(database)),
+        "locate(lower(?), lower(name)) > 0",
+    );
+    let stmt = conn.prepare(&sql).await?;
     ensure!(op.action != Action::Query || !stmt.columns().is_empty(), "{}", t("db.queryNeedsRows"));
     ensure!(stmt.parameters() == Some(Either::Right(params.len())), "{}", t("db.parameterCount"));
     let mut q = stmt.query();

@@ -1,3 +1,4 @@
+import { DatabaseTask } from "./DatabaseTask";
 import type { PluginWindowProps } from "../../ui";
 import { DatabaseDialog } from "./DatabaseDialog";
 
@@ -7,3 +8,4 @@ export const views = {
   database: ({ ctx, project, task, onDone }: PluginWindowProps) =>
     project ? <DatabaseDialog ctx={ctx} project={project} initialTask={task ?? null} onDone={onDone} /> : null,
 };
+export const taskViews = { database: DatabaseTask };

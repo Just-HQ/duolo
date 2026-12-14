@@ -296,6 +296,19 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - 不允许 `unsafe`，只有调用系统接口的地方例外（进程树、按键监听），带 SAFETY 注释。
 - 提交前：`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`、`cargo test --workspace`。
 
+## 任务底栏与上下文
+
+Chat 和终端共享选中的引用。Chat 可以直接输入 `@` 引用内容，也可以点输入框右侧的「+」选择图片或上下文。已选引用显示在输入框内，点名称预览，点「×」移除。终端原生输入交给 Agent，Duolo 在任务底栏提供引用入口，点「插入」只写入短标识，用户自己按回车发送。两种模式都可以用 ⌘⇧U 打开引用选择器，预览或移除引用。
+
+终端的 `TaskFooter` 与侧栏底部共用 34px 高度，打开下方 Shell 后仍固定在任务底部。左侧放常用工具，中间显示当前选择和对应操作，右侧显示任务动态。窄窗口优先保留操作，选中的内容可横向滚动。Chat 在输入区复用引用选择器和动态入口。
+
+内置任务面板通过 `PluginTaskProps.onSource` 发布 `TaskSource`，可以单独提供以下任一能力。
+
+- `choices` 提供 `@` 菜单入口，`suggestions` 提供已知的搜索结果。例如文件、代码改动、测试报告都可以作为引用。选择引用只更新草稿。子菜单可用 `search` 按需检索，用 `more` 加载下一页。带有 `source` 和 `version` 的引用随资源版本失效而从草稿与最近使用中移除。插件可以用 `presentation` 声明表格预览。
+- `activity` 提供一条可点击的摘要，点击打开对应面板。等待用户决定时设置 `attention`。已打开面板的摘要自动隐藏，其他面板优先显示待处理项，多余的折叠到「+N」。例如构建进度、审阅请求只需提供动态，无须注册引用入口。
+
+面板没有可用内容时调用 `onSource(null)`。底栏不判断插件 ID，也不负责执行插件自己的操作。宿主在工具调用完成后发送 `TaskActivity`，只携带任务和插件标识。对应视图通过 `activityRevision` 感知变动，按需向插件读取摘要。
+
 ## 项目数据库
 
 数据库是默认启用的内置插件 `duolo.database`。在「设置 → 插件」关闭后，项目和任务的数据库入口会收起，已打开的窗口会关闭。正在运行的 Agent 的数据库请求随即被拒绝；之后启动的 Agent 不会附带数据库 MCP 配置或令牌。重新启用后可使用原来的连接和任务授权。关闭期间启动的 Agent 需要重新启动才能取得令牌。
@@ -304,7 +317,9 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 
 选中保存的连接后，在「查询」页运行只读查询（⌘↵）或执行写入，在「表结构」页浏览表与列，在「执行记录」页把执行过的 SQL 放回查询页。每次执行打开一个独立连接并运行一条 SQL。需要事务一致性的改动须放在同一条语句内。每次最多展示 200 行，结果数据预算为 512 KiB；截断会显示在结果中。MySQL 和 MariaDB 的部分 DDL 会按服务器规则隐式提交。执行记录只保存在当前桌面进程的内存里。
 
-连接的「Agent 权限」一页设置权限：「项目里的任务默认」对所有没单独设过的任务生效（包括以后新建的），默认是不能用；每个任务也可以单独设为不能用、只读或可读写，或恢复默认。权限记在 `state.json`（连接的 `default_access`、任务的 `databases`），重启后仍然有效，撤销影响后续请求。能用数据库的任务在标题栏显示数据库图标，点开就是这个任务的权限；从任务的右键菜单打开「数据库」也一样。数据库用户本身的权限仍然生效。查询返回给 Agent 的数据可能进入该 Agent 的模型上下文，给生产库授权时可以选用只读数据库账号。
+项目设置中的「Agent 权限」可以设置项目默认权限，初始为不可用。任务可以单独指定不可用、只读、写入前确认或读写，也可以恢复继承。授权由宿主的插件授权接口保存，撤销影响后续请求。已有的读写权限仍然允许直接执行。需要逐条批准写入时，选择「写入前确认」。数据库用户本身的权限仍然生效。
+
+配置连接后，本地任务工具栏会显示数据库入口，可在右侧切换连接、授权、查看 Agent 最近的操作、浏览表并执行只读查询。SQL、报错、结果样例等随消息发送后可能进入会话记录和模型上下文。详见[任务面板与上下文](plugin-database.md#任务面板与上下文)。
 
 「只读」由 Duolo 把查询放进只读事务（SQLite 用只读方式打开并拦下 `ATTACH`、`PRAGMA`、扩展）、并要求查询返回结果列来保证，挡得住误操作，
 但不是数据库的权限边界：只读事务里仍能调用有副作用的函数（例如 PostgreSQL 的 `pg_terminate_backend`）；Agent 和 Duolo 以同一个用户运行，
@@ -314,4 +329,4 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - 数据库是内置插件 `duolo.database`（`plugins/duolo.database`，见 [plugin-database.md](plugin-database.md)），只通过插件接口和内核打交道：连接存在插件自己的存储，密码用 `secrets:own`，授权用 `grants:own`。
 - 桌面编辑器和任务工具共用 `duolo-db` 的执行入口。驱动目录在插件的 `DRIVERS`，SQLite 使用 rusqlite，PostgreSQL 使用 postgres，MySQL 与 MariaDB 共用 SQLx 的 MySQL 驱动。扩展驱动时需实现连接参数、结构查询和执行，并通过同一组权限和结果测试。
 - 桌面进程在回环地址接受插件工具的请求（通用的工具网关，`duolo-host/src/tools.rs`），带着 Agent 进程的令牌。每次请求检查写代码的 Agent 是否仍在运行，再把任务的授权交给插件；不拿着引擎的锁等插件。
-- 插件提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute` 四个工具，Claude、Codex 默认通过桌面应用的本机 HTTP 接口使用 MCP，共用工具端口并按 Agent 进程验证令牌。stdio 兼容方式见 [插件工具](plugin-database.md)。写代码的 Agent 也可以运行 `duolo tool ls`，再用 `duolo tool call db_query '{"connection":"<连接ID>","sql":"SELECT $1::int","params":[42]}'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。
+- 插件提供 `db_list_connections`、`db_describe`、`db_query`、`db_execute`、`db_request_access`、`db_request_status` 六个工具。ACP 会话使用 stdio 桥。Claude、Codex 默认通过桌面应用的本机 HTTP 接口使用 MCP，共用工具端口并按 Agent 进程验证令牌。stdio 兼容方式见 [插件工具](plugin-database.md)。写代码的 Agent 也可以运行 `duolo tool ls`，再用 `duolo tool call db_query '{"connection":"<连接ID>","sql":"SELECT $1::int","params":[42]}'` 查询 PostgreSQL。SQLite 可用 `SELECT ?1`，MySQL 和 MariaDB 用 `SELECT ?`，每个问号绑定一个值。手机通过原有任务对话使用桌面 Agent 的授权，连接配置和 SQL 编辑器位于桌面端。

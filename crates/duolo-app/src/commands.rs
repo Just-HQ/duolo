@@ -164,6 +164,11 @@ pub async fn execute(app: AppHandle, command: Command) -> Res<CommandResult> {
     blocking(app, move |state| host::execute(&state.host, command)).await
 }
 
+#[tauri::command]
+pub async fn export_csv(app: AppHandle, data: String) -> Res<()> {
+    blocking(app.clone(), move |_| crate::platform::export_csv(&app, data)).await
+}
+
 /// Keeps an image file picked or dropped into a message, for sending with it.
 #[tauri::command]
 pub async fn save_image_file(app: AppHandle, path: String) -> Res<Image> {
@@ -899,6 +904,29 @@ pub fn write(state: State<'_, AppState>, task: u64, agent: u32, data: String) ->
 #[tauri::command]
 pub fn newline(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
     Ok(host::newline(&state.host, task, agent)?)
+}
+
+#[tauri::command]
+pub async fn send_chat_context(
+    app: AppHandle,
+    task: u64,
+    agent: u32,
+    text: String,
+    refs: Vec<serde_json::Value>,
+    images: Vec<Image>,
+) -> Res<()> {
+    blocking(app, move |state| host::send_chat_context(&state.host, task, agent, text, refs, images)).await
+}
+
+#[tauri::command]
+pub async fn insert_context(
+    app: AppHandle,
+    task: u64,
+    agent: u32,
+    session: u64,
+    refs: Vec<serde_json::Value>,
+) -> Res<()> {
+    blocking(app, move |state| host::insert_context(&state.host, task, agent, session, refs)).await
 }
 
 #[tauri::command]

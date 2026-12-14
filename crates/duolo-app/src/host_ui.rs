@@ -39,6 +39,7 @@ impl Ui for DesktopUi {
             UiEvent::AccountsChanged(meter) => self.0.emit("account-plugins-changed", meter),
             UiEvent::AccountsSwitched => self.0.emit("accounts-switched", ()),
             UiEvent::TerminalOpened(task, agent) => self.0.emit("plugin-terminal-opened", (task, agent)),
+            UiEvent::TaskActivity(task, plugin) => self.0.emit("plugin-task-activity", (task, plugin)),
             UiEvent::ActionState(action) => self.0.emit("plugin-action-state", action),
             UiEvent::UsageChanged => self.0.emit("reported-usage-changed", ()),
             UiEvent::PluginsChanged => self.0.emit("plugins-changed", ()),

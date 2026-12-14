@@ -15,6 +15,8 @@ import { useTalkKey } from "../lib/voiceSwitch";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { pastedImages, useImageDraft } from "../lib/images";
 import { DraftImages, MessageImages } from "./Images";
+import { TaskActivity } from "./TaskFooter";
+import { referenceBytes, UserMessage, useReferences, useTaskContext } from "./TaskContext";
 import { Markdown } from "./Markdown";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { RunningIcon } from "./StatusIcon";
@@ -65,7 +67,8 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const earlierEntries = useMemo(() => fold(earlier), [earlier]);
   // Duolo Bot's earlier conversations stay out of sight until asked for.
   const [showEarlier, setShowEarlier] = useState(false);
-  const [text, setText] = useState("");
+  const workspace = useTaskContext();
+  const { text, setText } = workspace;
   const textRef = useRef(text);
   textRef.current = text;
   const input = useRef<HTMLTextAreaElement>(null);
@@ -75,6 +78,13 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const panel = useBotPanel();
   const root = useRef<HTMLDivElement>(null);
   const pics = useImageDraft(onError, { zone: root });
+  const pickImages = async () => {
+    const picked = await openDialog({ multiple: true, filters: [{ name: t("chat.image"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }] });
+    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    if (paths.length > 0) pics.addPaths(paths);
+    input.current?.focus();
+  };
+  const picker = useReferences({ input, pickImages });
   // Text another page asked to put in the bot's input (`askBot`), for the user to finish and send.
   useEffect(() => {
     if (!bot) return;
@@ -163,13 +173,26 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
     return () => observer.disconnect();
   }, []);
 
-  // 输入框跟着内容长高，最多 8 行左右。
-  useLayoutEffect(() => {
+  // Refit wrapped lines when opening a side panel changes the available width.
+  const fitInput = useCallback(() => {
     const el = input.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [text]);
+  }, []);
+  useLayoutEffect(fitInput, [text, fitInput]);
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitInput();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [fitInput]);
 
   const run = async (command: Parameters<typeof api.execute>[0]) => {
     try {
@@ -182,16 +205,33 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
     }
   };
 
-  const sendText = async (value: string) => {
+  const sendText = async (value: string, includeContext = false) => {
     const said = value.trim();
     if (!pics.ready || (!said && pics.images.length === 0)) return;
+    const refs = includeContext ? workspace.refs : [];
+    if (includeContext && (workspace.unavailable || workspace.notice)) {
+      onError(workspace.unavailable || workspace.notice);
+      workspace.setNotice("");
+      return;
+    }
+    const lookup = !task.host && referenceBytes(refs) > 2048;
+    const message = includeContext && !lookup ? workspace.message(said) : said;
+    const restore = includeContext ? workspace.take() : undefined;
+    picker.close();
     const images = pics.take();
     stick.current = true;
     setText("");
-    if (!(await run({ type: "send_message", task: task.id, text: said, ...(images.length > 0 && { images }) }))) {
+    const sent = lookup
+      ? await api.sendChatContext({ task: task.id, agent: agent.id }, message, refs, images).then(() => true, (e) => {
+          onError(e);
+          return false;
+        })
+      : await run({ type: "send_message", task: task.id, text: message, ...(images.length > 0 && { images }) });
+    if (!sent) {
       // Back in the input, before what was written since.
       setText((now) => (now.trim() ? `${said}\n${now}` : said));
       pics.restore(images);
+      restore?.();
     }
   };
   // Voice's "insert and send": the words wait in the input until the images with them are saved.
@@ -199,20 +239,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   useEffect(() => {
     if (!sendWhenReady.current || !pics.ready) return;
     sendWhenReady.current = false;
-    void sendText(textRef.current);
+    void sendText(textRef.current, true);
   }, [pics.ready, text]);
-  const pickImages = async () => {
-    const picked = await openDialog({ multiple: true, filters: [{ name: t("chat.image"), extensions: ["png", "jpg", "jpeg", "webp", "gif"] }] });
-    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
-    if (paths.length > 0) pics.addPaths(paths);
-    input.current?.focus();
-  };
   const sendable = pics.ready && (!!text.trim() || pics.images.length > 0);
-  const send = () => sendText(text);
+  const send = () => sendText(text, true);
   const stop = () => void run({ type: "interrupt", task: task.id });
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || picker.onKey(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void send();
@@ -336,59 +370,65 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             <ChevronRight size={12} strokeWidth={2} className="dim" />
           </button>
         )}
+        <TaskActivity />
         <DraftImages images={pics.images} onRemove={pics.remove} />
         <div className={`chat-input ${recording ? "is-recording" : ""}`} data-focus-home>
-          {bot && (
-            <button className="icon-btn chat-more" title={t("bot.panelCan")} aria-label={t("bot.panelCan")} onClick={() => showBotPanel("can")}>
-              <Plus size={15} strokeWidth={1.9} />
-            </button>
-          )}
-          <textarea
-            ref={input}
-            rows={1}
-            value={recording ? voice.heard : text}
-            placeholder={recording ? t("voice.listening") : bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name })}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKey}
-            onPaste={(e) => {
-              // Copied cells and file names come with a picture of themselves: the text is what was meant.
-              const files = pastedImages(e.clipboardData);
-              if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
-              e.preventDefault();
-              pics.addFiles(files);
-            }}
-            readOnly={recording}
-          />
-          <button className="icon-btn" title={t("chat.addImage")} aria-label={t("chat.addImage")} onClick={() => void pickImages()}>
-            <ImagePlus size={15} strokeWidth={1.75} />
-          </button>
-          {launchSettings && (
-            <PermissionMenu
-              agent={agent.kind}
-              surface="chat"
-              chosen={task.permission}
-              settings={launchSettings}
-              up
-              onPick={(p) => {
-                api.setTaskPermission(task.id, p).catch(onError);
-                input.current?.focus();
+          {picker.bar}
+          <div className="chat-input-row">
+            {bot && (
+              <button className="icon-btn chat-more" title={t("bot.panelCan")} aria-label={t("bot.panelCan")} onClick={() => showBotPanel("can")}>
+                <Plus size={15} strokeWidth={1.9} />
+              </button>
+            )}
+            <textarea
+              ref={input}
+              rows={1}
+              value={recording ? voice.heard : text}
+              placeholder={recording ? t("voice.listening") : bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name })}
+              onChange={(e) => bot ? setText(e.target.value) : picker.change(e.currentTarget)}
+              onKeyDown={onKey}
+              onPaste={(e) => {
+                // Copied cells and file names come with a picture of themselves: the text is what was meant.
+                const files = pastedImages(e.clipboardData);
+                if (files.length === 0 || e.clipboardData.getData("text/plain").trim()) return;
+                e.preventDefault();
+                pics.addFiles(files);
               }}
+              readOnly={recording}
             />
-          )}
-          {voice.ready && (
-            <button className={`icon-btn ${recording ? "is-on" : ""}`} title={t("voice.title", { key: talkKey })} onClick={voice.toggle}>
-              <Mic size={15} strokeWidth={1.75} />
-            </button>
-          )}
-          {running && !text.trim() && pics.images.length === 0 ? (
-            <button className="icon-btn chat-send" title={`${t("chat.stop")} (Esc)`} onClick={stop}>
-              <Square size={12} strokeWidth={2.5} fill="currentColor" />
-            </button>
-          ) : (
-            <button className="icon-btn chat-send" title={`${t("chat.send")} (↵)`} disabled={!sendable} onClick={() => void send()}>
-              <ArrowUp size={15} strokeWidth={2} />
-            </button>
-          )}
+            {bot || recording ? (
+              <button className="icon-btn" title={t("chat.addImage")} aria-label={t("chat.addImage")} onClick={() => void pickImages()}>
+                <ImagePlus size={15} strokeWidth={1.75} />
+              </button>
+            ) : picker.button}
+            {launchSettings && (
+              <PermissionMenu
+                agent={agent.kind}
+                surface="chat"
+                chosen={task.permission}
+                settings={launchSettings}
+                up
+                onPick={(p) => {
+                  api.setTaskPermission(task.id, p).catch(onError);
+                  input.current?.focus();
+                }}
+              />
+            )}
+            {voice.ready && (
+              <button className={`icon-btn ${recording ? "is-on" : ""}`} title={t("voice.title", { key: talkKey })} onClick={voice.toggle}>
+                <Mic size={15} strokeWidth={1.75} />
+              </button>
+            )}
+            {running && !text.trim() && pics.images.length === 0 ? (
+              <button className="icon-btn chat-send" title={`${t("chat.stop")} (Esc)`} onClick={stop}>
+                <Square size={12} strokeWidth={2.5} fill="currentColor" />
+              </button>
+            ) : (
+              <button className="icon-btn chat-send" title={`${t("chat.send")} (↵)`} disabled={!sendable} onClick={() => void send()}>
+                <ArrowUp size={15} strokeWidth={2} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -439,7 +479,7 @@ function ChatItem({ item, open, bot }: { item: Item; open: boolean; bot: boolean
     return item.speaker === "user" ? (
       <div className="chat-user">
         {item.images && item.images.length > 0 && <MessageImages images={item.images} />}
-        {item.text}
+        <UserMessage text={item.text} />
       </div>
     ) : (
       <div className="chat-agent">

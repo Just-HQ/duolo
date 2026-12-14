@@ -5,6 +5,20 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The destination comes exclusively from a native save dialog. No caller-supplied paths or overwrites.
+pub fn export_csv(app: &tauri::AppHandle, data: String) -> anyhow::Result<()> {
+    use std::io::Write;
+    use tauri_plugin_dialog::DialogExt;
+    let Some(file) = app.dialog().file().add_filter("CSV", &["csv"]).set_file_name("export.csv").blocking_save_file()
+    else {
+        return Ok(());
+    };
+    let path = file.into_path()?.with_extension("csv");
+    let mut out = std::fs::OpenOptions::new().create_new(true).write(true).open(path)?;
+    out.write_all(data.as_bytes())?;
+    Ok(())
+}
+
 /// 登记到 Duolo 服务器上的平台名（手机上按它显示图标）。
 pub const PLATFORM: &str = if cfg!(target_os = "macos") {
     "mac"

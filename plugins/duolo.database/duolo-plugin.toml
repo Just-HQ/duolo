@@ -19,31 +19,31 @@ title = "%db.title%"
 icon = "database"
 group = "agent"
 order = 30
-when = "task.grants > 0"
+when = "!task.isBot && !agent.isShell"
 action = "panel:database"
 
 [[contributes.grants]]
 kind = "connection"
-levels = ["read", "write"]
+levels = ["read", "ask", "write"]
 
 [[contributes.agent_tools]]
 name = "db_list_connections"
-description = "List the database connections this Duolo task may use, with their SQL dialect and whether it may write."
+description = "List the database connections this Duolo task may use, with their SQL dialect and access level. If none is suitable, request read access with db_request_access."
 input_schema = { type = "object", properties = {} }
 
 [[contributes.agent_tools]]
 name = "db_describe"
-description = "List the tables of a connection, or describe one table (optionally in a schema)."
-input_schema = { type = "object", properties = { connection = { type = "string" }, table = { type = "string" }, schema = { type = "string" } }, required = ["connection"] }
+description = "List tables or describe a table in a schema. Use search for a literal table name fragment. When truncated, increment offset by the number of rows received."
+input_schema = { type = "object", properties = { connection = { type = "string" }, table = { type = "string" }, schema = { type = "string" }, search = {type = "string"}, offset = {type = "integer", minimum = 0} }, required = ["connection"] }
 
 [[contributes.agent_tools]]
 name = "db_query"
-description = "Run one read-only SQL statement. Use the connection ID and its native SQL dialect."
+description = "Run one read-only SQL statement using a listed connection ID or unique granted name. Inspect the schema first. Aggregate in SQL, return a label followed by numeric measures for charts, check truncated (max 200 rows / 512 KiB), and cite your SQL and assumptions."
 input_schema = { type = "object", properties = { connection = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["connection", "sql"] }
 
 [[contributes.agent_tools]]
 name = "db_execute"
-description = "Execute one SQL statement with write access granted by the user."
+description = "Execute one SQL statement with write access. With ask access this only queues the exact SQL and parameters for review. If pending, tell the user to open the database panel. Do not retry or claim execution."
 input_schema = { type = "object", properties = { connection = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["connection", "sql"] }
 
 [[contributes.entries]]
@@ -51,3 +51,13 @@ id = "database"
 slot = "project.menu"
 title = "%db.title%"
 action = "panel:database"
+
+[[contributes.agent_tools]]
+name = "db_request_access"
+description = "Ask the user for read access in the task panel. Explain why. Optionally propose a single read-only SQL query for one-time approval. Nothing runs until approved. Tell the user to open the panel. If no_connections, ask them to add a connection in the project menu."
+input_schema = { type = "object", properties = { reason = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["reason"] }
+
+[[contributes.agent_tools]]
+name = "db_request_status"
+description = "Check an earlier request in this task after the user has reviewed it. Do not poll. A one-time result can be retrieved only once. Never repeat a write on unavailable, failed or unknown. Verify its outcome in the panel."
+input_schema = { type = "object", properties = { request = { type = "string" } }, required = ["request"] }

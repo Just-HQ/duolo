@@ -306,6 +306,15 @@ enum AutomationCmd {
 /// 桌面应用带上这个参数（作为第一个参数）运行时，当命令行用，后面的参数照常解析。
 pub const CLI_ARG: &str = "__cli";
 
+/// The desktop app this command line runs in (with [`CLI_ARG`]), wherever it is installed: what a bare `duolo`
+/// opens on Windows and Linux. Unset in the standalone `duolo` binary, which looks for the app where installers put it.
+static APP: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Called by the desktop app before [`main`] when it acts as the command line.
+pub fn set_app(program: PathBuf) {
+    let _ = APP.set(program);
+}
+
 /// 运行命令。`args` 和 `std::env::args_os()` 一样，第一个是程序名。
 pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     let args: Vec<OsString> = args.into_iter().collect();
@@ -1405,10 +1414,13 @@ fn open_app(dir: &std::path::Path, safe: bool) -> Result<bool> {
     Ok(status.success())
 }
 
-/// The installed desktop app on Windows / Linux: the Windows installer puts it in `%LOCALAPPDATA%\Duolo`
-/// (current user only) or `%ProgramFiles%\Duolo`; the Linux deb puts it on PATH. Inside an AppImage the
-/// command line is run by the AppImage itself (`APPIMAGE`), so open that.
+/// The installed desktop app on Windows / Linux: the one running this command line ([`set_app`]), or else where
+/// installers put it: the Windows installer in `%LOCALAPPDATA%\Duolo` (current user only) or `%ProgramFiles%\Duolo`,
+/// the Linux deb on PATH. Inside an AppImage the command line is run by the AppImage itself (`APPIMAGE`), so open that.
 fn installed_app() -> Option<std::path::PathBuf> {
+    if let Some(app) = APP.get() {
+        return Some(app.clone());
+    }
     if let Some(appimage) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).filter(|p| p.is_file()) {
         return Some(appimage);
     }

@@ -120,6 +120,9 @@ fn main() {
     let as_cli = std::env::args_os().nth(1).is_some_and(|arg| arg == duolo_cli::CLI_ARG);
     if as_cli || std::env::args_os().next().is_some_and(|arg0| platform::invoked_as_cli(&arg0)) {
         platform::attach_console();
+        if let Ok(exe) = std::env::current_exe() {
+            duolo_cli::set_app(platform::cli_program(exe));
+        }
         // Help shows the usage as `duolo`, not the app binary's name.
         let args = std::iter::once("duolo".into()).chain(std::env::args_os().skip(if as_cli { 2 } else { 1 }));
         let code = duolo_cli::main(args);

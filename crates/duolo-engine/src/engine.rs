@@ -29,6 +29,10 @@ use crate::status::{AgentStatus, Summary};
 const CLOSING_PREFIX: &str = ".closing-";
 /// 恢复会话后在这段时间内（或者还没画出输入框时）异常退出，就认为没有可以恢复的会话。
 const RESUME_GRACE: Duration = Duration::from_secs(5);
+/// On Windows the pseudo terminal (ConPTY) hands a paste and an Enter written right behind it to the agent in one
+/// go, and agents that tell a paste by how much arrives at once take that Enter as a new line in the input box: the
+/// message would sit there unsent. So the Enter waits at least this long there (see `[keys].submit_delay_ms`).
+const WINDOWS_SUBMIT_DELAY_MS: u64 = 300;
 
 /// 新建任务时的选择，没设置的按配置默认。
 #[derive(Debug, Clone, Default)]
@@ -1898,6 +1902,7 @@ impl Engine {
         }
         let (retry, delay) =
             self.plugin_of(key).map(|p| (p.keys().submit_retry, p.keys().submit_delay_ms)).unwrap_or_default();
+        let delay = if cfg!(windows) { delay.max(WINDOWS_SUBMIT_DELAY_MS) } else { delay };
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
         let working = session.working_reports();
         session.paste(text)?;

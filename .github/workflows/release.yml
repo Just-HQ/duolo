@@ -188,8 +188,10 @@ jobs:
             "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/$v/microsoft.windows.console.conpty.$v.nupkg"
           echo "3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09  conpty.nupkg" | sha256sum -c -
           mkdir -p crates/duolo-app/gen/conpty/x64
-          unzip -j -o conpty.nupkg runtimes/win-x64/native/conpty.dll -d crates/duolo-app/gen/conpty
-          unzip -j -o conpty.nupkg build/native/runtimes/x64/OpenConsole.exe -d crates/duolo-app/gen/conpty/x64
+          # Git Bash on the runner has no unzip; 7-Zip is preinstalled. `e` drops the folders inside the package.
+          7z e -y conpty.nupkg runtimes/win-x64/native/conpty.dll -ocrates/duolo-app/gen/conpty
+          7z e -y conpty.nupkg build/native/runtimes/x64/OpenConsole.exe -ocrates/duolo-app/gen/conpty/x64
+          test -s crates/duolo-app/gen/conpty/conpty.dll && test -s crates/duolo-app/gen/conpty/x64/OpenConsole.exe
       # 版本号和自动更新的包同 Mac 版。
       - name: 打包
         working-directory: app

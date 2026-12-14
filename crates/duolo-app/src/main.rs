@@ -45,7 +45,7 @@ const FORCE_QUIT_AFTER: Duration = Duration::from_secs(8);
 pub struct AppState {
     host: Arc<duolo_host::Runtime>,
     recorder: Mutex<Option<Recorder>>,
-    voice_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    voice_control: Mutex<Option<Arc<duolo_voice::RecordingControl>>>,
     /// 等界面来取的"打开项目"请求。
     open_request: Mutex<Option<String>>,
     /// 界面收到了这次退出请求。
@@ -71,7 +71,7 @@ impl AppState {
         Self {
             host: Arc::new(duolo_host::Runtime::new(engine, &settings)),
             recorder: Mutex::new(None),
-            voice_cancel: Mutex::new(None),
+            voice_control: Mutex::new(None),
             open_request: Mutex::new(open_request),
             quit_seen: AtomicBool::new(false),
             asking_quit: AtomicBool::new(false),
@@ -423,6 +423,8 @@ fn main() {
             commands::pr_target,
             commands::create_pr,
             commands::reveal,
+            commands::open_document,
+            commands::path_readable,
             commands::open_terminal,
             commands::open_url,
             commands::link_status,
@@ -433,12 +435,14 @@ fn main() {
             commands::link_unpair,
             commands::clipboard_paths,
             commands::voice_start,
+            commands::voice_stop_capture,
             commands::voice_cancel,
             commands::voice_status,
             commands::get_voice_settings,
             commands::set_voice_settings,
             commands::voice_key_status,
             commands::open_system_settings,
+            commands::request_system_permission,
             commands::voice_finish,
             commands::log,
             commands::quit,

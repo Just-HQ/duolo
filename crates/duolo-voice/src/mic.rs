@@ -5,7 +5,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, OnceLock,
 };
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -30,39 +30,74 @@ pub struct Chunk {
     pub level: f32,
 }
 
-/// 正在录音。丢掉就停止。
+/// Shared by the caller, microphone and uploader from before the handshake.
+/// Stopping closes the input only. Cancelling also discards the buffered audio.
+#[derive(Debug, Default)]
+pub struct RecordingControl {
+    stopped: AtomicBool,
+    cancelled: AtomicBool,
+    microphone: OnceLock<thread::Thread>,
+}
+
+impl RecordingControl {
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.microphone.get() {
+            thread.unpark();
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.stop();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
+}
+
 pub struct Mic {
-    stop: Option<Sender<()>>,
+    control: Arc<RecordingControl>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Mic {
     #[cfg(not(feature = "microphone"))]
-    pub fn start(_cancelled: Arc<AtomicBool>) -> Result<(Self, Receiver<Chunk>)> {
+    pub fn start(_control: Arc<RecordingControl>) -> Result<(Self, Receiver<Chunk>)> {
         Err(UserError::VoiceNotBuilt.into())
     }
 
-    /// Starts recording; the sound comes on the returned channel.
     #[cfg(feature = "microphone")]
-    pub fn start(cancelled: Arc<AtomicBool>) -> Result<(Self, Receiver<Chunk>)> {
+    pub fn start(control: Arc<RecordingControl>) -> Result<(Self, Receiver<Chunk>)> {
+        Self::start_with(control, open)
+    }
+
+    #[cfg(any(test, feature = "microphone"))]
+    pub(crate) fn start_with<S>(
+        control: Arc<RecordingControl>,
+        open_stream: impl FnOnce(Sender<Chunk>, Arc<RecordingControl>) -> Result<S> + Send + 'static,
+    ) -> Result<(Self, Receiver<Chunk>)> {
         let (chunks, rx) = mpsc::channel();
-        let (stop, stopped) = mpsc::channel::<()>();
         let (opened, open_result) = mpsc::channel();
-        // 有些系统上音频流不能跨线程，从打开到关闭都放在这个线程里。
+        let capture = control.clone();
+        // Some platforms require opening and dropping the stream on the same thread.
         let thread = thread::spawn(move || {
-            if cancelled.load(Ordering::SeqCst) {
+            let _ = capture.microphone.set(thread::current());
+            if capture.is_stopped() {
                 let _ = opened.send(Err(UserError::NotRecording.into()));
                 return;
             }
-            match open(chunks) {
+            match open_stream(chunks, capture.clone()) {
                 Ok(stream) => {
                     let _ = opened.send(Ok(()));
-                    while !cancelled.load(Ordering::SeqCst)
-                        && matches!(
-                            stopped.recv_timeout(Duration::from_millis(50)),
-                            Err(mpsc::RecvTimeoutError::Timeout)
-                        )
-                    {}
+                    while !capture.is_stopped() {
+                        thread::park();
+                    }
                     drop(stream);
                 }
                 Err(err) => {
@@ -70,7 +105,7 @@ impl Mic {
                 }
             }
         });
-        let mic = Self { stop: Some(stop), thread: Some(thread) };
+        let mic = Self { control, thread: Some(thread) };
         open_result.recv_timeout(OPEN_TIMEOUT).map_err(|_| anyhow!("microphone did not open"))??;
         Ok((mic, rx))
     }
@@ -78,7 +113,7 @@ impl Mic {
 
 impl Drop for Mic {
     fn drop(&mut self) {
-        drop(self.stop.take());
+        self.control.stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -86,7 +121,7 @@ impl Drop for Mic {
 }
 
 #[cfg(feature = "microphone")]
-fn open(chunks: Sender<Chunk>) -> Result<cpal::Stream> {
+fn open(chunks: Sender<Chunk>, control: Arc<RecordingControl>) -> Result<cpal::Stream> {
     let device = cpal::default_host().default_input_device().ok_or(UserError::VoicePermission)?;
     let supported = device.default_input_config().context("cannot read the microphone format")?;
     let config = supported.config();
@@ -95,10 +130,10 @@ fn open(chunks: Sender<Chunk>) -> Result<cpal::Stream> {
     let pcm = Resampler::new(config.sample_rate, usize::from(config.channels), chunks);
     let on_error = |err| eprintln!("microphone: {err}");
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, &config, pcm, on_error),
-        SampleFormat::I16 => build::<i16>(&device, &config, pcm, on_error),
-        SampleFormat::I32 => build::<i32>(&device, &config, pcm, on_error),
-        SampleFormat::U16 => build::<u16>(&device, &config, pcm, on_error),
+        SampleFormat::F32 => build::<f32>(&device, &config, pcm, control, on_error),
+        SampleFormat::I16 => build::<i16>(&device, &config, pcm, control, on_error),
+        SampleFormat::I32 => build::<i32>(&device, &config, pcm, control, on_error),
+        SampleFormat::U16 => build::<u16>(&device, &config, pcm, control, on_error),
         other => return Err(anyhow!("unsupported microphone format {other:?}")),
     }?;
     stream.play().context("cannot start the microphone")?;
@@ -110,6 +145,7 @@ fn build<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut pcm: Resampler,
+    control: Arc<RecordingControl>,
     on_error: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<cpal::Stream>
 where
@@ -119,7 +155,11 @@ where
     let stream = device
         .build_input_stream::<T, _, _>(
             *config,
-            move |data: &[T], _: &_| pcm.push(data.iter().map(|s| s.to_sample::<f32>())),
+            move |data: &[T], _: &_| {
+                if !control.is_stopped() {
+                    pcm.push(data.iter().map(|s| s.to_sample::<f32>()));
+                }
+            },
             on_error,
             None,
         )
@@ -144,6 +184,13 @@ struct Resampler {
     count: u32,
     out: Vec<i16>,
     chunks: Sender<Chunk>,
+}
+
+// A short utterance can be smaller than one 100 ms chunk.
+impl Drop for Resampler {
+    fn drop(&mut self) {
+        self.flush();
+    }
 }
 
 impl Resampler {
@@ -243,6 +290,15 @@ mod tests {
         let chunks: Vec<Chunk> = rx.try_iter().collect();
         assert_eq!(chunks.len(), 10);
         assert!(chunks.iter().all(|c| c.pcm.len() == CHUNK && c.level > 0.9));
+    }
+
+    #[test]
+    fn stopping_flushes_the_partial_chunk() {
+        let (tx, rx) = mpsc::channel();
+        let mut pcm = Resampler::new(RATE, 1, tx);
+        pcm.push(std::iter::repeat_n(0.5, CHUNK + 7));
+        drop(pcm);
+        assert_eq!(rx.iter().map(|c| c.pcm.len()).collect::<Vec<_>>(), [CHUNK, 7]);
     }
 
     #[test]

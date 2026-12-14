@@ -122,6 +122,7 @@ fun HomeScreen(
                 }
             }
         }
+        if (!keyboard && shown != HomeTab.Settings) NotificationReminder()
         if (!keyboard) HomeTabBar(tabs, shown, choose)
     }
 }

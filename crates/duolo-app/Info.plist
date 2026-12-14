@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- 合并进 Duolo.app 的 Info.plist。声明支持的语言，macOS 才会按系统语言运行应用
-     （系统菜单项依赖它）。与 locales/*.json 的语言列表保持一致。
-     下面两条授权说明是英文默认值；各语言的版本由 build.rs 从 locales/*.json 生成到 <lang>.lproj/InfoPlist.strings。 -->
+<!-- Merged into Duolo.app. Keep the supported languages aligned with locales/*.json.
+     build.rs writes the localized permission messages into each InfoPlist.strings. -->
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
@@ -24,6 +23,18 @@
     <string>vi</string>
     <string>id</string>
   </array>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Duolo needs to read and edit project files in this folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Duolo needs to read and edit project files in this folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Duolo needs to read and edit project files in this folder.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Duolo needs to read and edit project files in this folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Duolo needs to read and edit project files in this folder.</string>
+  <key>NSAppDataUsageDescription</key>
+  <string>Duolo and the agents you run may need files stored by other apps to work on your projects.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Duolo uses the microphone for voice input.</string>
 </dict>

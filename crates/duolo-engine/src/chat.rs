@@ -192,6 +192,7 @@ impl Engine {
             prompt: prompt.clone(),
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
+            changes: Some(self.changes()),
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {
@@ -211,6 +212,7 @@ impl Engine {
             self.drop_queued(key, &prompt);
         }
         self.chats.insert(key, chat);
+        self.changes.raise();
         // A new session: it is the agent's once the chat has made it (see `chat_session`), so a first start that fails
         // is started over, not resumed.
         if !resumed && (agent.launched || agent.session.is_some() || agent.resume_note.is_some()) {

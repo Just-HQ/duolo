@@ -1,6 +1,7 @@
 package io.duolo.app
 
 import io.duolo.app.core.AppError
+import io.duolo.app.core.AccessFlow
 import io.duolo.app.core.PairingLink
 import android.Manifest
 import android.content.Intent
@@ -66,8 +67,7 @@ class MainActivity : ComponentActivity() {
     /** 调试时直接打开的界面，见 [handle]。 */
     private var debugRoute by mutableStateOf<String?>(null)
 
-    /** Android 13 起发通知要用户允许。 */
-    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { model.refreshNotificationStatus() }
 
     /** 配好对、这个构建能收推送时，问一次能不能发通知（拒绝了不再问，系统设置里可以改）。 */
     private fun requestNotifications() {
@@ -94,8 +94,22 @@ class MainActivity : ComponentActivity() {
                 val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
                 enableEdgeToEdge(style, style)
             }
-            LaunchedEffect(model.computers.isNotEmpty()) { if (model.computers.isNotEmpty()) requestNotifications() }
-            CompositionLocalProvider(LocalModel provides model) { DuoloTheme(model.appearance, model.themeColors) { Root(debugRoute) } }
+            val prefs = remember { getSharedPreferences("settings", MODE_PRIVATE) }
+            var guide by rememberSaveable { mutableStateOf(!prefs.getBoolean("seenAccessGuide", false) && debugRoute == null) }
+            val next = AccessFlow.next(pairing = model.pendingPairing != null, seen = !guide)
+            // Closing the guide after a deep link must not immediately ask again.
+            LaunchedEffect(model.computers.isNotEmpty()) {
+                if (!guide && model.computers.isNotEmpty()) requestNotifications()
+            }
+            CompositionLocalProvider(LocalModel provides model) {
+                DuoloTheme(model.appearance, model.themeColors) {
+                    Root(debugRoute)
+                    if (next == AccessFlow.Guide) AccessGuide {
+                        prefs.edit().putBoolean("seenAccessGuide", true).apply()
+                        guide = false
+                    }
+                }
+            }
         }
     }
 

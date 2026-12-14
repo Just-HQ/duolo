@@ -253,6 +253,35 @@ mod tests {
         parts.iter().flat_map(|&(from, to, state)| hold(from, to, state)).collect()
     }
 
+    /// The desktop's snapshot rounds after a change at `from` without another (docs/performance.md): every 250 ms
+    /// for 4 s, then a quarter of the time since the change, up to 20 s apart, until `to`.
+    fn thinning(from: u64, to: u64, state: TaskState) -> Vec<(u64, TaskState)> {
+        let mut at = from;
+        let mut steps = Vec::new();
+        while at <= to {
+            steps.push((at, state));
+            let quiet = at - from;
+            at += if quiet < 4_000 { 250 } else { (quiet / 4).clamp(250, 20_000) };
+        }
+        steps
+    }
+
+    #[test]
+    fn reminders_settle_on_rounds_that_thin_out() {
+        let mut w = Watcher::new();
+        let mut steps = hold(0, 5_000, Writing);
+        steps.extend(thinning(5_250, 120_000, Written));
+        let done: Vec<_> = steps.iter().filter_map(|&(at, s)| w.observe(at, &[(1, s)]).pop().map(|_| at)).collect();
+        assert_eq!(done.len(), 1, "once");
+        assert!(done[0] >= 5_250 + SETTLE_DONE_MS && done[0] <= 5_250 + SETTLE_DONE_MS + 2_000, "{done:?}");
+
+        let mut w = Watcher::new();
+        let mut steps = hold(0, 1_000, Writing);
+        steps.extend(thinning(1_250, 60_000, NeedsYou));
+        let asked: Vec<_> = steps.iter().filter_map(|&(at, s)| w.observe(at, &[(1, s)]).pop().map(|_| at)).collect();
+        assert_eq!(asked, vec![1_250 + SETTLE_ATTENTION_MS], "as soon as it settles, rounds are still close");
+    }
+
     #[test]
     fn finished_work_is_announced_once_it_settles() {
         let mut w = Watcher::new();

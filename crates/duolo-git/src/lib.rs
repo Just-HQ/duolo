@@ -23,6 +23,41 @@ pub use merge::{commit_changes, merge_into_base, Merged};
 
 use duolo_core::github::REPO_VARS;
 
+/// A git command with the repository variables of the caller cleared ([`REPO_VARS`]).
+pub(crate) fn git_command() -> std::process::Command {
+    let mut cmd = duolo_core::process::command(git_program());
+    for var in REPO_VARS {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
+/// The git to run. On macOS `/usr/bin/git` is a stub that asks xcrun where the developer tools are on every call:
+/// 9 of the 13 ms of CPU a `git --version` takes, and the changes count runs a few gits per task. The git it points
+/// at is found once and run directly; while it can't be found (no developer tools yet), the stub runs as before.
+fn git_program() -> PathBuf {
+    let found = duolo_core::process::resolve("git");
+    #[cfg(target_os = "macos")]
+    if found == Path::new("/usr/bin/git") {
+        static REAL: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        if let Some(real) = REAL.get_or_init(xcode_git).as_ref().filter(|path| path.is_file()) {
+            return real.clone();
+        }
+    }
+    found
+}
+
+/// Where the `/usr/bin/git` stub leads: `xcrun --find git`, which follows `DEVELOPER_DIR` and `xcode-select`.
+#[cfg(target_os = "macos")]
+fn xcode_git() -> Option<PathBuf> {
+    use std::process::Stdio;
+    let mut cmd = duolo_core::process::command("/usr/bin/xcrun");
+    cmd.args(["--find", "git"]).stdin(Stdio::null()).stderr(Stdio::null());
+    let output = cmd.output().ok().filter(|out| out.status.success())?;
+    let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+    (path.is_absolute() && path != Path::new("/usr/bin/git") && path.is_file()).then_some(path)
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     git_with(dir, args, &[])
 }
@@ -34,11 +69,8 @@ fn git_with(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Resu
 
 /// 和 [`git_with`] 一样，但输出原样返回（不去掉首尾的空白）：diff 的最后一行可能就是一个空格，文件名也可能以空格结尾。
 fn git_raw(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<String> {
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(dir).args(args);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     cmd.envs(env.iter().copied());
     let output = cmd.output().map_err(|_| UserError::GitMissing)?;
     if !output.status.success() {
@@ -199,11 +231,8 @@ pub fn branches_can_be_made(root: &Path, names: &[&str]) -> bool {
         input.push_str(&format!("create refs/heads/{name} {head}\n"));
     }
     input.push_str("prepare\nabort\n");
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(root).args(["update-ref", "--stdin"]);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let Ok(mut child) = cmd.spawn() else { return false };
     if let Some(mut stdin) = child.stdin.take() {
@@ -215,11 +244,8 @@ pub fn branches_can_be_made(root: &Path, names: &[&str]) -> bool {
 
 /// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
 fn git_within(dir: &Path, args: &[&str], timeout: std::time::Duration) -> Result<()> {
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(dir).args(args);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::piped());
     let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd).map_err(|_| UserError::GitMissing)?;
@@ -387,11 +413,8 @@ pub fn clone_with_progress(
 
     let parent = dest.parent().context("clone destination has no parent")?;
     std::fs::create_dir_all(parent)?;
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(parent).args(["clone", "--progress", url]).arg(dest);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     // 进度按英文认；没有终端时不要等着输入用户名密码（会一直卡住），直接失败告诉用户。
     cmd.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
@@ -576,20 +599,79 @@ pub fn snapshot_commit(worktree: &Path, message: &str) -> Result<String> {
 /// worktree 现在的样子（包括没提交的改动和新文件，不包括被 git 忽略的）写成一个 tree 对象，返回它的编号。
 /// 用一份临时的暂存区，不改 worktree、分支和暂存区。
 pub fn snapshot_tree(worktree: &Path) -> Result<String> {
-    let temp = tempfile::Builder::new().prefix("duolo-index").tempdir().context("cannot create a temporary index")?;
+    let git_dir = git_dir(worktree);
+    // A linked worktree (one Duolo made) is snapshotted often, by the change count; see `refreshed_index`.
+    let linked = git_dir.as_deref().filter(|dir| dir.join("commondir").is_file());
+    let mut temp = tempfile::Builder::new();
+    let temp = temp.prefix("duolo-index");
+    // Next to where the refreshed index is kept, so it can be renamed there; elsewhere if that folder can't be written.
+    let temp = linked
+        .and_then(|dir| temp.tempdir_in(dir).ok())
+        .map_or_else(|| temp.tempdir(), Ok)
+        .context("cannot create a temporary index")?;
     let index = temp.path().join("index");
-    // 从现在的暂存区开始，git 已经算好的文件信息不用重算。
-    let current = worktree.join(git(worktree, &["rev-parse", "--git-path", "index"])?);
-    if std::fs::copy(&current, &index).is_ok() {
-        // Keep the index's own time: git rechecks a file written in the same second as the index was ("racily
-        // clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
-        if let Ok(modified) = std::fs::metadata(&current).and_then(|m| m.modified()) {
-            let _ = std::fs::File::options().write(true).open(&index).and_then(|f| f.set_modified(modified));
-        }
+    // Start from the current index: what git already knows about the files isn't worked out again.
+    let current = match &git_dir {
+        Some(dir) => dir.join("index"),
+        None => worktree.join(git(worktree, &["rev-parse", "--git-path", "index"])?),
+    };
+    let refreshed = linked.and_then(|dir| refreshed_index(worktree, dir, &current, temp.path()));
+    // The refreshed one may be gone already, replaced by a snapshot running alongside: then the real one. With
+    // neither, `add -A` would start from nothing and leave out files tracked despite being ignored.
+    let copied = refreshed.is_some_and(|refreshed| copy_index(&refreshed, &index)) || copy_index(&current, &index);
+    if !copied && current.exists() {
+        anyhow::bail!("cannot copy the index of {}", worktree.display());
     }
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
     git_with(worktree, &["add", "-A"], &env)?;
     git_with(worktree, &["write-tree"], &env)
+}
+
+/// Copies an index keeping its own time: git rechecks a file written in the same second as the index was ("racily
+/// clean"), and a copy stamped now would let a same-size change made in that second pass as unchanged.
+fn copy_index(from: &Path, to: &Path) -> bool {
+    let Ok(modified) = std::fs::metadata(from).and_then(|m| m.modified()) else { return false };
+    std::fs::copy(from, to).is_ok()
+        && std::fs::File::options().write(true).open(to).and_then(|f| f.set_modified(modified)).is_ok()
+}
+
+/// The prefix of the index [`refreshed_index`] keeps in a linked worktree's git folder.
+const SNAPSHOT_INDEX: &str = "duolo-snapshot-index";
+
+/// The real index of a linked worktree with its files' details refreshed, kept in its git folder until the real
+/// index changes. Started from the real index itself, files written in the same instant as it ("racily clean", as in
+/// a worktree just checked out that nobody ran `git status` in) would be hashed again by every snapshot. Only the
+/// details are refreshed: it tracks the same files and points at the same objects as the real index, so files git
+/// doesn't track are judged by the ignore rules of the moment, and `git gc` keeps what it points at. Named after the
+/// real index's stamp, so a changed one (staging, a commit) is never mistaken for it; git removes it with the
+/// worktree. `None` when it can't be made: then start from the real index.
+fn refreshed_index(worktree: &Path, git_dir: &Path, current: &Path, temp: &Path) -> Option<PathBuf> {
+    // Stamped before it's read: if it changes in between, the next snapshot makes a new one.
+    let (stamp, _) = FileStamp::read(current)?;
+    let name = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        stamp.hash(&mut hasher);
+        format!("{SNAPSHOT_INDEX}-{:016x}", hasher.finish())
+    };
+    let kept = git_dir.join(&name);
+    if kept.is_file() {
+        return Some(kept);
+    }
+    let fresh = temp.join("refreshed");
+    if !copy_index(current, &fresh) {
+        return None;
+    }
+    // `-q` goes on past modified files (they stay as they are, for `add -A` to hash) and still writes the index.
+    let env = [("GIT_INDEX_FILE", fresh.as_os_str())];
+    let _ = git_with(worktree, &["update-index", "-q", "--ignore-submodules", "--refresh"], &env);
+    for old in std::fs::read_dir(git_dir).ok()?.flatten() {
+        if old.file_name().to_string_lossy().starts_with(SNAPSHOT_INDEX) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    std::fs::rename(&fresh, &kept).ok()?;
+    Some(kept)
 }
 
 /// 把 worktree 现在的样子检出到 `dest`，给审阅这样只读的事用，返回检出的提交（见 [`snapshot_commit`]）。
@@ -988,14 +1070,167 @@ pub fn clone_at(url: &str, rev: Option<&str>, dest: &Path) -> Result<String> {
     Ok(commit)
 }
 
-/// 任务相对 `base` 的改动统计，包括没提交的修改和还没加进 git 的新文件。和改动列表
-/// （[`changed_files`]）同一个算法：相对同一个提交、比到 worktree 现在的样子、认得出改名，两处的数一样。
+/// The task's changes against `base`, uncommitted edits and files not added to git yet included. Counted the same way
+/// as the list of changes ([`changed_files`]): from the same commit to the worktree as it is now, with renames
+/// detected, so both show the same numbers.
 pub fn diff_stat(worktree: &Path, base: &str) -> Result<DiffStat> {
-    // 没有共同的提交（例如任务新建了孤立分支）时直接和 base 比。
-    let from = fork_point(worktree, base).unwrap_or_else(|_| base_ref(worktree, base));
+    diff_stat_from(worktree, &diff_origin(worktree, base))
+}
+
+/// The commit [`diff_stat`] counts from: the [`fork_point`], or the base itself when there is none. A fork point
+/// mostly moves when [`RefsStamp`] changes, so it can be kept a while.
+pub fn diff_origin(worktree: &Path, base: &str) -> String {
+    // With no common commit (the task started an orphan branch, say) compare with base itself.
+    fork_point(worktree, base).unwrap_or_else(|_| base_ref(worktree, base))
+}
+
+/// [`diff_stat`] from a commit [`diff_origin`] gave.
+pub fn diff_stat_from(worktree: &Path, from: &str) -> Result<DiffStat> {
     let to = snapshot_tree(worktree)?;
-    let args = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--shortstat", "--find-renames", &from, &to];
+    let args = ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--shortstat", "--find-renames", from, &to];
     Ok(parse_shortstat(&git(worktree, &args)?))
+}
+
+/// What a worktree's change count depends on besides its files, read without starting git: the checked-out commit,
+/// the base branch and its upstream (through the config and the last fetch from any remote). Equal stamps mean git
+/// most likely did nothing there in between (no commit, checkout, merge, or fetch or update of the base), so
+/// [`diff_origin`] is most likely unchanged and only edited files can change the count. Not the index: staging
+/// doesn't change the count, and editors rewrite it whenever they ask `git status`. Refs it doesn't cover, such as
+/// the default branch [`base_ref`] falls back to once the base is deleted, can still move: keep what depends on it
+/// only for a while, and only once [`RefsStamp::settled`]. Compare for equality only.
+#[derive(Debug, Clone)]
+pub struct RefsStamp {
+    /// HEAD and loose refs by content: a commit id settles a ref whatever the file's times say.
+    refs: Vec<Option<String>>,
+    /// Other files by their times, size and inode: two writes within one timestamp tick can look the same.
+    files: Vec<Option<FileStamp>>,
+    /// The latest time any of `files` was written or changed, and when the stamp was taken.
+    newest: Option<std::time::SystemTime>,
+    taken: std::time::SystemTime,
+}
+
+impl PartialEq for RefsStamp {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.refs, &self.files) == (&other.refs, &other.files)
+    }
+}
+
+impl Eq for RefsStamp {}
+
+/// How long after a file was last written its stamp can tell a later write apart: FAT and network shares keep
+/// times to 2 seconds.
+const RACY_WRITE: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl RefsStamp {
+    /// Whether nothing it stamps was written so recently that another write could share its timestamp. Only then
+    /// does an equal stamp later prove that git did nothing.
+    pub fn settled(&self) -> bool {
+        self.newest.is_none_or(|newest| self.taken.duration_since(newest).is_ok_and(|age| age >= RACY_WRITE))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct FileStamp {
+    modified: std::time::SystemTime,
+    len: u64,
+    /// The inode and the time of the last change to it: a file replaced, or rewritten keeping its modified time.
+    #[cfg(unix)]
+    inode: (u64, i64, i64),
+}
+
+impl FileStamp {
+    fn read(path: &Path) -> Option<(Self, std::time::SystemTime)> {
+        let meta = std::fs::metadata(path).ok()?;
+        let modified = meta.modified().ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let changed = u64::try_from(meta.ctime())
+                .ok()
+                .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::new(secs, meta.ctime_nsec() as u32));
+            let stamp = FileStamp { modified, len: meta.len(), inode: (meta.ino(), meta.ctime(), meta.ctime_nsec()) };
+            Some((stamp, changed.map_or(modified, |changed| changed.max(modified))))
+        }
+        #[cfg(not(unix))]
+        Some((FileStamp { modified, len: meta.len() }, modified))
+    }
+}
+
+/// The git folder of the checkout at `worktree`, found without starting git; `None` when it isn't where git usually
+/// puts it (then ask git).
+fn git_dir(worktree: &Path) -> Option<PathBuf> {
+    let dot_git = worktree.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    // A linked worktree: `.git` is a file that says where its folder is.
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    Some(worktree.join(text.trim().strip_prefix("gitdir:")?.trim())).filter(|dir| dir.is_dir())
+}
+
+/// [`RefsStamp`] of `worktree` for `base`; `None` when its git folder isn't where git usually puts it.
+pub fn refs_stamp(worktree: &Path, base: &str) -> Option<RefsStamp> {
+    let taken = std::time::SystemTime::now();
+    let found = RefsFiles::find(worktree, base)?;
+    // A missing loose ref is in packed-refs (or reftable), stamped below.
+    let read = |path: &PathBuf| std::fs::read_to_string(path).ok().map(|text| text.trim().to_string());
+    let refs = std::iter::once(Some(found.head)).chain(found.refs.iter().map(read)).collect();
+    let files = found.files.map(|path| FileStamp::read(&path));
+    let newest = files.iter().flatten().map(|(_, at)| *at).max();
+    Some(RefsStamp { refs, files: files.into_iter().map(|f| f.map(|(stamp, _)| stamp)).collect(), newest, taken })
+}
+
+/// What [`refs_stamp`] looks at.
+struct RefsFiles {
+    head_file: PathBuf,
+    /// HEAD's content: a branch (`ref: refs/heads/…`) or a commit.
+    head: String,
+    /// Read by content.
+    refs: Vec<PathBuf>,
+    /// Stamped by their times, size and inode.
+    files: [PathBuf; 4],
+}
+
+impl RefsFiles {
+    fn find(worktree: &Path, base: &str) -> Option<Self> {
+        let git_dir = git_dir(worktree)?;
+        let common = match std::fs::read_to_string(git_dir.join("commondir")) {
+            Ok(dir) => git_dir.join(dir.trim()),
+            Err(_) => git_dir.clone(),
+        };
+        let head_file = git_dir.join("HEAD");
+        let head = std::fs::read_to_string(&head_file).ok()?.trim().to_string();
+        let mut refs = vec![
+            common.join("refs").join("heads").join(base),
+            common.join("refs").join("remotes").join("origin").join(base),
+            common.join("refs").join("remotes").join(base),
+            common.join("reftable").join("tables.list"),
+        ];
+        if let Some(branch) = head.strip_prefix("ref:") {
+            refs.push(common.join(branch.trim()));
+        }
+        let files =
+            [git_dir.join("FETCH_HEAD"), common.join("FETCH_HEAD"), common.join("packed-refs"), common.join("config")];
+        Some(Self { head_file, head, refs, files })
+    }
+}
+
+/// The files [`refs_stamp`] looks at, for a quicker look than it: only their times, size and inode, no reading.
+/// A different [`Glance`] means git may have done something, and [`refs_stamp`] tells; the same one proves nothing
+/// (two writes within one timestamp tick, or the branch HEAD points at having changed: find the paths again then).
+pub fn refs_paths(worktree: &Path, base: &str) -> Option<Vec<PathBuf>> {
+    let found = RefsFiles::find(worktree, base)?;
+    Some(std::iter::once(found.head_file).chain(found.refs).chain(found.files).collect())
+}
+
+/// Files' modification times, sizes and inodes (and change times on Unix), as one `stat` each sees them: a different
+/// one means a file was written, replaced or removed (see [`refs_paths`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Glance(Vec<Option<FileStamp>>);
+
+/// The [`Glance`] of `paths`.
+pub fn glance(paths: &[PathBuf]) -> Glance {
+    Glance(paths.iter().map(|path| FileStamp::read(path).map(|(stamp, _)| stamp)).collect())
 }
 
 /// 解析 `git diff --shortstat` 的输出，例如
@@ -1390,6 +1625,93 @@ mod tests {
         assert_eq!(git(repo, &["cat-file", "-p", &format!("{tree}:t.txt")]).unwrap(), "v2");
     }
 
+    /// A worktree's snapshots start from the real index with its files' details refreshed, kept until it changes,
+    /// and still see each change, even one of the same size made right after.
+    #[test]
+    fn snapshots_of_a_worktree_start_from_the_refreshed_index() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        let kept = || {
+            let dir = git_dir(&wt).unwrap();
+            let names = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+            names.filter(|name| name.starts_with(SNAPSHOT_INDEX)).collect::<Vec<_>>()
+        };
+        let first = snapshot_tree(&wt).unwrap();
+        let refreshed = kept();
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(snapshot_tree(&wt).unwrap(), first);
+        assert_eq!(kept(), refreshed, "the real index didn't change");
+        std::fs::write(wt.join("a.txt"), "b\n").unwrap();
+        let changed = snapshot_tree(&wt).unwrap();
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{changed}:a.txt")]).unwrap(), "b");
+        std::fs::write(wt.join("new.txt"), "new\n").unwrap();
+        assert_ne!(snapshot_tree(&wt).unwrap(), changed);
+        assert_eq!(
+            git(&wt, &["status", "--porcelain"]).unwrap(),
+            "M a.txt\n?? new.txt",
+            "the real index is left alone"
+        );
+        git(&wt, &["add", "new.txt"]).unwrap();
+        snapshot_tree(&wt).unwrap();
+        assert_eq!(kept().len(), 1);
+        assert_ne!(kept(), refreshed, "made again once the real index changed");
+    }
+
+    /// A worktree whose git folder can't be written (a read-only mount, say) is snapshotted as before.
+    #[cfg(unix)]
+    #[test]
+    fn a_snapshot_works_without_writing_the_git_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        let folder = git_dir(&wt).unwrap();
+        let mode = |m| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let tree = snapshot_tree(&wt);
+        mode(0o755);
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{}:a.txt", tree.unwrap())]).unwrap(), "changed");
+    }
+
+    /// A file left out of git since the last snapshot (newly ignored) is left out of the next one too.
+    #[test]
+    fn a_snapshot_leaves_out_what_is_ignored_now() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join(".env"), "public\n").unwrap();
+        let first = snapshot_tree(&wt).unwrap();
+        assert!(git(&wt, &["cat-file", "-e", &format!("{first}:.env")]).is_ok());
+        std::fs::write(wt.join(".gitignore"), "*.log\n.env\n").unwrap();
+        std::fs::write(wt.join(".env"), "private\n").unwrap();
+        let tree = snapshot_tree(&wt).unwrap();
+        assert!(git(&wt, &["cat-file", "-e", &format!("{tree}:.env")]).is_err(), ".env is ignored now");
+    }
+
+    /// An ignored file added with `--force` since the last snapshot is in the next one.
+    #[test]
+    fn a_snapshot_has_what_was_force_added_since() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join("fixture.log"), "kept\n").unwrap();
+        snapshot_tree(&wt).unwrap();
+        git(&wt, &["add", "-f", "fixture.log"]).unwrap();
+        commit_all(&wt, "fixture").unwrap();
+        let tree = snapshot_tree(&wt).unwrap();
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{tree}:fixture.log")]).unwrap(), "kept");
+    }
+
+    /// Objects only an earlier snapshot made are fair game for `git gc`; a later snapshot still has every file.
+    #[test]
+    fn a_snapshot_after_gc_has_every_file() {
+        let (_dir, _repo, wt) = repo_with_worktree();
+        std::fs::write(wt.join("new.txt"), "new\n").unwrap();
+        std::fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        // Older than the indexes by more than git's racy window, so their details alone settle them.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        snapshot_tree(&wt).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        git(&wt, &["gc", "-q", "--prune=now"]).unwrap();
+        let tree = snapshot_tree(&wt).unwrap();
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{tree}:new.txt")]).unwrap(), "new");
+        assert_eq!(git(&wt, &["cat-file", "-p", &format!("{tree}:a.txt")]).unwrap(), "changed");
+    }
+
     #[test]
     fn snapshot_has_every_change_and_leaves_the_worktree_alone() {
         let (dir, repo, wt) = repo_with_worktree();
@@ -1634,6 +1956,67 @@ mod tests {
         commit_all(&wt, "more").unwrap();
         git(&wt, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", &main]).unwrap();
         assert_eq!(diff_stat(&wt, &main).unwrap().files, 4);
+    }
+
+    /// Editing files and staging them leave the stamp alone; committing, the base branch moving and fetching from
+    /// any remote each change it.
+    #[test]
+    fn refs_stamp_changes_with_what_git_does_not_with_edits() {
+        let (_dir, repo, wt) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        let stamp = || refs_stamp(&wt, &main).expect("a linked worktree has a stamp");
+        let first = stamp();
+        assert_eq!(diff_stat_from(&wt, &diff_origin(&wt, &main)).unwrap(), diff_stat(&wt, &main).unwrap());
+
+        std::fs::write(wt.join("edited.txt"), "1\n").unwrap();
+        assert_eq!(stamp(), first, "an edit is not something git did");
+
+        git(&wt, &["add", "-A"]).unwrap();
+        assert_eq!(stamp(), first, "staging doesn't change the count");
+
+        commit_all(&wt, "mine").unwrap();
+        let committed = stamp();
+        assert_ne!(committed, first);
+
+        std::fs::write(repo.join("other.txt"), "1\n").unwrap();
+        commit_all(&repo, "others").unwrap();
+        let moved = stamp();
+        assert_ne!(moved, committed, "the base branch moved");
+
+        // A remote other than origin, as when the base tracks `upstream/main`.
+        git(&wt, &["fetch", "-q", &repo.display().to_string(), &main]).unwrap();
+        assert_ne!(stamp(), moved, "fetched");
+        assert!(refs_stamp(&repo, &main).is_some(), "the main checkout has one too");
+    }
+
+    /// The quick look sees what the stamp sees, from the same files, without reading them.
+    #[test]
+    fn a_glance_changes_with_what_git_does() {
+        let (_dir, repo, wt) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        let paths = refs_paths(&wt, &main).expect("a linked worktree has them");
+        let first = glance(&paths);
+        std::fs::write(wt.join("edited.txt"), "1\n").unwrap();
+        git(&wt, &["add", "-A"]).unwrap();
+        assert_eq!(glance(&paths), first, "edits and staging are not looked at");
+        commit_all(&wt, "mine").unwrap();
+        let committed = glance(&paths);
+        assert_ne!(committed, first, "a commit");
+        std::fs::write(repo.join("other.txt"), "1\n").unwrap();
+        commit_all(&repo, "others").unwrap();
+        assert_ne!(glance(&paths), committed, "the base branch moved");
+    }
+
+    /// A stamp proves nothing while a file it stamps was just written: another write could share its timestamp.
+    #[test]
+    fn a_stamp_settles_once_its_files_are_old_enough() {
+        let (_dir, repo, wt) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        let stamp = refs_stamp(&wt, &main).unwrap();
+        assert!(!stamp.settled(), "the repository was just made");
+        let later = RefsStamp { taken: stamp.taken + RACY_WRITE, ..stamp.clone() };
+        assert!(later.settled());
+        assert_eq!(later, stamp, "when it was taken doesn't count");
     }
 
     /// The changes are what merging into the base brings: a task based on a feature branch that merged main shows

@@ -45,7 +45,7 @@ const FORCE_QUIT_AFTER: Duration = Duration::from_secs(8);
 pub struct AppState {
     host: Arc<duolo_host::Runtime>,
     recorder: Mutex<Option<Recorder>>,
-    voice_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    voice_control: Mutex<Option<Arc<duolo_voice::RecordingControl>>>,
     /// 等界面来取的"打开项目"请求。
     open_request: Mutex<Option<String>>,
     /// 界面收到了这次退出请求。
@@ -63,6 +63,9 @@ pub struct AppState {
     /// Keeps the computer from idle sleep while agents work (see `awake`), and whether that is on in Settings.
     awake: platform::KeepAwake,
     keep_awake: AtomicBool,
+    /// The page is on screen (`document.hidden`, which covers a minimized, hidden or covered window): the snapshot loop
+    /// waits longer while it isn't and no phone is connected.
+    page_visible: AtomicBool,
 }
 
 impl AppState {
@@ -71,7 +74,7 @@ impl AppState {
         Self {
             host: Arc::new(duolo_host::Runtime::new(engine, &settings)),
             recorder: Mutex::new(None),
-            voice_cancel: Mutex::new(None),
+            voice_control: Mutex::new(None),
             open_request: Mutex::new(open_request),
             quit_seen: AtomicBool::new(false),
             asking_quit: AtomicBool::new(false),
@@ -81,6 +84,7 @@ impl AppState {
             background: background::Background::default(),
             awake: platform::KeepAwake::default(),
             keep_awake: AtomicBool::new(settings.keep_awake()),
+            page_visible: AtomicBool::new(true),
         }
     }
 }
@@ -269,8 +273,9 @@ fn main() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(with_changes(tauri::generate_handler![
             commands::snapshot,
+            commands::page_visible,
             hosts::hosts_list,
             hosts::host_call,
             hosts::host_attach,
@@ -426,6 +431,8 @@ fn main() {
             commands::pr_target,
             commands::create_pr,
             commands::reveal,
+            commands::open_document,
+            commands::path_readable,
             commands::open_terminal,
             commands::open_url,
             commands::link_status,
@@ -436,12 +443,14 @@ fn main() {
             commands::link_unpair,
             commands::clipboard_paths,
             commands::voice_start,
+            commands::voice_stop_capture,
             commands::voice_cancel,
             commands::voice_status,
             commands::get_voice_settings,
             commands::set_voice_settings,
             commands::voice_key_status,
             commands::open_system_settings,
+            commands::request_system_permission,
             commands::voice_finish,
             commands::log,
             commands::quit,
@@ -453,7 +462,7 @@ fn main() {
             commands::notification_settings,
             commands::set_notification_settings,
             commands::set_viewing,
-        ])
+        ]))
         .build({
             let context = context();
             // 要在建窗口之前：窗口一建好，WebKit 就在新位置开始存东西了。
@@ -482,6 +491,25 @@ fn main() {
 /// `generate_context!` 会把界面文件和 Info.plist 嵌进程序，只能展开一次。
 fn context() -> tauri::Context {
     tauri::generate_context!()
+}
+
+/// The UI's commands, each also raising the host's [`duolo_host::HostState::changed`] (but those it polls, see
+/// [`duolo_host::QUIET_COMMANDS`]): what a command changes shows in the next snapshot without waiting for the snapshot
+/// loop's idle pace.
+fn with_changes(
+    handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        let app = invoke.message.webview().app_handle().clone();
+        let quiet = duolo_host::QUIET_COMMANDS.contains(&invoke.message.command());
+        let handled = handler(invoke);
+        // After a command that ran right here. One that goes on in the background (an async command) is shown as the
+        // engine raises its changes: saved state, recorded events, agents started.
+        if let Some(state) = app.try_state::<AppState>().filter(|_| !quiet) {
+            state.changed();
+        }
+        handled
+    }
 }
 
 /// 第一次打开（还没记过窗口大小）时铺满屏幕的可用区域（不含菜单栏、Dock、任务栏），和 Orca 一样；

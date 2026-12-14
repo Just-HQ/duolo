@@ -620,8 +620,9 @@ fn known_project(engine: &Engine, id: String) -> Result<ProjectId> {
     Ok(id)
 }
 
-/// 命令是在哪个任务里运行的：Agent 启动时带着 `DUOLO_TASK_ID`；没有的话看当前目录在哪个任务的工作目录里
-/// （直接在项目文件夹里运行的任务不算：同一个文件夹里可能有好几个）。
+/// The task a command runs in: agents start with `DUOLO_TASK_ID`; without it, the task whose working directory holds the
+/// current directory. Tasks run in a project's own folder don't count (one folder may have several), except the bot's:
+/// its folder is its alone.
 pub(crate) fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
     let state = engine.state();
     std::env::var("DUOLO_TASK_ID")
@@ -629,7 +630,16 @@ pub(crate) fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
         .and_then(|id| id.trim().parse().ok())
         .map(TaskId)
         .filter(|&id| state.task(id).is_some())
-        .or_else(|| state.tasks.iter().find(|t| !t.in_place && cwd.starts_with(&t.worktree)).map(|t| t.id))
+        .or_else(|| {
+            let own = |t: &&duolo_core::Task| !t.in_place || state.bot == Some(t.id);
+            state.tasks.iter().filter(own).find(|t| cwd.starts_with(&t.worktree)).map(|t| t.id)
+        })
+}
+
+/// Whether the command runs in the dispatch bot's task: then the bot's limits apply (the autonomy level, approvals), and
+/// what it sends is work it dispatched.
+pub(crate) fn run_by_bot(engine: &Engine, cwd: &Path) -> bool {
+    current_task(engine, cwd).is_some_and(|task| engine.is_bot(task))
 }
 
 /// 命令针对的任务：给了编号就是它，没给时是当前所在的任务。
@@ -958,7 +968,8 @@ fn run(cli: Cli) -> Result<()> {
             if engine.is_bot(id) {
                 bail!(UserError::BotTask);
             }
-            engine.post_message(id, &message.join(" "))?;
+            let by_bot = run_by_bot(&engine, &cwd);
+            engine.post_message(id, &message.join(" "), by_bot)?;
             let open = duolo_engine::dispatch::read_live(engine.paths()).is_some();
             println!("{}", tf(if open { "cli.sent" } else { "cli.sentLater" }, &[("id", &id)]));
             Ok(())
@@ -998,7 +1009,7 @@ fn run(cli: Cli) -> Result<()> {
                 bail!(UserError::BotTask);
             }
             // The bot archiving a task follows the same approval setting as the task.archive action; what was done is recorded in the chat.
-            if current_task(&engine, &cwd).is_some_and(|t| engine.is_bot(t)) {
+            if run_by_bot(&engine, &cwd) {
                 let params = serde_json::json!({ "task": task });
                 let note = duolo_engine::actions::run_direct(&Mutex::new(engine), "task.archive", params, None, true)?;
                 println!("{note}");
@@ -1026,13 +1037,16 @@ fn run(cli: Cli) -> Result<()> {
             }
             let draft: duolo_engine::dispatch::PlanDraft =
                 serde_json::from_str(&text).map_err(|e| Plain(tf("cli.planInvalid", &[("error", &e)])))?;
-            let submitted = engine.submit_plan(draft)?;
+            // Only the bot's plans start by the autonomy level; anyone else's waits in "Waiting for you".
+            let by_bot = run_by_bot(&engine, &cwd);
+            let submitted = engine.submit_plan(draft, by_bot)?;
             if let Some(id) = submitted.started {
                 println!("{}", tf("cli.planStarted", &[("plan", &id)]));
             }
             match (submitted.started, submitted.waiting) {
                 (Some(_), Some(id)) => println!("{}", tf("cli.planActionsWaiting", &[("plan", &id)])),
-                (None, Some(id)) => println!("{}", tf("cli.planProposed", &[("plan", &id)])),
+                (None, Some(id)) if by_bot => println!("{}", tf("cli.planProposed", &[("plan", &id)])),
+                (None, Some(id)) => println!("{}", tf("cli.planWaitsNotBot", &[("plan", &id)])),
                 _ => {}
             }
             Ok(())
@@ -1168,7 +1182,8 @@ fn run(cli: Cli) -> Result<()> {
                     agent
                 }
                 _ => {
-                    engine.post_message(id, &text)?;
+                    let by_bot = run_by_bot(&engine, &cwd);
+                    engine.post_message(id, &text, by_bot)?;
                     engine.mark_findings_sent(id, round, &sent)?;
                     name(&current, &engine)
                 }
@@ -1328,10 +1343,10 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
 
 /// 调度 bot 新建、删除定时任务要放进方案等你批准，不直接改。
 fn refuse_bot(engine: &Engine, cwd: &Path) -> Result<()> {
-    match current_task(engine, cwd) {
-        Some(task) if engine.is_bot(task) => bail!(UserError::BotProposesAutomations),
-        _ => Ok(()),
+    if run_by_bot(engine, cwd) {
+        bail!(UserError::BotProposesAutomations);
     }
+    Ok(())
 }
 
 /// 一次执行的结果，用和桌面应用一样的说法。

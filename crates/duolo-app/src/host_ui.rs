@@ -34,6 +34,9 @@ impl Ui for DesktopUi {
     fn badge(&self, plugin: &str, count: Option<u32>) {
         self.0.state::<crate::AppState>().alerts.set_badge(&self.0, plugin, count);
     }
+    fn visible(&self) -> bool {
+        self.0.state::<crate::AppState>().page_visible.load(Ordering::Relaxed)
+    }
     fn plugin_event(&self, event: UiEvent) {
         let _ = match event {
             UiEvent::AccountsChanged(meter) => self.0.emit("account-plugins-changed", meter),

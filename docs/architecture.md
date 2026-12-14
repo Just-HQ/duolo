@@ -45,7 +45,7 @@
 
 ## 不卡住、不留尾巴
 
-- **引擎的锁只在改状态时拿**：界面的按键、250ms 一次的快照都要这把锁。建 worktree、关任务这类要几秒的事放在
+- **引擎的锁只在改状态时拿**：界面的按键、快照循环的每一轮都要这把锁。建 worktree、关任务这类要几秒的事放在
   `duolo_engine::ops`，分成"准备（拿锁）→ 干活（不拿锁）→ 登记（拿锁）"；改动统计在后台线程算（`diffs.rs`），
   调用方只取最近一次的结果。写终端由 `duolo-pty` 的写线程做，Agent 不读输入也不会卡住调用方。
 - **结束进程就结束整棵树**：`duolo_core::proctree`。npm 装的 `codex` 外面包着一层 node，Claude Code 给每条命令开新的会话，
@@ -76,7 +76,7 @@
 xterm.js 按键 ─▶ invoke("write") ─▶ Engine::write ─▶ PTY ─▶ claude / codex
                                                         │
 xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤ 读线程
-侧边栏 ◀─ "snapshot" 事件 ◀─ 每 250ms 生成快照，变化才推送 ◀─ vt100 解析器（状态识别）
+侧边栏 ◀─ "snapshot" 事件 ◀─ 有变化时生成快照，变化才推送 ◀─ vt100 解析器（状态识别）
 ```
 
 - Agent 的原始输出原样交给 xterm.js 渲染；`attach` 先重放已有输出再实时推送，两者在同一把锁内完成，不丢不重。
@@ -251,6 +251,9 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 一个全局的 Agent 任务，替你拆需求、派活、跟进、归档（`crates/duolo-engine/src/dispatch.rs`，开关在 设置 → 通用）。它不写代码，只用 `duolo` 命令：
 
 - **方案**：`duolo plan propose` 记一份方案等你批准（`"replaces"` 撤回还没批准的旧版本）；批准后由桌面应用建任务、启动 Agent。
+  bot 提的按自主程度可以直接开工；不是在 bot 的任务里提的（普通任务里的 Agent、用户的终端）一律等你批准，记成
+  `Plan.by_others`，批准、取消都不告诉 bot，bot 也不跟进它建的任务。命令行认 bot 用 `run_by_bot`：`DUOLO_TASK_ID`，
+  没有时看当前目录是不是在 bot 的文件夹里。
   方案里还可以放通用的**动作**（`Plan.actions`，清理构建产物、归档任务……），由动作清单（`duolo_engine::actions`）解释；
   批准时可以只勾其中几项（`approve_plan(plan, Some(编号))`），一项失败不影响别的。
 - **风险等级**：每种动作有等级（只读、可撤销、难撤销、对外），设置里决定哪些等级 bot 可以不经批准直接做
@@ -265,6 +268,10 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   有值得处理的才告诉 bot。**首页**（`Engine::bot_home`）的能力卡片、快捷入口也从后端来。设计见 `dispatch-bot.md`。
 - **跟进**：bot 只在收到消息时干活。它派的活（批准的方案、`duolo send`）这一轮停下来时（做完、等你选、出错），
   `Engine::follow_up_dispatched` 一起告诉它，它接着审阅、交回去改、汇报。你直接在任务里说的话不算，不打扰 bot。
+  收件箱里每条消息记着是不是 bot 发的（`Task.inbox_by_bot`，和 `inbox` 一一对应，旧数据没有时算不是；改 `inbox` 的代码要一起改它）：
+  只有在 bot 的任务里运行的 `duolo send`、`duolo review send`（不带 `--to`）才跟进，普通任务里的 Agent 或你在终端里发的不跟。
+  `duolo review send --to` 换写代码的 Agent，需求随交接说明一起交给新 Agent、不经过收件箱，命令行进程又记不进桌面应用的跟进表，
+  所以不跟进。
 - **单独测一遍**：`DUOLO_HOME` 指向一个空目录（项目文件夹 `DuoloProjects` 也跟着放进去，不和正式的共用），
   运行 `duolo-engine/examples/headless.rs`：它照桌面应用的后台循环跑引擎，命令从一个目录读，过程打到标准输出。
   从 Claude Code 里启动时先去掉 `CLAUDE_*`、`DUOLO_*` 环境变量。
@@ -282,7 +289,7 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - **状态**要稳定 1.5 秒才记（Agent 界面重绘时会在"运行中 / 空闲"间来回跳）；"等你确认"和"退出"马上记。
 - **命令**（`Command`）是别的设备能对这台电脑做的事：新建任务、发消息（Agent 没运行时先启动，准备好再发）、
   回答"等你选"（发对应的数字键）、打断、开始审阅、关闭任务。统一由 `Engine::execute` 执行，失败时返回错误码。
-- 桌面应用每 250 毫秒取一次新事件，通过 `task-events` 推给界面；`task_events`、`execute` 两个命令给界面和以后的同步用。
+- 桌面应用有变化时（最快每 250 毫秒一次，见 [performance.md](performance.md)）取新事件，通过 `task-events` 推给界面；`task_events`、`execute` 两个命令给界面和以后的同步用。
 
 ## 服务端（server/）
 

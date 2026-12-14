@@ -260,7 +260,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   const lastPrompt = [...items].reverse().find((i) => i.type === "prompt");
   const asking = agent.status === "needs_input" && lastPrompt?.type === "prompt" ? lastPrompt : null;
   const draft = agent.draft;
-  const recording = voice.phase.kind === "recording" && voice.targetKind === "text";
+  const connecting = voice.phase.kind === "connecting" && voice.targetKind === "text";
+  const recording = connecting || (voice.phase.kind === "recording" && voice.targetKind === "text");
+  const voiceStarting = voice.phase.kind === "starting" && voice.targetKind === "text";
+  const stopping = voice.targetKind === "text" && voice.phase.kind === "stopping";
+  const voiceHint = stopping ? t("voice.processing")
+    : connecting ? t("voice.recordingConnecting")
+    : voiceStarting ? t("common.pleaseWait")
+    : recording ? t("voice.listening") : null;
   // 还没和 bot 说过话：显示它是谁、能做什么。
   const welcome = bot && !items.some((i) => i.type === "message") && !draft?.text;
   const prefill = (value: string) => {
@@ -383,8 +390,8 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             <textarea
               ref={input}
               rows={1}
-              value={recording ? voice.heard : text}
-              placeholder={recording ? t("voice.listening") : bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name })}
+              value={recording || stopping ? voice.heard : text}
+              placeholder={voiceHint ?? (bot ? t("bot.placeholder") : t("chat.placeholder", { agent: agent.name }))}
               onChange={(e) => bot ? setText(e.target.value) : picker.change(e.currentTarget)}
               onKeyDown={onKey}
               onPaste={(e) => {
@@ -394,9 +401,9 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
                 e.preventDefault();
                 pics.addFiles(files);
               }}
-              readOnly={recording}
+              readOnly={recording || stopping}
             />
-            {bot || recording ? (
+            {bot || recording || stopping ? (
               <button className="icon-btn" title={t("chat.addImage")} aria-label={t("chat.addImage")} onClick={() => void pickImages()}>
                 <ImagePlus size={15} strokeWidth={1.75} />
               </button>
@@ -415,7 +422,12 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
               />
             )}
             {voice.ready && (
-              <button className={`icon-btn ${recording ? "is-on" : ""}`} title={t("voice.title", { key: talkKey })} onClick={voice.toggle}>
+              <button
+                className={`icon-btn ${recording || voiceStarting ? "is-on" : ""}`}
+                disabled={stopping || voice.phase.kind === "processing"}
+                title={voiceStarting ? t("voice.discard") : t(recording ? "voice.insert" : "voice.title", { key: talkKey })}
+                onClick={voice.toggle}
+              >
                 <Mic size={15} strokeWidth={1.75} />
               </button>
             )}

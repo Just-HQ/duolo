@@ -2,13 +2,14 @@ import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "../styles.css";
+import { RunningIcon } from "../components/StatusIcon";
 import { WallpaperLayer } from "../components/WallpaperLayer";
 import { api, type Diff } from "./api";
 import { usePhones } from "./phones";
 import { useDiff } from "./useDiff";
 import { onVisibility, pollVisible } from "./visibility";
 
-vi.mock("./platform", () => ({ pluginFileUrl: () => "data:video/mp4," }));
+vi.mock("./platform", () => ({ pluginFileUrl: () => "data:video/mp4,", localizeKeys: (text: string) => text }));
 vi.mock("./theme", () => ({
   shownTheme: () => ({ wallpaper: { behind: ["terminal"], video: true, opacity: 1 } }),
   onAppearanceChange: () => () => {},
@@ -155,4 +156,20 @@ it("resumes a single shared phone poll at the fastest visible reader's interval"
   expect(phones).toHaveBeenCalledTimes(2);
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(phones).toHaveBeenCalledTimes(3);
+});
+
+// The whole icon turns, not the arc inside it: browsers composite a box's transform but repaint a turning SVG part
+// every frame.
+it("turns the running icon as a whole and pauses it in the background", () => {
+  act(() => root.render(<RunningIcon label="Working" />));
+  const icon = host.querySelector("svg")!;
+  const arc = host.querySelector(".state-arc")!;
+  expect(getComputedStyle(icon).animationName).toBe("spin");
+  expect(getComputedStyle(arc).animationName).toBe("none");
+  document.documentElement.toggleAttribute("data-page-hidden", true);
+  try {
+    expect(getComputedStyle(icon).animationPlayState).toBe("paused");
+  } finally {
+    document.documentElement.toggleAttribute("data-page-hidden", false);
+  }
 });

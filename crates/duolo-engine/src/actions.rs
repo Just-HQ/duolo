@@ -369,6 +369,7 @@ fn record_direct(state: &mut State, title: String, action: PlanAction) -> PlanId
         direct: true,
         auto: false,
         starting: false,
+        by_others: false,
         agreement: None,
         conflicts: Vec::new(),
         status: PlanStatus::Approved,

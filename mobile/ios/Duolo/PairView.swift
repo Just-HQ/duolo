@@ -7,6 +7,7 @@ import UIKit
 struct PairView: View {
     @Environment(AppModel.self) private var model
     @State private var scanning = false
+    @State private var access = false
     /// 在菜单里再加一台时，可以退出。
     var onCancel: (() -> Void)?
 
@@ -24,6 +25,7 @@ struct PairView: View {
             VStack(spacing: 8) {
                 Button(t("mobile.pair.scan")) { scanning = true }.buttonStyle(PrimaryButtonStyle())
                 Button(t("mobile.pair.paste"), action: paste).buttonStyle(SecondaryButtonStyle())
+                Button(t("access.title")) { access = true }.padding(.vertical, 6)
                 PrivacyPolicyLink()
                 Text(t("mobile.pair.privacy")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.dim)
                     .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 8)
@@ -31,6 +33,7 @@ struct PairView: View {
         }
         .padding(.horizontal, 24).padding(.bottom, 16)
         .background(Palette.bg)
+        .sheet(isPresented: $access) { AccessGuide().environment(model) }
         .fullScreenCover(isPresented: $scanning) {
             ScannerView { text in
                 scanning = false
@@ -105,13 +108,14 @@ struct PairConfirmView: View {
 struct ScannerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var denied = false
+    @Environment(\.scenePhase) private var phase
+    @State private var status = AVCaptureDevice.authorizationStatus(for: .video)
     let found: @MainActor @Sendable (String) -> Void
 
     var body: some View {
         let t = model.t
         ZStack(alignment: .topLeading) {
-            if denied {
+            if status == .denied || status == .restricted {
                 VStack(spacing: 16) {
                     Text(t("mobile.pair.camera")).multilineTextAlignment(.center)
                     Button(t("mobile.openSettings")) {
@@ -120,13 +124,19 @@ struct ScannerView: View {
                     .buttonStyle(PrimaryButtonStyle())
                 }
                 .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
-            } else {
+            } else if status == .authorized {
                 CameraPreview(found: found).ignoresSafeArea().accessibilityLabel(t("mobile.pair.scan"))
             }
             IconButton(icon: "x", label: t("common.cancel")) { dismiss() }
                 .background(.ultraThinMaterial, in: .circle).padding(12)
         }
-        .task { denied = await !AVCaptureDevice.requestAccess(for: .video) }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+            }
+            status = AVCaptureDevice.authorizationStatus(for: .video)
+        }
     }
 }
 

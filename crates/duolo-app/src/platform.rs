@@ -88,7 +88,153 @@ fn is_bundle(path: &Path) -> bool {
         })
 }
 
-/// 用默认浏览器打开网址。只打开 http / https：终端里的输出是程序写的，不能借它打开本机的文件或别的程序。
+/// Fallback for local shells that do not report directory changes via OSC.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn terminal_directory(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let pid = i32::try_from(pid).ok()?;
+    let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    let size = i32::try_from(std::mem::size_of_val(&info)).ok()?;
+    // SAFETY: The allocated structure matches the selected flavor and buffer length.
+    let written = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, info.as_mut_ptr().cast(), size) };
+    if written != size {
+        return None;
+    }
+    // SAFETY: proc_pidinfo filled the complete fixed-size record.
+    let path = unsafe { info.assume_init() }.pvi_cdir.vip_path;
+    let bytes: Vec<_> = path.into_iter().flatten().take_while(|&c| c != 0).map(|c| c.to_ne_bytes()[0]).collect();
+    let path = PathBuf::from(std::ffi::OsStr::from_bytes(&bytes));
+    path.is_absolute().then_some(path)
+}
+
+#[cfg(target_os = "linux")]
+pub fn terminal_directory(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn terminal_directory(_: u32) -> Option<PathBuf> {
+    None
+}
+
+pub fn path_readable(path: &Path) -> bool {
+    if !cfg!(target_os = "macos") || !path.is_absolute() {
+        return false;
+    }
+    if path.is_dir() {
+        std::fs::read_dir(path).is_ok()
+    } else {
+        path.is_file() && std::fs::File::open(path).is_ok()
+    }
+}
+
+/// Only local paths and the task's configured WSL share can be opened from agent output.
+fn document_path(path: &str, worktree: &str, distro: Option<&str>) -> io::Result<PathBuf> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    let valid = |s: &str| {
+        !s.is_empty()
+            && !s.chars().any(char::is_control)
+            && !s.starts_with('\\')
+            && !s.starts_with("//")
+            && !s.starts_with("/\\")
+            && (!s.contains(':') || (cfg!(windows) && duolo_host::wsl::is_drive_path(s) && !s[2..].contains(':')))
+    };
+    if !valid(path) || !valid(worktree) {
+        return Err(invalid());
+    }
+    let file = if let Some(distro) = distro {
+        if !worktree.starts_with('/') || path.starts_with("~/") || path.contains(['\\', ':']) {
+            return Err(invalid());
+        }
+        let absolute = if path.starts_with('/') { path.to_owned() } else { format!("{worktree}/{path}") };
+        PathBuf::from(duolo_host::wsl::to_unc(distro, &absolute))
+    } else if let Some(relative) = path.strip_prefix("~/") {
+        if !valid(relative) || Path::new(relative).has_root() {
+            return Err(invalid());
+        }
+        duolo_core::process::home_dir().join(relative)
+    } else {
+        Path::new(worktree).join(path)
+    };
+    if !file.is_absolute() {
+        return Err(invalid());
+    }
+    // Check the actual target, even for a link named e.g. screenshot.png.
+    let target = file.canonicalize()?;
+    #[cfg(windows)]
+    {
+        // The shell expects ordinary drive and UNC paths, not verbatim paths.
+        let name = target.to_str().ok_or_else(invalid)?;
+        if let Some(share) = name.strip_prefix(r"\\?\UNC\") {
+            let unc = format!(r"\\{share}");
+            let (name, _) = duolo_host::wsl::from_unc(&unc).ok_or_else(invalid)?;
+            if distro.is_some_and(|d| d.eq_ignore_ascii_case(&name)) {
+                return Ok(PathBuf::from(unc));
+            }
+            return Err(invalid());
+        }
+        let name = name.strip_prefix(r"\\?\").unwrap_or(name);
+        if !duolo_host::wsl::is_drive_path(name) {
+            return Err(invalid());
+        }
+        Ok(PathBuf::from(name))
+    }
+    #[cfg(not(windows))]
+    Ok(target)
+}
+
+fn viewable_document(path: &Path) -> io::Result<bool> {
+    let meta = path.metadata()?;
+    if !meta.is_file() {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 != 0 {
+            return Ok(false);
+        }
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    const DOCUMENTS: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "heic", "heif", "tif", "tiff", "svg", "ico", "pdf", "html",
+        "htm", "md", "markdown", "txt", "rtf", "csv", "tsv", "log", "json", "toml", "yaml", "yml", "xml", "docx",
+        "xlsx", "pptx", "odt", "ods", "odp", "mp3", "m4a", "wav", "flac", "mp4", "mov", "webm", "mkv",
+    ];
+    Ok(DOCUMENTS.contains(&ext.as_str()))
+}
+
+/// Keep unknown formats, executable files and application bundles in the file manager.
+pub fn open_document(path: &str, worktree: &str, distro: Option<&str>) -> io::Result<()> {
+    let target = document_path(path, worktree, distro)?;
+    if viewable_document(&target)? && launch_viewer(&target) {
+        return Ok(());
+    }
+    reveal(&target)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn launch_viewer(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let file: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: Both strings are NUL-terminated and live through the call. No command line is built.
+    let result = unsafe {
+        ShellExecuteW(std::ptr::null_mut(), windows_sys::w!("open"), file.as_ptr(), null(), null(), SW_SHOWNORMAL)
+    };
+    result as usize > 32
+}
+
+#[cfg(not(windows))]
+fn launch_viewer(path: &Path) -> bool {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    duolo_core::process::command(opener).arg(path).status().is_ok_and(|status| status.success())
+}
+
+/// The browser command never accepts local files or custom application protocols.
 pub fn open_url(url: &str) -> io::Result<()> {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
@@ -141,6 +287,9 @@ const CLIPBOARD_SCRIPT: &str = include_str!("clipboard.js");
 
 /// 在终端里打开目录：macOS 用"终端"，Windows 优先 Windows Terminal，Linux 依次试常见的终端。
 pub fn open_terminal(path: &Path) -> io::Result<()> {
+    if !path.is_dir() || is_bundle(path) {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
     if cfg!(target_os = "macos") {
         return Command::new("open").args(["-a", "Terminal"]).arg(path).spawn().map(drop);
     }
@@ -178,9 +327,15 @@ pub fn open_wsl_terminal(wsl_exe: &Path, args: &[String]) -> io::Result<()> {
     duolo_core::process::command("cmd").args(["/C", "start", "\"\""]).arg(wsl_exe).args(args).spawn().map(drop)
 }
 
-/// Opens a page of the system settings: microphone, speech recognition, sound or notifications.
+/// Opens the OS settings for a permission or device.
 pub fn open_settings(pane: &str) -> io::Result<()> {
     let url = match pane {
+        "disk" if cfg!(target_os = "macos") => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+        }
+        "files" if cfg!(target_os = "macos") => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
+        }
         "microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         "speech" => "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
         "sound" => "x-apple.systempreferences:com.apple.Sound-Settings.extension",
@@ -188,7 +343,7 @@ pub fn open_settings(pane: &str) -> io::Result<()> {
         _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("unknown settings pane {pane}"))),
     };
     if cfg!(target_os = "macos") {
-        Command::new("open").arg(url).spawn().map(drop)
+        duolo_core::process::command("open").arg(url).spawn().map(drop)
     } else if cfg!(windows) {
         // Windows 的对应页面：麦克风隐私设置、声音设置、通知设置。
         let page = match pane {
@@ -198,7 +353,16 @@ pub fn open_settings(pane: &str) -> io::Result<()> {
         };
         duolo_core::process::command("cmd").args(["/C", "start", "", page]).spawn().map(drop)
     } else {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "system settings are not available"))
+        let notification = pane == "notifications";
+        for (program, panel) in [
+            ("gnome-control-center", if notification { "notifications" } else { "sound" }),
+            ("systemsettings", if notification { "kcm_notifications" } else { "kcm_pulseaudio" }),
+        ] {
+            if which::which(program).is_ok() {
+                return duolo_core::process::command(program).arg(panel).spawn().map(drop);
+            }
+        }
+        Err(io::ErrorKind::Unsupported.into())
     }
 }
 
@@ -371,19 +535,20 @@ fn stderr_discarded() -> bool {
     }
 }
 
-/// 系统通知的权限。
+/// A permission the OS can report. Full Disk Access stays in System Settings:
+/// reading an unrelated app's data to infer it could itself trigger a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub enum NotifyPermission {
+pub enum SystemPermission {
     Granted,
     Denied,
-    /// 还没问过用户（第一次发通知时问）。
+    /// No decision yet.
     NotDetermined,
     /// 这个系统上查不到（Windows、Linux，或者没有打包成 .app 的开发版）。
     Unknown,
 }
 
-impl NotifyPermission {
+impl SystemPermission {
     pub fn code(self) -> &'static str {
         match self {
             Self::Granted => "granted",
@@ -462,11 +627,66 @@ pub fn notify(app_id: &str, task: u64, title: &str, body: &str) {
 }
 
 /// 现在有没有发通知的权限。macOS 上要问系统（最多等一秒），其他系统查不到。
-pub fn notify_permission() -> NotifyPermission {
+pub fn notify_permission() -> SystemPermission {
     #[cfg(target_os = "macos")]
     return mac_notify::permission();
     #[cfg(not(target_os = "macos"))]
-    NotifyPermission::Unknown
+    SystemPermission::Unknown
+}
+
+/// The UI never has to start a recording or send a test notification to ask.
+#[allow(unsafe_code)]
+pub fn microphone_permission(request: bool) -> SystemPermission {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+        use objc2_foundation::{NSBundle, NSString};
+        // A standalone development binary may lack the required usage string.
+        if NSBundle::mainBundle()
+            .objectForInfoDictionaryKey(&NSString::from_str("NSMicrophoneUsageDescription"))
+            .is_none()
+        {
+            return SystemPermission::Unknown;
+        }
+        // SAFETY: The immutable audio type constant is supplied by AVFoundation.
+        let Some(audio) = (unsafe { AVMediaTypeAudio }) else { return SystemPermission::Unknown };
+        // SAFETY: AVMediaTypeAudio is a supported capture type.
+        match unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) } {
+            AVAuthorizationStatus::Authorized => SystemPermission::Granted,
+            AVAuthorizationStatus::NotDetermined if request => {
+                let (send, receive) = std::sync::mpsc::channel();
+                let callback = block2::RcBlock::new(move |granted: objc2::runtime::Bool| {
+                    let _ = send.send(granted.as_bool());
+                });
+                // SAFETY: The framework copies the block, which owns the sender.
+                unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &callback) };
+                permission_result(receive)
+            }
+            AVAuthorizationStatus::NotDetermined => SystemPermission::NotDetermined,
+            _ => SystemPermission::Denied,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = request;
+        SystemPermission::Unknown
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn permission_result(receive: std::sync::mpsc::Receiver<bool>) -> SystemPermission {
+    match receive.recv_timeout(std::time::Duration::from_secs(120)) {
+        Ok(true) => SystemPermission::Granted,
+        Ok(false) => SystemPermission::Denied,
+        Err(_) => SystemPermission::Unknown,
+    }
+}
+
+pub fn request_notification_permission() -> SystemPermission {
+    #[cfg(target_os = "macos")]
+    return mac_notify::request_permission();
+    #[cfg(not(target_os = "macos"))]
+    SystemPermission::Unknown
 }
 
 /// Dock / 任务栏图标上显示等你处理的任务数，0 时去掉。macOS、Linux（支持的桌面）显示数字；
@@ -536,7 +756,7 @@ mod mac_notify {
         UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
 
-    use super::NotifyPermission;
+    use super::SystemPermission;
 
     /// 通知的编号：`duolo-task-<任务编号>`。
     const PREFIX: &str = "duolo-task-";
@@ -622,8 +842,21 @@ mod mac_notify {
         true
     }
 
-    pub fn permission() -> NotifyPermission {
-        let Some(center) = center() else { return NotifyPermission::Unknown };
+    pub fn request_permission() -> SystemPermission {
+        let Some(center) = center() else { return SystemPermission::Unknown };
+        let (send, receive) = std::sync::mpsc::channel();
+        let handler = RcBlock::new(move |granted: Bool, _error: *mut NSError| {
+            let _ = send.send(granted.as_bool());
+        });
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            &handler,
+        );
+        super::permission_result(receive)
+    }
+
+    pub fn permission() -> SystemPermission {
+        let Some(center) = center() else { return SystemPermission::Unknown };
         let (tx, rx) = std::sync::mpsc::channel();
         let handler = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
             // SAFETY: 系统交来的设置对象在回调期间一直有效。
@@ -631,10 +864,10 @@ mod mac_notify {
         });
         center.getNotificationSettingsWithCompletionHandler(&handler);
         match rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(UNAuthorizationStatus::NotDetermined) => NotifyPermission::NotDetermined,
-            Ok(UNAuthorizationStatus::Denied) => NotifyPermission::Denied,
-            Ok(_) => NotifyPermission::Granted,
-            Err(_) => NotifyPermission::Unknown,
+            Ok(UNAuthorizationStatus::NotDetermined) => SystemPermission::NotDetermined,
+            Ok(UNAuthorizationStatus::Denied) => SystemPermission::Denied,
+            Ok(_) => SystemPermission::Granted,
+            Err(_) => SystemPermission::Unknown,
         }
     }
 }
@@ -1010,10 +1243,79 @@ mod copy_tests {
 }
 
 #[cfg(test)]
+mod document_tests {
+    use super::{document_path, open_terminal, viewable_document};
+    use std::fs;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn reads_a_live_process_directory() {
+        let dir = super::terminal_directory(std::process::id()).unwrap();
+        assert_eq!(dir.canonicalize().unwrap(), std::env::current_dir().unwrap().canonicalize().unwrap());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn checks_the_actual_requested_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("document.txt");
+        assert!(super::path_readable(dir.path()));
+        assert!(!super::path_readable(&file));
+        fs::write(&file, "example").unwrap();
+        assert!(super::path_readable(&file));
+    }
+
+    #[test]
+    fn resolves_local_documents_and_keeps_other_files_out_of_viewers() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().to_str().unwrap();
+        for (name, viewable) in [
+            ("iOS preview.PNG", true),
+            ("index.html", true),
+            ("README.md", true),
+            ("report.pdf", true),
+            ("run.command", false),
+            ("test.png.exe", false),
+            ("file.desktop", false),
+            ("link.lnk", false),
+            ("unknown", false),
+        ] {
+            let file = dir.path().join(name);
+            fs::write(&file, "").unwrap();
+            let target = document_path(name, base, None).unwrap();
+            assert_eq!(target, document_path(file.to_str().unwrap(), base, None).unwrap());
+            assert_eq!(viewable_document(&target).unwrap(), viewable);
+            assert!(open_terminal(&file).is_err());
+        }
+        assert!(!viewable_document(dir.path()).unwrap());
+        assert!(document_path("gone.png", base, None).is_err());
+        for invalid in ["//server/share.png", r"\\server\share.png", "ssh://host", "file:///x", "x.md\0"] {
+            assert_eq!(document_path(invalid, base, None).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_and_executable_bits_cannot_disguise_programs_as_images() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("run.command");
+        fs::write(&file, "").unwrap();
+        symlink(&file, dir.path().join("fake.png")).unwrap();
+        let target = document_path("fake.png", dir.path().to_str().unwrap(), None).unwrap();
+        assert!(!viewable_document(&target).unwrap());
+        let executable = dir.path().join("exec.png");
+        fs::write(&executable, "").unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!viewable_document(&executable).unwrap());
+    }
+}
+
+#[cfg(test)]
 mod url_tests {
     use super::open_url;
 
-    /// 终端输出里的链接只打开网页，不打开本机文件或别的程序。
+    /// Documents must go through the path checks instead of the web opener.
     #[test]
     fn only_web_links_are_opened() {
         for url in ["file:///etc/passwd", "javascript:alert(1)", "ssh://host", "/Applications/Calculator.app"] {

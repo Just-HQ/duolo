@@ -17,3 +17,4 @@ mobile/android/app/google-services.json
 
 # Screenshots vitest browser mode takes of failing tests.
 __screenshots__/
+__pycache__/

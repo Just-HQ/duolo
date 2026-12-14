@@ -50,7 +50,7 @@ struct SettingsView: View {
                     .tint(Palette.muted)
                     Toggle(t("mobile.settings.followTheme"), isOn: $model.followTheme)
                 }
-                NotificationSection()
+                SystemAccess()
                 if let computer = model.current {
                     Section(computer.name) {
                         Button(t("mobile.settings.disconnect"), role: .destructive) { confirmDisconnect = computer }.foregroundStyle(Palette.bad)
@@ -144,35 +144,6 @@ extension AppModel {
     /// How many scheduled tasks want a look (paused after failing, or their last run needs you); the Settings tab's dot.
     var automationsNeedingLook: Int {
         overview?.automationsDisabled == true ? 0 : (overview?.automations ?? []).filter(\.needsLook).count
-    }
-}
-
-/// Whether notifications reach this phone, and the way to turn them on.
-struct NotificationSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let t = model.t
-        Section {
-            switch model.notificationStatus {
-            case .on:
-                LabeledContent(t("mobile.settings.notifications"), value: t("mobile.notify.on"))
-            case .onWithoutTimeSensitive:
-                LabeledContent(t("mobile.settings.notifications"), value: t("mobile.notify.on"))
-                Text(t("mobile.notify.timeSensitiveOff")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
-                Button(t("mobile.notify.openSettings")) { Task { await model.turnOnNotifications() } }
-            case .off, .notAsked:
-                Text(t(model.notificationStatus == .off ? "mobile.notify.off" : "mobile.notify.nudge"))
-                Button(t(model.notificationStatus == .off ? "mobile.notify.openSettings" : "mobile.notify.turnOn")) {
-                    Task { await model.turnOnNotifications() }
-                }
-            case .unknown:
-                EmptyView()
-            }
-        } header: {
-            Text(t("mobile.settings.notifications"))
-        }
-        .task { await model.refreshNotificationStatus() }
     }
 }
 

@@ -824,8 +824,11 @@ impl duolo_link::Host for AppHost {
     fn execute(&self, id: &str, command: Command) -> CommandResult {
         // It may start an agent: with the user's variables (on the link's own thread, not holding the engine).
         duolo_core::process::await_shell_env();
-        remote_execute(&self.state, id, &command)
-            .unwrap_or_else(|| duolo_engine::ops::execute_from(&self.state.engine, Some(id), command))
+        let result = remote_execute(&self.state, id, &command)
+            .unwrap_or_else(|| duolo_engine::ops::execute_from(&self.state.engine, Some(id), command));
+        // The phone sees what it did in the next overview now, not at the idle pace.
+        self.state.changed();
+        result
     }
 
     fn created_by(&self, id: &str, command: &Command) -> Option<CommandResult> {

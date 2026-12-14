@@ -30,6 +30,8 @@ import { Empty } from "./components/Empty";
 import { Onboarding } from "./components/Onboarding";
 import { TaskView } from "./components/TaskView";
 import { Confirm, type ConfirmSpec } from "./components/Confirm";
+import { AccessDialog, remindForTask } from "./components/SystemAccess";
+import { enqueueAccess, hasSeenAccess, receivedFirstPrompt, type AccessPrompt } from "./lib/systemAccess";
 import { DesktopPrompts } from "./components/DesktopPrompts";
 import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
@@ -135,7 +137,18 @@ export function App() {
     const stay = Math.max(4000, text.length * 60);
     window.setTimeout(() => setToast((t) => (t === text ? null : t)), stay);
   }, []);
-  const fail = useCallback((err: unknown) => flash(errorMessage(t, err)), [flash, t]);
+  const [accessQueue, setAccessQueue] = useState<AccessPrompt[]>([]);
+  const access = accessQueue[0];
+  const setAccess = useCallback((next: AccessPrompt) => setAccessQueue((queue) => enqueueAccess(queue, next)), []);
+  const fail = useCallback((err: unknown) => {
+    const code = (err as { code?: string } | null)?.code;
+    if (code === "voicePermission") setAccess("microphone");
+    else if (code === "projectAccessDenied" && isMac) {
+      const path = (err as { params?: { path?: string } }).params?.path;
+      setAccess({ folderError: errorMessage(t, err), path });
+    }
+    else flash(errorMessage(t, err));
+  }, [flash, t]);
 
   const refresh = useCallback(async () => {
     const fresh = await api.snapshot();
@@ -146,6 +159,13 @@ export function App() {
   }, []);
 
   const current = view.kind === "task" ? findTask(snap, view.task) : null;
+  const blankTask = useRef<number | null>(null);
+  useEffect(() => {
+    const task = current?.task;
+    if (receivedFirstPrompt(blankTask.current, task)) void remindForTask(setAccess);
+    blankTask.current = task?.untitled ? task.id : null;
+  }, [current?.task.id, current?.task.untitled, current?.task.prompt]);
+
   /** 右侧的格子：并排时是 `grid` 里还在的任务（放大时只有那一格），否则只有当前任务。 */
   const split = current != null && grid.length >= 2;
   const panes = !current
@@ -300,6 +320,7 @@ export function App() {
       setCreating(true);
       try {
         const id = await api.createTask(project, prompt, opts);
+        if (prompt || opts.images?.length) void remindForTask(setAccess);
         await refresh();
         setView({ kind: "task", task: id });
       } catch (err) {
@@ -497,6 +518,8 @@ export function App() {
     void (async () => {
       const s = await refresh();
       const requested = await api.takeOpenRequest();
+      // New users see permissions inside onboarding, just before choosing a folder.
+      if (!hasSeenAccess("intro") && (requested || userProjects(s).length || allTasks(s).length)) setAccess("intro");
       if (requested) return addProject(requested);
       // 还原上次看的任务和分屏；任务不在了就打开最近的。
       const last = saved.current;
@@ -1072,6 +1095,7 @@ export function App() {
       </main>
       {settingsOpen && (
         <SettingsDialog
+          accessPath={current?.task.worktree ?? userProjects(snap)[0]?.root}
           env={env}
           appUpdate={appUpdate}
           updating={updating}
@@ -1134,7 +1158,11 @@ export function App() {
         />
       )}
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}
-      <DesktopPrompts blocked={confirm !== null || quitAsk !== null} onError={fail} />
+      {access && snap && !notices.length && !confirm && !quitAsk && (
+        <AccessDialog key={typeof access === "string" ? access : access.folderError} prompt={access}
+          onClose={() => setAccessQueue((queue) => queue.slice(1))} onError={fail} />
+      )}
+      <DesktopPrompts blocked={!!access || confirm !== null || quitAsk !== null} onError={fail} />
       {quitAsk !== null && (
         <QuitDialog
           live={quitAsk}

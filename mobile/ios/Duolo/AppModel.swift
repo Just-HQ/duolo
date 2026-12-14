@@ -346,8 +346,16 @@ final class AppModel {
         engine = nil
         current = nil
         select(computer)
-        // 配好对才问能不能发通知：这时用户知道是为了什么。
-        await requestNotifications()
+        // Pairing is the next opportunity if the initial guide was skipped.
+        await refreshNotificationStatus()
+        if notificationStatus == .notAsked && defaults.bool(forKey: "seenAccessGuide") {
+            await requestNotifications()
+            await refreshNotificationStatus()
+        } else if notificationStatus == .on || notificationStatus == .onWithoutTimeSensitive {
+            // A token received before pairing now needs to reach this computer.
+            refreshPush()
+            UIApplication.shared.registerForRemoteNotifications()
+        }
     }
 
     func disconnect(_ computer: Computer) async {
@@ -396,7 +404,6 @@ final class AppModel {
 
     /// 问用户能不能发通知，允许了就向苹果要推送令牌（拿到后由 `registered(deviceToken:)` 上报）。
     func requestNotifications() async {
-        guard !computers.isEmpty else { return }
         #if DEBUG
         // 模拟器里截图走查：不弹通知授权框挡住界面。
         if DebugLaunch.value("duoloNoPush") != nil { return }

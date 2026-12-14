@@ -1,7 +1,120 @@
 import { expect, it, vi } from "vitest";
 import "../styles.css";
 import { api } from "./api";
+import { bindDocuments } from "./documentLinks";
+import { isMac } from "./platform";
 import { attach, closeShell, disposeTask, inputBlock, mount, terminalFor } from "./terminals";
+
+it("opens OSC 8 targets and wrapped file paths on click but not on drag", async () => {
+  const ref = { task: 14, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  const task = { worktree: "/work" };
+  const open = vi.spyOn(api, "openDocument").mockResolvedValue(undefined);
+  const web = vi.spyOn(api, "openUrl").mockResolvedValue(undefined);
+  const unbind = bindDocuments(host, task, vi.fn());
+  const unmount = mount(ref, host);
+  const { term, el } = terminalFor(ref)!;
+  try {
+    term.resize(28, 8);
+    const output = "\x1b]8;;file:///tmp/iOS.png\x07View iOS\x1b]8;;\x07\r\n" +
+      "图片 /tmp/very-long-path/image.png\r\n" +
+      "\x1b]8;;ssh://other\x07Other\x1b]8;;\x07\r\nhttps://example.com\r\n" +
+      "./before.md\r\n\x1b]7;file://myhost/tmp/a%20b\x07./issue#42.png\r\n" +
+      "\x1b]7;file:///tmp/c\x07./after.md";
+    await new Promise<void>((resolve) => term.write(output, resolve));
+    await new Promise(requestAnimationFrame);
+    const screen = el.querySelector(".xterm-screen")!;
+    const click = (col: number, row: number, drag = 0) => {
+      const bounds = screen.getBoundingClientRect();
+      const clientX = bounds.left + (col + 0.5) * bounds.width / term.cols;
+      const clientY = bounds.top + (row + 0.5) * bounds.height / term.rows;
+      for (const type of ["mousemove", "mousedown", "mouseup"]) {
+        screen.dispatchEvent(new MouseEvent(type, {
+          bubbles: true, clientX: clientX + (type === "mouseup" ? drag : 0), clientY,
+        }));
+      }
+    };
+    click(1, 0, 10);
+    expect(open).not.toHaveBeenCalled();
+    click(1, 0);
+    click(1, 2);
+    click(1, 3);
+    click(1, 4);
+    click(1, 5);
+    click(1, 6);
+    click(1, 7);
+    const write = async (output: string) => {
+      await new Promise<void>((resolve) => term.write(output, resolve));
+      await new Promise(requestAnimationFrame);
+    };
+    await write("\x1b[?1049h\x1b[7;1H./alternate.md");
+    expect(term.buffer.active.getLine(6)?.translateToString(true)).toBe("./alternate.md");
+    click(3, 6);
+    expect(el.title).toBe("./alternate.md");
+    await write("\x1b[?1049l");
+    click(1, 7);
+    click(1, 6);
+    expect(open.mock.calls).toEqual([
+      ["/tmp/iOS.png", task], ["/tmp/very-long-path/image.png", task],
+      ["./before.md", task, ref], ["./issue#42.png", {worktree: "/tmp/a b"}], ["./after.md", {worktree: "/tmp/c"}],
+      ["./alternate.md", {worktree: "/tmp/c"}], ["./after.md", {worktree: "/tmp/c"}],
+      ["./issue#42.png", {worktree: "/tmp/a b"}],
+    ]);
+    expect(web.mock.calls).toEqual([["https://example.com"]]);
+  } finally {
+    unbind();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("lets xterm force selection over a file in mouse tracking mode", async () => {
+  const ref = { task: 15, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  const task = { worktree: "/work" };
+  const open = vi.spyOn(api, "openDocument").mockResolvedValue(undefined);
+  vi.spyOn(api, "write").mockResolvedValue(undefined);
+  const unbind = bindDocuments(host, task, vi.fn());
+  const unmount = mount(ref, host);
+  const { term, el } = terminalFor(ref)!;
+  try {
+    term.resize(28, 8);
+    await new Promise<void>((resolve) => term.write("\x1b[?1000h/tmp/image.png", resolve));
+    await new Promise(requestAnimationFrame);
+    expect(term.modes.mouseTrackingMode).not.toBe("none");
+    const screen = el.querySelector(".xterm-screen")!;
+    const bounds = screen.getBoundingClientRect();
+    const mouse = (type: string, col: number, buttons: number, force = false) => {
+      screen.dispatchEvent(new MouseEvent(type, {
+        bubbles: true, cancelable: true, detail: 1, buttons,
+        clientX: bounds.left + (col + 0.25) * bounds.width / term.cols,
+        clientY: bounds.top + 0.5 * bounds.height / term.rows,
+        altKey: force && isMac, shiftKey: force && !isMac,
+      }));
+    };
+    mouse("mousemove", 1, 0);
+    expect(el.title).toBe("/tmp/image.png");
+    mouse("mousedown", 1, 1, true);
+    mouse("mousemove", 8, 1, true);
+    mouse("mouseup", 8, 0, true);
+    expect(term.getSelection()).toContain("tmp");
+    term.clearSelection();
+    mouse("mousedown", 1, 1, true);
+    mouse("mouseup", 1, 0);
+    expect(open).not.toHaveBeenCalled();
+    mouse("mousedown", 1, 1);
+    mouse("mouseup", 1, 0);
+    expect(open.mock.calls).toEqual([["/tmp/image.png", task]]);
+  } finally {
+    unbind();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+    vi.restoreAllMocks();
+  }
+});
 
 it("keeps terminal output but defers input decorations while detached or hidden", async () => {
   const ref = { task: 12, agent: 0 };
@@ -71,6 +184,43 @@ it("does not recreate or reconnect a closed shell when a stale snapshot remounts
   } finally {
     connect.mockRestore();
     close.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("gives the WebGL context back when taken out or while the window is hidden", async () => {
+  const ref = { task: 15, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 300px";
+  const original = Object.getOwnPropertyDescriptor(document, "hidden");
+  let hidden = false;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  const visibility = (value: boolean) => {
+    hidden = value;
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  let unmount = mount(ref, host);
+  const entry = terminalFor(ref)!;
+  const released = (webgl: typeof entry.webgl) => webgl!.canvases.every((canvas) => canvas.width === 0 && !canvas.isConnected);
+  try {
+    let webgl = entry.webgl;
+    expect(webgl).not.toBeNull();
+    visibility(true);
+    expect(entry.webgl).toBeNull();
+    expect(released(webgl)).toBe(true);
+    visibility(false);
+    webgl = entry.webgl;
+    expect(webgl).not.toBeNull();
+    unmount();
+    expect(entry.webgl).toBeNull();
+    expect(released(webgl)).toBe(true);
+    unmount = mount(ref, host);
+    expect(entry.webgl).not.toBeNull();
+  } finally {
+    if (original) Object.defineProperty(document, "hidden", original);
+    else Reflect.deleteProperty(document, "hidden");
     unmount();
     disposeTask(ref.task);
     host.remove();

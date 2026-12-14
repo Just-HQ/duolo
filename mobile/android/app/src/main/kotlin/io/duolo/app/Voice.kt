@@ -14,8 +14,6 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -329,15 +327,13 @@ fun VoiceButton(modifier: Modifier = Modifier, prominent: Boolean = false, done:
     }
     val haptics = LocalHapticFeedback.current
     val onDone by rememberUpdatedState(done)
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) model.problem = AppError("voicePermission")
-    }
+    val askMicrophone = capturePermission(Manifest.permission.RECORD_AUDIO) {}
 
     /** 开始听；没有权限时先要权限，这一次不录。 */
     fun begin(): Boolean {
         if (voice.visible) return false
         if (!voice.allowed) {
-            permission.launch(Manifest.permission.RECORD_AUDIO)
+            askMicrophone()
             return false
         }
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)

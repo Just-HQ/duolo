@@ -1113,7 +1113,7 @@ export interface VoiceKeyStatus {
   shortcut: string;
 }
 
-export type SettingsPane = "microphone" | "speech" | "sound" | "notifications";
+export type SettingsPane = "disk" | "files" | "microphone" | "speech" | "sound" | "notifications";
 
 /** 系统通知的开关（设置 → 通用），和 `commands.rs` 的 `NotificationSettings` 一致。 */
 export interface NotificationPrefs {
@@ -1126,6 +1126,7 @@ export interface NotificationPrefs {
 export interface NotificationSettings extends NotificationPrefs {
   /** 系统的通知权限；`unknown` 是这个系统上查不到。 */
   permission: "granted" | "denied" | "notDetermined" | "unknown";
+  microphone: NotificationSettings["permission"];
 }
 
 export interface VoiceResult {
@@ -1144,6 +1145,8 @@ export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
 export const api = {
   log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
   snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
+  /** The page went on or off screen: the backend looks for changes less often while it is off and no phone is connected. */
+  pageVisible: (visible: boolean) => void invokeLocal("page_visible", { visible }).catch(() => {}),
   quitSeen: () => invoke<void>("quit_seen"),
   startupNotices: () => invoke<unknown[]>("startup_notices"),
   environment: () => invoke<Check[]>("environment"),
@@ -1332,6 +1335,8 @@ export const api = {
   /** Shows a folder or file in Finder / File Explorer; on a remote `host`, through `\\wsl.localhost`. */
   reveal: (path: string, host?: string) =>
     host ? invokeLocal<void>("host_reveal", { host, path }) : invokeLocal<void>("reveal", { path }),
+  openDocument: (path: string, { worktree, host }: Pick<Task, "worktree" | "host">, terminal?: AgentRef) =>
+    invokeLocal<void>("open_document", { path, worktree, host, task: terminal?.task, agent: terminal?.agent }),
   setDefaultReviewer: (agent: string) => invoke<void>("set_default_reviewer", { agent }),
   setDefaultSurface: (surface: Surface) => invoke<void>("set_default_surface", { surface }),
   /** 版本，数据和配置文件在哪里。 */
@@ -1365,18 +1370,26 @@ export const api = {
   setLinkLocalhost: (on: boolean) => invoke<void>("set_link_localhost", { on }),
   /** 连上服务器开始录音；`task` 用来带上热词和最近的对话。 */
   /** Recording is always this computer's; for a remote task the desktop asks its host for the task's words. */
-  voiceStart: (task?: number, project?: string) => invokeLocal<void>("voice_start", { task, project }),
-  voiceCancel: () => invoke<void>("voice_cancel"),
+  voiceStart: (onCapture: (active: boolean) => void, task?: number, project?: string) => {
+    const channel = new Channel<boolean>();
+    channel.onmessage = onCapture;
+    return invokeLocal<void>("voice_start", { task, project, onCapture: channel });
+  },
+  voiceStopCapture: () => invokeLocal<void>("voice_stop_capture"),
+  voiceCancel: () => invokeLocal<void>("voice_cancel"),
   voiceStatus: () => invoke<VoiceStatus>("voice_status"),
   getVoiceSettings: () => invoke<VoiceSettings>("get_voice_settings"),
   setVoiceSettings: (voice: VoiceSettings) => invoke<void>("set_voice_settings", { voice }),
   voiceKeyStatus: () => invoke<VoiceKeyStatus>("voice_key_status"),
   openSystemSettings: (pane: SettingsPane) => invoke<void>("open_system_settings", { pane }),
+  pathReadable: (path: string) => invokeLocal<boolean>("path_readable", { path }),
+  requestSystemPermission: (pane: "microphone" | "notifications") =>
+    invoke<NotificationSettings["permission"]>("request_system_permission", { pane }),
   notificationSettings: () => invoke<NotificationSettings>("notification_settings"),
   setNotificationSettings: (prefs: NotificationPrefs) => invoke<void>("set_notification_settings", { prefs }),
   /** 右侧正在显示的任务：窗口在前台时，这些任务不发系统通知。 */
   setViewing: (tasks: number[]) => invoke<void>("set_viewing", { tasks }),
-  voiceFinish: () => invoke<VoiceResult>("voice_finish"),
+  voiceFinish: () => invokeLocal<VoiceResult>("voice_finish"),
   /** Stops every agent and quits; `remember` makes it the answer from now on. */
   requestFullQuit: () => invoke<void>("request_full_quit"),
   quit: (remember = false) => invoke<void>("quit", { remember }),

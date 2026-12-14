@@ -13,6 +13,8 @@
   替用户给 Agent 发消息用 `Engine::submit`，不直接粘贴加回车（会替用户选对话框里的选项）。
 - 持久化的模型字段只增不改，新增字段带 `#[serde(default)]`。
 - 拿着引擎的锁不做费时间的事（git、等进程退出、网络）；要几秒的操作放在 `duolo_engine::ops`。
+- 周期性的工作（轮询、起 git、界面的循环动画）先算清楚"每 N 秒 × 每个任务 × 每次的代价"：只在结果可能变时做、
+  没变就退避、看不见就停；循环动画只动整个元素的 transform / opacity。量的时候算上主进程回收的子进程，见 docs/performance.md。
 - 启动外部命令用 `duolo_core::process`（`command`、`Prompted`、`spawn_tree`），结束时用 `ProcessTree` / `Session::stop` 结束整棵进程树。
 - 修改任务、项目状态只能通过 `Engine::update`（别的进程可能同时在改）；删除用户文件前先保存，见 docs/architecture.md 的"数据安全"一节。
 - **所有给用户看的文字都必须支持多语言（14 种），默认英文**，规范见 docs/i18n.md。范围包括桌面界面、原生菜单、
@@ -35,4 +37,5 @@
 - 提交前运行：`cd app && pnpm build`（类型检查），以及 `cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test --workspace`。
 - **在 Duolo 的任务里运行时（环境变量里有 `DUOLO_TASK_ID`），不要自己退出或重启 Duolo**：你是 Duolo 的子进程，
   Duolo 一退出你就跟着结束，对话接不回来，新打开的 Duolo 也可能缺 PATH。构建好之后告诉用户，让用户自己重启。
-- `README.md`（英文，默认）和 `README.zh-CN.md`（中文）内容一致，改一个要同时改另一个；`server/` 下的两份也一样。
+- `README.md`（英文，默认）和 `README.zh-CN.md`（中文）内容一致，改一个要同时改另一个；`docs/guide.md` 和 `docs/guide.zh-CN.md`、`server/` 下的两份也一样。
+  README 只讲 Duolo 是什么、为什么用、怎么装；功能细节、快捷键、配置写进 `docs/guide*.md`。

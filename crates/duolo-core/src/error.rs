@@ -35,6 +35,8 @@ pub enum UserError {
     VoiceOffline,
     #[error("not recording")]
     NotRecording,
+    #[error("cannot open system settings")]
+    SystemSettingsUnavailable,
     #[error("no Duolo server is configured")]
     LinkNotConfigured,
     #[error("cannot reach the Duolo server")]
@@ -53,6 +55,8 @@ pub enum UserError {
     PlanNotFound { plan: u64 },
     #[error("plan {plan} was already approved or discarded")]
     PlanDecided { plan: u64 },
+    #[error("plan {plan} is the dispatch bot's and cannot be replaced from outside it")]
+    PlanNotYours { plan: u64 },
     #[error("plan item {item} needs a project or an existing task")]
     PlanItemIncomplete { item: u32 },
     #[error("this is the dispatch bot's own task")]
@@ -152,6 +156,10 @@ pub enum UserError {
     InvalidCloneUrl { url: String },
     #[error("{path} is not a folder")]
     NotAFolder { path: String },
+    #[error("cannot open {path}")]
+    CannotOpenFile { path: String },
+    #[error("access denied to project folder {path}")]
+    ProjectAccessDenied { path: String },
     #[error("this project has no git repository yet")]
     NoRepository,
     #[error("this task runs right in the project folder, without git")]
@@ -317,6 +325,7 @@ impl UserError {
             Self::VoiceQuotaExceeded => "voiceQuotaExceeded",
             Self::VoiceOffline => "voiceOffline",
             Self::NotRecording => "notRecording",
+            Self::SystemSettingsUnavailable => "systemSettingsUnavailable",
             Self::LinkNotConfigured => "linkNotConfigured",
             Self::LinkOffline => "linkOffline",
             Self::LinkRefused => "linkRefused",
@@ -326,6 +335,7 @@ impl UserError {
             Self::FindingNotFound { .. } => "findingNotFound",
             Self::PlanNotFound { .. } => "planNotFound",
             Self::PlanDecided { .. } => "planDecided",
+            Self::PlanNotYours { .. } => "planNotYours",
             Self::PlanItemIncomplete { .. } => "planItemIncomplete",
             Self::BotTask => "botTask",
             Self::AgentNotRunning => "agentNotRunning",
@@ -373,6 +383,8 @@ impl UserError {
             Self::UnknownAgent { .. } => "unknownAgent",
             Self::PathExists { .. } => "pathExists",
             Self::InvalidCloneUrl { .. } => "invalidCloneUrl",
+            Self::CannotOpenFile { .. } => "cannotOpenFile",
+            Self::ProjectAccessDenied { .. } => "projectAccessDenied",
             Self::NotAFolder { .. } => "notAFolder",
             Self::NoRepository => "noRepository",
             Self::NeedsGit => "needsGit",
@@ -462,7 +474,7 @@ impl UserError {
             Self::FindingNotFound { item } | Self::PlanItemIncomplete { item } => {
                 params.insert("item", item.to_string());
             }
-            Self::PlanNotFound { plan } | Self::PlanDecided { plan } => {
+            Self::PlanNotFound { plan } | Self::PlanDecided { plan } | Self::PlanNotYours { plan } => {
                 params.insert("plan", plan.to_string());
             }
             Self::UnknownAgent { kind } => {
@@ -530,7 +542,7 @@ impl UserError {
             Self::InvalidCloneUrl { url } => {
                 params.insert("url", url.clone());
             }
-            Self::NotAFolder { path } => {
+            Self::NotAFolder { path } | Self::CannotOpenFile { path } | Self::ProjectAccessDenied { path } => {
                 params.insert("path", path.clone());
             }
             Self::BranchBesideBase { name, base } => {
@@ -653,6 +665,7 @@ mod tests {
             UserError::VoiceQuotaExceeded,
             UserError::VoiceOffline,
             UserError::NotRecording,
+            UserError::SystemSettingsUnavailable,
             UserError::LinkNotConfigured,
             UserError::LinkOffline,
             UserError::LinkRefused,
@@ -662,6 +675,7 @@ mod tests {
             UserError::FindingNotFound { item: 1 },
             UserError::PlanNotFound { plan: 1 },
             UserError::PlanDecided { plan: 1 },
+            UserError::PlanNotYours { plan: 1 },
             UserError::PlanItemIncomplete { item: 1 },
             UserError::BotTask,
             UserError::AgentNotRunning,
@@ -704,6 +718,8 @@ mod tests {
             UserError::PathExists { path: "/x".into() },
             UserError::InvalidCloneUrl { url: "u".into() },
             UserError::NotAFolder { path: "/x".into() },
+            UserError::CannotOpenFile { path: "/x".into() },
+            UserError::ProjectAccessDenied { path: "/x".into() },
             UserError::NoRepository,
             UserError::NeedsGit,
             UserError::InvalidBranch { name: "n".into() },

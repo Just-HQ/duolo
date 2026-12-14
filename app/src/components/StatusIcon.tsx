@@ -60,7 +60,7 @@ export const stateTone = (state: TaskState) => LOOK[state][0];
  */
 function Badge({ tone, glyph, label, size, count = 0 }: { tone: Tone; glyph: Glyph; label: string; size: number; count?: number }) {
   return (
-    <svg className={`state-badge tone-${tone}`} width={size} height={size} viewBox="0 0 16 16" role="img" aria-label={label}>
+    <svg className={`state-badge tone-${tone}${glyph === "spin" ? " is-spinning" : ""}`} width={size} height={size} viewBox="0 0 16 16" role="img" aria-label={label}>
       <title>{label}</title>
       {glyph === "spin" ? (
         <>

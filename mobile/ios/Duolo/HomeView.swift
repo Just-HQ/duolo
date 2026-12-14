@@ -53,6 +53,7 @@ struct HomeView: View {
                     if keyboard && down > 24 && down > abs(drag.translation.width) { hideKeyboard() }
                 })
                 if !keyboard {
+                    if shown != .settings { NotificationReminder() }
                     HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
                 }
             }

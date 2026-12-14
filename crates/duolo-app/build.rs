@@ -23,9 +23,7 @@ const LPROJ: &[(&str, &str)] = &[
     ("id", "id"),
 ];
 
-/// Info.plist 里给用户看的文字（麦克风的授权说明）按语言写进 `<lang>.lproj/InfoPlist.strings`，
-/// 文案来自仓库根目录的 `locales/*.json`（`macos.*`）。生成到 `gen/lproj/`，由 tauri.macos.conf.json 的
-/// `bundle.resources` 打进应用包。
+/// Localized purpose strings for the macOS permission dialogs, bundled from gen/lproj.
 fn localize_info_plist() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let locales = manifest.join("../../locales");
@@ -38,7 +36,17 @@ fn localize_info_plist() {
             let value = messages.get(key).unwrap_or_else(|| panic!("{code}.json is missing {key}"));
             format!("\"{plist_key}\" = \"{}\";\n", value.replace('\\', "\\\\").replace('"', "\\\""))
         };
-        let strings = entry("NSMicrophoneUsageDescription", "macos.microphoneUsage");
+        let mut strings = entry("NSMicrophoneUsageDescription", "macos.microphoneUsage")
+            + &entry("NSAppDataUsageDescription", "macos.appDataUsage");
+        for key in [
+            "NSDesktopFolderUsageDescription",
+            "NSDocumentsFolderUsageDescription",
+            "NSDownloadsFolderUsageDescription",
+            "NSNetworkVolumesUsageDescription",
+            "NSRemovableVolumesUsageDescription",
+        ] {
+            strings.push_str(&entry(key, "macos.projectFolderUsage"));
+        }
         let dir = manifest.join("gen/lproj").join(format!("{lproj}.lproj"));
         std::fs::create_dir_all(&dir).expect("create lproj dir");
         std::fs::write(dir.join("InfoPlist.strings"), strings).expect("write InfoPlist.strings");

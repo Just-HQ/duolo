@@ -30,6 +30,7 @@ use duolo_core::{
     RunStatus, Settings, State, Store, TaskId, UserError,
 };
 
+use crate::diffs::Need;
 use crate::engine::{Engine, TaskOptions};
 use crate::status::AgentStatus;
 
@@ -172,30 +173,38 @@ fn quiet_tasks(state: &State, now: u64, days: u32) -> Vec<(TaskId, u64)> {
         .collect()
 }
 
-/// 把结果正常、没改代码、之后你也没再跟它说话、Agent 也没在干活的定时任务的任务归档（设置里的
-/// `automation_archive_days`，没设置过时 3 天）。改动统计在后台算，还没算好的下次再看。归档要几秒，不拿着锁做。
+/// Archives automation tasks whose run went fine, that changed no code, that you haven't talked to since and whose
+/// agent isn't working (after `automation_archive_days` in settings, 3 days if never set). The change count, kept in
+/// the background, only picks the candidates (one not counted yet waits for the next look); each is counted again
+/// right before it's archived, since the kept count can be minutes old. Counting and archiving take seconds and
+/// don't hold the lock.
 pub fn archive_quiet(engine: &Mutex<Engine>) {
-    let quiet: Vec<TaskId> = {
+    let quiet: Vec<(TaskId, std::path::PathBuf, String)> = {
         let mut engine = lock(engine);
         let days = Settings::load(&engine.paths().settings_file())
             .unwrap_or_default()
             .automation_archive_days
             .unwrap_or(DEFAULT_ARCHIVE_DAYS);
         let candidates = quiet_tasks(engine.state(), now_secs(), days);
-        candidates
+        let quiet: Vec<TaskId> = candidates
             .into_iter()
             .filter(|&(task, at)| {
                 let busy = engine.writer_key(task).is_ok_and(|key| {
                     matches!(engine.agent_status(key), AgentStatus::Running | AgentStatus::NeedsInput)
                 });
                 let touched = engine.digest(task).user_at > at * 1000;
-                let unchanged = engine.diff_stat(task).is_some_and(|stat| stat.files == 0);
+                let unchanged = engine.counted_diff(task, Need::Idle).is_some_and(|stat| stat.files == 0);
                 !busy && !touched && unchanged
             })
             .map(|(task, _)| task)
-            .collect()
+            .collect();
+        let tasks = quiet.into_iter().filter_map(|task| engine.state().task(task));
+        tasks.map(|t| (t.id, t.worktree.clone(), t.base.clone())).collect()
     };
-    for task in quiet {
+    for (task, worktree, base) in quiet {
+        if !duolo_git::diff_stat(&worktree, &base).is_ok_and(|stat| stat.files == 0) {
+            continue;
+        }
         if let Err(err) = crate::ops::close_task(engine, task) {
             eprintln!("automation: cannot archive task {task}: {err:#}");
         }
@@ -877,6 +886,57 @@ mod tests {
         let now = 4 * day;
         assert_eq!(quiet_tasks(&state, now, 3), vec![(TaskId(1), 0)], "有问题的、刚出结果的、不是定时任务建的都留着");
         assert!(quiet_tasks(&state, now, 0).is_empty());
+    }
+
+    /// The kept change count can be minutes old: a file added since keeps the task from being archived.
+    #[test]
+    fn a_task_changed_since_its_last_count_is_not_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("shop");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        duolo_git::init_repo(&repo).unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let mut opened = Engine::open(duolo_core::Paths::at(&home)).unwrap();
+        let project = opened.add_project(&repo).unwrap();
+        let engine = Mutex::new(opened);
+        let task = crate::ops::create_task(&engine, &project, "Export orders", &TaskOptions::default()).unwrap();
+        let mut a = automation("0 9 * * *", 0);
+        a.push_run(AutomationRun {
+            scheduled_for: 1,
+            at: 1,
+            trigger: RunTrigger::Scheduled,
+            outcome: RunOutcome::Started { task },
+            result: Some(RunResult {
+                status: RunStatus::Ok,
+                summary: String::new(),
+                at: 0,
+                reported: true,
+                reminded: false,
+            }),
+        });
+        let worktree = lock(&engine)
+            .update(|state| {
+                state.task_mut(task).unwrap().automation = Some(a.id);
+                state.automations.push(a);
+                Ok(state.task(task).unwrap().worktree.clone())
+            })
+            .unwrap();
+        // Counted with no changes, then a file is added: the kept count still says none.
+        let started = std::time::Instant::now();
+        while lock(&engine).diff_stat(task).is_none() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "never counted");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::fs::write(worktree.join("report.csv"), "orders\n").unwrap();
+        assert_eq!(lock(&engine).counted_diff(task, Need::Idle).map(|stat| stat.files), Some(0));
+
+        archive_quiet(&engine);
+        assert!(lock(&engine).state().task(task).is_some(), "it has a change");
+        std::fs::remove_file(worktree.join("report.csv")).unwrap();
+        archive_quiet(&engine);
+        assert!(lock(&engine).state().task(task).is_none(), "nothing changed: archived");
     }
 
     #[test]

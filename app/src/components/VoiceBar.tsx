@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUp, Check, Mic, MicOff, Settings2, Trash2, Undo2, X } from "lucide-react";
+import { ArrowUp, Check, Mic, Settings2, Trash2, Undo2, X } from "lucide-react";
 
 import { useT } from "../i18n";
 import { pollVisible } from "../lib/visibility";
@@ -17,33 +17,22 @@ const ICON = { size: 14, strokeWidth: 1.75 } as const;
  * 语音的入口和状态，都在 Agent 的输入块上：输入框空着（连 Agent 的灰字提示都没有）时，提示符后面灰着写"按 ⌥Space 说话"；
  * 录音时输入块变成录音条（听到的文字、波形、计时，右边是丢弃 / 插入 / 插入并发送三个图标）；插入后右上角出现换回原话和撤销。
  */
-export function VoiceBar({ agent, voice }: { agent: AgentRef; voice: Voice }) {
+export function VoiceBar({ agent, voice, onError }: {
+  agent: AgentRef;
+  voice: Voice;
+  onError(err: unknown): void;
+}) {
   const t = useT();
   const key = useTalkKey();
   const block = useInputBlock(agent);
-  if (!block) return null;
-  const top = block.top + PAD_TOP;
-  // 录音条从输入块底边往上长，文字多时不会盖住下面。
-  const anchor = { bottom: `calc(100% - ${top + block.height}px)`, minHeight: block.height };
+  // Keep the microphone indicator visible even while the terminal has no input block.
+  const anchor = block
+    ? { bottom: `calc(100% - ${block.top + PAD_TOP + block.height}px)`, minHeight: block.height }
+    : { bottom: PAD_TOP };
   const { phase, notice } = voice;
   const forAgent = voice.targetKind !== "text";
 
-  if (notice === "permission") {
-    return (
-      <div className="voice-bar is-warn" style={anchor}>
-        <MicOff {...ICON} className="voice-warn-icon" />
-        <span className="grow">{t("voice.permission")}</span>
-        <button className="btn primary small" onClick={() => void api.openSystemSettings("microphone")}>
-          {t("voice.openSettings")}
-        </button>
-        <button className="icon-btn" title={t("voice.dismiss")} onClick={voice.dismissNotice}>
-          <X {...ICON} />
-        </button>
-      </div>
-    );
-  }
-
-  if (phase.kind === "recording" && forAgent) {
+  if ((phase.kind === "recording" || phase.kind === "connecting") && forAgent) {
     return (
       <div className="voice-bar is-live" style={anchor}>
         <div className="voice-text">
@@ -53,13 +42,13 @@ export function VoiceBar({ agent, voice }: { agent: AgentRef; voice: Voice }) {
               <button
                 className="icon-btn"
                 title={t("voice.soundSettings")}
-                onClick={() => void api.openSystemSettings("sound")}
+                onClick={() => void api.openSystemSettings("sound").catch(onError)}
               >
                 <Settings2 {...ICON} />
               </button>
             </span>
           ) : (
-            voice.heard || <span className="voice-placeholder">{t("voice.listening")}</span>
+            voice.heard || <span className="voice-placeholder">{t(phase.kind === "connecting" ? "voice.recordingConnecting" : "voice.listening")}</span>
           )}
         </div>
         <div className="voice-controls">
@@ -81,15 +70,20 @@ export function VoiceBar({ agent, voice }: { agent: AgentRef; voice: Voice }) {
     );
   }
 
-  if (phase.kind === "processing" && forAgent) {
+  if (phase.kind !== "idle" && forAgent) {
     return (
       <div className="voice-bar" style={anchor}>
         <span className="status status-running" />
-        <span className="voice-placeholder">{t("voice.processing")}</span>
+        <span className="voice-placeholder">{t(phase.kind === "starting" ? "common.pleaseWait" : "voice.processing")}</span>
+        {phase.kind !== "processing" && <button className="icon-btn" title={t("voice.discard")} onClick={voice.cancel}>
+          <X {...ICON} />
+        </button>}
       </div>
     );
   }
 
+  if (!block) return null;
+  const top = block.top + PAD_TOP;
   const ins = voice.inserted;
   const hint = block.hint;
   return (

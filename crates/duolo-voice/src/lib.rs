@@ -11,4 +11,5 @@ mod session;
 
 pub use cloud::{Recorder, Transcript};
 pub use hints::{clean_words, hints, HintSource, Hints};
+pub use mic::RecordingControl;
 pub use session::{start, start_cancellable};

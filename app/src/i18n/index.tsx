@@ -5,19 +5,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { invoke } from "@tauri-apps/api/core";
 
 import en from "../../../locales/en.json";
-import zhCN from "../../../locales/zh-CN.json";
-import zhTW from "../../../locales/zh-TW.json";
-import ja from "../../../locales/ja.json";
-import ko from "../../../locales/ko.json";
-import es from "../../../locales/es.json";
-import fr from "../../../locales/fr.json";
-import de from "../../../locales/de.json";
-import ptBR from "../../../locales/pt-BR.json";
-import ru from "../../../locales/ru.json";
-import it from "../../../locales/it.json";
-import tr from "../../../locales/tr.json";
-import vi from "../../../locales/vi.json";
-import id from "../../../locales/id.json";
 import { localizeKeys } from "../lib/platform";
 import { withPluginName } from "../lib/pluginNames";
 
@@ -25,29 +12,57 @@ import { withPluginName } from "../lib/pluginNames";
 export type MessageKey = keyof typeof en;
 export type Messages = Record<MessageKey, string>;
 
-/** 支持的语言。`name` 用该语言自己的写法，在语言菜单里显示。 */
+/**
+ * Supported languages. `name` is written in that language, for the language menu. English is part of the app (every
+ * other language falls back to it); the others are loaded when chosen ([`loadLocale`]): together they are two thirds of
+ * the UI's code, and the window would parse them all before showing anything.
+ */
 export const LOCALES = [
-  { code: "en", name: "English", messages: en },
-  { code: "zh-CN", name: "简体中文", messages: zhCN },
-  { code: "zh-TW", name: "繁體中文", messages: zhTW },
-  { code: "ja", name: "日本語", messages: ja },
-  { code: "ko", name: "한국어", messages: ko },
-  { code: "es", name: "Español", messages: es },
-  { code: "fr", name: "Français", messages: fr },
-  { code: "de", name: "Deutsch", messages: de },
-  { code: "pt-BR", name: "Português (Brasil)", messages: ptBR },
-  { code: "ru", name: "Русский", messages: ru },
-  { code: "it", name: "Italiano", messages: it },
-  { code: "tr", name: "Türkçe", messages: tr },
-  { code: "vi", name: "Tiếng Việt", messages: vi },
-  { code: "id", name: "Bahasa Indonesia", messages: id },
-] as const satisfies readonly { code: string; name: string; messages: Messages }[];
+  { code: "en", name: "English" },
+  { code: "zh-CN", name: "简体中文" },
+  { code: "zh-TW", name: "繁體中文" },
+  { code: "ja", name: "日本語" },
+  { code: "ko", name: "한국어" },
+  { code: "es", name: "Español" },
+  { code: "fr", name: "Français" },
+  { code: "de", name: "Deutsch" },
+  { code: "pt-BR", name: "Português (Brasil)" },
+  { code: "ru", name: "Русский" },
+  { code: "it", name: "Italiano" },
+  { code: "tr", name: "Türkçe" },
+  { code: "vi", name: "Tiếng Việt" },
+  { code: "id", name: "Bahasa Indonesia" },
+] as const satisfies readonly { code: string; name: string }[];
 
 export type Locale = (typeof LOCALES)[number]["code"];
 /** 用户的选择：跟随系统，或者某种语言。 */
 export type LanguagePref = "auto" | Locale;
 
 const isLocale = (code: string): code is Locale => LOCALES.some((l) => l.code === code);
+
+const packs = import.meta.glob<Messages>(["../../../locales/*.json", "!../../../locales/en.json"], { import: "default" });
+const loaded: Partial<Record<Locale, Messages>> = { en };
+
+/** Loads a language's messages once; until then (or if it fails) its text is the English. */
+export async function loadLocale(locale: Locale): Promise<void> {
+  if (loaded[locale]) return;
+  const load = packs[`../../../locales/${locale}.json`];
+  if (load) loaded[locale] = await load();
+}
+
+/** The language setting and the system's, read before the first render so the window opens in the right language. */
+let initial: { pref: LanguagePref; system: Locale } | null = null;
+
+export async function loadInitialLocale(): Promise<void> {
+  const [saved, tags] = await Promise.all([
+    invoke<string>("get_language").catch(() => "auto"),
+    invoke<string[]>("system_languages").catch(() => [] as string[]),
+  ]);
+  const pref: LanguagePref = saved === "auto" || isLocale(saved) ? (saved as LanguagePref) : "auto";
+  const system = matchLocale(tags.length > 0 ? tags : browserLanguages());
+  await loadLocale(pref === "auto" ? system : pref).catch(() => {});
+  initial = { pref, system };
+}
 
 /** 把系统语言（如 `zh-Hans-CN`、`pt-PT`、`en-GB`）对应到支持的语言，找不到时用英文。 */
 export function matchLocale(tags: readonly string[]): Locale {
@@ -94,7 +109,7 @@ export function fill(locale: string, text: string, vars: Record<string, string |
 }
 
 function translator(locale: Locale): Translate {
-  const messages = LOCALES.find((l) => l.code === locale)?.messages ?? en;
+  const messages = loaded[locale] ?? en;
   return (key, vars) => {
     // 文案里的快捷键按 macOS 写（⌘⇧R），在 Windows / Linux 上换成 Ctrl+Shift+R。
     const text = localizeKeys(messages[key] ?? en[key] ?? key);
@@ -112,18 +127,8 @@ interface I18n {
 const Context = createContext<I18n>({ locale: "en", pref: "auto", t: translator("en"), setPref: () => {} });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [pref, setPrefState] = useState<LanguagePref>("auto");
-  const [system, setSystem] = useState<Locale>(() => matchLocale(browserLanguages()));
-
-  // 读取保存的选择（~/.duolo/settings.json）和系统语言。
-  useEffect(() => {
-    invoke<string>("get_language")
-      .then((saved) => setPrefState(saved === "auto" || isLocale(saved) ? (saved as LanguagePref) : "auto"))
-      .catch(() => {});
-    invoke<string[]>("system_languages")
-      .then((tags) => tags.length > 0 && setSystem(matchLocale(tags)))
-      .catch(() => {});
-  }, []);
+  const [pref, setPrefState] = useState<LanguagePref>(() => initial?.pref ?? "auto");
+  const [system] = useState<Locale>(() => initial?.system ?? matchLocale(browserLanguages()));
 
   const locale: Locale = pref === "auto" ? system : pref;
 
@@ -134,9 +139,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [locale]);
 
   const setPref = useCallback((next: LanguagePref) => {
-    setPrefState(next);
+    // Switch once its messages are here, so the window doesn't show English in between.
+    void loadLocale(next === "auto" ? system : next)
+      .catch(() => {})
+      .then(() => setPrefState(next));
     invoke("set_language", { language: next }).catch(() => {});
-  }, []);
+  }, [system]);
 
   const value = useMemo(() => ({ locale, pref, t: translator(locale), setPref }), [locale, pref, setPref]);
   return <Context.Provider value={value}>{children}</Context.Provider>;

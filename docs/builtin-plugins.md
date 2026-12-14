@@ -155,7 +155,8 @@ pub trait HostApi: Send + Sync {
 
 - **提醒**（`plugins/duolo.notifications`，crate `duolo-notifications`）：规则（`policy.rs`，原来编进引擎）和插件代码在一起。
   桌面应用每次生成快照，把所有任务的状态作为 `task_states` 事件发给插件（队列里只留最新一份，所以插件看到的是一串
-  状态流，不是每一次变化）；插件判断该提醒时调用 `notify/task`，图标上的数字用 `badge/set`，插件停了数字自动清掉。
+  状态流，不是每一次变化）。快照按事件生成（见 [performance.md](performance.md)）：状态变化后 4 秒内每 250 ms 一次，
+  之后越来越疏，所以靠时间判断"稳定了"的插件（提醒要稳定 2 秒、做完要稳定 8 秒）会晚一两秒，不会漏；插件判断该提醒时调用 `notify/task`，图标上的数字用 `badge/set`，插件停了数字自动清掉。
   桌面应用只管渠道：系统通知（用户正看着的任务不弹、设置里关了的不弹）、手机推送、提示音、图标数字。
 - **起名**（`plugins/duolo.naming`）：和方案里写的"用钩子"不同——AI 起名要好几秒，钩子只有 1 秒，而且现在的做法本来就是
   建好任务后再换分支名。所以内核只认"起名提供者"这个扩展点（清单里的 `naming_providers`），向它发 `suggest-branch`

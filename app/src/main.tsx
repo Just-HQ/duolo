@@ -12,7 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "./lib/api";
 
 import { App } from "./App";
-import { I18nProvider } from "./i18n";
+import { I18nProvider, loadInitialLocale } from "./i18n";
 import { parkFocusOffInput } from "./lib/focus";
 import { onVisibility } from "./lib/visibility";
 import { isMac } from "./lib/platform";
@@ -29,7 +29,10 @@ applyCachedTheme();
 // 样式里按系统区分的地方（标题栏留白等）用 .mac / .pc。
 document.documentElement.classList.add(isMac ? "mac" : "pc");
 if (isMac) parkFocusOffInput();
-onVisibility((visible) => document.documentElement.toggleAttribute("data-page-hidden", !visible));
+onVisibility((visible) => {
+  document.documentElement.toggleAttribute("data-page-hidden", !visible);
+  api.pageVisible(visible);
+});
 
 // 界面报错转给后端写日志。
 const report = api.log;
@@ -45,6 +48,7 @@ await Promise.allSettled([
   loadBundledPlugins(),
   loadVoiceSwitch(),
   listen("plugins-changed", () => void loadAppearance().catch((err) => report(String(err)))).then(loadAppearance),
+  loadInitialLocale(),
 ]);
 
 listenForSounds();

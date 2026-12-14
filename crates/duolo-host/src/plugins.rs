@@ -236,6 +236,7 @@ impl Desk for AppDesk {
             crate::reminders::Notice { task: notice.task.0, state: notice.state, kind: notice.kind, keys: notice.keys };
         if let Some(state) = self.state.upgrade() {
             state.pending.lock().unwrap_or_else(|p| p.into_inner()).push(notice);
+            state.changed();
         }
     }
 

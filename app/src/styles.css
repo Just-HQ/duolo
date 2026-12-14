@@ -689,11 +689,14 @@ body.is-resizing * {
 }
 .state-arc {
   stroke-linecap: round;
-  transform-origin: 8px 8px;
+}
+/* Turn the whole <svg> (the track is a full circle, so it looks the same): browsers composite a box's transform but
+   repaint the icon every frame when it is an element inside the SVG. */
+.state-badge.is-spinning {
   animation: spin 1.6s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .state-arc {
+  .state-badge.is-spinning {
     animation: none;
   }
 }
@@ -2727,12 +2730,14 @@ body.is-dragging-pane * {
   font-weight: 600;
   color: var(--text);
 }
-.md a {
+.md a,
+.md .md-document {
   color: var(--focus);
   text-decoration: none;
   cursor: pointer;
 }
-.md a:hover {
+.md a:hover,
+.md .md-document:hover {
   text-decoration: underline;
 }
 .md code {
@@ -2820,14 +2825,6 @@ body.is-dragging-pane * {
   align-items: stretch;
   gap: 8px;
   box-shadow: inset 0 0 0 1px rgba(var(--danger-rgb), 0.45);
-}
-.voice-bar.is-warn {
-  box-shadow: inset 0 0 0 1px rgba(var(--need-rgb), 0.35);
-  color: var(--text);
-}
-.voice-warn-icon {
-  color: var(--need);
-  flex: none;
 }
 .voice-text {
   font: 13px/1.55 var(--mono);
@@ -6081,7 +6078,7 @@ body.is-dragging-pane * {
 
 /* Pause only Duolo's looping indicators. Keep the current frame until the window returns. */
 html[data-page-hidden] :is(
-  .state-arc,
+  .state-badge.is-spinning,
   .icon-btn.is-recording,
   .account-head .spinning,
   .status-running,
@@ -6191,3 +6188,36 @@ html[data-page-hidden] :is(
 .ctx-sent { margin-top: 6px; font-size: 12px; }
 .ctx-sent summary { cursor: pointer; overflow-wrap: anywhere; }
 .ctx-sent .ctx-preview { margin: 6px 0 0; }
+
+.access-scrim {
+  z-index: 55;
+}
+.access-dialog {
+  width: min(510px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.access-dialog .access-rows {
+  margin-top: 14px;
+}
+.access-rows .settings-row {
+  padding-block: 12px;
+}
+.access-rows svg {
+  color: var(--muted);
+  flex: none;
+}
+.access-rows .btn {
+  max-width: 40%;
+  white-space: normal;
+  min-height: 28px;
+  height: auto;
+}
+.access-on, .access-off {
+  margin-inline-start: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.access-on {
+  color: var(--pass);
+}

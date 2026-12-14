@@ -1,5 +1,5 @@
-// 每个 Agent 一个常驻的 xterm 实例。切换任务时只是把它挂到另一个位置，
-// 回滚历史和光标状态都保留，后台的 Agent 输出也会继续写进去。
+// One xterm instance per agent. Switching tasks only moves it to another place, keeping its scrollback and cursor, and
+// output of agents in the background keeps being written into it.
 
 import { Terminal, type IDecoration, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -8,7 +8,8 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
-import { isMac } from "./platform";
+import { documentPath, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
+import { forcesTerminalSelection, isMac } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
 /** Reads a color variable: the `:root` block in styles.css, or the theme set on top of it (lib/theme.ts). */
@@ -64,6 +65,7 @@ const INPUT_SEARCH_ROWS = 24;
 
 interface Entry {
   term: Terminal;
+  directories: ReturnType<typeof trackDirectories>;
   /** 当前输入框的装饰和它覆盖的行范围，范围不变时不重画。 */
   input: { key: string; decorations: IDecoration[] };
   /** 垫在终端文字下面的输入块（终端背景透明，所以能透出来）。 */
@@ -75,8 +77,11 @@ interface Entry {
   paintFrame: number | null;
   /** Only the current attachment may write into this terminal. */
   attachment: { session: number } | null;
-  /** 只在显示时有：WebView 能同时用的 WebGL 有限（WebKit 大约 16 个），切走的终端要让出来（见 [`mount`]）。 */
-  webgl: WebglAddon | null;
+  /**
+   * Only while shown, with the window visible: WebGL contexts are few (WebKit allows about 16) and each holds
+   * window-sized drawing buffers, so a terminal out of sight gives its context back (see `releaseWebgl`).
+   */
+  webgl: { addon: WebglAddon; canvases: HTMLCanvasElement[] } | null;
   /** 切走时停在最新的输出上：挂回来时照样停在最新（见 [`mount`]）。 */
   follow: boolean;
   /** 输入块位置变化时通知（录音条跟着它）。 */
@@ -288,17 +293,19 @@ function create(ref: AgentRef): Entry {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new Unicode11Addon());
-  // 输出里的网址：点一下用默认浏览器打开。按住拖动是选文字，不打开。
-  // 两种链接：文字里看起来像网址的（WebLinksAddon），和程序用终端超链接（OSC 8）标出来的（Claude Code
-  // 就这样输出链接）。后一种 xterm 默认先弹浏览器的确认框再 window.open，在桌面应用里打不开，换成一样的处理。
-  //
-  // 不用 xterm 的"点了链接"：它要同一个链接上先收到按下、再收到松开。macOS 的 WebView 里终端有焦点、开着第三方
-  // 输入法时，按下要先经过输入法、比松开晚到（见 lib/focus.ts），xterm 就认为没点中。改成记住指针停在哪个链接上，
-  // 自己看松开的那一下。
-  let hovered: string | null = null;
-  const hover = (_event: MouseEvent, uri: string) => {
-    hovered = uri;
-    if (linkHint) el.title = linkHint;
+  // Route both printed links and OSC 8 through the same checks. Use hover and
+  // mouseup because a macOS input method can delay mousedown (see focus.ts).
+  const directories = trackDirectories(term);
+  let hovered: { path: string; cwd?: string } | { url: string } | null = null;
+  const hoverFile = (path: string, row: number) => {
+    hovered = { path, cwd: directories.at(row) };
+    el.title = path;
+  };
+  const hover = (_event: MouseEvent, uri: string, range: { start: { y: number } }) => {
+    const path = documentPath(uri);
+    if (path) return hoverFile(path, range.start.y);
+    hovered = /^https?:\/\//i.test(uri) ? { url: uri } : null;
+    el.title = hovered ? linkHint : "";
   };
   const leave = () => {
     hovered = null;
@@ -306,29 +313,38 @@ function create(ref: AgentRef): Entry {
   };
   const none = () => {};
   term.loadAddon(new WebLinksAddon(none, { hover, leave, urlRegex: URL_IN_TEXT }));
-  term.options.linkHandler = { activate: none, hover, leave };
+  term.options.linkHandler = { activate: none, hover, leave, allowNonHttpProtocols: true };
+  registerDocuments(term, hoverFile, leave);
   term.unicode.activeVersion = "11";
 
   const el = document.createElement("div");
   el.className = "xterm-host";
   // 指针离开终端时暂时拿走它的焦点，见 lib/focus.ts。
   el.dataset.focusHome = "";
-  // 按下的位置：松开时离得远（拖动选文字）就不算点链接。
-  let down = { x: 0, y: 0 };
+  // A drag or forced selection is never a link click, even if the modifier is released first.
+  let down = { x: 0, y: 0, selecting: false };
   el.addEventListener(
     "mousedown",
     (e) => {
       pressedInTerminal = true;
-      down = { x: e.clientX, y: e.clientY };
+      down = { x: e.clientX, y: e.clientY, selecting: forcesTerminalSelection(e) };
+      if (!down.selecting && hovered && "path" in hovered && e.button === 0 && term.modes.mouseTrackingMode !== "none") {
+        e.stopPropagation();
+      }
     },
     true,
   );
   el.addEventListener(
     "mouseup",
     (e) => {
-      if (!hovered || e.button !== 0 || term.hasSelection()) return;
+      if (!hovered || e.button !== 0 || down.selecting || forcesTerminalSelection(e) || term.hasSelection()) return;
       if (Math.abs(e.clientX - down.x) > 4 || Math.abs(e.clientY - down.y) > 4) return;
-      void api.openUrl(hovered).catch(() => {});
+      if ("path" in hovered) {
+        if (term.modes.mouseTrackingMode !== "none") e.stopPropagation();
+        requestDocument(el, hovered.path, ref, hovered.cwd);
+      } else {
+        void api.openUrl(hovered.url).catch(() => {});
+      }
     },
     true,
   );
@@ -371,7 +387,7 @@ function create(ref: AgentRef): Entry {
     return true;
   });
   const entry: Entry = {
-    term, fit, el, input: { key: "", decorations: [] }, block, opened: false,
+    term, directories, fit, el, input: { key: "", decorations: [] }, block, opened: false,
     paintFrame: null, attachment: null, webgl: null, follow: true,
     blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false,
   };
@@ -404,9 +420,11 @@ function cancelPaint(entry: Entry) {
 }
 
 /**
- * 把 Agent 的终端挂到 `container` 里，返回卸载函数。切走前停在最新的输出上时，挂回来也停在最新。
+ * Puts the agent's terminal into `container` and returns the function that takes it out. If it was at the latest
+ * output when taken out, it is again when put back.
  *
- * 切走的终端不显示，但 Agent 的输出照样写进去；不再占着 WebGL，挂回来时重新建一个，整屏重画。
+ * A terminal taken out keeps receiving the agent's output, but gives back its WebGL context (so does a shown one while
+ * the window is hidden); it gets a new one when shown, redrawing the whole screen.
  */
 export function mount(ref: AgentRef, container: HTMLElement): () => void {
   const entry = terminalFor(ref);
@@ -421,8 +439,15 @@ export function mount(ref: AgentRef, container: HTMLElement): () => void {
       followComposition(entry, term.textarea);
     }
   }
-  drawWithWebgl(entry);
-  const syncVisibility = () => document.hidden ? cancelPaint(entry) : schedulePaint(entry);
+  const syncVisibility = () => {
+    if (document.hidden) {
+      cancelPaint(entry);
+      releaseWebgl(entry);
+    } else {
+      drawWithWebgl(entry);
+      schedulePaint(entry);
+    }
+  };
   document.addEventListener("visibilitychange", syncVisibility);
   syncVisibility();
   if (entry.follow) term.scrollToBottom();
@@ -431,26 +456,47 @@ export function mount(ref: AgentRef, container: HTMLElement): () => void {
     entry.follow = atBottom(term);
     document.removeEventListener("visibilitychange", syncVisibility);
     cancelPaint(entry);
-    entry.webgl?.dispose();
-    entry.webgl = null;
+    releaseWebgl(entry);
     entry.el.remove();
     if (isClosedShell(ref)) disposeTerminal(agentKey(ref), entry);
   };
 }
 
-/** 用 WebGL 画（比默认的快）；不支持或者被系统收回时用默认的。 */
+/** Draws with WebGL (faster than the default renderer); without WebGL, or once the system takes it back, the default. */
 function drawWithWebgl(entry: Entry) {
   if (entry.webgl) return;
   try {
-    const webgl = new WebglAddon();
-    webgl.onContextLoss(() => {
-      webgl.dispose();
-      if (entry.webgl === webgl) entry.webgl = null;
+    const before = new Set(entry.el.querySelectorAll("canvas"));
+    const addon = new WebglAddon();
+    const webgl = { addon, canvases: [] as HTMLCanvasElement[] };
+    addon.onContextLoss(() => {
+      if (entry.webgl === webgl) releaseWebgl(entry);
     });
-    entry.term.loadAddon(webgl);
+    entry.term.loadAddon(addon);
+    webgl.canvases = [...entry.el.querySelectorAll("canvas")].filter((canvas) => !before.has(canvas));
     entry.webgl = webgl;
   } catch {
-    // 不支持 WebGL 时退回默认渲染。
+    // Without WebGL the default renderer draws.
+  }
+}
+
+/**
+ * Gives the WebGL context back. Disposing the addon only takes its canvases off the page: the context and its drawing
+ * buffers (three surfaces the size of the terminal in WebKit, about 20 MB each on a Retina screen) stay until garbage
+ * collection, which an app that allocates little may not run for hours. Shrinking the canvas frees the buffers at once;
+ * losing the context alone doesn't in WebKit, which keeps it for `restoreContext`.
+ */
+function releaseWebgl(entry: Entry) {
+  const webgl = entry.webgl;
+  if (!webgl) return;
+  entry.webgl = null;
+  webgl.addon.dispose();
+  for (const canvas of webgl.canvases) {
+    // The text layer is WebGL; the link layer is a 2D canvas, for which this returns null.
+    const gl = canvas.getContext("webgl2") as WebGL2RenderingContext | null;
+    if (gl && !gl.isContextLost()) gl.getExtension("WEBGL_lose_context")?.loseContext();
+    canvas.width = 0;
+    canvas.height = 0;
   }
 }
 
@@ -473,6 +519,7 @@ export async function attach(ref: AgentRef, session: number) {
   if (!entry || entry.attachment?.session === session) return;
   const attachment = { session };
   entry.attachment = attachment;
+  entry.directories.reset();
   entry.term.reset();
   try {
     await api.attach(ref, session, (bytes) => {

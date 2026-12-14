@@ -1,8 +1,12 @@
 //! What a host does in the background, the same in the desktop app and in `duolo serve`.
 
-use duolo_core::{Paths, TaskEvent};
-use duolo_engine::Engine;
+use std::time::Instant;
 
+use duolo_core::{Paths, TaskEvent};
+use duolo_engine::dispatch::LiveWriter;
+use duolo_engine::{Engine, OutsideStamp};
+
+use crate::pace::Pace;
 use crate::view::{self, Snapshot};
 use crate::HostState;
 
@@ -23,15 +27,42 @@ pub fn poll(engine: &mut Engine, projects_by_recent: bool) -> (Snapshot, Vec<Tas
     (view::snapshot(engine, projects_by_recent), events)
 }
 
-/// Writes each task's state from the snapshot to the live state file, for the command line (the dispatch bot's
-/// `duolo status`); see `duolo_engine::dispatch::write_live`.
-pub fn write_live(paths: &Paths, snapshot: &Snapshot) {
+/// Writes each task's state from the snapshot to the live state file when they changed, for the command line (the
+/// dispatch bot's `duolo status`); see `duolo_engine::dispatch::LiveWriter`.
+pub fn write_live(writer: &mut LiveWriter, paths: &Paths, snapshot: &Snapshot) {
     let tasks = snapshot.projects.iter().flat_map(|p| &p.tasks).map(|task| {
         let live = duolo_engine::dispatch::LiveTask { state: task.state, reviewing: task.reviewing_since.is_some() };
         (duolo_core::TaskId(task.id), live)
     });
-    if let Err(err) = duolo_engine::dispatch::write_live(paths, tasks) {
+    if let Err(err) = writer.write(paths, tasks) {
         eprintln!("live: {err:#}");
+    }
+}
+
+/// Sleeps until the snapshot loop's next round (see [`crate::pace`]): `changes` raised (no sooner than
+/// [`Pace::earliest`]), the round `pace` makes due with waits up to `max`, or a look every
+/// [`crate::pace::PEEK_EVERY`] finding that another process changed something since `seen`, or that `moved` (what
+/// the caller watches besides). True when raised.
+pub(crate) fn wait_for_round(
+    host: &HostState,
+    pace: &Pace,
+    max: std::time::Duration,
+    seen: &OutsideStamp,
+    moved: impl Fn() -> bool,
+) -> bool {
+    let due = pace.next(max);
+    loop {
+        let now = Instant::now();
+        if now >= due {
+            return false;
+        }
+        if host.changes().wait((due - now).min(crate::pace::PEEK_EVERY)) {
+            std::thread::sleep(pace.earliest().saturating_duration_since(Instant::now()));
+            return true;
+        }
+        if Instant::now() < due && (host.engine().outside_stamp() != *seen || moved()) {
+            return false;
+        }
     }
 }
 

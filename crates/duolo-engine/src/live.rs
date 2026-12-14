@@ -14,6 +14,7 @@ use duolo_chat::{Attachment, Outgoing};
 use duolo_core::{AgentKey, AgentRole, EventKind, Image, Speaker, State, TaskEvent, TaskId, UserError};
 use duolo_pty::{AgentState, Reported};
 
+use crate::diffs::Need;
 use crate::engine::Engine;
 use crate::events::EventLog;
 use crate::prompt::{is_choosing, parse_prompt, shows_choosing_words, shows_declared_choice, Prompt};
@@ -404,6 +405,24 @@ impl Engine {
         std::mem::take(&mut self.live.fresh)
     }
 
+    /// Work that is due by the clock rather than by a [`Engine::changes`] raise: a status settling before it is
+    /// recorded, an Enter still to press, a review running, a change count waiting out the gap after the last one.
+    /// Whoever calls [`Engine::poll_events`] keeps calling it often while this is true.
+    pub fn busy(&self) -> bool {
+        // Only an agent still there settles: one stopped without being forgotten never does.
+        let live = |key: &AgentKey| self.sessions.contains_key(key) || self.chats.contains_key(key);
+        self.live.settling.keys().any(live)
+            || !self.live.submitting.is_empty()
+            || self.reviews_running()
+            || self.diffs.waiting()
+    }
+
+    /// How long since any agent's terminal last wrote; None without one. Statuses change by the clock for a while
+    /// after (see `duolo_pty::detect`), with nothing to raise [`Engine::changes`].
+    pub fn output_quiet_for(&self) -> Option<Duration> {
+        self.sessions.values().map(duolo_pty::Session::quiet_for).min()
+    }
+
     /// 别的进程（命令行、调度 bot 叫的审阅）记的事件：更新摘要，和这里记的一样交给界面。
     fn poll_foreign_events(&mut self) {
         let tasks: Vec<TaskId> = self.state.tasks.iter().map(|t| t.id).collect();
@@ -541,6 +560,8 @@ impl Engine {
             digest.apply(&event);
         }
         self.live.fresh.push(event);
+        // Recorded outside a snapshot round (a review started by a command): shown at the next one, now.
+        self.changes.raise();
         Some(seq)
     }
 
@@ -554,7 +575,10 @@ impl Engine {
             .ok()
             .and_then(|plugin| plugin.watch(&task.worktree, &self.home_of(key), sessions, self.agents.env_remove()))
         {
-            Some(watch) => self.live.watchers.insert(key, watch),
+            Some(watch) => {
+                watch.raise_on_entries(self.changes());
+                self.live.watchers.insert(key, watch)
+            }
             None => self.live.watchers.remove(&key),
         };
     }
@@ -698,6 +722,12 @@ impl Engine {
         for key in keys {
             let status = self.agent_status(key);
             let code = status.code();
+            // At work: what it says goes into its record now, read as it comes rather than at the idle pace.
+            if status == AgentStatus::Running {
+                if let Some(watch) = self.live.watchers.get(&key) {
+                    watch.nudge();
+                }
+            }
             if self.live.status.get(&key).map(String::as_str) == Some(code) {
                 self.live.settling.remove(&key);
             } else {
@@ -713,6 +743,12 @@ impl Engine {
                 if urgent || since.elapsed() >= STATUS_SETTLE {
                     self.live.settling.remove(&key);
                     let was = self.live.status.insert(key, code.to_string());
+                    // Its turn is over: count what it changed now rather than when the count is next due.
+                    if was.as_deref() == Some("running") {
+                        self.diffs.touch(key.task);
+                    } else if code == "running" {
+                        self.diffs.wake(key.task);
+                    }
                     if was.as_deref() == Some("running") && self.live.dispatched.contains_key(&key.task) {
                         self.live.stopped.push((key, code));
                     }
@@ -920,11 +956,14 @@ impl Engine {
         Some((id, prompt))
     }
 
+    /// Counts the changes of tasks with an agent; often only while one of them writes (see [`crate::diffs`]).
     fn poll_diffs(&mut self) {
         let mut tasks: Vec<TaskId> = self.sessions.keys().chain(self.chats.keys()).map(|k| k.task).collect();
+        tasks.sort_unstable();
         tasks.dedup();
         for task in tasks {
-            let Some(stat) = self.diff_stat(task) else { continue };
+            let writing = self.live.status.iter().any(|(key, code)| key.task == task && code == "running");
+            let Some(stat) = self.counted_diff(task, if writing { Need::Live } else { Need::Idle }) else { continue };
             if self.live.diff.get(&task) != Some(&stat) {
                 self.live.diff.insert(task, stat);
                 let kind =
@@ -1456,6 +1495,60 @@ mod tests {
             sha256: String::new(),
             key: None,
         }
+    }
+
+    #[test]
+    fn what_shows_raises_changes_and_a_stopped_agent_settles_nothing() {
+        let (_dir, mut engine, project) = engine("sleep 30");
+        let task = engine.create_task(&project, "").unwrap();
+        let changes = engine.changes();
+        changes.wait(std::time::Duration::ZERO);
+        engine.record(task, EventKind::Status { agent: 0, status: "idle".into() });
+        assert!(changes.wait(std::time::Duration::ZERO), "an event recorded");
+        // A status settling for an agent that is gone (stopped without being forgotten) is due never.
+        let key = AgentKey { task, agent: 0 };
+        engine.live.settling.insert(key, ("running".into(), Instant::now()));
+        assert!(!engine.busy());
+    }
+
+    #[test]
+    fn another_process_recording_events_changes_the_outside_stamp() {
+        let (dir, mut engine, project) = engine("sleep 30");
+        let task = engine.create_task(&project, "").unwrap();
+        let before = engine.outside_stamp();
+        let mut other = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        // Settled: a write within the same tick of the file system's clock would look the same.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        other.record(task, EventKind::Status { agent: 0, status: "idle".into() });
+        assert_ne!(engine.outside_stamp(), before, "`duolo review` recorded something");
+    }
+
+    #[test]
+    fn the_outside_stamp_follows_the_base_the_task_is_switched_to() {
+        let (dir, mut engine, project) = engine("sleep 30");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let repo = dir.path().join("shop");
+        git(&repo, &["branch", "release"]);
+        engine.outside_stamp();
+        engine.set_base(task, "release").unwrap();
+        let before = engine.outside_stamp();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // Only the new base moves on.
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "release"])
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .output()
+            .unwrap();
+        let commit = String::from_utf8(out.stdout).unwrap();
+        git(&repo, &["update-ref", "refs/heads/release", commit.trim()]);
+        assert_ne!(engine.outside_stamp(), before, "the release branch moved on");
     }
 
     #[test]

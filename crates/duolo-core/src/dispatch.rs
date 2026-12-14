@@ -36,6 +36,10 @@ pub struct Plan {
     /// Approved but not carried out yet: the desktop app starts it (agents belong to its process), then clears this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub starting: bool,
+    /// Proposed outside the bot's task (another task's agent, the user's terminal): it always waits for approval, and the
+    /// bot is neither told when it is decided nor follows its tasks. Plans from older versions are the bot's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_others: bool,
     /// 几个任务之间先定好的接口（跨仓库、前后端），各自照着做。
     #[serde(default)]
     pub agreement: Option<String>,

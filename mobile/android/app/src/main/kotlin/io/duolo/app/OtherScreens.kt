@@ -1,7 +1,5 @@
 package io.duolo.app
 
-import android.provider.Settings
-import android.content.Intent
 import io.duolo.app.core.AppError
 import io.duolo.app.core.Feature
 import androidx.compose.foundation.layout.heightIn
@@ -101,14 +99,18 @@ fun PairScreen(cancel: (() -> Unit)? = null) {
             VSpace(8)
             Label(t("mobile.pair.body"), color = palette.muted)
         }
-        BigButton(t("mobile.pair.scan")) {
+        val startScan = capturePermission(android.Manifest.permission.CAMERA) {
             scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("").setBeepEnabled(false).setOrientationLocked(true))
         }
+        BigButton(t("mobile.pair.scan")) { startScan() }
         VSpace(8)
         BigButton(t("mobile.pair.paste"), primary = false) {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             model.handlePairing(clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty())
         }
+        var access by rememberSaveable { mutableStateOf(false) }
+        Link(t("access.title")) { access = true }
+        if (access) AccessGuide { access = false }
         PrivacyPolicyLink()
         Label(
             t("mobile.pair.privacy"), Modifier.fillMaxWidth().padding(vertical = 16.dp), size = 13.sp, color = palette.dim, align = TextAlign.Center,
@@ -510,7 +512,8 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
                     Label(t("mobile.settings.followTheme"), Modifier.weight(1f))
                     Switch(model.followTheme, null, colors = SwitchDefaults.colors(checkedTrackColor = palette.green, checkedThumbColor = Color.White))
                 }
-                NotificationSection()
+                Label(t("access.title"), Modifier.padding(top = 12.dp), size = 13.sp, color = palette.dim)
+                SystemAccess()
                 model.current?.let { computer ->
                     HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
                     Label(computer.name, size = 13.sp, color = palette.dim)
@@ -542,29 +545,6 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
 /** How many scheduled tasks want a look (paused after failing, or their last run needs you); the Settings tab's dot. */
 val AppModel.automationsNeedingLook: Int
     get() = if (overview?.automationsDisabled == true) 0 else overview?.automations.orEmpty().count { it.needsLook }
-
-/** Whether notifications reach this phone, and the way to turn them on. */
-@Composable
-private fun NotificationSection() {
-    val model = LocalModel.current
-    val t = model.t
-    val context = LocalContext.current
-    LaunchedEffect(Unit) { model.refreshNotificationStatus() }
-    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
-    Label(t("mobile.settings.notifications"), size = 13.sp, color = palette.dim)
-    if (model.notificationsOn) {
-        Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-            Label(t("mobile.settings.notifications"), Modifier.weight(1f))
-            Label(t("mobile.notify.on"), color = palette.muted)
-        }
-    } else {
-        Label(t("mobile.notify.off"), Modifier.padding(top = 8.dp), size = 14.sp, color = palette.muted)
-        Link(t("mobile.notify.openSettings"), palette.greenText) {
-            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            runCatching { context.startActivity(intent) }
-        }
-    }
-}
 
 @Composable
 private fun PrivacyPolicyLink() {

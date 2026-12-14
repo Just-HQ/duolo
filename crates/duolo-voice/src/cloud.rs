@@ -6,7 +6,6 @@
 
 use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -21,7 +20,7 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
 use crate::hints::fix_names;
-use crate::mic::{Chunk, Mic};
+use crate::mic::{Chunk, Mic, RecordingControl};
 
 /// 连服务器、等它说"可以"最长多久；超过就改用本机识别，免得用户等。
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -105,60 +104,49 @@ pub struct Recorder {
     /// 识别完按这些名字改正拆开说的词。
     hotwords: Vec<String>,
     shared: Arc<Mutex<Shared>>,
-    stop: Arc<AtomicBool>,
-    cancel: Arc<AtomicBool>,
+    control: Arc<RecordingControl>,
     worker: Option<JoinHandle<()>>,
 }
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
 impl Recorder {
-    /// 连上服务器、等它说"可以"，再打开麦克风。阻塞最多几秒，请在后台线程调用。
+    /// Buffer microphone audio while connecting to the voice server.
     pub fn start(request: &CloudRequest) -> Result<Self> {
-        Self::start_cancellable(request, Arc::new(AtomicBool::new(false)))
+        let control = Arc::new(RecordingControl::default());
+        let mic = Mic::start(control.clone());
+        Self::start_with_audio(request, control, mic, None)
     }
 
-    pub(crate) fn start_cancellable(request: &CloudRequest, cancel: Arc<AtomicBool>) -> Result<Self> {
-        if cancel.load(Ordering::SeqCst) {
-            return Err(duolo_core::UserError::NotRecording.into());
-        }
-        // 先开麦克风再连服务器：连的这一会儿说的话攒在 `chunks` 里，连上后一起发，开头不会丢。
-        // 麦克风打不开的错误等连上再报，服务器的问题先说。
-        let mic = Mic::start(cancel.clone());
-        let mut socket = connect(request)?;
-        if cancel.load(Ordering::SeqCst) {
-            return Err(duolo_core::UserError::NotRecording.into());
-        }
-        let hello = serde_json::json!({
-            "type": "start",
-            "hotwords": request.hotwords,
-            "context": request.context,
-            "organize": request.organize,
-        });
-        socket.send(Message::text(hello.to_string()))?;
-        wait_ready(&mut socket)?;
-        set_poll(&socket, Some(POLL))?;
+    pub(crate) fn start_with_audio(
+        request: &CloudRequest,
+        control: Arc<RecordingControl>,
+        mic: Result<(Mic, Receiver<Chunk>)>,
+        renew: Option<&dyn Fn() -> Result<String>>,
+    ) -> Result<Self> {
+        // Authentication retries must keep the same microphone and queued audio.
+        let mut socket = match (handshake(request, &control), renew) {
+            (Err(err), Some(renew))
+                if err.downcast_ref::<CloudError>() == Some(&CloudError::Unauthorized) && !control.is_cancelled() =>
+            {
+                let retry = CloudRequest { token: renew()?, ..request.clone() };
+                handshake(&retry, &control)?
+            }
+            (result, _) => result?,
+        };
+        // Prefer the server's error if both the microphone and the handshake failed.
         let (mic, chunks) = mic?;
-
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let stop = Arc::new(AtomicBool::new(false));
         let worker = {
-            let (shared, stop, cancel) = (Arc::clone(&shared), Arc::clone(&stop), Arc::clone(&cancel));
+            let (shared, control) = (shared.clone(), control.clone());
             thread::spawn(move || {
-                let result = pump(&mut socket, mic, &chunks, &shared, &stop, &cancel);
+                let result = pump(&mut socket, mic, &chunks, &shared, &control);
                 let _ = socket.close(None);
                 let _ = socket.flush();
                 lock(&shared).result = Some(result.map_err(|e| format!("{e:#}")));
             })
         };
-        Ok(Self {
-            started: Instant::now(),
-            hotwords: request.hotwords.clone(),
-            shared,
-            stop,
-            cancel,
-            worker: Some(worker),
-        })
+        Ok(Self { started: Instant::now(), hotwords: request.hotwords.clone(), shared, control, worker: Some(worker) })
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -175,7 +163,7 @@ impl Recorder {
 
     /// 结束录音，等最终结果。阻塞，请在后台线程调用。
     pub fn finish(mut self) -> Result<Transcript> {
-        self.stop.store(true, Ordering::SeqCst);
+        self.control.stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -201,7 +189,7 @@ impl Recorder {
 
     /// 放弃这次录音。
     pub fn cancel(mut self) {
-        self.cancel.store(true, Ordering::SeqCst);
+        self.control.cancel();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -210,7 +198,7 @@ impl Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::SeqCst);
+        self.control.cancel();
     }
 }
 
@@ -229,6 +217,26 @@ fn voice_url(server: &str) -> Result<String> {
         bail!("invalid server address: {server}");
     };
     Ok(url)
+}
+
+fn handshake(request: &CloudRequest, control: &RecordingControl) -> Result<Socket> {
+    if control.is_cancelled() {
+        return Err(UserError::NotRecording.into());
+    }
+    let mut socket = connect(request)?;
+    if control.is_cancelled() {
+        return Err(UserError::NotRecording.into());
+    }
+    let hello = serde_json::json!({
+        "type": "start",
+        "hotwords": request.hotwords,
+        "context": request.context,
+        "organize": request.organize,
+    });
+    socket.send(Message::text(hello.to_string()))?;
+    wait_ready(&mut socket)?;
+    set_poll(&socket, Some(POLL))?;
+    Ok(socket)
 }
 
 fn connect(request: &CloudRequest) -> Result<Socket> {
@@ -320,8 +328,7 @@ fn pump(
     mic: Mic,
     chunks: &Receiver<Chunk>,
     shared: &Mutex<Shared>,
-    stop: &AtomicBool,
-    cancel: &AtomicBool,
+    control: &RecordingControl,
 ) -> Result<Transcript> {
     let mut mic = Some(mic);
     let mut deadline = None;
@@ -329,13 +336,16 @@ fn pump(
     let mut sent = 0usize;
     let mut peak = 0f32;
     loop {
-        if cancel.load(Ordering::SeqCst) {
+        if control.is_cancelled() {
             bail!("cancelled");
         }
         // 先把攒下的声音发完。
         loop {
             match chunks.recv_timeout(Duration::ZERO) {
                 Ok(chunk) => {
+                    if control.is_cancelled() {
+                        bail!("cancelled");
+                    }
                     sent += chunk.pcm.len();
                     peak = peak.max(chunk.level);
                     lock(shared).level = Some(chunk.level);
@@ -345,14 +355,17 @@ fn pump(
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
                     // 麦克风停了（设备拔掉）：当作说完了。
-                    stop.store(true, Ordering::SeqCst);
+                    control.stop();
                     break;
                 }
             }
         }
-        if stop.load(Ordering::SeqCst) && deadline.is_none() {
+        if control.is_stopped() && deadline.is_none() {
             // 关麦克风会把最后一块声音交出来，发完再说结束。
             drop(mic.take());
+            if control.is_cancelled() {
+                bail!("cancelled");
+            }
             for chunk in chunks.try_iter() {
                 let bytes: Vec<u8> = chunk.pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
                 socket.send(Message::binary(bytes))?;
@@ -434,6 +447,60 @@ mod tests {
             CloudRequest { server: format!("http://127.0.0.1:{port}"), token: "t".into(), ..CloudRequest::default() };
         let err = Recorder::start(&request).err().unwrap();
         assert_eq!(err.downcast_ref::<CloudError>(), Some(&CloudError::Refused("voiceUnavailable".into())));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn stop_during_handshake_closes_input_and_delivers_buffered_audio_after_retry() {
+        use std::sync::mpsc;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let control = Arc::new(RecordingControl::default());
+        let (closed, closed_rx) = mpsc::channel();
+        struct Input {
+            closed: mpsc::Sender<()>,
+            chunks: mpsc::Sender<Chunk>,
+        }
+        impl Drop for Input {
+            fn drop(&mut self) {
+                self.chunks.send(Chunk { pcm: vec![3], level: 0.5 }).unwrap();
+                self.closed.send(()).unwrap();
+            }
+        }
+        let mic = Mic::start_with(control.clone(), move |chunks, _| {
+            chunks.send(Chunk { pcm: vec![1, 2], level: 0.5 }).unwrap();
+            Ok(Input { closed, chunks })
+        });
+        let stop = control.clone();
+        let server = thread::spawn(move || {
+            let accept = || {
+                let (stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(CONNECT_TIMEOUT)).unwrap();
+                let mut ws = tungstenite::accept(stream).unwrap();
+                assert!(ws.read().unwrap().is_text());
+                ws
+            };
+            let mut first = accept();
+            stop.stop();
+            // No ready reply has been sent. Input must close independently of the network.
+            closed_rx.recv_timeout(CONNECT_TIMEOUT).unwrap();
+            first
+                .close(Some(tungstenite::protocol::CloseFrame {
+                    code: CloseCode::from(CLOSE_UNAUTHORIZED),
+                    reason: "unauthorized".into(),
+                }))
+                .unwrap();
+            let mut ws = accept();
+            ws.send(Message::text(r#"{"type":"ready"}"#)).unwrap();
+            assert_eq!(ws.read().unwrap(), Message::binary(vec![1, 0, 2, 0]));
+            assert_eq!(ws.read().unwrap(), Message::binary(vec![3, 0]));
+            assert_eq!(ws.read().unwrap(), Message::text(r#"{"type":"stop"}"#));
+            ws.send(Message::text(r#"{"type":"final","text":"hello"}"#)).unwrap();
+        });
+        let request =
+            CloudRequest { server: format!("http://{address}"), token: "expired".into(), ..CloudRequest::default() };
+        let recorder = Recorder::start_with_audio(&request, control, mic, Some(&|| Ok("new".into()))).unwrap();
+        assert_eq!(recorder.finish().unwrap().raw, "hello");
         server.join().unwrap();
     }
 

@@ -23,6 +23,41 @@ pub use merge::{commit_changes, merge_into_base, Merged};
 
 use duolo_core::github::REPO_VARS;
 
+/// A git command with the repository variables of the caller cleared ([`REPO_VARS`]).
+pub(crate) fn git_command() -> std::process::Command {
+    let mut cmd = duolo_core::process::command(git_program());
+    for var in REPO_VARS {
+        cmd.env_remove(var);
+    }
+    cmd
+}
+
+/// The git to run. On macOS `/usr/bin/git` is a stub that asks xcrun where the developer tools are on every call:
+/// 9 of the 13 ms of CPU a `git --version` takes, and the changes count runs a few gits per task. The git it points
+/// at is found once and run directly; while it can't be found (no developer tools yet), the stub runs as before.
+fn git_program() -> PathBuf {
+    let found = duolo_core::process::resolve("git");
+    #[cfg(target_os = "macos")]
+    if found == Path::new("/usr/bin/git") {
+        static REAL: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        if let Some(real) = REAL.get_or_init(xcode_git).as_ref().filter(|path| path.is_file()) {
+            return real.clone();
+        }
+    }
+    found
+}
+
+/// Where the `/usr/bin/git` stub leads: `xcrun --find git`, which follows `DEVELOPER_DIR` and `xcode-select`.
+#[cfg(target_os = "macos")]
+fn xcode_git() -> Option<PathBuf> {
+    use std::process::Stdio;
+    let mut cmd = duolo_core::process::command("/usr/bin/xcrun");
+    cmd.args(["--find", "git"]).stdin(Stdio::null()).stderr(Stdio::null());
+    let output = cmd.output().ok().filter(|out| out.status.success())?;
+    let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+    (path.is_absolute() && path != Path::new("/usr/bin/git") && path.is_file()).then_some(path)
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     git_with(dir, args, &[])
 }
@@ -34,11 +69,8 @@ fn git_with(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Resu
 
 /// 和 [`git_with`] 一样，但输出原样返回（不去掉首尾的空白）：diff 的最后一行可能就是一个空格，文件名也可能以空格结尾。
 fn git_raw(dir: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Result<String> {
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(dir).args(args);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     cmd.envs(env.iter().copied());
     let output = cmd.output().map_err(|_| UserError::GitMissing)?;
     if !output.status.success() {
@@ -199,11 +231,8 @@ pub fn branches_can_be_made(root: &Path, names: &[&str]) -> bool {
         input.push_str(&format!("create refs/heads/{name} {head}\n"));
     }
     input.push_str("prepare\nabort\n");
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(root).args(["update-ref", "--stdin"]);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     let Ok(mut child) = cmd.spawn() else { return false };
     if let Some(mut stdin) = child.stdin.take() {
@@ -215,11 +244,8 @@ pub fn branches_can_be_made(root: &Path, names: &[&str]) -> bool {
 
 /// Runs git that talks to a remote: never asking for a password, and ended with all it started after `timeout`.
 fn git_within(dir: &Path, args: &[&str], timeout: std::time::Duration) -> Result<()> {
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(dir).args(args);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::piped());
     let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd).map_err(|_| UserError::GitMissing)?;
@@ -387,11 +413,8 @@ pub fn clone_with_progress(
 
     let parent = dest.parent().context("clone destination has no parent")?;
     std::fs::create_dir_all(parent)?;
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(parent).args(["clone", "--progress", url]).arg(dest);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     // 进度按英文认；没有终端时不要等着输入用户名密码（会一直卡住），直接失败告诉用户。
     cmd.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());

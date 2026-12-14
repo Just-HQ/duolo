@@ -44,6 +44,9 @@
 - **能沿用的中间结果就沿用，但要有期限**：戳记没变时沿用比较的起点（fork point），最多 1 分钟，因为戳记盖不全它依赖的
   refs（别的远程、基准分支删掉后退回的默认分支）；出错退回的结果不沿用，否则一次偶发失败会变成长期错误；开始统计前
   重读一次戳记。index 的位置从 git 目录直接算，不问 `git rev-parse`。
+- **起进程本身的开销也算上**：macOS 的 `/usr/bin/git` 是个转发壳，每次先问 xcrun 开发工具在哪，
+  `git --version` 的 13 ms CPU 里它占 9 ms。`duolo_git::git_command` 找一次真正的 git 记下来直接调，
+  找不到（还没装开发工具）才走转发壳。
 - **单次的开销也要量，别只数次数**：用 `GIT_TRACE2_EVENT=<文件>` 启动应用，能记下每次 git 调用和它的耗时。
   #172 里统计频率已经对了，git 仍占 8%：`snapshot_tree` 每次从真 index 复制一份临时 index，刷新过的文件信息
   随临时文件丢掉；新检出的 worktree 里文件和 index 同一时刻写成（racily clean），每次 `add -A` 都把所有文件

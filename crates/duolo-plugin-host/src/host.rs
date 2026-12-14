@@ -69,7 +69,8 @@ pub struct HostOptions {
     pub call_timeout: Duration,
     /// The first pause before starting a crashed program again; it doubles with each crash.
     pub backoff: Duration,
-    /// How often queued events are delivered and idle programs stopped.
+    /// How often idle programs are stopped, crashed ones started again and the plugin folders looked at. Queued
+    /// events don't wait for it: each delivery wakes the pump.
     pub tick: Duration,
     /// Safe mode: built-in plugins only.
     pub safe: bool,
@@ -96,7 +97,7 @@ impl Default for HostOptions {
             init_timeout: Duration::from_secs(10),
             call_timeout: Duration::from_secs(30),
             backoff: Duration::from_secs(1),
-            tick: Duration::from_millis(250),
+            tick: Duration::from_secs(1),
             safe: false,
             schedules: true,
             hooks: Budget::default(),
@@ -255,6 +256,8 @@ struct Inner {
     /// One reload at a time, so an older read of the disk never replaces a newer one. Not the state lock:
     /// reading the plugin folders happens while holding this one only.
     reloading: Mutex<()>,
+    /// Raised when events are queued: the pump delivers them now rather than at its next tick.
+    queued: Arc<duolo_core::wake::Signal>,
 }
 
 struct State {
@@ -309,12 +312,13 @@ impl Host {
             fetch,
             schedules_seen: Mutex::new(None),
             reloading: Mutex::new(()),
+            queued: Arc::new(duolo_core::wake::Signal::new()),
         });
         let host = Self { inner };
         let stop = host.sync_slots(&mut host.state());
         stop_all_in_background(stop);
-        let weak = Arc::downgrade(&host.inner);
-        thread::spawn(move || pump(weak));
+        let (weak, queued) = (Arc::downgrade(&host.inner), host.inner.queued.clone());
+        thread::spawn(move || pump(weak, &queued));
         host
     }
 
@@ -419,6 +423,7 @@ impl Host {
         for slot in self.state().slots.values_mut() {
             slot.queue.push(events);
         }
+        self.inner.queued.raise();
     }
 
     /// Poll account sources only while a permitted plugin subscribes to quota events.
@@ -432,6 +437,7 @@ impl Host {
         for slot in self.state().slots.values_mut() {
             slot.queue.push_states(states);
         }
+        self.inner.queued.raise();
     }
 
     /// A branch name for a new task's request, from the first plugin offering naming (`naming_providers`,
@@ -585,6 +591,7 @@ impl Host {
                 slot.queue.push_quota(event);
             }
         }
+        self.inner.queued.raise();
     }
 
     /// Update already active programs; a cold start receives the current locale in initialize.
@@ -878,6 +885,7 @@ impl Host {
     /// Stops every program and the pump. Takes a few seconds at most; call it when quitting.
     pub fn shutdown(&self) {
         self.inner.stopped.store(true, Ordering::SeqCst);
+        self.inner.queued.raise();
         let processes: Vec<Arc<Process>> = self.state().slots.values_mut().filter_map(|s| s.process.take()).collect();
         let stops: Vec<_> = processes.into_iter().map(|p| thread::spawn(move || p.stop())).collect();
         for stop in stops {
@@ -1276,8 +1284,9 @@ fn stop_all_in_background(processes: Vec<Arc<Process>>) {
     }
 }
 
-/// Runs [`Host::tick`] until the host is shut down or dropped.
-fn pump(weak: Weak<Inner>) {
+/// Runs [`Host::tick`] until the host is shut down or dropped: every [`HostOptions::tick`], and as soon as events are
+/// `queued`.
+fn pump(weak: Weak<Inner>, queued: &duolo_core::wake::Signal) {
     let mut watch = crate::dev::Watch::default();
     loop {
         let Some(inner) = weak.upgrade() else { return };
@@ -1286,7 +1295,7 @@ fn pump(weak: Weak<Inner>) {
         }
         let tick = inner.options.tick;
         Host { inner }.tick(&mut watch);
-        thread::sleep(tick);
+        queued.wait(tick);
     }
 }
 

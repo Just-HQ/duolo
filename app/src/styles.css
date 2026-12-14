@@ -2727,12 +2727,14 @@ body.is-dragging-pane * {
   font-weight: 600;
   color: var(--text);
 }
-.md a {
+.md a,
+.md .md-document {
   color: var(--focus);
   text-decoration: none;
   cursor: pointer;
 }
-.md a:hover {
+.md a:hover,
+.md .md-document:hover {
   text-decoration: underline;
 }
 .md code {
@@ -2820,14 +2822,6 @@ body.is-dragging-pane * {
   align-items: stretch;
   gap: 8px;
   box-shadow: inset 0 0 0 1px rgba(var(--danger-rgb), 0.45);
-}
-.voice-bar.is-warn {
-  box-shadow: inset 0 0 0 1px rgba(var(--need-rgb), 0.35);
-  color: var(--text);
-}
-.voice-warn-icon {
-  color: var(--need);
-  flex: none;
 }
 .voice-text {
   font: 13px/1.55 var(--mono);
@@ -6090,4 +6084,37 @@ html[data-page-hidden] :is(
   .spin
 ) {
   animation-play-state: paused;
+}
+
+.access-scrim {
+  z-index: 55;
+}
+.access-dialog {
+  width: min(510px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.access-dialog .access-rows {
+  margin-top: 14px;
+}
+.access-rows .settings-row {
+  padding-block: 12px;
+}
+.access-rows svg {
+  color: var(--muted);
+  flex: none;
+}
+.access-rows .btn {
+  max-width: 40%;
+  white-space: normal;
+  min-height: 28px;
+  height: auto;
+}
+.access-on, .access-off {
+  margin-inline-start: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.access-on {
+  color: var(--pass);
 }

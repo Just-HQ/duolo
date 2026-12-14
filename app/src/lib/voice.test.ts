@@ -26,6 +26,18 @@ describe("voiceKeyAction", () => {
     expect(voiceKeyAction("escape", "processing", press(), 0)).toBeNull();
   });
 
+  it("keeps the action chosen while buffering and discards only on explicit cancellation", () => {
+    const p = press();
+    voiceKeyAction("down", "idle", p, 0);
+    expect(voiceKeyAction("up", "connecting", p, 800)).toBe("insert");
+    expect(voiceKeyAction("down", "connecting", press(), 900)).toBe("insert");
+    expect(voiceKeyAction("enter", "connecting", press(), 900)).toBe("send");
+    expect(voiceKeyAction("escape", "connecting", press(), 900)).toBe("discard");
+    expect(voiceKeyAction("escape", "stopping", press(), 900)).toBe("discard");
+    expect(voiceKeyAction("enter", "stopping", press(), 900)).toBeNull();
+    expect(voiceKeyAction("up", "starting", p, 900)).toBe("discard");
+  });
+
   it("does nothing while the last recording is still being processed", () => {
     expect(voiceKeyAction("down", "processing", press(), 0)).toBeNull();
   });

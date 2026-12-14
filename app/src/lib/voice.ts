@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 
 import { api, type AgentRef } from "./api";
-import { modKey } from "./platform";
+import { isMac, modKey } from "./platform";
 
 /** 文字插到哪里。 */
 export type VoiceTarget =
@@ -23,11 +23,14 @@ export type VoiceTarget =
 
 export type VoicePhase =
   | { kind: "idle" }
+  | { kind: "starting" }
+  | { kind: "connecting"; since: number }
   | { kind: "recording"; since: number }
+  | { kind: "stopping" }
   | { kind: "processing" };
 
 /** 输入块里显示的提示。 */
-export type VoiceNotice = "permission" | "silent";
+export type VoiceNotice = "silent";
 
 /** 刚插入的一段文字，可以换回原话或撤销。 */
 export interface Inserted {
@@ -55,7 +58,6 @@ export interface Voice {
   /** 结束录音并插入；`submit` 为真时顺便发送。 */
   finish(submit: boolean): void;
   cancel(): void;
-  dismissNotice(): void;
   /** 把刚插入的整理结果换回原话。 */
   revert(): void;
   /** 删掉刚插入的文字。 */
@@ -92,6 +94,7 @@ export function useVoice(opts: Options): Voice {
   const active = useRef(enabled);
   active.current = enabled;
   const generation = useRef(0);
+  const pendingStart = useRef<Promise<void> | null>(null);
   const [phase, setPhase] = useState<VoicePhase>({ kind: "idle" });
   const [heard, setHeard] = useState("");
   const [levels, setLevels] = useState<number[]>([]);
@@ -107,7 +110,6 @@ export function useVoice(opts: Options): Voice {
   insertedRef.current = inserted;
 
   const start = useCallback(async () => {
-    const session = generation.current;
     const { ready, target, onError, onNoTarget } = optsRef.current;
     if (!active.current || phaseRef.current.kind !== "idle") return;
     if (!ready) {
@@ -117,34 +119,66 @@ export function useVoice(opts: Options): Voice {
     }
     const to = target();
     if (!to) return onNoTarget();
+    const session = ++generation.current;
     targetRef.current = to;
     setTargetKind(to.kind);
     setHeard("");
     setLevels([]);
     setNotice(null);
     setInserted(null);
-    const next: VoicePhase = { kind: "recording", since: Date.now() };
-    phaseRef.current = next;
-    setPhase(next);
+    phaseRef.current = { kind: "starting" };
+    setPhase(phaseRef.current);
+    const current = () => active.current && generation.current === session;
     try {
       const { context } = optsRef.current;
-      await api.voiceStart(to.kind === "agent" ? to.ref.task : undefined, context.project);
+      if (isMac) {
+        const permission = await api.requestSystemPermission("microphone");
+        if (!current()) return;
+        if (permission === "denied" || permission === "notDetermined") throw { code: "voicePermission" };
+      }
+      // Never let a late success from a cancelled start overlap a new recording.
+      if (pendingStart.current) await pendingStart.current.catch(() => {});
+      if (!current()) return;
+      let since: number | undefined;
+      const onCapture = (capturing: boolean) => {
+        if (!current() || !isStarting(phaseRef.current.kind)) return;
+        since = capturing ? Date.now() : undefined;
+        phaseRef.current = since == null ? { kind: "starting" } : { kind: "connecting", since };
+        setPhase(phaseRef.current);
+      };
+      const start = api.voiceStart(onCapture, to.kind === "agent" ? to.ref.task : undefined, context.project)
+        .then(async () => {
+          if (!current()) await api.voiceCancel();
+        });
+      pendingStart.current = start;
+      try {
+        await start;
+      } finally {
+        if (pendingStart.current === start) pendingStart.current = null;
+      }
+      if (!current() || !isStarting(phaseRef.current.kind)) return;
+      phaseRef.current = { kind: "recording", since: since ?? Date.now() };
+      setPhase(phaseRef.current);
     } catch (err) {
-      if (!active.current || generation.current !== session) return;
+      // An early finish owns the pending start and reports its errors.
+      if (!current() || !isStarting(phaseRef.current.kind)) return;
       phaseRef.current = { kind: "idle" };
       setPhase({ kind: "idle" });
-      if (isPermission(err)) setNotice("permission");
-      else onError(err);
+      onError(err);
     }
   }, []);
 
   const cancel = useCallback(() => {
     generation.current++;
-    if (phaseRef.current.kind === "recording") void api.voiceCancel();
+    if (phaseRef.current.kind === "recording" || phaseRef.current.kind === "stopping" || pendingStart.current) {
+      void api.voiceCancel().catch(optsRef.current.onError);
+    }
     phaseRef.current = { kind: "idle" };
     setPhase({ kind: "idle" });
-    setNotice((n) => (n === "silent" ? null : n));
+    setNotice(null);
   }, []);
+
+  useEffect(() => () => cancel(), [cancel]);
 
   useEffect(() => {
     if (!enabled) {
@@ -154,44 +188,53 @@ export function useVoice(opts: Options): Voice {
     }
   }, [enabled, cancel]);
 
-  const finish = useCallback((submit: boolean) => {
+  const finish = useCallback(async (submit: boolean) => {
+    const kind = phaseRef.current.kind;
+    if (kind === "starting") return cancel();
+    if (kind !== "connecting" && kind !== "recording") return;
     const session = generation.current;
-    if (phaseRef.current.kind !== "recording") return;
+    const current = () => active.current && generation.current === session;
     const { onError, onInserted } = optsRef.current;
-    phaseRef.current = { kind: "processing" };
-    setPhase({ kind: "processing" });
-    setNotice((n) => (n === "silent" ? null : n));
-    api
-      .voiceFinish()
-      .then(async ({ raw, organized }) => {
-        if (!active.current || generation.current !== session) return;
-        const to = targetRef.current;
-        const text = (organized ?? raw).trim();
-        if (!to || !text) return;
-        if (to.kind === "agent") {
-          await api.sendText(to.ref, text, submit);
-          onInserted(to.ref, text);
-        } else {
-          to.insert(text, submit);
-        }
-        if (!submit) setInserted({ target: to, text, raw: raw.trim(), organized: organized != null });
-      })
-      .catch((err) => {
-        if (!active.current || generation.current !== session) return;
-        if (isPermission(err)) setNotice("permission");
-        else onError(err);
-      })
-      .finally(() => {
-        if (generation.current !== session) return;
+    setNotice(null);
+    try {
+      if (kind === "connecting") {
+        // Stop the microphone now. The recorder becomes available only after
+        // the handshake, so wait for both before requesting the transcript.
+        phaseRef.current = { kind: "stopping" };
+        setPhase(phaseRef.current);
+        await Promise.all([api.voiceStopCapture(), pendingStart.current]);
+        if (!current()) return;
+      }
+      phaseRef.current = { kind: "processing" };
+      setPhase(phaseRef.current);
+      const { raw, organized } = await api.voiceFinish();
+      if (!current()) return;
+      const to = targetRef.current;
+      const text = (organized ?? raw).trim();
+      if (!to || !text) return;
+      if (to.kind === "agent") {
+        await api.sendText(to.ref, text, submit);
+        onInserted(to.ref, text);
+      } else {
+        to.insert(text, submit);
+      }
+      if (!submit) setInserted({ target: to, text, raw: raw.trim(), organized: organized != null });
+    } catch (err) {
+      if (!current()) return;
+      if (phaseRef.current.kind === "stopping") cancel();
+      onError(err);
+    } finally {
+      if (generation.current === session) {
         phaseRef.current = { kind: "idle" };
-        setPhase({ kind: "idle" });
-      });
-  }, []);
+        setPhase(phaseRef.current);
+      }
+    }
+  }, [cancel]);
 
   const toggle = useCallback(() => {
     const p = phaseRef.current;
     if (p.kind === "idle") void start();
-    else if (p.kind === "recording") finish(false);
+    else if (p.kind === "recording" || isStarting(p.kind)) finish(false);
   }, [start, finish]);
 
   // 把刚插入的文字换成另一段（空字符串就是删掉）。
@@ -224,7 +267,7 @@ export function useVoice(opts: Options): Voice {
         if (level >= SILENCE_LEVEL || text) loud = true;
         setLevels((l) => [...l.slice(-(LEVELS - 1)), level]);
         if (!loud && Date.now() - since > SILENCE_MS) setNotice("silent");
-        else if (loud) setNotice((n) => (n === "silent" ? null : n));
+        else if (loud) setNotice(null);
       }, () => {});
     }, POLL_MS);
     return () => window.clearInterval(id);
@@ -233,7 +276,7 @@ export function useVoice(opts: Options): Voice {
   // While recording, in Duolo's window (also when the terminal has focus): Esc discards, ↵ sends. The backend takes
   // the same keys as global hotkeys when it can, so this is the fallback.
   useEffect(() => {
-    if (phase.kind !== "recording") return;
+    if (phase.kind !== "recording" && phase.kind !== "stopping" && !isStarting(phase.kind)) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") cancel();
       else if (e.key === "Enter") finish(true);
@@ -276,8 +319,6 @@ export function useVoice(opts: Options): Voice {
     return () => void unlisten.then((f) => f());
   }, [toggle, finish, cancel, enabled]);
 
-  const dismissNotice = useCallback(() => setNotice(null), []);
-
   return {
     phase,
     targetKind,
@@ -290,10 +331,14 @@ export function useVoice(opts: Options): Voice {
     toggle,
     finish,
     cancel,
-    dismissNotice,
     revert,
     undo,
   };
+}
+
+// The start callback may update the UI only until a finish or discard takes over.
+function isStarting(kind: VoicePhase["kind"]) {
+  return kind === "starting" || kind === "connecting";
 }
 
 /** The voice shortcut between its down and up. */
@@ -314,23 +359,22 @@ export function voiceKeyAction(
   press: Press,
   now: number,
 ): "start" | "insert" | "send" | "discard" | null {
-  const recording = phase === "recording";
+  const recording = phase === "recording" || phase === "connecting";
+  const starting = phase === "starting";
   switch (key) {
     case "down":
       // Key repeat while held.
       if (press.held) return null;
       Object.assign(press, { held: true, at: now, started: phase === "idle" });
-      return phase === "idle" ? "start" : recording ? "insert" : null;
+      return phase === "idle" ? "start" : starting ? "discard" : recording ? "insert" : null;
     case "up":
       press.held = false;
-      return press.started && recording && now - press.at >= HOLD_MS ? "insert" : null;
+      if (!press.started || now - press.at < HOLD_MS) return null;
+      return starting ? "discard" : recording ? "insert" : null;
     case "enter":
-      return recording ? "send" : null;
+      return starting ? "discard" : recording ? "send" : null;
     case "escape":
-      return recording ? "discard" : null;
+      return recording || starting || phase === "stopping" ? "discard" : null;
   }
   return null;
 }
-
-const isPermission = (err: unknown) =>
-  typeof err === "object" && err !== null && (err as { code?: string }).code === "voicePermission";

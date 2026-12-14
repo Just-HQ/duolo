@@ -34,6 +34,12 @@ pub fn snapshot(state: State<'_, AppState>) -> Snapshot {
     state.snapshot(&mut state.engine())
 }
 
+/// The page went on or off screen (see `AppState::page_visible`).
+#[tauri::command]
+pub fn page_visible(state: State<'_, AppState>, visible: bool) {
+    state.page_visible.store(visible, Ordering::Relaxed);
+}
+
 /// 启动时发现的问题（数据文件损坏后恢复了、配置写错了），界面提示一次。
 #[tauri::command]
 pub fn startup_notices(state: State<'_, AppState>) -> Vec<crate::Error> {
@@ -984,6 +990,50 @@ pub fn reveal(path: String) -> Res<()> {
     Ok(crate::platform::reveal(&PathBuf::from(path))?)
 }
 
+/// Test only the selected path. Folder access alone cannot prove a system-wide grant.
+#[tauri::command]
+pub async fn path_readable(path: String) -> Res<bool> {
+    tauri::async_runtime::spawn_blocking(move || crate::platform::path_readable(std::path::Path::new(&path)))
+        .await
+        .or_internal()
+}
+
+/// Resolve links against the task directory, including the task's own WSL distro.
+#[tauri::command]
+pub async fn open_document(
+    app: AppHandle,
+    path: String,
+    worktree: String,
+    host: Option<String>,
+    task: Option<u64>,
+    agent: Option<u32>,
+) -> Res<()> {
+    let distro = host.map(|id| crate::hosts::distro(&app.state::<AppState>(), &id)).transpose()?;
+    blocking(app, move |state| {
+        let shell = task
+            .zip(agent)
+            .filter(|_| distro.is_none())
+            .and_then(|(task, agent)| state.engine().session(key(task, agent))?.pid());
+        let base = shell.and_then(crate::platform::terminal_directory).unwrap_or_else(|| PathBuf::from(worktree));
+        crate::platform::open_document(&path, &base.to_string_lossy(), distro.as_deref()).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                let path = if let Some(relative) = path.strip_prefix("~/") {
+                    duolo_core::process::home_dir().join(relative)
+                } else {
+                    base.join(path)
+                }
+                .display()
+                .to_string();
+                UserError::ProjectAccessDenied { path }
+            } else {
+                UserError::CannotOpenFile { path }
+            }
+        })?;
+        Ok(())
+    })
+    .await
+}
+
 /// 在终端里打开目录。
 #[tauri::command]
 pub fn open_terminal(path: String) -> Res<()> {
@@ -1155,25 +1205,55 @@ pub fn voice_key_status() -> Res<crate::voice_key::VoiceKeyStatus> {
     Ok(crate::voice_key::status())
 }
 
-/// 打开系统设置的对应页面（麦克风、辅助功能、键盘…）。
+#[tauri::command]
+pub async fn request_system_permission(pane: String) -> Res<&'static str> {
+    let permission = tauri::async_runtime::spawn_blocking(move || match pane.as_str() {
+        "microphone" => crate::platform::microphone_permission(true),
+        "notifications" => crate::platform::request_notification_permission(),
+        _ => crate::platform::SystemPermission::Unknown,
+    })
+    .await
+    .or_internal()?;
+    Ok(permission.code())
+}
+
+/// Open the relevant OS settings page.
 #[tauri::command]
 pub fn open_system_settings(pane: String) -> Res<()> {
-    Ok(crate::platform::open_settings(&pane)?)
+    crate::platform::open_settings(&pane).map_err(|_| UserError::SystemSettingsUnavailable.into())
 }
 
 /// 开始录音：连上 Duolo 服务器，带上 `task` 的热词和最近的对话（新建任务时只有项目名）。
 #[tauri::command]
-pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<String>) -> Res<()> {
+pub async fn voice_start(
+    app: AppHandle,
+    task: Option<u64>,
+    project: Option<String>,
+    on_capture: Channel<bool>,
+) -> Res<()> {
     let generation = crate::voice_key::generation()?;
     eprintln!("voice: start (task {task:?})");
+    // Make both stop and discard available before the service handshake.
+    let control = std::sync::Arc::new(duolo_voice::RecordingControl::default());
+    {
+        let state = app.state::<AppState>();
+        let mut slot = state.voice_control.lock().unwrap_or_else(|p| p.into_inner());
+        crate::voice_key::check(generation)?;
+        if let Some(old) = slot.replace(control.clone()) {
+            old.cancel();
+        }
+    }
     blocking(app, move |state| {
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        {
-            let mut slot = state.voice_cancel.lock().unwrap_or_else(|p| p.into_inner());
-            crate::voice_key::check(generation)?;
-            if let Some(old) = slot.replace(cancelled.clone()) {
-                old.store(true, Ordering::SeqCst);
-            }
+        // Permission is requested separately, before starting a recording.
+        use crate::platform::SystemPermission;
+        if matches!(
+            crate::platform::microphone_permission(false),
+            SystemPermission::Denied | SystemPermission::NotDetermined
+        ) {
+            return Err(UserError::VoicePermission.into());
+        }
+        if control.is_cancelled() {
+            return Err(UserError::NotRecording.into());
         }
         let words = Settings::load(&state.engine().paths().settings_file()).unwrap_or_default().voice_words;
         // A remote host's project is named here by its own id.
@@ -1214,15 +1294,24 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
         };
         let organize = voice_config(state).organize;
         crate::voice_key::check(generation)?;
-        let recorder = duolo_voice::start_cancellable(&paths, &server, hints, organize, cancelled.clone())
-            .inspect_err(|e| eprintln!("voice: cannot start: {e:#}"))?;
+        let recorder = duolo_voice::start_cancellable(&paths, &server, hints, organize, control.clone(), || {
+            crate::voice_key::set_recording(true);
+            if control.is_cancelled() || on_capture.send(true).is_err() {
+                control.cancel();
+                crate::voice_key::set_recording(false);
+            }
+        })
+        .inspect_err(|e| {
+            crate::voice_key::set_recording(false);
+            eprintln!("voice: cannot start: {e:#}");
+        })?;
         let mut slot = state.recorder.lock().unwrap_or_else(|p| p.into_inner());
         if let Err(err) = crate::voice_key::check(generation) {
             drop(slot);
             recorder.cancel();
             return Err(err.into());
         }
-        if cancelled.load(Ordering::SeqCst) {
+        if control.is_cancelled() {
             drop(slot);
             recorder.cancel();
             return Err(UserError::NotRecording.into());
@@ -1230,7 +1319,6 @@ pub async fn voice_start(app: AppHandle, task: Option<u64>, project: Option<Stri
         if let Some(old) = slot.replace(recorder) {
             old.cancel();
         }
-        crate::voice_key::set_recording(true);
         Ok(())
     })
     .await
@@ -1254,14 +1342,24 @@ pub struct VoiceStatus {
     level: Option<f32>,
 }
 
+/// Stop collecting samples without discarding the audio awaiting the handshake.
+#[tauri::command]
+pub fn voice_stop_capture(state: State<'_, AppState>) -> Res<()> {
+    let slot = state.voice_control.lock().unwrap_or_else(|p| p.into_inner());
+    slot.as_ref().ok_or(UserError::NotRecording)?.stop();
+    drop(slot);
+    crate::voice_key::set_recording(false);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn voice_cancel(state: State<'_, AppState>) {
     cancel_recording(&state);
 }
 
 pub(crate) fn cancel_recording(state: &AppState) {
-    if let Some(flag) = state.voice_cancel.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        flag.store(true, Ordering::SeqCst);
+    if let Some(control) = state.voice_control.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        control.cancel();
     }
     crate::voice_key::set_recording(false);
     if let Some(recorder) = state.recorder.lock().unwrap_or_else(|p| p.into_inner()).take() {
@@ -1501,6 +1599,7 @@ pub struct NotificationSettings {
     prefs: crate::alerts::NotifyPrefs,
     /// `granted`、`denied`、`notDetermined` 或 `unknown`（这个系统上查不到）。
     permission: &'static str,
+    microphone: &'static str,
 }
 
 #[tauri::command]
@@ -1509,8 +1608,12 @@ pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> 
     // 问系统要等它回答，放到后台线程。
     let permission = tauri::async_runtime::spawn_blocking(crate::platform::notify_permission)
         .await
-        .unwrap_or(crate::platform::NotifyPermission::Unknown);
-    Ok(NotificationSettings { prefs, permission: permission.code() })
+        .unwrap_or(crate::platform::SystemPermission::Unknown);
+    Ok(NotificationSettings {
+        prefs,
+        permission: permission.code(),
+        microphone: crate::platform::microphone_permission(false).code(),
+    })
 }
 
 #[tauri::command]

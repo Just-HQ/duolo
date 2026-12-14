@@ -271,6 +271,7 @@ export function NewTaskPanel(props: Props) {
   };
 
   const listening = voice.targetKind === "text" && voice.phase.kind !== "idle";
+  const recording = listening && (voice.phase.kind === "connecting" || voice.phase.kind === "recording");
   const repoLabel = (r: Repo) => r.name || current?.name || "";
   const currentRepo = repos?.find((r) => r.path === repo);
 
@@ -318,7 +319,12 @@ export function NewTaskPanel(props: Props) {
         />
         {listening && (
           <div className="new-task-voice">
-            {voice.phase.kind === "recording" ? (
+            {voice.phase.kind === "connecting" ? (
+              <>
+                <span className="rec-dot" />
+                <span className="grow">{t("voice.recordingConnecting")}</span>
+              </>
+            ) : voice.phase.kind === "recording" ? (
               <>
                 <span className="rec-dot" />
                 <Waveform levels={voice.levels} silent={voice.notice === "silent"} />
@@ -327,7 +333,7 @@ export function NewTaskPanel(props: Props) {
             ) : (
               <>
                 <span className="status status-running" />
-                <span className="grow">{t("voice.processing")}</span>
+                <span className="grow">{t(voice.phase.kind === "starting" ? "common.pleaseWait" : "voice.processing")}</span>
               </>
             )}
           </div>
@@ -527,8 +533,9 @@ export function NewTaskPanel(props: Props) {
             <Paperclip {...ICON} />
           </button>
           {voice.enabled && <button
-            className={`icon-btn ${listening ? "is-recording" : ""}`}
-            title={t("voice.title", { key: talkKey })}
+            className={`icon-btn ${recording ? "is-recording" : ""}`}
+            disabled={voice.phase.kind === "stopping" || voice.phase.kind === "processing"}
+            title={voice.phase.kind === "starting" ? t("voice.discard") : t(recording ? "voice.insert" : "voice.title", { key: talkKey })}
             onClick={voice.toggle}
           >
             <Mic {...ICON} />

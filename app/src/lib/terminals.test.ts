@@ -4,7 +4,9 @@ vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     constructor(public options: object) {}
     unicode = {};
+    parser = { registerOscHandler() {} };
     loadAddon() {}
+    registerLinkProvider() {}
     attachCustomKeyEventHandler() {}
     onData() {}
     onWriteParsed() {}

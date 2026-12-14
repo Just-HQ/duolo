@@ -1,3 +1,4 @@
+import AVFoundation
 import DuoloKit
 import PhotosUI
 import SwiftUI
@@ -36,6 +37,8 @@ struct ImagePicking: ViewModifier {
     @Binding var shooting: Bool
     /// Some were picked or one was taken; they are still being made ready.
     var taken: () -> Void = {}
+    @State private var cameraReady = false
+    @State private var cameraDenied = false
     @State private var picked: [PhotosPickerItem] = []
 
     static var hasCamera: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
@@ -65,7 +68,19 @@ struct ImagePicking: ViewModifier {
                     }
                 }
             }
-            .fullScreenCover(isPresented: $shooting) {
+            .onChange(of: shooting) { _, requested in
+                guard requested else { return }
+                shooting = false
+                Task {
+                    cameraReady = await AVCaptureDevice.requestAccess(for: .video)
+                    cameraDenied = !cameraReady
+                }
+            }
+            .alert(model.t("access.camera"), isPresented: $cameraDenied) {
+                Button(model.t("mobile.openSettings")) { openAppSettings() }
+                Button(model.t("common.cancel"), role: .cancel) {}
+            } message: { Text(model.t("mobile.perm.camera")) }
+            .fullScreenCover(isPresented: $cameraReady) {
                 CameraPicker { data in
                     model.preparingImages += 1
                     taken()

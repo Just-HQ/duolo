@@ -1,0 +1,116 @@
+import AVFoundation
+import DuoloKit
+import SwiftUI
+
+/// The same controls before pairing and in Settings. A granted permission stays
+/// actionable so the user can change it in the system's settings.
+struct SystemAccess: View {
+    var showTitle = true
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    @State private var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+    @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
+
+    var body: some View {
+        let t = model.t
+        Section {
+            if model.notificationStatus != .unknown {
+                let allowed = model.notificationStatus == .on || model.notificationStatus == .onWithoutTimeSensitive
+                accessRow(t("mobile.settings.notifications"), requestTitle: t("mobile.notify.turnOn"), hint: t(model.notificationStatus == .notAsked ? "mobile.notify.nudge" : "access.alerts"),
+                          status: allowed ? .authorized : model.notificationStatus == .notAsked ? .notDetermined : .denied) {
+                    Task { await model.turnOnNotifications() }
+                }
+                if model.notificationStatus == .onWithoutTimeSensitive {
+                    Text(t("mobile.notify.timeSensitiveOff")).font(.footnote).foregroundStyle(Palette.muted)
+                }
+            }
+            accessRow(t("access.camera"), hint: t("mobile.perm.camera"), status: camera) { manage(.video) }
+            accessRow(t("access.microphone"), hint: t("mobile.perm.microphone"), status: microphone) { manage(.audio) }
+        } header: {
+            if showTitle { Text(t("access.title")) }
+        }
+        .task(id: phase) {
+            guard phase == .active else { return }
+            refresh()
+            await model.refreshNotificationStatus()
+        }
+    }
+
+    private func refresh() {
+        microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+        camera = AVCaptureDevice.authorizationStatus(for: .video)
+    }
+
+    private func manage(_ type: AVMediaType) {
+        let status = AVCaptureDevice.authorizationStatus(for: type)
+        if PermissionAction.resolve(granted: status == .authorized, canRequest: status == .notDetermined) == .request {
+            Task {
+                _ = await AVCaptureDevice.requestAccess(for: type)
+                refresh()
+            }
+        } else {
+            openAppSettings()
+        }
+    }
+
+    private func accessRow(_ name: String, requestTitle: String? = nil, hint: String, status: AVAuthorizationStatus, action: @escaping () -> Void) -> some View {
+        let t = model.t
+        let mode = PermissionAction.resolve(granted: status == .authorized, canRequest: status == .notDetermined)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(name).font(.headline)
+                Spacer()
+                if mode != .request {
+                    Text(t(mode == .granted ? "mobile.notify.on" : "access.off")).foregroundStyle(Palette.muted)
+                }
+            }
+            Text(hint).font(.subheadline).foregroundStyle(Palette.muted)
+            Button(mode == .request ? requestTitle ?? t("settings.notifyTurnOn") : t("mobile.notify.openSettings"), action: action)
+                .buttonStyle(.borderless).padding(.vertical, 4)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+@MainActor func openAppSettings() {
+    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+}
+
+struct AccessGuide: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let t = model.t
+        NavigationStack {
+            Form {
+                Section { Text(t("onboard.skipNote")).foregroundStyle(Palette.muted) }
+                SystemAccess(showTitle: false)
+            }
+            .navigationTitle(t("access.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button(t("onboard.next")) { dismiss() } }
+            }
+        }
+    }
+}
+
+/// A single dismissible reminder after pairing if alerts are still unavailable.
+struct NotificationReminder: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("dismissedNotificationReminder") private var dismissed = false
+
+    var body: some View {
+        if !dismissed && model.notificationStatus == .off {
+            HStack {
+                Button { Task { await model.turnOnNotifications() } } label: {
+                    Text(model.t("mobile.notify.off")).font(.footnote).multilineTextAlignment(.leading)
+                }
+                Spacer()
+                IconButton(icon: "x", label: model.t("common.collapse")) { dismissed = true }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+}

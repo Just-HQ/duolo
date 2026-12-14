@@ -24,6 +24,7 @@ import { isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins } from "../lib/plugins";
 import { requestSetup, requestUpdate } from "../lib/setup";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
+import { AccessRows } from "./SystemAccess";
 import { AccountSettings } from "./AccountSettings";
 import { AgentSettings } from "./AgentSettings";
 import { AgentIcon } from "./AgentIcon";
@@ -47,6 +48,10 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
     "settings.reviewer",
     "settings.dispatch",
     "settings.bot",
+    "access.title",
+    "access.microphone",
+    "access.disk",
+    "access.files",
     "settings.notifications",
     "settings.notifyNeedsYou",
     "settings.notifyDone",
@@ -75,6 +80,7 @@ const INTROS: Partial<Record<Tab, MessageKey>> = {
 
 /** 设置（左下角齿轮、⌘,）：左边分类（可以搜），右边内容。打开时回到上次看的那一类。 */
 export function SettingsDialog({
+  accessPath,
   env,
   appUpdate,
   updating,
@@ -82,6 +88,7 @@ export function SettingsDialog({
   onClose,
   onError,
 }: {
+  accessPath?: string;
   /** 环境检查的结果：哪些 Agent 装了（默认 Agent 只能选装了的）。 */
   env: Check[] | null;
   /** 能直接安装的 Duolo 新版本（后台查到的，或者在"关于"里查到的）。 */
@@ -223,7 +230,7 @@ export function SettingsDialog({
             </button>
           </header>
           <div className="settings-pane">
-            {tab === "general" && <General env={env} onError={onError} />}
+            {tab === "general" && <General env={env} onError={onError} accessPath={accessPath} />}
             {tab === "appearance" && <AppearanceSettings onError={onError} />}
             {tab === "about" && (
               <About env={env} appUpdate={appUpdate} updating={updating} onInstallUpdate={onInstallUpdate} onError={onError} />
@@ -258,7 +265,7 @@ function readTab(): Tab | null {
   }
 }
 
-function General({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
+function General({ env, onError, accessPath }: { env: Check[] | null; onError(err: unknown): void; accessPath?: string }) {
   const { pref, setPref, t } = useI18n();
   const [fontSize, setFontSize] = useState(terminalFontSize);
   const [defaults, setDefaults] = useState<{ writer: string; reviewer: string; surface: Surface } | null>(null);
@@ -431,7 +438,7 @@ function General({ env, onError }: { env: Check[] | null; onError(err: unknown):
       </div>
       {dispatch && <BotSettings onError={onError} />}
       {/* Duolo's notification channels; plugins only decide when to remind (`notify/task`). */}
-      <Notifications onError={onError} />
+      <Notifications onError={onError} accessPath={accessPath} />
       <BackgroundSettings onError={onError} />
     </>
   );
@@ -567,13 +574,9 @@ function BotSettings({ onError }: { onError(err: unknown): void }) {
 }
 
 /** 系统通知的开关：任务等你处理、做完时提醒（规则见 `crates/duolo-engine/src/notify.rs`）。 */
-function Notifications({ onError }: { onError(err: unknown): void }) {
+export function Notifications({ onError, accessPath }: { onError(err: unknown): void; accessPath?: string }) {
   const { t } = useI18n();
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
-
-  useEffect(() => {
-    api.notificationSettings().then(setSettings, onError);
-  }, [onError]);
 
   const save = (next: NotificationSettings) => {
     setSettings(next);
@@ -597,16 +600,9 @@ function Notifications({ onError }: { onError(err: unknown): void }) {
 
   return (
     <>
+      <div className="settings-group-title">{t("access.title")}</div>
+      <AccessRows onError={onError} onInitialSettings={setSettings} accessPath={accessPath} />
       <div className="settings-group-title">{t("settings.notifications")}</div>
-      {settings?.permission === "denied" && (
-        <div className="settings-note">
-          <TriangleAlert size={13} strokeWidth={1.75} />
-          <span className="grow">{t("settings.notifyDenied")}</span>
-          <button className="link-btn" onClick={() => void api.openSystemSettings("notifications")}>
-            {t("settings.notifyTurnOn")}
-          </button>
-        </div>
-      )}
       <div className="settings-card">
         {toggle("needsYou", t("settings.notifyNeedsYou"), t("settings.notifyNeedsYouHint"))}
         {toggle("done", t("settings.notifyDone"), t("settings.notifyDoneHint"))}

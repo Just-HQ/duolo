@@ -12,6 +12,7 @@ pub mod confirmations;
 mod error;
 pub mod hosts;
 pub mod live;
+mod pace;
 #[doc(hidden)]
 pub mod perf;
 pub mod phone;
@@ -97,26 +98,47 @@ pub trait Ui: Send + Sync {
     }
     fn badge(&self, plugin: &str, count: Option<u32>);
     fn plugin_event(&self, event: plugins::UiEvent);
+    /// The window is on screen: the snapshot loop looks more often while it is (see [`pace`]).
+    fn visible(&self) -> bool {
+        true
+    }
 }
+
+/// Commands the UI asks every few seconds while it is on screen that change nothing: they don't start a snapshot round
+/// as other commands do (see [`HostState::changed`]). `host_call` reaches a remote host, which reports its own changes.
+pub const QUIET_COMMANDS: &[&str] = &[
+    "diff_stat",
+    "link_status",
+    "link_phones",
+    "log",
+    "plugins",
+    "reported_usage",
+    "setup_signed_in",
+    "voice_status",
+    "voice_key_status",
+    "host_call",
+];
 
 pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
-    spawn_snapshot_loop(state.clone(), ui);
+    let plans = Arc::new(duolo_core::wake::Signal::new());
+    spawn_snapshot_loop(state.clone(), ui, plans.clone());
     spawn_automation_loop(state.clone());
-    spawn_plan_loop(state);
+    spawn_plan_loop(state, plans);
 }
 
-/// How often to look for plans that start without approval.
-const PLAN_CHECK_EVERY: Duration = Duration::from_secs(1);
-/// 状态推送的间隔。
-const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(250);
 /// 生成一次快照拿着引擎的锁超过这么久就记下来。
 const SLOW_SNAPSHOT: Duration = Duration::from_millis(100);
+/// The plan loop's look when nothing woke it: plans are started when the state changes (see [`spawn_plan_loop`]).
+const PLAN_CHECK_EVERY: Duration = Duration::from_secs(30);
 
-/// 后台定时生成状态快照，变化时推送给界面；有在线的手机时也推给它们。
-fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
+/// Builds the snapshot and pushes it to the UI when it changed, and to phones while any are online. Rounds run when
+/// something changed, not on a fixed beat (see [`pace`]).
+fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_core::wake::Signal>) {
     thread::spawn(move || {
+        let paths = state.engine().paths().clone();
+        let mut live = duolo_engine::dispatch::LiveWriter::open(&paths);
+        let mut pace = pace::Pace::new(std::time::Instant::now());
         let mut last = None;
-        let mut live_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
         let mut accounts_rev = None;
         // The app icon's number and since when: the overview changes only when the number does.
         let mut notice_at = 0;
@@ -124,9 +146,15 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
         let mut counted: Option<(u32, u64)> = None;
         loop {
             let link = state.link.get();
+            let phones = |link: Option<&(duolo_link::Link, Arc<phone::AppHost>)>| {
+                link.map(|(link, _)| (link.wants_updates(), link.holds_pushes()))
+            };
+            let looked = phones(link);
             let held = std::time::Instant::now();
-            let (snapshot, events, overview, due, pushes, accounts) = {
+            let (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting) = {
                 let mut engine = state.engine();
+                // Before reading in: whatever another process changes from here on shows to the next look.
+                let seen = engine.outside_stamp();
                 let accounts = engine.accounts_rev();
                 let (snapshot, events) =
                     live::poll(&mut engine, state.projects_by_recent.load(std::sync::atomic::Ordering::Relaxed));
@@ -142,17 +170,20 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                     }
                     _ => Vec::new(),
                 };
-                (snapshot, events, overview, due, pushes, accounts)
+                let starting = engine.state().plans.iter().any(|p| p.starting);
+                let (busy, quiet) = (engine.busy(), engine.output_quiet_for());
+                (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting)
             };
+            // `duolo plan propose` (or an approval) left a plan to start: the plan loop starts it now.
+            if starting {
+                plans.raise();
+            }
             // A phone (or an agent running out) switched accounts: the desktop's usage and settings read them again.
             if accounts_rev.replace(accounts).is_some_and(|was| was != accounts) {
                 ui.plugin_event(plugins::UiEvent::AccountsSwitched);
             }
-            // 各任务的实时状态写给命令行（调度 bot 的 `duolo status`）。
-            if live_at.elapsed().as_millis() as u64 >= duolo_engine::dispatch::LIVE_EVERY_MS {
-                live_at = std::time::Instant::now();
-                live::write_live(&state.engine().paths().clone(), &snapshot);
-            }
+            // Each task's live state for the command line (the dispatch bot's `duolo status`), when it changed.
+            live::write_live(&mut live, &paths, &snapshot);
             // 拿着锁的这段挡住所有按键和手机命令，太久时记一笔，方便找界面、手机变慢的原因。
             if held.elapsed() > SLOW_SNAPSHOT {
                 eprintln!("snapshot: held the engine for {:?}", held.elapsed());
@@ -180,7 +211,8 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                     push.at = states.at;
                 }
             }
-            if states.tasks != notice_states || !pushes.is_empty() {
+            let states_changed = states.tasks != notice_states;
+            if states_changed || !pushes.is_empty() {
                 notice_at = states.at.max(notice_at + 1);
                 notice_states.clone_from(&states.tasks);
                 for push in &mut pushes {
@@ -208,7 +240,8 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
                 let all: Vec<_> = events.iter().chain(&remote_events).cloned().collect();
                 link.publish(overview, &all);
             }
-            // Plugins get the same events, queued per plugin; the engine lock is already released here.
+            // Plugins get the same events, queued per plugin; the engine lock is already released here. The states
+            // go every round, changed or not: plugins settle reminders by the time in them.
             if let Some(plugins) = state.plugins.get() {
                 plugins.deliver(&events);
                 plugins.deliver(&remote_events);
@@ -217,31 +250,47 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
             if !events.is_empty() {
                 ui.events(&events);
             }
+            let changed = busy
+                || states_changed
+                || !events.is_empty()
+                || !remote_events.is_empty()
+                || !due.is_empty()
+                || last.as_ref() != Some(&snapshot);
             if last.as_ref() != Some(&snapshot) {
                 ui.snapshot(&snapshot);
                 last = Some(snapshot);
             }
-            thread::sleep(SNAPSHOT_INTERVAL);
+            pace.ran(std::time::Instant::now(), changed, quiet);
+            // Someone looks (the window, a phone online), or reminders held back for an offline phone wait for its
+            // window to have room: no longer than a few seconds between rounds. Without the live file's lock, its
+            // heartbeat sets the longest wait too.
+            let watched = ui.visible() || looked.is_some_and(|(online, held)| online || held);
+            let max = if watched { pace::IDLE_MAX } else { pace::HIDDEN_MAX };
+            let max = live.due_in().map_or(max, |due| max.min(due));
+            live::wait_for_round(&state, &pace, max, &seen, || phones(state.link.get()) != looked);
         }
     });
 }
 
 /// Starts the plans the bot submitted that need no approval (see `duolo_engine::dispatch::start_pending`). Its own loop:
-/// creating worktrees takes seconds, and a plan should start within a second of `duolo plan propose`.
-fn spawn_plan_loop(state: Arc<Runtime>) {
+/// creating worktrees takes seconds, and a plan should start within a second of `duolo plan propose`. The snapshot
+/// loop sees the plan come in (`state.json` changed) and raises `plans`.
+fn spawn_plan_loop(state: Arc<Runtime>, plans: Arc<duolo_core::wake::Signal>) {
     thread::spawn(move || {
         // Plans start agents: with the user's variables.
         duolo_core::process::await_shell_env();
         loop {
             live::start_plans(&state);
-            thread::sleep(PLAN_CHECK_EVERY);
+            plans.wait(PLAN_CHECK_EVERY);
         }
     });
 }
 
 /// Background loop for automations: creates tasks and starts agents when due (see `duolo_engine::automation`); due patrols
 /// and the bot's wake-ups run here too (see `duolo_engine::patrol`, `duolo_engine::wake`).
-/// Kept apart from the snapshot loop: creating a task takes seconds and must not slow the 250ms snapshots.
+/// Kept apart from the snapshot loop: creating a task takes seconds and must not hold up the snapshots. Every
+/// `CHECK_EVERY` (30 s) rather than on a raise: schedules are by the minute, and a run started from elsewhere
+/// (`duolo automation run`) starts its task itself.
 fn spawn_automation_loop(state: Arc<Runtime>) {
     thread::spawn(move || {
         // Runs start agents: with the user's variables.

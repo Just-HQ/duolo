@@ -98,3 +98,6 @@ export function matches(e: KeyboardEvent, mac: string): boolean {
 
 /** ⌘（macOS）或 Ctrl（Windows / Linux）是否按下。 */
 export const modKey = (e: KeyboardEvent | MouseEvent) => (isMac ? e.metaKey : e.ctrlKey);
+
+/** Match xterm's selection override with macOptionClickForcesSelection enabled. */
+export const forcesTerminalSelection = (e: Pick<MouseEvent, "altKey" | "shiftKey">) => (isMac ? e.altKey : e.shiftKey);

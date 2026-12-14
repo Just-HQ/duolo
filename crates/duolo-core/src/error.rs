@@ -35,6 +35,8 @@ pub enum UserError {
     VoiceOffline,
     #[error("not recording")]
     NotRecording,
+    #[error("cannot open system settings")]
+    SystemSettingsUnavailable,
     #[error("no Duolo server is configured")]
     LinkNotConfigured,
     #[error("cannot reach the Duolo server")]
@@ -154,6 +156,10 @@ pub enum UserError {
     InvalidCloneUrl { url: String },
     #[error("{path} is not a folder")]
     NotAFolder { path: String },
+    #[error("cannot open {path}")]
+    CannotOpenFile { path: String },
+    #[error("access denied to project folder {path}")]
+    ProjectAccessDenied { path: String },
     #[error("this project has no git repository yet")]
     NoRepository,
     #[error("this task runs right in the project folder, without git")]
@@ -313,6 +319,7 @@ impl UserError {
             Self::VoiceQuotaExceeded => "voiceQuotaExceeded",
             Self::VoiceOffline => "voiceOffline",
             Self::NotRecording => "notRecording",
+            Self::SystemSettingsUnavailable => "systemSettingsUnavailable",
             Self::LinkNotConfigured => "linkNotConfigured",
             Self::LinkOffline => "linkOffline",
             Self::LinkRefused => "linkRefused",
@@ -370,6 +377,8 @@ impl UserError {
             Self::UnknownAgent { .. } => "unknownAgent",
             Self::PathExists { .. } => "pathExists",
             Self::InvalidCloneUrl { .. } => "invalidCloneUrl",
+            Self::CannotOpenFile { .. } => "cannotOpenFile",
+            Self::ProjectAccessDenied { .. } => "projectAccessDenied",
             Self::NotAFolder { .. } => "notAFolder",
             Self::NoRepository => "noRepository",
             Self::NeedsGit => "needsGit",
@@ -524,7 +533,7 @@ impl UserError {
             Self::InvalidCloneUrl { url } => {
                 params.insert("url", url.clone());
             }
-            Self::NotAFolder { path } => {
+            Self::NotAFolder { path } | Self::CannotOpenFile { path } | Self::ProjectAccessDenied { path } => {
                 params.insert("path", path.clone());
             }
             Self::BranchBesideBase { name, base } => {
@@ -647,6 +656,7 @@ mod tests {
             UserError::VoiceQuotaExceeded,
             UserError::VoiceOffline,
             UserError::NotRecording,
+            UserError::SystemSettingsUnavailable,
             UserError::LinkNotConfigured,
             UserError::LinkOffline,
             UserError::LinkRefused,
@@ -699,6 +709,8 @@ mod tests {
             UserError::PathExists { path: "/x".into() },
             UserError::InvalidCloneUrl { url: "u".into() },
             UserError::NotAFolder { path: "/x".into() },
+            UserError::CannotOpenFile { path: "/x".into() },
+            UserError::ProjectAccessDenied { path: "/x".into() },
             UserError::NoRepository,
             UserError::NeedsGit,
             UserError::InvalidBranch { name: "n".into() },

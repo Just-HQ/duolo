@@ -64,11 +64,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 }
 
 struct RootView: View {
+    @AppStorage("seenAccessGuide") private var seenAccessGuide = false
+    @State private var showSheet = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        Group {
+        ZStack {
             if model.computers.isEmpty {
                 PairView()
             } else {
@@ -79,12 +80,36 @@ struct RootView: View {
         .font(.app(16))
         .overlay { VoiceOverlay() }
         .overlay(alignment: .top) { ProblemBanner() }
-        .sheet(item: $model.pendingPairing) { link in
-            PairConfirmView(link: link).presentationDetents([.medium]).showsProblems().environment(model)
+        .onChange(of: model.pendingPairing?.code, initial: true) { _, _ in
+            showSheet = nextSheet != .none
+        }
+        // A link can arrive while the guide is visible. Use one sheet so the
+        // pairing confirmation never competes with another presentation.
+        .sheet(isPresented: $showSheet, onDismiss: {
+            if model.pendingPairing != nil {
+                model.pendingPairing = nil
+            } else {
+                seenAccessGuide = true
+            }
+        }) {
+            if let link = model.pendingPairing {
+                PairConfirmView(link: link).id(link.code).presentationDetents([.medium]).showsProblems().environment(model)
+            } else {
+                AccessGuide().environment(model)
+            }
         }
         #if DEBUG
         .task { await DebugLaunch.run(model) }
         #endif
+    }
+
+    private var nextSheet: AccessFlow {
+        #if DEBUG
+        if model.pendingPairing == nil && (DebugLaunch.value("duoloScreen") != nil || DebugLaunch.value("duoloPair") != nil) {
+            return .none
+        }
+        #endif
+        return .next(pairing: model.pendingPairing != nil, seen: seenAccessGuide)
     }
 }
 
@@ -103,7 +128,17 @@ struct ProblemBanner: View {
 
     var body: some View {
         if let problem = model.problem {
-            Text(model.message(problem))
+            HStack {
+                Text(model.message(problem))
+                if problem.code == "voicePermission" {
+                    Spacer()
+                    Button(model.t("mobile.openSettings")) {
+                        model.problem = nil
+                        openAppSettings()
+                    }
+                    .foregroundStyle(Palette.greenText)
+                }
+            }
                 .font(.app(14))
                 .foregroundStyle(Palette.text)
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -113,7 +148,6 @@ struct ProblemBanner: View {
                 .padding(.horizontal, 16)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .onTapGesture { model.problem = nil }
-                .accessibilityAddTraits(.isStaticText)
                 .task(id: problem) {
                     AccessibilityNotification.Announcement(model.message(problem)).post()
                     try? await Task.sleep(for: .seconds(5))

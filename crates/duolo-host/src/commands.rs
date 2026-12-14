@@ -65,6 +65,15 @@ fn project_root(host: &HostState, project: &str) -> Result<PathBuf> {
         .ok_or(UserError::ProjectNotFound)?)
 }
 
+/// Only check the project the user is opening. A denied listing can otherwise
+/// look like an empty repository list. Other failures keep their existing errors.
+fn check_project_access(path: &Path) -> Result<()> {
+    if std::fs::read_dir(path).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
+        return Err(UserError::ProjectAccessDenied { path: path.display().to_string() }.into());
+    }
+    Ok(())
+}
+
 /// A task's words for voice input (`voice_source`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VoiceSource {
@@ -125,7 +134,8 @@ host_commands! {
     }
 
     fn add_project(host, path: String) -> String {
-        Ok(host.engine().add_project(&PathBuf::from(path))?.0)
+        check_project_access(Path::new(&path))?;
+        Ok(host.engine().add_project(Path::new(&path))?.0)
     }
 
     /// Dragging a project in the sidebar: moves `project` before `before`, or to the end when that is empty.
@@ -167,6 +177,7 @@ host_commands! {
     /// itself is the repository.
     fn project_repos(host, project: String) -> Vec<RepoView> {
         let root = project_root(host, &project)?;
+        check_project_access(&root)?;
         Ok(duolo_engine::repos_in(&root)
             .into_iter()
             .map(|path| RepoView {
@@ -481,6 +492,7 @@ host_commands! {
         images: Option<Vec<duolo_core::Image>>,
         account: Option<String>,
     ) -> u64 {
+        check_project_access(&project_root(host, &project)?)?;
         launches();
         let opts = duolo_engine::TaskOptions {
             account,

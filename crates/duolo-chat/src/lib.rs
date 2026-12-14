@@ -118,6 +118,8 @@ pub struct Spec {
     pub images: Vec<Attachment>,
     /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
     pub permission: Permission,
+    /// Raised on every line the program writes, for whoever shows what the chat says (see `duolo_core::wake`).
+    pub changes: Option<Arc<duolo_core::wake::Signal>>,
 }
 
 /// An image sent with a message: what it is, and its file (see `duolo_core::Paths::image`).
@@ -296,6 +298,8 @@ impl std::fmt::Debug for Chat {
 struct Shared {
     inner: Mutex<Inner>,
     wake: Condvar,
+    /// Raised when what [`Chat::status`] and [`Chat::take_updates`] tell changes (see [`Spec::changes`]).
+    changes: Option<Arc<duolo_core::wake::Signal>>,
 }
 
 #[derive(Debug, Default)]
@@ -371,7 +375,7 @@ impl Chat {
 
         let (out, lines) = mpsc::channel::<String>();
         let rpc = Rpc::new(out, spec.protocol.framing());
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared { changes: spec.changes.clone(), ..Shared::default() });
         {
             let mut inner = lock(&shared.inner);
             inner.conversation = Conversation::new(&spec.cwd);
@@ -594,6 +598,7 @@ fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Op
         if let Some(message) = link.rpc.dispatch(&line) {
             driver.incoming(link, message);
         }
+        link.changed();
     }
     let mut inner = link.inner();
     inner.closed = true;
@@ -601,6 +606,7 @@ fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Op
     drop(inner);
     link.rpc.close();
     link.shared.wake.notify_all();
+    link.changed();
 }
 
 /// 写完的对话交出去；在重放以前的对话时先攒着。
@@ -619,6 +625,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         return;
     }
     link.inner().ready = true;
+    link.changed();
     loop {
         let message = {
             let mut inner = link.inner();
@@ -637,12 +644,15 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             // An image gone since it was queued: the message isn't sent without it, nor shown as sent.
             if message.missing_image().is_some() {
                 inner.error = Some(image_unavailable());
+                drop(inner);
+                link.changed();
                 continue;
             }
             inner.working = true;
             inner.error = None;
             inner.turn_end = None;
         }
+        link.changed();
         let result = driver.prompt(link, &message);
         let mut inner = link.inner();
         inner.conversation.finish_turn();
@@ -652,6 +662,8 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
         if let Err(reason) = result {
             inner.error = Some(reason);
         }
+        drop(inner);
+        link.changed();
     }
 }
 
@@ -679,6 +691,13 @@ struct Link {
 impl Link {
     fn inner(&self) -> MutexGuard<'_, Inner> {
         lock(&self.shared.inner)
+    }
+
+    /// The reader or the driver changed what the chat tells: whoever shows it looks again.
+    fn changed(&self) {
+        if let Some(changes) = &self.shared.changes {
+            changes.raise();
+        }
     }
 
     /// 改对话；写完的交出去。
@@ -815,6 +834,8 @@ impl Link {
                 Failure::Closed => String::new(),
             });
         }
+        drop(inner);
+        self.changed();
     }
 }
 

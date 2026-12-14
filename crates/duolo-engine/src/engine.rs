@@ -535,17 +535,29 @@ impl Engine {
         std::mem::take(&mut self.notices)
     }
 
-    /// 修改状态并保存。桌面应用、终端界面和 `duolo new` 可能同时在运行，所以独占 `state.json`，
-    /// 在最新的内容上改；`change` 报错或保存失败时什么都不变。
-    /// `change` 里只改状态，不做 git 操作之类费时间的事，也不再调用会修改状态的方法。
+    /// Changes the state and saves it. The desktop app, the terminal UI and `duolo new` may run at once, so this holds
+    /// `state.json` and changes the latest content; when `change` fails or the save does, nothing changes. `change`
+    /// only changes the state: nothing slow like git, and no other method that changes the state.
+    /// A `change` that leaves the state as it was (a periodic check that finds nothing due) writes nothing: a save
+    /// syncs two files to disk, which takes seconds on a busy Windows machine, all while the engine is locked.
     pub(crate) fn update<R>(&mut self, change: impl FnOnce(&mut State) -> Result<R>) -> Result<R> {
         let lock = self.store.lock()?;
-        let mut state = self.store.reload()?.unwrap_or_else(|| self.state.clone());
+        let (mut state, read) = match self.store.reload()? {
+            Some(state) => (state, true),
+            None => (self.state.clone(), false),
+        };
+        let before = serde_json::to_vec(&state)?;
         let result = change(&mut state)?;
-        self.store.save(&state)?;
+        let changed = !read || serde_json::to_vec(&state)? != before;
+        if changed {
+            self.store.save(&state)?;
+        }
         let stamp = self.store.stamp();
         drop(lock);
-        self.adopt(state, stamp);
+        // Unchanged, the file may still hold what another process wrote since this one last read it.
+        if changed || stamp != self.stamp {
+            self.adopt(state, stamp);
+        }
         Ok(result)
     }
 
@@ -2436,6 +2448,42 @@ pub(crate) mod tests {
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         let project = engine.add_project(&repo).unwrap();
         (dir, engine, project)
+    }
+
+    /// The periodic checks (automations, the digest, patrols, wake-ups) update every 30 s and mostly change nothing:
+    /// then the file isn't written, while what another process wrote is still read in.
+    #[test]
+    fn an_update_that_changes_nothing_writes_nothing() {
+        let (_dir, mut engine, _) = engine_with_repo();
+        let file = engine.paths().state_file();
+        let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let backdate = || std::fs::File::options().write(true).open(&file).unwrap().set_modified(long_ago).unwrap();
+        let modified = || std::fs::metadata(&file).unwrap().modified().unwrap();
+
+        backdate();
+        engine.update(|_| Ok(())).unwrap();
+        assert_eq!(modified(), long_ago, "nothing changed: not written");
+
+        let mut other = Engine::open(engine.paths().clone()).unwrap();
+        let next = engine.state().next_task_id + 5;
+        other
+            .update(|state| {
+                state.next_task_id = next;
+                Ok(())
+            })
+            .unwrap();
+        engine.update(|_| Ok(())).unwrap();
+        assert_eq!(engine.state().next_task_id, next, "the other process's change is read in");
+
+        backdate();
+        engine
+            .update(|state| {
+                state.next_task_id += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_ne!(modified(), long_ago, "a change is saved");
+        assert_eq!(Engine::open(engine.paths().clone()).unwrap().state().next_task_id, next + 1);
     }
 
     /// git 是可选的：不是仓库的文件夹、还没有提交的仓库，任务都直接在那个文件夹里运行；关掉任务时什么都不动。

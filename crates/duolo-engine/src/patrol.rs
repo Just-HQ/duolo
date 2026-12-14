@@ -43,14 +43,20 @@ fn lock(engine: &Mutex<Engine>) -> crate::held::Held<'_> {
 /// Called by the desktop app's background loop: runs once when today's hour has come and it hasn't run today.
 pub fn run_due(engine: &Mutex<Engine>) {
     let due = {
+        let file = lock(engine).paths().settings_file();
+        let settings = Settings::load(&file).unwrap_or_default();
+        let hour =
+            settings.patrol_hour.or(settings.automation_digest_hour).unwrap_or(crate::automation::DEFAULT_DIGEST_HOUR);
+        let now = now_secs();
         let mut engine = lock(engine);
         if !engine.dispatch_enabled() {
             return;
         }
-        let settings = Settings::load(&engine.paths().settings_file()).unwrap_or_default();
-        let hour =
-            settings.patrol_hour.or(settings.automation_digest_hour).unwrap_or(crate::automation::DEFAULT_DIGEST_HOUR);
-        let now = now_secs();
+        // Checked every 30 s and due once a day: when it isn't, `state.json` is left alone.
+        let last = engine.state().patrol.last_run_at;
+        if last.is_some_and(|last| !crate::automation::digest_due(last, now, hour, &Local)) {
+            return;
+        }
         // The first time (just installed) only starts the clock; it runs at the next due hour, not scanning the disk before the user has seen the home.
         engine
             .update(|state| match state.patrol.last_run_at {

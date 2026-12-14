@@ -514,12 +514,14 @@ fn digest_lines(state: &State, since: u64) -> Vec<String> {
 /// 每天到点（设置里的 `automation_digest_hour`，没设置过时 9 点）把上次汇总以来定时任务的执行发给 bot，
 /// 由它写成一段总结。这段时间没有执行的不打扰 bot。桌面应用检查定时任务时顺便调用。
 pub fn send_digest(engine: &Mutex<Engine>) {
-    let mut engine = lock(engine);
-    let hour = Settings::load(&engine.paths().settings_file())
-        .unwrap_or_default()
-        .automation_digest_hour
-        .unwrap_or(DEFAULT_DIGEST_HOUR);
+    let settings = lock(engine).paths().settings_file();
+    let hour = Settings::load(&settings).unwrap_or_default().automation_digest_hour.unwrap_or(DEFAULT_DIGEST_HOUR);
     let now = now_secs();
+    let mut engine = lock(engine);
+    // Checked every 30 s and due once a day: when it isn't, `state.json` is left alone.
+    if engine.state().automation_digest_at.is_some_and(|since| !digest_due(since, now, hour, &Local)) {
+        return;
+    }
     let lines = engine.update(|state| match state.automation_digest_at {
         // 第一次：从现在开始算，下一次到点再汇总。
         None => {

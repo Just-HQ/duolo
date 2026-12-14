@@ -6,7 +6,7 @@ vi.mock("@xterm/xterm", () => ({
     unicode = {};
     parser = { registerOscHandler() {} };
     loadAddon() {}
-    registerLinkProvider() {}
+    registerLinkProvider() { return { dispose: vi.fn() }; }
     attachCustomKeyEventHandler() {}
     onData() {}
     onWriteParsed() {}

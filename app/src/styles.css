@@ -3170,6 +3170,17 @@ body.is-dragging-pane * {
   min-width: 220px;
   z-index: 70;
 }
+.document-choices {
+  max-width: min(720px, 100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+}
+.document-choices .menu-item {
+  min-height: 28px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .menu-item:focus-visible {
   outline: none;
   background: var(--selection);

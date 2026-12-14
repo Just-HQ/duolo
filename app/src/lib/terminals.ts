@@ -8,7 +8,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
-import { documentPath, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
+import { documentPath, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
 import { forcesTerminalSelection, isMac } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
@@ -66,6 +66,7 @@ const INPUT_SEARCH_ROWS = 24;
 interface Entry {
   term: Terminal;
   directories: ReturnType<typeof trackDirectories>;
+  disposeLabels: () => void;
   /** 当前输入框的装饰和它覆盖的行范围，范围不变时不重画。 */
   input: { key: string; decorations: IDecoration[] };
   /** 垫在终端文字下面的输入块（终端背景透明，所以能透出来）。 */
@@ -296,10 +297,11 @@ function create(ref: AgentRef): Entry {
   // Route both printed links and OSC 8 through the same checks. Use hover and
   // mouseup because a macOS input method can delay mousedown (see focus.ts).
   const directories = trackDirectories(term);
-  let hovered: { path: string; cwd?: string } | { url: string } | null = null;
-  const hoverFile = (path: string, row: number) => {
-    hovered = { path, cwd: directories.at(row) };
-    el.title = path;
+  let hovered: { paths: string[] | Set<string>; cwd?: string; valid?: () => boolean } | { url: string } | null = null;
+  const hoverFile = (path: string | Set<string>, row: number, valid?: () => boolean) => {
+    const paths = typeof path === "string" ? [path] : path;
+    hovered = { paths, cwd: directories.at(row), valid };
+    el.title = [...paths].join("\n");
   };
   const hover = (_event: MouseEvent, uri: string, range: { start: { y: number } }) => {
     const path = documentPath(uri);
@@ -314,6 +316,7 @@ function create(ref: AgentRef): Entry {
   const none = () => {};
   term.loadAddon(new WebLinksAddon(none, { hover, leave, urlRegex: URL_IN_TEXT }));
   term.options.linkHandler = { activate: none, hover, leave, allowNonHttpProtocols: true };
+  const disposeLabels = registerDocumentLabels(term, ref, hoverFile, leave);
   registerDocuments(term, hoverFile, leave);
   term.unicode.activeVersion = "11";
 
@@ -322,15 +325,16 @@ function create(ref: AgentRef): Entry {
   // 指针离开终端时暂时拿走它的焦点，见 lib/focus.ts。
   el.dataset.focusHome = "";
   // A drag or forced selection is never a link click, even if the modifier is released first.
-  let down = { x: 0, y: 0, selecting: false };
+  let down = { x: 0, y: 0, selecting: false, intercepted: false };
   el.addEventListener(
     "mousedown",
     (e) => {
+      if (hovered && "paths" in hovered && hovered.valid && !hovered.valid()) leave();
       pressedInTerminal = true;
-      down = { x: e.clientX, y: e.clientY, selecting: forcesTerminalSelection(e) };
-      if (!down.selecting && hovered && "path" in hovered && e.button === 0 && term.modes.mouseTrackingMode !== "none") {
-        e.stopPropagation();
-      }
+      const selecting = forcesTerminalSelection(e);
+      const intercepted = !selecting && !!hovered && "paths" in hovered && e.button === 0 && term.modes.mouseTrackingMode !== "none";
+      down = { x: e.clientX, y: e.clientY, selecting, intercepted };
+      if (intercepted) e.stopPropagation();
     },
     true,
   );
@@ -339,9 +343,13 @@ function create(ref: AgentRef): Entry {
     (e) => {
       if (!hovered || e.button !== 0 || down.selecting || forcesTerminalSelection(e) || term.hasSelection()) return;
       if (Math.abs(e.clientX - down.x) > 4 || Math.abs(e.clientY - down.y) > 4) return;
-      if ("path" in hovered) {
+      if ("paths" in hovered) {
+        // A delayed label lookup must not claim a click already sent to the terminal.
+        if (hovered.valid && !down.intercepted) return;
         if (term.modes.mouseTrackingMode !== "none") e.stopPropagation();
-        requestDocument(el, hovered.path, ref, hovered.cwd);
+        if (!hovered.valid || hovered.valid()) requestDocument(el, {
+          paths: [...hovered.paths], terminal: ref, cwd: hovered.cwd, at: { x: e.clientX, y: e.clientY },
+        });
       } else {
         void api.openUrl(hovered.url).catch(() => {});
       }
@@ -387,7 +395,7 @@ function create(ref: AgentRef): Entry {
     return true;
   });
   const entry: Entry = {
-    term, directories, fit, el, input: { key: "", decorations: [] }, block, opened: false,
+    term, directories, disposeLabels, fit, el, input: { key: "", decorations: [] }, block, opened: false,
     paintFrame: null, attachment: null, webgl: null, follow: true,
     blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false,
   };
@@ -699,6 +707,7 @@ function disposeTerminal(key: string, entry: Entry) {
   pool.delete(key);
   entry.attachment = null;
   cancelPaint(entry);
+  entry.disposeLabels();
   entry.term.dispose();
 }
 

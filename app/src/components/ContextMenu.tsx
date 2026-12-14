@@ -8,10 +8,12 @@ export type MenuEntry = { label: string; kbd?: string; danger?: boolean; run(): 
 export function ContextMenu({
   at,
   entries,
+  className = "",
   onDismiss,
 }: {
   at: { x: number; y: number };
   entries: MenuEntry[];
+  className?: string;
   onDismiss(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -29,7 +31,13 @@ export function ContextMenu({
 
   useEffect(() => {
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && onDismiss();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onDismiss();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // The focused terminal would otherwise forward this Escape to the agent.
+      e.preventDefault();
+      e.stopPropagation();
+      onDismiss();
+    };
     window.addEventListener("mousedown", close, true);
     window.addEventListener("keydown", key, true);
     window.addEventListener("blur", onDismiss);
@@ -43,7 +51,7 @@ export function ContextMenu({
   return createPortal(
     <div
       ref={ref}
-      className="menu context-menu"
+      className={`menu context-menu ${className}`}
       role="menu"
       style={{ left: pos.x, top: pos.y }}
       onClick={(e) => e.stopPropagation()}

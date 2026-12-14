@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vitest";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
 import "../styles.css";
 import { api } from "./api";
-import { bindDocuments } from "./documentLinks";
+import { bindDocuments, type DocumentChoice } from "./documentLinks";
 import { isMac } from "./platform";
 import { attach, closeShell, disposeTask, inputBlock, mount, terminalFor } from "./terminals";
 
@@ -113,6 +115,79 @@ it("lets xterm force selection over a file in mouse tracking mode", async () => 
     disposeTask(ref.task);
     host.remove();
     vi.restoreAllMocks();
+  }
+});
+
+it("opens an underlined document label from the same agent without sending a mouse click to its preview", async () => {
+  mockIPC(() => undefined, { shouldMockEvents: true });
+  const ref = { task: 16, agent: 2 };
+  const host = document.body.appendChild(document.createElement("div"));
+  const task = { worktree: "/work" };
+  const open = vi.spyOn(api, "openDocument").mockResolvedValue(undefined);
+  const write = vi.spyOn(api, "write").mockResolvedValue(undefined);
+  const message = { type: "message", speaker: "agent", ...ref, seq: 1, at: 1 } as const;
+  const events = vi.spyOn(api, "taskEvents").mockResolvedValue([
+    { ...message, text: "| [15 秒精简版](</tmp/Film 15s.mp4>) | [Slides](/tmp/one.pdf) | [Page](./page.html) | [film.mp4](/tmp/film.mp4) |" },
+    { ...message, seq: 2, text: "[Slides](/tmp/one.pdf) [Slides](/tmp/two.pdf) [Web](/tmp/web.pdf) [Web](https://example.org) `[Code](/tmp/fake.mp4)`" },
+    { ...message, seq: 3, agent: 1, text: "[Other](/tmp/other.mp4)" },
+    { ...message, seq: 4, speaker: "user", text: "[User](/tmp/user.pdf)" },
+  ]);
+  const choose = vi.fn<(choice: DocumentChoice) => void>();
+  const unbind = bindDocuments(host, task, vi.fn(), choose);
+  const unmount = mount(ref, host);
+  const { term, el } = terminalFor(ref)!;
+  try {
+    term.resize(50, 10);
+    const line = (label: string) => "\x1b[4m" + label + "\x1b[24m";
+    const output = ["15 秒精简版", "Slides", "Page", "Other", "User", "Web", "Code"].map(line);
+    output.push("Page", "\x1b]8;;file:///tmp/explicit.pdf\x07" + line("Page") + "\x1b]8;;\x07", line("film.mp4"));
+    await new Promise<void>((done) => term.write("\x1b[?1049h\x1b[?1003h\x1b[?1006h" + output.join("\r\n"), done));
+    await new Promise(requestAnimationFrame);
+    const screen = el.querySelector(".xterm-screen")!;
+    const bounds = screen.getBoundingClientRect();
+    const mouse = (type: string, row: number) => screen.dispatchEvent(new MouseEvent(type, {
+      bubbles: true, cancelable: true, detail: 1, buttons: type === "mousedown" ? 1 : 0,
+      clientX: bounds.left + 2.5 * bounds.width / term.cols,
+      clientY: bounds.top + (row + 0.5) * bounds.height / term.rows,
+    }));
+    const click = (row: number) => {
+      mouse("mousemove", row);
+      mouse("mousedown", row);
+      mouse("mouseup", row);
+    };
+    expect(events).not.toHaveBeenCalled();
+    mouse("mousemove", 0);
+    await vi.waitFor(() => expect(el.title).toBe("/tmp/Film 15s.mp4"));
+    click(0);
+    click(2);
+    click(8);
+    click(9);
+    click(1);
+    expect(choose.mock.calls[0][0].paths).toEqual(["/tmp/one.pdf", "/tmp/two.pdf"]);
+    const nativeClicks = () => write.mock.calls.filter(([, data]) => data.includes("<0;")).length;
+    expect(nativeClicks()).toBe(0);
+    for (const row of [3, 4, 5, 6, 7]) click(row);
+    expect(nativeClicks()).toBeGreaterThan(0);
+    mouse("mousemove", 2);
+    await emit("task-events", [{ ...message, seq: 5, text: "[Page](./other.html)" }]);
+    click(2);
+    const choice = choose.mock.calls[1][0];
+    expect(choice.paths).toEqual(["./page.html", "./other.html"]);
+    choice.open(choice.paths[1]);
+    await emit("task-events", [{ ...ref, seq: 6, type: "conversation_started" }]);
+    click(0);
+    expect(open.mock.calls).toEqual([
+      ["/tmp/Film 15s.mp4", task], ["./page.html", task, ref], ["/tmp/explicit.pdf", task],
+      ["/tmp/film.mp4", task], ["./other.html", task, ref],
+    ]);
+    expect(events).toHaveBeenCalledTimes(1);
+  } finally {
+    unbind();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+    vi.restoreAllMocks();
+    clearMocks();
   }
 });
 

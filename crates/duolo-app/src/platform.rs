@@ -1274,6 +1274,7 @@ mod document_tests {
             ("index.html", true),
             ("README.md", true),
             ("report.pdf", true),
+            ("film 15s.mp4", true),
             ("run.command", false),
             ("test.png.exe", false),
             ("file.desktop", false),

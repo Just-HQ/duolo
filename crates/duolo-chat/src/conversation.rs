@@ -59,9 +59,13 @@ impl Conversation {
         }
     }
 
-    /// Agent 的一段话写完了，`text` 是全文：正在拼的就是这段时以全文为准。
+    /// The agent finished a passage, `text` being all of it: it replaces the one being streamed when that is this
+    /// passage. A streamed passage without an id is this one when `text` starts with it (Claude Code gives its
+    /// pieces no id with some API providers, DeepSeek's among them, and the reply would show twice).
     pub fn said(&mut self, id: Option<&str>, text: &str) {
-        let same = self.pending.as_ref().is_some_and(|p| !p.user && id.is_some() && p.id.as_deref() == id);
+        let same = self.pending.as_ref().is_some_and(|p| {
+            !p.user && ((id.is_some() && p.id.as_deref() == id) || (p.id.is_none() && text.starts_with(&p.text)))
+        });
         if !same {
             self.flush();
         }
@@ -209,6 +213,20 @@ mod tests {
         c.said(Some("m1"), "Hello there");
         c.said(Some("m2"), "Second");
         assert_eq!(c.take(), vec![Entry::Agent("Hello there".into()), Entry::Agent("Second".into())]);
+    }
+
+    #[test]
+    fn streamed_text_without_an_id_is_not_said_twice() {
+        let mut c = Conversation::new(Path::new("/work/demo"));
+        c.text(false, None, "O");
+        c.text(false, None, "K");
+        c.said(Some("uuid-1"), "OK");
+        c.text(false, None, "Next");
+        c.said(Some("uuid-2"), "Something else");
+        assert_eq!(
+            c.take(),
+            vec![Entry::Agent("OK".into()), Entry::Agent("Next".into()), Entry::Agent("Something else".into())]
+        );
     }
 
     #[test]

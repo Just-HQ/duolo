@@ -924,7 +924,7 @@ fn run(cli: Cli) -> Result<()> {
                         // Padded by display width: a CJK title is twice as wide as its characters count.
                         "  #{:<4} {}{:<8} {}  {}",
                         task.id.0,
-                        pad(&task.title, 31),
+                        pad(&clip(&task.title, 30), 31),
                         format_elapsed(now.saturating_sub(task.created_at)),
                         agents.join(" · "),
                         task.branch
@@ -1224,7 +1224,7 @@ fn automation(paths: Paths, cwd: &Path, cmd: AutomationCmd) -> Result<()> {
                 };
                 // 在哪里做：发进已有任务的写任务编号，否则写项目。
                 let place = a.task.map_or_else(|| a.project.0.clone(), |task| format!("#{task}"));
-                println!("#{:<4} {}{}{:<16} {}", a.id.0, pad(&a.name, 31), pad(&place, 13), a.cron, next);
+                println!("#{:<4} {}{}{:<16} {}", a.id.0, pad(&clip(&a.name, 30), 31), pad(&place, 13), a.cron, next);
                 if let Some(run) = a.runs.last() {
                     let at = duolo_engine::automation::local_time(run.scheduled_for);
                     println!("      {}", tf("cli.automationLast", &[("when", &at), ("what", &run_text(&run.outcome))]));
@@ -1451,4 +1451,42 @@ fn doctor(paths: &Paths) -> Result<()> {
 fn pad(text: &str, width: usize) -> String {
     use unicode_width::UnicodeWidthStr;
     format!("{text}{}", " ".repeat(width.saturating_sub(text.width()).max(1)))
+}
+
+/// `text` cut to at most `width` columns, ending in `…` when cut, so the next column stays in line.
+fn clip(text: &str, width: usize) -> String {
+    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+    if text.width() <= width {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in text.trim_end_matches('…').chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w + 1 > width {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use unicode_width::UnicodeWidthStr;
+
+    use super::{clip, pad};
+
+    /// A title wider than its column (a CJK one) is cut to it, so the columns after it stay in line.
+    #[test]
+    fn wide_titles_keep_the_columns_in_line() {
+        assert_eq!(clip("say hi", 30), "say hi");
+        let title = "读一下 src/main.js，用一句话说明 tota…";
+        let cut = clip(title, 30);
+        assert!(cut.ends_with('…') && cut.width() <= 30, "{cut}");
+        assert_eq!(pad(&cut, 31).width(), 31);
+        assert_eq!(pad(&clip("New task", 30), 31).width(), 31);
+    }
 }

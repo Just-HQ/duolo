@@ -1941,7 +1941,7 @@
   "tray.pauseRemote": "暂停手机远程控制",
   "tray.quit": "停止 Agent 并退出 Duolo",
   "quit.title": "让 Duolo 在后台继续运行？",
-  "quit.bodyWorking": "运行中的 Agent：{count}。留在后台后，它们会继续运行，手机仍能操控，定时任务也会照常执行。",
+  "quit.bodyWorking": "运行中的 Agent 和终端：{count}。留在后台后，它们会继续运行，手机仍能操控，定时任务也会照常执行。",
   "quit.body": "在后台时手机照样能连上这台电脑，定时任务也照常运行。",
   "quit.reopenMac": "Duolo 会收到菜单栏里。点那里的图标、或者再次打开 Duolo，就能找回窗口。",
   "quit.reopenTray": "Duolo 会收到系统托盘里。点那里的图标、或者再次打开 Duolo，就能找回窗口。",

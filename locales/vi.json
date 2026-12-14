@@ -1941,7 +1941,7 @@
   "tray.pauseRemote": "Tạm dừng điều khiển từ điện thoại",
   "tray.quit": "Dừng agent và thoát Duolo",
   "quit.title": "Để Duolo tiếp tục chạy nền?",
-  "quit.bodyWorking": "Số tác tử đang hoạt động: {count}. Khi chạy nền, chúng tiếp tục hoạt động, bạn vẫn có thể điều khiển từ điện thoại và các tác vụ tự động vẫn chạy.",
+  "quit.bodyWorking": "Số tác tử và terminal đang hoạt động: {count}. Khi chạy nền, chúng tiếp tục hoạt động, bạn vẫn có thể điều khiển từ điện thoại và các tác vụ tự động vẫn chạy.",
   "quit.body": "Khi chạy nền, điện thoại vẫn kết nối được với máy tính này và tác vụ tự động vẫn chạy.",
   "quit.reopenMac": "Duolo chuyển lên thanh menu. Nhấp vào biểu tượng ở đó, hoặc mở lại Duolo, để hiện lại cửa sổ.",
   "quit.reopenTray": "Duolo chuyển xuống khay hệ thống. Nhấp vào biểu tượng ở đó, hoặc mở lại Duolo, để hiện lại cửa sổ.",

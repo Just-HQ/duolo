@@ -1941,7 +1941,7 @@
   "tray.pauseRemote": "Suspendre le contrôle depuis le téléphone",
   "tray.quit": "Arrêter les agents et quitter Duolo",
   "quit.title": "Laisser Duolo tourner en arrière-plan ?",
-  "quit.bodyWorking": "Agents actifs : {count}. En arrière-plan, ils continuent de fonctionner, restent accessibles depuis le téléphone et les automatisations se poursuivent.",
+  "quit.bodyWorking": "Agents et terminaux actifs : {count}. En arrière-plan, ils continuent de fonctionner, restent accessibles depuis le téléphone et les automatisations se poursuivent.",
   "quit.body": "En arrière-plan, votre téléphone peut toujours joindre cet ordinateur et les automatisations s'exécutent.",
   "quit.reopenMac": "Duolo passe dans la barre des menus. Cliquez sur son icône, ou rouvrez Duolo, pour retrouver la fenêtre.",
   "quit.reopenTray": "Duolo passe dans la zone de notification. Cliquez sur son icône, ou rouvrez Duolo, pour retrouver la fenêtre.",

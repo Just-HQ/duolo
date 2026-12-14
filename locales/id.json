@@ -1941,7 +1941,7 @@
   "tray.pauseRemote": "Jeda kendali dari ponsel",
   "tray.quit": "Hentikan agen dan keluar dari Duolo",
   "quit.title": "Biarkan Duolo tetap berjalan di latar belakang?",
-  "quit.bodyWorking": "Jumlah agen aktif: {count}. Di latar belakang, agen tetap berjalan dan dapat dikendalikan dari ponsel. Otomatisasi juga tetap berjalan.",
+  "quit.bodyWorking": "Jumlah agen dan terminal aktif: {count}. Di latar belakang, semuanya tetap berjalan dan dapat dikendalikan dari ponsel. Otomatisasi juga tetap berjalan.",
   "quit.body": "Di latar belakang ponsel Anda tetap bisa menjangkau komputer ini dan otomatisasi tetap berjalan.",
   "quit.reopenMac": "Duolo pindah ke bilah menu. Klik ikonnya di sana, atau buka Duolo lagi, untuk mengembalikan jendela.",
   "quit.reopenTray": "Duolo pindah ke baki sistem. Klik ikonnya di sana, atau buka Duolo lagi, untuk mengembalikan jendela.",

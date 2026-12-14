@@ -1941,7 +1941,7 @@
   "tray.pauseRemote": "Sospendi il controllo dal telefono",
   "tray.quit": "Ferma gli agenti ed esci da Duolo",
   "quit.title": "Lasciare Duolo in esecuzione in background?",
-  "quit.bodyWorking": "Agenti attivi: {count}. In background continuano a funzionare, puoi controllarli dal telefono e le automazioni proseguono.",
+  "quit.bodyWorking": "Agenti e terminali attivi: {count}. In background continuano a funzionare, puoi controllarli dal telefono e le automazioni proseguono.",
   "quit.body": "In background il telefono può ancora raggiungere questo computer e le automazioni vengono eseguite.",
   "quit.reopenMac": "Duolo si sposta nella barra dei menu. Fai clic sulla sua icona, o riapri Duolo, per riavere la finestra.",
   "quit.reopenTray": "Duolo si sposta nell'area di notifica. Fai clic sulla sua icona, o riapri Duolo, per riavere la finestra.",

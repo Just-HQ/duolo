@@ -1941,7 +1941,7 @@
   "tray.pauseRemote": "Fernsteuerung per Handy pausieren",
   "tray.quit": "Agenten stoppen und Duolo beenden",
   "quit.title": "Duolo im Hintergrund weiterlaufen lassen?",
-  "quit.bodyWorking": "Aktive Agenten: {count}. Im Hintergrund laufen sie weiter, dein Handy kann sie erreichen und Automationen werden weiter ausgeführt.",
+  "quit.bodyWorking": "Aktive Agenten und Terminals: {count}. Im Hintergrund laufen sie weiter, dein Handy kann sie erreichen und Automationen werden weiter ausgeführt.",
   "quit.body": "Im Hintergrund erreicht dein Handy diesen Computer weiterhin und Automationen laufen weiter.",
   "quit.reopenMac": "Duolo wandert in die Menüleiste. Klicke dort auf das Symbol oder öffne Duolo erneut, um das Fenster zurückzuholen.",
   "quit.reopenTray": "Duolo wandert in den Infobereich. Klicke dort auf das Symbol oder öffne Duolo erneut, um das Fenster zurückzuholen.",

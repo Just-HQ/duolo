@@ -1941,7 +1941,7 @@
   "tray.pauseRemote": "Telefondan uzaktan kontrolü duraklat",
   "tray.quit": "Ajanları durdur ve Duolo'dan çık",
   "quit.title": "Duolo arka planda çalışmaya devam etsin mi?",
-  "quit.bodyWorking": "Etkin ajan sayısı: {count}. Ajanlar arka planda çalışmaya devam eder, telefonunuzdan onlara ulaşabilirsiniz ve otomasyonlar sürer.",
+  "quit.bodyWorking": "Etkin ajan ve terminal sayısı: {count}. Arka planda çalışmaya devam ederler, telefonunuzdan onlara ulaşabilirsiniz ve otomasyonlar sürer.",
   "quit.body": "Arka planda telefonun bu bilgisayara yine ulaşabilir ve otomasyonlar çalışır.",
   "quit.reopenMac": "Duolo menü çubuğuna geçer. Pencereyi geri getirmek için oradaki simgesine tıkla ya da Duolo'yu yeniden aç.",
   "quit.reopenTray": "Duolo sistem tepsisine geçer. Pencereyi geri getirmek için oradaki simgesine tıkla ya da Duolo'yu yeniden aç.",

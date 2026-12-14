@@ -1941,7 +1941,7 @@
   "tray.pauseRemote": "Pausar el control desde el móvil",
   "tray.quit": "Detener agentes y salir de Duolo",
   "quit.title": "¿Mantener Duolo en segundo plano?",
-  "quit.bodyWorking": "Agentes activos: {count}. En segundo plano siguen en marcha, puedes controlarlos desde el móvil y las automatizaciones continúan.",
+  "quit.bodyWorking": "Agentes y terminales activos: {count}. En segundo plano siguen en marcha, puedes controlarlos desde el móvil y las automatizaciones continúan.",
   "quit.body": "En segundo plano tu móvil sigue llegando a este ordenador y las automatizaciones se ejecutan.",
   "quit.reopenMac": "Duolo pasa a la barra de menús. Haz clic en su icono allí, o vuelve a abrir Duolo, para recuperar la ventana.",
   "quit.reopenTray": "Duolo pasa a la bandeja del sistema. Haz clic en su icono allí, o vuelve a abrir Duolo, para recuperar la ventana.",

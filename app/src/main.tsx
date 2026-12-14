@@ -12,7 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "./lib/api";
 
 import { App } from "./App";
-import { I18nProvider } from "./i18n";
+import { I18nProvider, loadInitialLocale } from "./i18n";
 import { parkFocusOffInput } from "./lib/focus";
 import { onVisibility } from "./lib/visibility";
 import { isMac } from "./lib/platform";
@@ -48,6 +48,7 @@ await Promise.allSettled([
   loadBundledPlugins(),
   loadVoiceSwitch(),
   listen("plugins-changed", () => void loadAppearance().catch((err) => report(String(err)))).then(loadAppearance),
+  loadInitialLocale(),
 ]);
 
 listenForSounds();

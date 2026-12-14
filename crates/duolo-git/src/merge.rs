@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use duolo_core::UserError;
 
-use super::{git, git_raw, identity, nested_changes, REPO_VARS};
+use super::{git, git_raw, identity, nested_changes};
 
 /// 合并的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,11 +43,8 @@ pub fn commit_changes(worktree: &Path, message: &str) -> Result<bool> {
 
 /// 运行 git，返回是否成功和标准输出（`merge-tree` 有冲突时以 1 退出，冲突的文件在标准输出里）。
 fn git_status(dir: &Path, args: &[&str]) -> Result<(Option<i32>, String)> {
-    let mut cmd = duolo_core::process::command("git");
+    let mut cmd = crate::git_command();
     cmd.arg("-C").arg(dir).args(args);
-    for var in REPO_VARS {
-        cmd.env_remove(var);
-    }
     let output = cmd.output().map_err(|_| UserError::GitMissing)?;
     let code = output.status.code();
     if !matches!(code, Some(0 | 1)) {

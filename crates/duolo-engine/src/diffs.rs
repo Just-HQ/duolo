@@ -72,9 +72,14 @@ struct Origin {
 }
 
 impl Slot {
+    /// The shortest wait after the last count: longer for a slow repository.
+    fn gap(&self) -> Duration {
+        GAP.max(self.took * REST_FACTOR)
+    }
+
     fn due(&self, need: Need, now: Instant) -> bool {
         let Some(done) = self.done else { return true };
-        let gap = GAP.max(self.took * REST_FACTOR);
+        let gap = self.gap();
         let max = match need {
             Need::Live => LIVE_MAX,
             Need::Idle => IDLE_MAX,
@@ -180,8 +185,9 @@ impl Diffs {
     pub(crate) fn waiting(&self) -> bool {
         let now = Instant::now();
         self.lock().values().any(|slot| {
-            let gap = GAP.max(slot.took * REST_FACTOR);
-            slot.stale && !slot.running && slot.done.is_some_and(|done| now.saturating_duration_since(done) < gap)
+            slot.stale
+                && !slot.running
+                && slot.done.is_some_and(|done| now.saturating_duration_since(done) < slot.gap())
         })
     }
 

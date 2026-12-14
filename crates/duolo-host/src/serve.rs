@@ -59,7 +59,9 @@ pub fn serve(input: impl BufRead, output: impl std::io::Write + Send + 'static, 
             let result = handle(&host, &out, &method, message.params);
             let _ = out.respond(id, result);
             // What it changed shows in the next snapshot now, not at the idle pace.
-            host.changed();
+            if !crate::QUIET_COMMANDS.contains(&method.as_str()) {
+                host.changed();
+            }
         });
     }
     stop.store(true, Ordering::Relaxed);
@@ -129,16 +131,11 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
         while !s.load(Ordering::Relaxed) {
             let ((snapshot, events), count, busy, quiet, seen, starting) = {
                 let mut engine = h.engine();
+                // Before reading in: whatever another process changes from here on shows to the next look.
+                let seen = engine.outside_stamp();
                 let polled = live::poll(&mut engine, by_recent);
                 let starting = engine.state().plans.iter().any(|p| p.starting);
-                (
-                    polled,
-                    engine.live_agent_count(),
-                    engine.busy(),
-                    engine.output_quiet_for(),
-                    engine.outside_stamp(),
-                    starting,
-                )
+                (polled, engine.live_agent_count(), engine.busy(), engine.output_quiet_for(), seen, starting)
             };
             if starting {
                 p.raise();
@@ -160,6 +157,8 @@ fn spawn_loops(host: &Arc<HostState>, out: &Arc<Out>, stop: &Arc<AtomicBool>) {
             let max = live.due_in().map_or(crate::pace::IDLE_MAX, |due| crate::pace::IDLE_MAX.min(due));
             live::wait_for_round(&h, &pace, max, &seen, || s.load(Ordering::Relaxed));
         }
+        // The plan loop sleeps until raised: it stops now too.
+        p.raise();
     });
     let (h, s) = (host.clone(), stop.clone());
     thread::spawn(move || {

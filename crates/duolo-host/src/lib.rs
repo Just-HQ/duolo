@@ -104,6 +104,21 @@ pub trait Ui: Send + Sync {
     }
 }
 
+/// Commands the UI asks every few seconds while it is on screen that change nothing: they don't start a snapshot round
+/// as other commands do (see [`HostState::changed`]). `host_call` reaches a remote host, which reports its own changes.
+pub const QUIET_COMMANDS: &[&str] = &[
+    "diff_stat",
+    "link_status",
+    "link_phones",
+    "log",
+    "plugins",
+    "reported_usage",
+    "setup_signed_in",
+    "voice_status",
+    "voice_key_status",
+    "host_call",
+];
+
 pub fn start_loops(state: Arc<Runtime>, ui: Arc<dyn Ui>) {
     let plans = Arc::new(duolo_core::wake::Signal::new());
     spawn_snapshot_loop(state.clone(), ui, plans.clone());
@@ -138,6 +153,8 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
             let held = std::time::Instant::now();
             let (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting) = {
                 let mut engine = state.engine();
+                // Before reading in: whatever another process changes from here on shows to the next look.
+                let seen = engine.outside_stamp();
                 let accounts = engine.accounts_rev();
                 let (snapshot, events) =
                     live::poll(&mut engine, state.projects_by_recent.load(std::sync::atomic::Ordering::Relaxed));
@@ -154,7 +171,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
                     _ => Vec::new(),
                 };
                 let starting = engine.state().plans.iter().any(|p| p.starting);
-                let (busy, quiet, seen) = (engine.busy(), engine.output_quiet_for(), engine.outside_stamp());
+                let (busy, quiet) = (engine.busy(), engine.output_quiet_for());
                 (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting)
             };
             // `duolo plan propose` (or an approval) left a plan to start: the plan loop starts it now.

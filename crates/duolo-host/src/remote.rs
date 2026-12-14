@@ -148,11 +148,13 @@ impl Remote {
         let cache = inner.hosts.entry(entry.id.clone()).or_default();
         cache.fetching = false;
         match &part {
-            Some(part) => cache.phone = Some(part.clone()),
-            // Asked again next time.
+            Some(part) => {
+                cache.phone = Some(part.clone());
+                Self::raise(&inner);
+            }
+            // Asked again at the next round, whenever that comes: a host that keeps failing mustn't keep the loop busy.
             None => cache.stale = true,
         }
-        Self::raise(&inner);
         part
     }
 }

@@ -211,6 +211,7 @@ impl Engine {
             self.drop_queued(key, &prompt);
         }
         self.chats.insert(key, chat);
+        self.changes.raise();
         // A new session: it is the agent's once the chat has made it (see `chat_session`), so a first start that fails
         // is started over, not resumed.
         if !resumed && (agent.launched || agent.session.is_some() || agent.resume_note.is_some()) {

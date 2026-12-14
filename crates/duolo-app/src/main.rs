@@ -486,21 +486,18 @@ fn context() -> tauri::Context {
     tauri::generate_context!()
 }
 
-/// 第一次打开（还没记过窗口大小）时铺满屏幕的可用区域（不含菜单栏、Dock、任务栏），和 Orca 一样；
-/// 以后按上次关闭时的大小打开。屏幕信息拿不到时保持配置里的 1280×820（和 Warp 的默认差不多）。
-/// Commands the UI asks every few seconds while it is on screen that change nothing (see [`with_changes`]).
-const QUIET_COMMANDS: &[&str] = &["diff_stat", "link_status", "link_phones", "log"];
-
-/// The UI's commands, each also raising the host's [`duolo_host::HostState::changed`]: what a command changes shows in
-/// the next snapshot without waiting for the snapshot loop's idle pace.
+/// The UI's commands, each also raising the host's [`duolo_host::HostState::changed`] (but those it polls, see
+/// [`duolo_host::QUIET_COMMANDS`]): what a command changes shows in the next snapshot without waiting for the snapshot
+/// loop's idle pace.
 fn with_changes(
     handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     move |invoke| {
         let app = invoke.message.webview().app_handle().clone();
-        let quiet = QUIET_COMMANDS.contains(&invoke.message.command());
+        let quiet = duolo_host::QUIET_COMMANDS.contains(&invoke.message.command());
         let handled = handler(invoke);
-        // After a command that ran right here; one that runs on in the background shows once it changes something.
+        // After a command that ran right here. One that goes on in the background (an async command) is shown as the
+        // engine raises its changes: saved state, recorded events, agents started.
         if let Some(state) = app.try_state::<AppState>().filter(|_| !quiet) {
             state.changed();
         }
@@ -508,6 +505,8 @@ fn with_changes(
     }
 }
 
+/// 第一次打开（还没记过窗口大小）时铺满屏幕的可用区域（不含菜单栏、Dock、任务栏），和 Orca 一样；
+/// 以后按上次关闭时的大小打开。屏幕信息拿不到时保持配置里的 1280×820（和 Warp 的默认差不多）。
 fn first_launch_size(app: &tauri::App) {
     let saved = app.path().app_config_dir().map(|dir| dir.join(tauri_plugin_window_state::DEFAULT_FILENAME));
     if saved.is_ok_and(|file| file.exists()) {

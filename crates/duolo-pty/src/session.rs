@@ -611,6 +611,9 @@ fn spawn_reader(
                     }
                 }
             }
+            // The end of its output is news too: it may take a moment to be reaped, so whoever watches looks again
+            // soon (as after output) rather than at an idle pace.
+            activity.touch();
             if let Some(hook) = &on_output {
                 hook();
             }

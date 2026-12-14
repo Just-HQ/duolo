@@ -93,24 +93,13 @@ pub struct Closed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutsideStamp {
     state: Option<Stamp>,
-    hooks: Vec<(AgentKey, Option<FileStamp>)>,
-    refs: Vec<(TaskId, duolo_git::RefsGlance)>,
+    /// The agents' hook folders and the events' written marker.
+    files: duolo_git::Glance,
+    refs: Vec<(TaskId, duolo_git::Glance)>,
 }
 
 /// A task's git files to look at, and what was seen there last (see [`Engine::outside_stamp`]).
-type RefsLook = (Vec<PathBuf>, Option<duolo_git::RefsGlance>);
-
-/// A folder's or file's modification time, size and inode (a hook event is a file renamed into its agent's folder).
-type FileStamp = (Option<std::time::SystemTime>, u64, u64);
-
-fn file_stamp(path: &Path) -> Option<FileStamp> {
-    let meta = std::fs::metadata(path).ok()?;
-    #[cfg(unix)]
-    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
-    #[cfg(not(unix))]
-    let inode = 0;
-    Some((meta.modified().ok(), meta.len(), inode))
-}
+type RefsLook = (Vec<PathBuf>, Option<duolo_git::Glance>);
 
 /// 准备好、还没建 worktree 的新任务，见 [`Engine::prepare_task`]。
 #[derive(Debug, Clone)]
@@ -298,7 +287,7 @@ pub struct Engine {
     dispatch: std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
     on_output: Option<OutputHook>,
     /// Raised whenever something the views show may have changed (see [`Engine::changes`]).
-    changes: std::sync::Arc<duolo_core::wake::Signal>,
+    pub(crate) changes: std::sync::Arc<duolo_core::wake::Signal>,
     /// The git files [`Engine::outside_stamp`] looks at for each task, and what it saw there last.
     refs_paths: std::sync::Mutex<HashMap<TaskId, RefsLook>>,
     pub(crate) diffs: Diffs,
@@ -558,12 +547,16 @@ impl Engine {
     }
 
     /// What other processes may change, by a `stat` of each file without reading it or starting a process:
-    /// `state.json` (`duolo new`, `duolo send`, plans), the agents' hook folders, and the git refs of the tasks with an
-    /// agent (a commit or checkout in a terminal, which the change count follows, see [`duolo_git::refs_paths`]). A different value means [`Engine::sync`] and
+    /// `state.json` (`duolo new`, `duolo send`, plans), the agents' hook folders (a hook event is a file renamed into
+    /// one), the events other processes record (`duolo review`, see [`crate::events::EventLog::written_marker`]), and
+    /// the git refs of the tasks with an agent (a commit or checkout in a terminal, which the change count follows,
+    /// see [`duolo_git::refs_paths`]). A different value means [`Engine::sync`] and
     /// [`Engine::poll_events`] have something to read; the same value says nothing about the clock-driven work.
     pub fn outside_stamp(&self) -> OutsideStamp {
-        let mut hooks: Vec<_> = self.sessions.keys().map(|key| (*key, file_stamp(&self.hook_dir(*key)))).collect();
-        hooks.sort_unstable_by_key(|(key, _)| (key.task, key.agent));
+        let mut keys: Vec<AgentKey> = self.sessions.keys().copied().collect();
+        keys.sort_unstable_by_key(|key| (key.task, key.agent));
+        let mut files: Vec<PathBuf> = keys.into_iter().map(|key| self.hook_dir(key)).collect();
+        files.push(self.live.log.written_marker());
         let mut tasks: Vec<TaskId> = self.sessions.keys().chain(self.chats.keys()).map(|k| k.task).collect();
         tasks.sort_unstable();
         tasks.dedup();
@@ -577,7 +570,7 @@ impl Engine {
                 let (paths, last) = known
                     .entry(t.id)
                     .or_insert_with(|| (duolo_git::refs_paths(&t.worktree, &t.base).unwrap_or_default(), None));
-                let glance = duolo_git::refs_glance(paths);
+                let glance = duolo_git::glance(paths);
                 if last.as_ref().is_some_and(|last| *last != glance) {
                     known.remove(&t.id);
                 } else {
@@ -586,7 +579,7 @@ impl Engine {
                 (t.id, glance)
             })
             .collect();
-        OutsideStamp { state: self.store.stamp(), hooks, refs }
+        OutsideStamp { state: self.store.stamp(), files: duolo_git::glance(&files), refs }
     }
 
     /// 读进别的进程做的修改。界面定期调用；没有变化时只看一眼文件时间。
@@ -1142,6 +1135,8 @@ impl Engine {
         if !self.closing.insert(id) {
             return Err(UserError::TaskClosing.into());
         }
+        // Closing tasks are left out of the snapshot.
+        self.changes.raise();
         let repo = task.repo.clone().or_else(|| self.state.project(&task.project).map(|p| p.root.clone()));
         let sessions = self.sessions.extract_if(|key, _| key.task == id).map(|(_, session)| session).collect();
         let chats = self.chats.extract_if(|key, _| key.task == id).map(|(_, chat)| chat).collect();
@@ -1767,6 +1762,7 @@ impl Engine {
         self.trust_folder(key);
         let session = Session::spawn(spec)?;
         self.sessions.insert(key, session);
+        self.changes.raise();
         self.forget_sent_images(key);
         if !resumed {
             // 需求已经随启动交给 Agent 了，排队的消息里有同样的话就不再发一遍。

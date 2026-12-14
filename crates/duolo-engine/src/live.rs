@@ -409,7 +409,9 @@ impl Engine {
     /// recorded, an Enter still to press, a review running, a change count waiting out the gap after the last one.
     /// Whoever calls [`Engine::poll_events`] keeps calling it often while this is true.
     pub fn busy(&self) -> bool {
-        !self.live.settling.is_empty()
+        // Only an agent still there settles: one stopped without being forgotten never does.
+        let live = |key: &AgentKey| self.sessions.contains_key(key) || self.chats.contains_key(key);
+        self.live.settling.keys().any(live)
             || !self.live.submitting.is_empty()
             || self.reviews_running()
             || self.diffs.waiting()
@@ -558,6 +560,8 @@ impl Engine {
             digest.apply(&event);
         }
         self.live.fresh.push(event);
+        // Recorded outside a snapshot round (a review started by a command): shown at the next one, now.
+        self.changes.raise();
         Some(seq)
     }
 
@@ -1486,6 +1490,32 @@ mod tests {
             sha256: String::new(),
             key: None,
         }
+    }
+
+    #[test]
+    fn what_shows_raises_changes_and_a_stopped_agent_settles_nothing() {
+        let (_dir, mut engine, project) = engine("sleep 30");
+        let task = engine.create_task(&project, "").unwrap();
+        let changes = engine.changes();
+        changes.wait(std::time::Duration::ZERO);
+        engine.record(task, EventKind::Status { agent: 0, status: "idle".into() });
+        assert!(changes.wait(std::time::Duration::ZERO), "an event recorded");
+        // A status settling for an agent that is gone (stopped without being forgotten) is due never.
+        let key = AgentKey { task, agent: 0 };
+        engine.live.settling.insert(key, ("running".into(), Instant::now()));
+        assert!(!engine.busy());
+    }
+
+    #[test]
+    fn another_process_recording_events_changes_the_outside_stamp() {
+        let (dir, mut engine, project) = engine("sleep 30");
+        let task = engine.create_task(&project, "").unwrap();
+        let before = engine.outside_stamp();
+        let mut other = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        // Settled: a write within the same tick of the file system's clock would look the same.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        other.record(task, EventKind::Status { agent: 0, status: "idle".into() });
+        assert_ne!(engine.outside_stamp(), before, "`duolo review` recorded something");
     }
 
     #[test]

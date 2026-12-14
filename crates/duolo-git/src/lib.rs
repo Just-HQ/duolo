@@ -1193,20 +1193,21 @@ impl RefsFiles {
 }
 
 /// The files [`refs_stamp`] looks at, for a quicker look than it: only their times, size and inode, no reading.
-/// A different [`RefsGlance`] means git may have done something, and [`refs_stamp`] tells; the same one proves nothing
+/// A different [`Glance`] means git may have done something, and [`refs_stamp`] tells; the same one proves nothing
 /// (two writes within one timestamp tick, or the branch HEAD points at having changed: find the paths again then).
 pub fn refs_paths(worktree: &Path, base: &str) -> Option<Vec<PathBuf>> {
     let found = RefsFiles::find(worktree, base)?;
     Some(std::iter::once(found.head_file).chain(found.refs).chain(found.files).collect())
 }
 
-/// See [`refs_paths`].
+/// Files' modification times, sizes and inodes (and change times on Unix), as one `stat` each sees them: a different
+/// one means a file was written, replaced or removed (see [`refs_paths`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RefsGlance(Vec<Option<FileStamp>>);
+pub struct Glance(Vec<Option<FileStamp>>);
 
-/// The stamps of `paths` (from [`refs_paths`]): one `stat` each.
-pub fn refs_glance(paths: &[PathBuf]) -> RefsGlance {
-    RefsGlance(paths.iter().map(|path| FileStamp::read(path).map(|(stamp, _)| stamp)).collect())
+/// The [`Glance`] of `paths`.
+pub fn glance(paths: &[PathBuf]) -> Glance {
+    Glance(paths.iter().map(|path| FileStamp::read(path).map(|(stamp, _)| stamp)).collect())
 }
 
 /// 解析 `git diff --shortstat` 的输出，例如
@@ -1971,16 +1972,16 @@ mod tests {
         let (_dir, repo, wt) = repo_with_worktree();
         let main = current_branch(&repo).unwrap();
         let paths = refs_paths(&wt, &main).expect("a linked worktree has them");
-        let first = refs_glance(&paths);
+        let first = glance(&paths);
         std::fs::write(wt.join("edited.txt"), "1\n").unwrap();
         git(&wt, &["add", "-A"]).unwrap();
-        assert_eq!(refs_glance(&paths), first, "edits and staging are not looked at");
+        assert_eq!(glance(&paths), first, "edits and staging are not looked at");
         commit_all(&wt, "mine").unwrap();
-        let committed = refs_glance(&paths);
+        let committed = glance(&paths);
         assert_ne!(committed, first, "a commit");
         std::fs::write(repo.join("other.txt"), "1\n").unwrap();
         commit_all(&repo, "others").unwrap();
-        assert_ne!(refs_glance(&paths), committed, "the base branch moved");
+        assert_ne!(glance(&paths), committed, "the base branch moved");
     }
 
     /// A stamp proves nothing while a file it stamps was just written: another write could share its timestamp.

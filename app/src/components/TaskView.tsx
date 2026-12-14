@@ -4,12 +4,13 @@ import { ChevronDown, CircleDot, Folder, GitBranch, GripVertical } from "lucide-
 import { useT } from "../i18n";
 
 import { api, type Task } from "../lib/api";
-import { bindDocuments } from "../lib/documentLinks";
+import { bindDocuments, type DocumentChoice } from "../lib/documentLinks";
 import { useDiff } from "../lib/useDiff";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { writerOf } from "../lib/format";
 import * as terminals from "../lib/terminals";
 import type { Voice, VoiceTarget } from "../lib/voice";
+import { ContextMenu } from "./ContextMenu";
 import { ChangesPanel } from "./ChangesPanel";
 import { ReviewPanel } from "./ReviewPanel";
 import { ShellPanel, useShellPanel } from "./ShellPanel";
@@ -84,8 +85,9 @@ function TaskBody(props: Props) {
   const [changesWidth, setChangesWidth] = useState(0.55);
   // In a narrow window opening one side panel closes the other, so the agent never gets squeezed out of sight.
   const body = useRef<HTMLDivElement>(null);
+  const [choice, setChoice] = useState<DocumentChoice | null>(null);
   useEffect(() => {
-    if (body.current) return bindDocuments(body.current, { worktree: task.worktree, host: task.host }, onError);
+    if (body.current) return bindDocuments(body.current, { worktree: task.worktree, host: task.host }, onError, setChoice);
   }, [task.worktree, task.host, onError]);
   const narrow = () => (body.current?.clientWidth ?? Infinity) < BOTH_PANELS_MIN;
   useEffect(() => {
@@ -117,6 +119,14 @@ function TaskBody(props: Props) {
 
   return (
     <div className="task">
+      {choice && (
+        <ContextMenu
+          className="document-choices"
+          at={choice.at}
+          entries={choice.paths.map((path) => ({ label: path, run: () => choice.open(path) }))}
+          onDismiss={() => setChoice(null)}
+        />
+      )}
       <header className={`topbar ${props.compact ? "is-compact" : ""}`} data-part="toolbar" data-tauri-drag-region>
         {props.pane && (
           <span

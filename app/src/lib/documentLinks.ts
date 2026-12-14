@@ -1,5 +1,8 @@
 import type { IMarker, Terminal } from "@xterm/xterm";
-import { api, type AgentRef, type Task } from "./api";
+import { listen } from "@tauri-apps/api/event";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { visit } from "unist-util-visit";
+import { api, type AgentRef, type Task, type TaskEvent } from "./api";
 
 /** Decode a local link once. Never turn a protocol or a network share into a worktree path. */
 export function documentPath(uri: string): string | null {
@@ -31,22 +34,34 @@ function localPath(input: string): string | null {
 // task that currently displays the link, without retaining an old task in the terminal.
 const OPEN_DOCUMENT = "duolo:open-document";
 
-interface DocumentRequest { path: string; cwd?: string; terminal?: AgentRef }
+type Position = { x: number; y: number };
+interface DocumentRequest { paths: string[]; cwd?: string; terminal?: AgentRef; at?: Position }
+export interface DocumentChoice { paths: string[]; at: Position; open(path: string): void }
 
-export function requestDocument(element: HTMLElement, path: string, terminal?: AgentRef, cwd?: string) {
-  element.dispatchEvent(new CustomEvent<DocumentRequest>(OPEN_DOCUMENT, { bubbles: true, detail: { path, terminal, cwd } }));
+export function requestDocument(element: HTMLElement, request: string | DocumentRequest) {
+  const detail = typeof request === "string" ? { paths: [request] } : request;
+  element.dispatchEvent(new CustomEvent<DocumentRequest>(OPEN_DOCUMENT, { bubbles: true, detail }));
 }
 
-export function bindDocuments(element: HTMLElement, task: Pick<Task, "worktree" | "host">, onError: (err: unknown) => void) {
-  const open = (event: Event) => {
-    const { path, cwd, terminal } = (event as CustomEvent<DocumentRequest>).detail;
-    const relative = !/^(?:[a-z]:[\\/]|\/|~\/)/i.test(path);
-    const base = relative && cwd ? { ...task, worktree: cwd } : task;
-    const ref = relative && !cwd && terminal && !task.host ? terminal : undefined;
-    void (ref ? api.openDocument(path, base, ref) : api.openDocument(path, base)).catch(onError);
+export function bindDocuments(
+  element: HTMLElement,
+  task: Pick<Task, "worktree" | "host">,
+  onError: (err: unknown) => void,
+  choose?: (choice: DocumentChoice) => void,
+) {
+  const handle = (event: Event) => {
+    const { paths, cwd, terminal, at } = (event as CustomEvent<DocumentRequest>).detail;
+    const open = (path: string) => {
+      const relative = !/^(?:[a-z]:[\\/]|\/|~\/)/i.test(path);
+      const base = relative && cwd ? { ...task, worktree: cwd } : task;
+      const ref = relative && !cwd && terminal && !task.host ? terminal : undefined;
+      void (ref ? api.openDocument(path, base, ref) : api.openDocument(path, base)).catch(onError);
+    };
+    if (paths.length === 1) open(paths[0]);
+    else if (paths.length && at) choose?.({ paths, at, open });
   };
-  element.addEventListener(OPEN_DOCUMENT, open);
-  return () => element.removeEventListener(OPEN_DOCUMENT, open);
+  element.addEventListener(OPEN_DOCUMENT, handle);
+  return () => element.removeEventListener(OPEN_DOCUMENT, handle);
 }
 
 // Preserve quoted names, shell escapes and parentheses. A plain filename is not a URI.
@@ -56,7 +71,7 @@ const TITLE_AND_CLOSE = /(?:[ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((
 const QUOTED = /(?<quote>["'\x60])(?<filename>[^\n]*?)\k<quote>/;
 const UNQUOTED = /(?:\\[ ()#]|[^\s"'\x60<>[\]\u3001\u3002\u3010\u3011\uff08\uff09\uff0c\uff1a\uff1b])+/;
 const TOKEN = new RegExp([DESTINATION.source + TITLE_AND_CLOSE.source, QUOTED.source, UNQUOTED.source].join("|"), "g");
-const BARE_DOCUMENT = /^[^/\\:]+\.(?:png|jpe?g|gif|webp|svg|pdf|html?|md|markdown|txt)$/i;
+const BARE_DOCUMENT = /^[^/\\:]+\.(?:png|jpe?g|gif|webp|svg|pdf|html?|md|markdown|txt|mp4|mov|webm|mkv|mp3|m4a|wav|flac)$/i;
 
 function looksLikePath(uri: string) {
   if (/^file:\//i.test(uri) || BARE_DOCUMENT.test(uri)) return true;
@@ -164,4 +179,100 @@ export function registerDocuments(term: Terminal, hover: (path: string, row: num
       }));
     },
   });
+}
+
+// Some full-screen programs style a Markdown link but omit its OSC 8 target. Only the
+// same agent's recorded links can supply a destination. Mixed web/file labels stay native.
+export function registerDocumentLabels(
+  term: Terminal,
+  ref: AgentRef,
+  hover: (paths: Set<string>, row: number, valid: () => boolean) => void,
+  leave: () => void,
+) {
+  const targets = new Map<string, Set<string> | null>();
+  let last = 0;
+  let loaded = false;
+  let loading: Promise<void> | undefined;
+  let unlisten: (() => void) | undefined;
+  let disposed = false;
+  const keep = (events: TaskEvent[]) => {
+    for (const e of events) {
+      if (e.task !== ref.task || e.seq <= last) continue;
+      last = e.seq;
+      if (e.type === "conversation_started") targets.clear();
+      if (e.type !== "message" || e.speaker !== "agent" || e.agent !== ref.agent || !e.text.includes("](")) continue;
+      visit(fromMarkdown(e.text), "link", (node) => {
+        const [child] = node.children;
+        if (node.children.length !== 1 || (child.type !== "text" && child.type !== "inlineCode")) return;
+        const label = child.value;
+        const path = documentPath(node.url);
+        const file = path?.split(/[\\/]/).pop();
+        const paths = targets.get(label);
+        if (!path || !file || !BARE_DOCUMENT.test(file)) targets.set(label, null);
+        else if (paths === undefined) targets.set(label, new Set([path]));
+        else paths?.add(path);
+      });
+    }
+  };
+
+  // Subscribe only on demand, then keep just the label index, not the conversation.
+  const load = async () => {
+    const pending: TaskEvent[] = [];
+    const stop = await listen<TaskEvent[]>("task-events", ({ payload }) => loaded ? keep(payload) : pending.push(...payload));
+    if (disposed) return stop();
+    unlisten = stop;
+    try {
+      const history = await api.taskEvents(ref.task, 0);
+      if (disposed) return;
+      keep(history);
+      keep(pending);
+      pending.length = 0;
+      loaded = true;
+    } catch (error) {
+      stop();
+      unlisten = undefined;
+      throw error;
+    }
+  };
+
+  let generation = 0;
+  const provider = term.registerLinkProvider({
+    provideLinks(y, callback) {
+      const query = ++generation;
+      const buffer = term.buffer.active;
+      const row = buffer.getLine(y - 1);
+      if (!row || buffer.type !== "alternate" || term.modes.mouseTrackingMode === "none") return callback(undefined);
+      const spans: { label: string; start: number; end: number }[] = [];
+      for (let x = 0; x < row.length;) {
+        const start = x;
+        while (x < row.length && row.getCell(x)?.isUnderline()) x++;
+        if (x === start) { x++; continue; }
+        const label = row.translateToString(false, start, x);
+        if (label.trim()) spans.push({ label, start, end: x });
+      }
+      if (!spans.length) return callback(undefined);
+      const provide = () => callback(spans.flatMap(({ label, start, end }) => {
+        const paths = targets.get(label);
+        if (!paths) return [];
+        const valid = () => {
+          const line = buffer.getLine(y - 1);
+          return !disposed && term.buffer.active === buffer && term.modes.mouseTrackingMode !== "none"
+            && targets.get(label) === paths && !!line?.getCell(start)?.isUnderline()
+            && (!start || !line.getCell(start - 1)?.isUnderline()) && !line.getCell(end)?.isUnderline()
+            && line.translateToString(false, start, end) === label;
+        };
+        const range = { start: { x: start + 1, y }, end: { x: end, y } };
+        return valid() ? [{ text: label, range, activate() {}, hover: () => hover(paths, y, valid), leave }] : [];
+      }));
+      if (loaded) return provide();
+      loading ??= load().finally(() => { loading = undefined; });
+      const current = () => !disposed && query === generation;
+      void loading.then(() => { if (current()) provide(); }, () => { if (current()) callback(undefined); });
+    },
+  });
+  return () => {
+    disposed = true;
+    provider.dispose();
+    unlisten?.();
+  };
 }

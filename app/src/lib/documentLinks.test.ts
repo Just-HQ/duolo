@@ -32,6 +32,7 @@ it("matches complete printed labels and file paths without taking over web URLs"
 
 it("keeps literal terminal paths distinct from encoded links", () => {
   for (const [text, path] of [
+    ["film.mp4", "film.mp4"],
     ["/tmp/issue#42.png", "/tmp/issue#42.png"],
     ["/tmp/100%.png", "/tmp/100%.png"],
     ["/tmp/preview%20one.png", "/tmp/preview%20one.png"],

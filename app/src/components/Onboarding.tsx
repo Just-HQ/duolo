@@ -9,15 +9,18 @@ import { usePairing, usePhones } from "../lib/phones";
 import { iconTone } from "../lib/pluginIcons";
 import { type ProjectAdder, tildify } from "../lib/projects";
 import { requestSetup } from "../lib/setup";
+import { hasSeenAccess, markAccessSeen } from "../lib/systemAccess";
+import { AccessRows } from "./SystemAccess";
 import { AddProject } from "./AddProject";
 import { AgentIcon } from "./AgentIcon";
 import { DuoloMark } from "./DuoloMark";
 
-type Step = "agent" | "project" | "bot" | "phone";
-const STEPS: Step[] = ["agent", "project", "bot", "phone"];
+type Step = "agent" | "access" | "project" | "bot" | "phone";
+const STEPS: Step[] = ["agent", "access", "project", "bot", "phone"];
 
 const STEP_NAME = {
   agent: "onboard.stepAgent",
+  access: "access.title",
   project: "onboard.stepProject",
   bot: "onboard.stepBot",
   phone: "onboard.stepPhone",
@@ -34,7 +37,7 @@ const AUTONOMY_TEXT = {
 const PHONE_POLL_MS = 2000;
 
 /**
- * The first run, in four steps that can each be skipped (docs/design/bot-roles/Onboard*.html): who writes and who reviews,
+ * The first run, in skippable steps: who writes and who reviews, system permissions,
  * which repositories, how much the bot may do on its own, and pairing a phone. Everything chosen here is in Settings later.
  * Adding a project here doesn't open it; `onDone` gets the first one added so the app opens it at the end.
  */
@@ -54,6 +57,8 @@ export function Onboarding({
   onError(err: unknown): void;
 }) {
   const t = useT();
+  // Keep the order stable when the user goes back after visiting permissions.
+  const [steps] = useState(() => hasSeenAccess("intro") ? STEPS.filter((step) => step !== "access") : STEPS);
   const [step, setStep] = useState<Step>("agent");
   const [visited, setVisited] = useState<Set<Step>>(new Set(["agent"]));
   const [writer, setWriter] = useState("");
@@ -83,8 +88,9 @@ export function Onboarding({
   }, [env, defaults]);
 
   const projects = userProjects(snap);
-  const index = STEPS.indexOf(step);
+  const index = steps.indexOf(step);
   const go = (next: Step) => {
+    if (next === "access") markAccessSeen("intro");
     setVisited((v) => new Set(v).add(next));
     setStep(next);
   };
@@ -96,12 +102,13 @@ export function Onboarding({
     }
     onDone(projects[0]?.id ?? null);
   };
-  const forward = () => (index + 1 < STEPS.length ? go(STEPS[index + 1]) : finish());
+  const forward = () => (index + 1 < steps.length ? go(steps[index + 1]) : finish());
 
   const agents = agentOptions(env);
   const agentName = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
   const summary: Record<Step, string | null> = {
     agent: writer ? t("onboard.agentSummary", { writer: agentName(writer), reviewer: agentName(reviewer || writer) }) : null,
+    access: null,
     project: projects.length > 0 ? t("onboard.projectSummary", { count: projects.length }) : null,
     bot: autonomy ? t(AUTONOMY_TEXT[autonomy].name) : null,
     phone: paired,
@@ -117,8 +124,8 @@ export function Onboarding({
             <span>{t("onboard.title")}</span>
           </div>
           <ol className="onboard-steps">
-            {STEPS.map((s, i) => {
-              const done = visited.has(s) && s !== step && STEPS.indexOf(s) < index;
+            {steps.map((s, i) => {
+              const done = visited.has(s) && s !== step && steps.indexOf(s) < index;
               return (
                 <li key={s}>
                   <button className={`onboard-step ${s === step ? "is-on" : ""} ${done ? "is-done" : ""}`} onClick={() => go(s)}>
@@ -136,8 +143,8 @@ export function Onboarding({
         </nav>
 
         <section className="onboard-main">
-          <div className="onboard-scroll">
-            <div className="onboard-count">{t("onboard.count", { n: index + 1, total: STEPS.length })}</div>
+          <div className="onboard-scroll" key={step}>
+            <div className="onboard-count">{t("onboard.count", { n: index + 1, total: steps.length })}</div>
             {step === "agent" && (
               <AgentStep
               agents={agents}
@@ -155,6 +162,12 @@ export function Onboarding({
               onError={onError}
             />
             )}
+            {step === "access" && (
+              <>
+                <h1>{t("access.title")}</h1>
+                <AccessRows onError={onError} />
+              </>
+            )}
             {step === "project" && <ProjectStep snap={snap} dragging={dragging} adder={adder} />}
             {step === "bot" && <BotStep autonomy={autonomy} setAutonomy={setAutonomy} patrols={patrols} setPatrols={setPatrols} onError={onError} />}
             {step === "phone" && <PhoneStep onPaired={setPaired} onError={onError} />}
@@ -162,16 +175,16 @@ export function Onboarding({
 
           <div className="onboard-foot">
             {index > 0 && (
-              <button className="btn" onClick={() => go(STEPS[index - 1])}>
+              <button className="btn" onClick={() => go(steps[index - 1])}>
                 {t("onboard.back")}
               </button>
             )}
             <span className="grow" />
-            <button className="btn onboard-skip" onClick={index + 1 < STEPS.length ? forward : finish}>
+            <button className="btn onboard-skip" onClick={index + 1 < steps.length ? forward : finish}>
               {t("onboard.skip")}
             </button>
             <button className="btn primary" onClick={forward}>
-              {index + 1 < STEPS.length ? t("onboard.next") : t("onboard.finish")}
+              {index + 1 < steps.length ? t("onboard.next") : t("onboard.finish")}
             </button>
           </div>
         </section>
@@ -275,7 +288,7 @@ function AgentStep({
   );
 }
 
-/** Step 2: add one or more repositories; they open when the guide ends. */
+/** Step 3: add one or more repositories; they open when the guide ends. */
 function ProjectStep({ snap, dragging, adder }: { snap: Snapshot; dragging: boolean; adder: ProjectAdder }) {
   const t = useT();
   const projects = userProjects(snap);
@@ -305,7 +318,7 @@ function ProjectStep({ snap, dragging, adder }: { snap: Snapshot; dragging: bool
   );
 }
 
-/** Step 3: how much the bot may do on its own, and which patrols it runs. */
+/** Step 4: how much the bot may do on its own, and which patrols it runs. */
 function BotStep({
   autonomy,
   setAutonomy,
@@ -385,7 +398,7 @@ function BotStep({
   );
 }
 
-/** Step 4: pair a phone with a one-time code; the step notices when a new phone shows up. */
+/** Step 5: pair a phone with a one-time code; the step notices when a new phone shows up. */
 function PhoneStep({ onPaired, onError }: { onPaired(name: string): void; onError(err: unknown): void }) {
   const t = useT();
   const { status, phones } = usePhones(PHONE_POLL_MS);

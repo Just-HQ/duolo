@@ -8,7 +8,8 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
-import { isMac } from "./platform";
+import { documentPath, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
+import { forcesTerminalSelection, isMac } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
 /** Reads a color variable: the `:root` block in styles.css, or the theme set on top of it (lib/theme.ts). */
@@ -64,6 +65,7 @@ const INPUT_SEARCH_ROWS = 24;
 
 interface Entry {
   term: Terminal;
+  directories: ReturnType<typeof trackDirectories>;
   /** 当前输入框的装饰和它覆盖的行范围，范围不变时不重画。 */
   input: { key: string; decorations: IDecoration[] };
   /** 垫在终端文字下面的输入块（终端背景透明，所以能透出来）。 */
@@ -291,17 +293,19 @@ function create(ref: AgentRef): Entry {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new Unicode11Addon());
-  // 输出里的网址：点一下用默认浏览器打开。按住拖动是选文字，不打开。
-  // 两种链接：文字里看起来像网址的（WebLinksAddon），和程序用终端超链接（OSC 8）标出来的（Claude Code
-  // 就这样输出链接）。后一种 xterm 默认先弹浏览器的确认框再 window.open，在桌面应用里打不开，换成一样的处理。
-  //
-  // 不用 xterm 的"点了链接"：它要同一个链接上先收到按下、再收到松开。macOS 的 WebView 里终端有焦点、开着第三方
-  // 输入法时，按下要先经过输入法、比松开晚到（见 lib/focus.ts），xterm 就认为没点中。改成记住指针停在哪个链接上，
-  // 自己看松开的那一下。
-  let hovered: string | null = null;
-  const hover = (_event: MouseEvent, uri: string) => {
-    hovered = uri;
-    if (linkHint) el.title = linkHint;
+  // Route both printed links and OSC 8 through the same checks. Use hover and
+  // mouseup because a macOS input method can delay mousedown (see focus.ts).
+  const directories = trackDirectories(term);
+  let hovered: { path: string; cwd?: string } | { url: string } | null = null;
+  const hoverFile = (path: string, row: number) => {
+    hovered = { path, cwd: directories.at(row) };
+    el.title = path;
+  };
+  const hover = (_event: MouseEvent, uri: string, range: { start: { y: number } }) => {
+    const path = documentPath(uri);
+    if (path) return hoverFile(path, range.start.y);
+    hovered = /^https?:\/\//i.test(uri) ? { url: uri } : null;
+    el.title = hovered ? linkHint : "";
   };
   const leave = () => {
     hovered = null;
@@ -309,29 +313,38 @@ function create(ref: AgentRef): Entry {
   };
   const none = () => {};
   term.loadAddon(new WebLinksAddon(none, { hover, leave, urlRegex: URL_IN_TEXT }));
-  term.options.linkHandler = { activate: none, hover, leave };
+  term.options.linkHandler = { activate: none, hover, leave, allowNonHttpProtocols: true };
+  registerDocuments(term, hoverFile, leave);
   term.unicode.activeVersion = "11";
 
   const el = document.createElement("div");
   el.className = "xterm-host";
   // 指针离开终端时暂时拿走它的焦点，见 lib/focus.ts。
   el.dataset.focusHome = "";
-  // 按下的位置：松开时离得远（拖动选文字）就不算点链接。
-  let down = { x: 0, y: 0 };
+  // A drag or forced selection is never a link click, even if the modifier is released first.
+  let down = { x: 0, y: 0, selecting: false };
   el.addEventListener(
     "mousedown",
     (e) => {
       pressedInTerminal = true;
-      down = { x: e.clientX, y: e.clientY };
+      down = { x: e.clientX, y: e.clientY, selecting: forcesTerminalSelection(e) };
+      if (!down.selecting && hovered && "path" in hovered && e.button === 0 && term.modes.mouseTrackingMode !== "none") {
+        e.stopPropagation();
+      }
     },
     true,
   );
   el.addEventListener(
     "mouseup",
     (e) => {
-      if (!hovered || e.button !== 0 || term.hasSelection()) return;
+      if (!hovered || e.button !== 0 || down.selecting || forcesTerminalSelection(e) || term.hasSelection()) return;
       if (Math.abs(e.clientX - down.x) > 4 || Math.abs(e.clientY - down.y) > 4) return;
-      void api.openUrl(hovered).catch(() => {});
+      if ("path" in hovered) {
+        if (term.modes.mouseTrackingMode !== "none") e.stopPropagation();
+        requestDocument(el, hovered.path, ref, hovered.cwd);
+      } else {
+        void api.openUrl(hovered.url).catch(() => {});
+      }
     },
     true,
   );
@@ -374,7 +387,7 @@ function create(ref: AgentRef): Entry {
     return true;
   });
   const entry: Entry = {
-    term, fit, el, input: { key: "", decorations: [] }, block, opened: false,
+    term, directories, fit, el, input: { key: "", decorations: [] }, block, opened: false,
     paintFrame: null, attachment: null, webgl: null, follow: true,
     blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false,
   };
@@ -506,6 +519,7 @@ export async function attach(ref: AgentRef, session: number) {
   if (!entry || entry.attachment?.session === session) return;
   const attachment = { session };
   entry.attachment = attachment;
+  entry.directories.reset();
   entry.term.reset();
   try {
     await api.attach(ref, session, (bytes) => {

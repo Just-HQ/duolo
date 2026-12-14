@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.duolo.app.core.ImageStore
 import io.duolo.app.core.MessageImage
@@ -198,15 +197,11 @@ fun rememberImagePicker(images: List<MessageImage>, add: (MessageImage) -> Unit)
         shot = file.path
         camera.launch(Photos.uri(context, file))
     }
-    // The camera needs the permission the app has for scanning the pairing code.
-    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) shoot() }
+    val allow = capturePermission(Manifest.permission.CAMERA) { shoot() }
     return ImagePicker(
         room, context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
         library = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        camera = {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) shoot()
-            else allow.launch(Manifest.permission.CAMERA)
-        },
+        camera = allow,
     )
 }
 

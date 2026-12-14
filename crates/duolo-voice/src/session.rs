@@ -1,10 +1,7 @@
 //! 开始一次语音输入：拿到在 Duolo 服务器上的身份（没有就领一个匿名的），带上任务的提示连上服务器。
 
 use std::path::Path;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -12,6 +9,7 @@ use duolo_core::{Account, Paths, UserError};
 
 use crate::cloud::{CloudError, CloudRequest, Recorder};
 use crate::hints::Hints;
+use crate::mic::{Mic, RecordingControl};
 
 /// 领匿名身份的请求最长等多久。
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -19,7 +17,7 @@ const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5);
 /// 开始录音。连服务器要等一会儿，请在后台线程调用。`organize` 为真时让服务器把结果整理成指令。
 /// 服务器没配置、连不上、拒绝时返回对应的 [`UserError`]。
 pub fn start(paths: &Paths, server: &str, hints: Hints, organize: bool) -> Result<Recorder> {
-    start_cancellable(paths, server, hints, organize, Arc::new(AtomicBool::new(false)))
+    start_cancellable(paths, server, hints, organize, Arc::new(RecordingControl::default()), || {})
 }
 
 /// The caller can release the microphone while authentication or the server handshake is pending.
@@ -28,45 +26,35 @@ pub fn start_cancellable(
     server: &str,
     hints: Hints,
     organize: bool,
-    cancelled: Arc<AtomicBool>,
+    control: Arc<RecordingControl>,
+    on_capture: impl FnOnce(),
 ) -> Result<Recorder> {
-    if cancelled.load(Ordering::SeqCst) {
+    if control.is_cancelled() {
         return Err(UserError::NotRecording.into());
     }
     if server.trim().is_empty() {
         return Err(UserError::VoiceNotConfigured.into());
     }
-    let mut request = CloudRequest {
+    let file = paths.account_file();
+    let saved = Account::load(&file);
+    let token = saved.token_for(server);
+    let renew = || sign_in(&file, server);
+    let retry = (token.is_some() && saved.anonymous).then_some(&renew as &dyn Fn() -> Result<String>);
+    let request = CloudRequest {
         server: server.to_string(),
-        token: String::new(),
+        token: match token {
+            Some(token) => token.to_string(),
+            None => renew().map_err(user_error)?,
+        },
         hotwords: hints.hotwords,
         context: hints.context,
         organize,
     };
-    let file = paths.account_file();
-    let saved = Account::load(&file);
-    let result = match saved.token_for(server) {
-        Some(token) => {
-            request.token = token.to_string();
-            match Recorder::start_cancellable(&request, cancelled.clone()) {
-                // 凭据过期或服务器换了库：匿名的重新领一个再试一次。
-                Err(err) if is_unauthorized(&err) && saved.anonymous => sign_in(&file, server).and_then(|token| {
-                    request.token = token;
-                    Recorder::start_cancellable(&request, cancelled.clone())
-                }),
-                result => result,
-            }
-        }
-        None => sign_in(&file, server).and_then(|token| {
-            request.token = token;
-            Recorder::start_cancellable(&request, cancelled.clone())
-        }),
-    };
-    result.map_err(user_error)
-}
-
-fn is_unauthorized(err: &anyhow::Error) -> bool {
-    err.downcast_ref::<CloudError>() == Some(&CloudError::Unauthorized)
+    let mic = Mic::start(control.clone());
+    if mic.is_ok() && !control.is_stopped() {
+        on_capture();
+    }
+    Recorder::start_with_audio(&request, control, mic, retry).map_err(user_error)
 }
 
 /// 把开始时的错误换成用户看得懂的。
@@ -111,9 +99,12 @@ mod tests {
     fn cancelled_start_never_opens_the_microphone_or_contacts_the_service() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        let err =
-            start_cancellable(&paths, "http://127.0.0.1:1", Hints::default(), false, Arc::new(AtomicBool::new(true)))
-                .unwrap_err();
+        let control = Arc::new(RecordingControl::default());
+        control.cancel();
+        let err = start_cancellable(&paths, "http://127.0.0.1:1", Hints::default(), false, control, || {
+            panic!("unexpected microphone activity")
+        })
+        .unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::NotRecording));
         assert!(!paths.account_file().exists());
     }

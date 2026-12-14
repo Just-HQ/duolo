@@ -1,26 +1,40 @@
-import type { MouseEvent, ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { api } from "../lib/api";
+import { documentPath, requestDocument } from "../lib/documentLinks";
 
-/**
- * Agent 写的 Markdown：标题、列表、表格、代码块、引用、链接等（GitHub 的写法）。
- * 生成 React 元素，不用原始 HTML：内容里的 HTML 标签只会当作文字显示。
- * 链接用默认浏览器打开，只开 http / https。
- */
+// Local targets only reach our custom components, never a WebView href or image request.
+function transform(url: string, key: string) {
+  if (key === "href" || key === "src") return documentPath(url) ? url : defaultUrlTransform(url);
+  return defaultUrlTransform(url);
+}
+
 export function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS} urlTransform={transform}>
         {text}
       </ReactMarkdown>
     </div>
   );
 }
 
+const InsideLink = createContext(false);
+
+function Image({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
+  const linked = useContext(InsideLink);
+  if (src && /^https?:\/\//i.test(src)) return <img src={src} alt={alt} title={title} />;
+  if (linked) return <span>{alt || src}</span>;
+  return <Link href={src ?? ""}>{alt || src}</Link>;
+}
+
 const COMPONENTS: Components = {
-  a: ({ href, children }) => <Link href={href ?? ""}>{children}</Link>,
+  a: ({ href, children }) => (
+    <InsideLink.Provider value={true}><Link href={href ?? ""}>{children}</Link></InsideLink.Provider>
+  ),
+  img: Image,
   // 表格放进能横向滚动的框里，太宽时不撑开整个对话。
   table: ({ children }) => (
     <div className="md-table">
@@ -33,8 +47,18 @@ const COMPONENTS: Components = {
 const NOT_URL = /[\u0080-\uffff]/;
 
 function Link({ href, children }: { href: string; children: ReactNode }) {
-  const web = /^https?:\/\//i.test(href);
-  if (!web) return <span className="md-link-text">{children}</span>;
+  if (!/^https?:\/\//i.test(href)) {
+    const path = documentPath(href);
+    if (!path) return <span className="md-link-text">{children}</span>;
+    return (
+      <button type="button" className="md-document" title={path} onClick={(event) => {
+        event.stopPropagation();
+        requestDocument(event.currentTarget, path);
+      }}>
+        {children}
+      </button>
+    );
+  }
   let url = href;
   let rest = "";
   // 只截断自动识别的（显示的文字就是网址本身）；[文字](网址) 写法的照原样。

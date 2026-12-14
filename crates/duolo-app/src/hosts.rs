@@ -261,7 +261,7 @@ pub fn host_log(state: State<'_, AppState>, host: String) -> Res<String> {
 }
 
 /// The distro a host runs in, for what the desktop does with its paths.
-fn distro(state: &AppState, host: &str) -> Res<String> {
+pub(crate) fn distro(state: &AppState, host: &str) -> Res<String> {
     match hosts(state)?.entry(host).map(|e| e.launch) {
         Some(Launch::Wsl { distro }) => Ok(distro),
         Some(_) => Err(duolo_host::Error::internal(format!("{host} isn't a WSL distro"))),

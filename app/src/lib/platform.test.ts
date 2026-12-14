@@ -26,3 +26,15 @@ describe("plugin file URLs", () => {
     expect(await urlOn("windows", "acme.sakura", "assets/a#b.mp3")).toBe("http://duolo-plugin.localhost/acme.sakura/assets/a%23b.mp3");
   });
 });
+
+describe("terminal selection modifiers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["Macintosh", "Windows NT", "Linux"])("matches xterm on %s", async (userAgent) => {
+    vi.resetModules();
+    vi.stubGlobal("navigator", { userAgent });
+    const { forcesTerminalSelection } = await import("./platform");
+    expect(forcesTerminalSelection({ altKey: true, shiftKey: false })).toBe(userAgent === "Macintosh");
+    expect(forcesTerminalSelection({ altKey: false, shiftKey: true })).toBe(userAgent !== "Macintosh");
+  });
+});

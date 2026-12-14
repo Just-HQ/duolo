@@ -1145,6 +1145,8 @@ export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
 export const api = {
   log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
   snapshot: () => invokeLocal<Snapshot>("snapshot").then(merge),
+  /** The page went on or off screen: the backend looks for changes less often while it is off and no phone is connected. */
+  pageVisible: (visible: boolean) => void invokeLocal("page_visible", { visible }).catch(() => {}),
   quitSeen: () => invoke<void>("quit_seen"),
   startupNotices: () => invoke<unknown[]>("startup_notices"),
   environment: () => invoke<Check[]>("environment"),

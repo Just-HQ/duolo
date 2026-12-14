@@ -29,7 +29,10 @@ applyCachedTheme();
 // 样式里按系统区分的地方（标题栏留白等）用 .mac / .pc。
 document.documentElement.classList.add(isMac ? "mac" : "pc");
 if (isMac) parkFocusOffInput();
-onVisibility((visible) => document.documentElement.toggleAttribute("data-page-hidden", !visible));
+onVisibility((visible) => {
+  document.documentElement.toggleAttribute("data-page-hidden", !visible);
+  api.pageVisible(visible);
+});
 
 // 界面报错转给后端写日志。
 const report = api.log;

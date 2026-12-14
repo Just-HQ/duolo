@@ -12,6 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use duolo_core::{EventKind, TaskEvent, TaskId};
 
+fn written_marker(dir: &Path) -> PathBuf {
+    dir.join(".written")
+}
+
 #[derive(Debug)]
 pub struct EventLog {
     dir: PathBuf,
@@ -30,6 +34,12 @@ struct Known {
 }
 
 impl EventLog {
+    /// Touched whenever any process records an event, for a quick look at whether there are new ones
+    /// (`Engine::outside_stamp`).
+    pub fn written_marker(&self) -> PathBuf {
+        written_marker(&self.dir)
+    }
+
     pub fn new(dir: PathBuf) -> Self {
         Self { dir, known: HashMap::new(), foreign: Vec::new() }
     }
@@ -47,6 +57,13 @@ impl EventLog {
         let line = format!("{}\n", serde_json::to_string(&event)?);
         file.write_all(line.as_bytes())?;
         self.known.insert(task, Known { next: event.seq + 1, len: known.len + line.len() as u64 });
+        // Appending changes nothing a `stat` of the folder sees: this file's time tells other processes to read.
+        let _ = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(written_marker(&self.dir))
+            .and_then(|f| f.set_modified(SystemTime::now()));
         Ok(event)
     }
 

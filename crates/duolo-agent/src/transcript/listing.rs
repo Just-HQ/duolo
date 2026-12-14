@@ -18,15 +18,19 @@ const UNTIL_FOUND: Duration = Duration::from_secs(3);
 const AFTER_FOUND: Duration = Duration::from_secs(15);
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// 在后台一直问，直到 `stop`。认出的编号写进 `session`。
+/// What the asking thread shares with its [`super::Watch`]: the other sessions' ids, and the id it recognised.
+type Shared = (Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<String>>>);
+
+/// Asks in the background until `stop`. The id it recognises goes into `session`, and `pace` raises its owner's
+/// changes then.
 pub(crate) fn run(
     command: OneShot,
     spec: SessionListSpec,
     worktree: PathBuf,
     known: Sessions,
-    others: Arc<Mutex<Vec<String>>>,
-    session: Arc<Mutex<Option<String>>>,
+    (others, session): Shared,
     stop: Arc<AtomicBool>,
+    pace: &super::Pace,
 ) {
     let started = now_ms().saturating_sub(2_000);
     let dirs = [Some(worktree.clone()), worktree.canonicalize().ok()];
@@ -42,13 +46,21 @@ pub(crate) fn run(
         let found = listed.as_deref().and_then(|out| pick(out, &spec, &dirs, started, known.own.as_deref(), &others));
         let wait = if found.is_some() { AFTER_FOUND } else { UNTIL_FOUND };
         if found.is_some() {
-            *session.lock().unwrap_or_else(|p| p.into_inner()) = found;
+            let mut known = session.lock().unwrap_or_else(|p| p.into_inner());
+            if *known != found {
+                *known = found;
+                // Its owner keeps the id for resuming: told now, not at its next look.
+                pace.raise();
+            }
         }
-        // 分小段睡，丢掉 Watch 时很快就停。
-        let mut slept = Duration::ZERO;
-        while slept < wait && !stop.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_millis(200));
-            slept += Duration::from_millis(200);
+        // Dropping the Watch wakes this thread (`Pace::wake`), so it stops at once; a wake for no reason waits again.
+        let until = std::time::Instant::now() + wait;
+        while !stop.load(Ordering::Relaxed) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            thread::park_timeout(left);
         }
     }
 }

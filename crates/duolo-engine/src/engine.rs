@@ -89,6 +89,24 @@ pub struct Closed {
     pub left_at: Option<PathBuf>,
 }
 
+/// See [`Engine::outside_stamp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutsideStamp {
+    state: Option<Stamp>,
+    /// The agents' hook folders and the events' written marker.
+    files: duolo_git::Glance,
+    refs: Vec<(TaskId, duolo_git::Glance)>,
+}
+
+/// A task's git files to look at, found for its worktree and base, and what was seen there last (see
+/// [`Engine::outside_stamp`]).
+struct RefsLook {
+    worktree: PathBuf,
+    base: String,
+    paths: Vec<PathBuf>,
+    last: duolo_git::Glance,
+}
+
 /// 准备好、还没建 worktree 的新任务，见 [`Engine::prepare_task`]。
 #[derive(Debug, Clone)]
 pub struct NewTask {
@@ -274,6 +292,10 @@ pub struct Engine {
     /// The dispatch bot's switch, cached like `voice`.
     dispatch: std::sync::Mutex<(Option<std::time::SystemTime>, bool)>,
     on_output: Option<OutputHook>,
+    /// Raised whenever something the views show may have changed (see [`Engine::changes`]).
+    pub(crate) changes: std::sync::Arc<duolo_core::wake::Signal>,
+    /// The git files [`Engine::outside_stamp`] looks at for each task, and what it saw there last.
+    refs_paths: std::sync::Mutex<HashMap<TaskId, RefsLook>>,
     pub(crate) diffs: Diffs,
     /// 正在关闭的任务：不再启动它的 Agent。
     closing: HashSet<TaskId>,
@@ -349,6 +371,7 @@ impl Engine {
         let settings = Settings::load(&paths.settings_file()).unwrap_or_default();
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
+        let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
         Ok(Self {
             tools: Default::default(),
             paths,
@@ -381,7 +404,9 @@ impl Engine {
             voice: std::sync::Mutex::new((None, settings.voice_enabled())),
             dispatch: std::sync::Mutex::new((None, settings.dispatch_enabled())),
             on_output: None,
-            diffs: Diffs::default(),
+            diffs: Diffs::new(changes.clone()),
+            changes,
+            refs_paths: Default::default(),
             closing: HashSet::new(),
             live,
             prompt_hooks: None,
@@ -520,6 +545,54 @@ impl Engine {
         Ok(result)
     }
 
+    /// Raised whenever something the views show may have changed: the state (here or by another process, once
+    /// [`Engine::sync`] reads it), an agent's output, its transcript or chat, a change count. The desktop's snapshot
+    /// loop sleeps on it instead of looking every quarter second (docs/performance.md).
+    pub fn changes(&self) -> std::sync::Arc<duolo_core::wake::Signal> {
+        self.changes.clone()
+    }
+
+    /// What other processes may change, by a `stat` of each file without reading it or starting a process:
+    /// `state.json` (`duolo new`, `duolo send`, plans), the agents' hook folders (a hook event is a file renamed into
+    /// one), the events other processes record (`duolo review`, see [`crate::events::EventLog::written_marker`]), and
+    /// the git refs of the tasks with an agent (a commit or checkout in a terminal, which the change count follows,
+    /// see [`duolo_git::refs_paths`]). A different value means [`Engine::sync`] and
+    /// [`Engine::poll_events`] have something to read; the same value says nothing about the clock-driven work.
+    pub fn outside_stamp(&self) -> OutsideStamp {
+        let mut keys: Vec<AgentKey> = self.sessions.keys().copied().collect();
+        keys.sort_unstable_by_key(|key| (key.task, key.agent));
+        let mut files: Vec<PathBuf> = keys.into_iter().map(|key| self.hook_dir(key)).collect();
+        files.push(self.live.log.written_marker());
+        let mut tasks: Vec<TaskId> = self.sessions.keys().chain(self.chats.keys()).map(|k| k.task).collect();
+        tasks.sort_unstable();
+        tasks.dedup();
+        // The files to look at are found once, and again after they changed (HEAD may point at another branch now).
+        let mut known = self.refs_paths.lock().unwrap_or_else(|p| p.into_inner());
+        known.retain(|id, _| tasks.contains(id));
+        let refs = tasks
+            .into_iter()
+            .filter_map(|id| self.state.task(id).filter(|t| !t.in_place))
+            .map(|t| {
+                // Found again for another worktree or base; a lookup that failed (no worktree yet) is tried next time.
+                let found = known.get(&t.id).filter(|look| look.worktree == t.worktree && look.base == t.base);
+                let paths = match found {
+                    Some(look) => look.paths.clone(),
+                    None => duolo_git::refs_paths(&t.worktree, &t.base).unwrap_or_default(),
+                };
+                let glance = duolo_git::glance(&paths);
+                if found.is_some_and(|look| look.last != glance) || paths.is_empty() {
+                    known.remove(&t.id);
+                } else {
+                    let look =
+                        RefsLook { worktree: t.worktree.clone(), base: t.base.clone(), paths, last: glance.clone() };
+                    known.insert(t.id, look);
+                }
+                (t.id, glance)
+            })
+            .collect();
+        OutsideStamp { state: self.store.stamp(), files: duolo_git::glance(&files), refs }
+    }
+
     /// 读进别的进程做的修改。界面定期调用；没有变化时只看一眼文件时间。
     pub fn sync(&mut self) {
         let stamp = self.store.stamp();
@@ -536,6 +609,7 @@ impl Engine {
     fn adopt(&mut self, state: State, stamp: Option<Stamp>) {
         let old = std::mem::replace(&mut self.state, state);
         self.stamp = stamp;
+        self.changes.raise();
         for id in old.tasks.iter().map(|t| t.id).filter(|id| self.state.task(*id).is_none()).collect::<Vec<_>>() {
             self.sessions.retain(|key, _| key.task != id);
             self.chats.retain(|key, _| key.task != id);
@@ -575,6 +649,17 @@ impl Engine {
     /// Agent 有新输出时调用，界面层用来触发重绘。
     pub fn set_output_hook(&mut self, hook: OutputHook) {
         self.on_output = Some(hook);
+    }
+
+    /// What an agent's terminal calls on new output: [`Engine::changes`], then the hook set above.
+    fn output_hook(&self) -> OutputHook {
+        let (changes, hook) = (self.changes.clone(), self.on_output.clone());
+        std::sync::Arc::new(move || {
+            changes.raise();
+            if let Some(hook) = &hook {
+                hook();
+            }
+        })
     }
 
     /// 设置 Agent 窗格的尺寸，并同步给所有运行中的会话（只有一个窗格的终端界面用）。
@@ -1061,6 +1146,8 @@ impl Engine {
         if !self.closing.insert(id) {
             return Err(UserError::TaskClosing.into());
         }
+        // Closing tasks are left out of the snapshot.
+        self.changes.raise();
         let repo = task.repo.clone().or_else(|| self.state.project(&task.project).map(|p| p.root.clone()));
         let sessions = self.sessions.extract_if(|key, _| key.task == id).map(|(_, session)| session).collect();
         let chats = self.chats.extract_if(|key, _| key.task == id).map(|(_, chat)| chat).collect();
@@ -1247,6 +1334,8 @@ impl Engine {
         job.focus = focus;
         job.base = Some(task.base.clone());
         self.reviews.insert(id, job);
+        // Running: whoever polls looks often from now on (see `Engine::busy`), the event recorded or not.
+        self.changes.raise();
         let run = self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
         if let Some(job) = self.reviews.get_mut(&id) {
             job.run = run;
@@ -1686,6 +1775,7 @@ impl Engine {
         self.trust_folder(key);
         let session = Session::spawn(spec)?;
         self.sessions.insert(key, session);
+        self.changes.raise();
         self.forget_sent_images(key);
         if !resumed {
             // 需求已经随启动交给 Agent 了，排队的消息里有同样的话就不再发一遍。
@@ -1811,6 +1901,9 @@ impl Engine {
             if retry.is_some() || delay > 0 {
                 let (delay, process) = (Duration::from_millis(delay), self.session_id(key));
                 self.live.submitting.insert(key, crate::live::Submitting::new(text, retry, delay, process, working));
+                // Pressed by the clock: whoever polls looks often from now on (see `Engine::busy`), though the
+                // terminal may echo nothing to raise it.
+                self.changes.raise();
             }
         }
         Ok(())
@@ -1846,6 +1939,11 @@ impl Engine {
             }
         }
         summary
+    }
+
+    /// A review is preparing, running or not yet stored.
+    pub(crate) fn reviews_running(&self) -> bool {
+        self.reviews.values().any(ReviewJob::is_running)
     }
 
     /// Sessions and reviews an explicit quit would interrupt, including reviews preparing their snapshot.
@@ -2039,7 +2137,7 @@ impl Engine {
             env_remove: self.agents.env_remove(),
             size: self.sizes.get(&key).copied().unwrap_or(self.pane),
             rules: Rules { approval: screen.approval.clone(), busy: screen.busy.clone() },
-            on_output: self.on_output.clone(),
+            on_output: Some(self.output_hook()),
         };
         Ok((spec, launch.paste))
     }

@@ -150,6 +150,11 @@ impl Paths {
         self.root.join("live.json")
     }
 
+    /// Locked by the desktop app while it runs, for the command line to tell (see `duolo_engine::dispatch::LiveWriter`).
+    pub fn live_lock(&self) -> PathBuf {
+        self.root.join("live.lock")
+    }
+
     /// 每个任务的事件流：`events/<任务编号>.jsonl`，一行一个事件。
     pub fn events(&self) -> PathBuf {
         self.root.join("events")

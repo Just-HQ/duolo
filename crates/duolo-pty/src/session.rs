@@ -415,6 +415,11 @@ impl Session {
         shows_dialog(&self.rules, &tail)
     }
 
+    /// How long since it last wrote anything.
+    pub fn quiet_for(&self) -> Duration {
+        self.activity.quiet_for()
+    }
+
     /// 画面上有内容、而且已经可以接收粘贴了。Claude Code、Codex 准备好输入框时会打开括号粘贴模式；
     /// 不支持这个模式的 Agent 只看画面是不是空的。
     pub fn is_ready_for_input(&self) -> bool {
@@ -606,6 +611,9 @@ fn spawn_reader(
                     }
                 }
             }
+            // The end of its output is news too: it may take a moment to be reaped, so whoever watches looks again
+            // soon (as after output) rather than at an idle pace.
+            activity.touch();
             if let Some(hook) = &on_output {
                 hook();
             }

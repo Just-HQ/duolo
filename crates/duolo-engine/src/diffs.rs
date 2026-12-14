@@ -72,9 +72,14 @@ struct Origin {
 }
 
 impl Slot {
+    /// The shortest wait after the last count: longer for a slow repository.
+    fn gap(&self) -> Duration {
+        GAP.max(self.took * REST_FACTOR)
+    }
+
     fn due(&self, need: Need, now: Instant) -> bool {
         let Some(done) = self.done else { return true };
-        let gap = GAP.max(self.took * REST_FACTOR);
+        let gap = self.gap();
         let max = match need {
             Need::Live => LIVE_MAX,
             Need::Idle => IDLE_MAX,
@@ -86,11 +91,19 @@ impl Slot {
 }
 
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Diffs(Arc<Mutex<HashMap<TaskId, Slot>>>);
+pub(crate) struct Diffs {
+    slots: Arc<Mutex<HashMap<TaskId, Slot>>>,
+    /// Raised when a count finishes, for whoever shows it (see [`crate::Engine::changes`]).
+    counted: Arc<duolo_core::wake::Signal>,
+}
 
 impl Diffs {
+    pub(crate) fn new(counted: Arc<duolo_core::wake::Signal>) -> Self {
+        Self { slots: Default::default(), counted }
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<TaskId, Slot>> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.slots.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// The latest count; when it is due, a new one starts in the background.
@@ -147,6 +160,7 @@ impl Diffs {
                     slot.running = false;
                     slot.origin = origin;
                 }
+                diffs.counted.raise();
             });
         }
         slot.stat
@@ -164,6 +178,17 @@ impl Diffs {
         if let Some(slot) = self.lock().get_mut(&id) {
             slot.unchanged = 0;
         }
+    }
+
+    /// A count is due as soon as the wait after the last one allows ([`GAP`], longer for a slow repository): it comes
+    /// by the clock, so whoever asks for counts keeps asking often until then.
+    pub(crate) fn waiting(&self) -> bool {
+        let now = Instant::now();
+        self.lock().values().any(|slot| {
+            slot.stale
+                && !slot.running
+                && slot.done.is_some_and(|done| now.saturating_duration_since(done) < slot.gap())
+        })
     }
 
     /// The first count hasn't finished yet.
@@ -213,6 +238,22 @@ mod tests {
         // A slow repository rests longer, changed or not.
         let slow = Slot { took: Duration::from_secs(2), ..stale() };
         assert!(!due(slow, 9, Need::Live));
+    }
+
+    #[test]
+    fn a_count_waiting_out_the_gap_keeps_the_caller_looking() {
+        let diffs = Diffs::default();
+        let now = Instant::now();
+        diffs.lock().insert(TaskId(1), Slot { done: Some(now), ..counted(0) });
+        assert!(!diffs.waiting(), "nothing changed");
+        diffs.touch(TaskId(1));
+        assert!(diffs.waiting(), "changed: due in a few seconds");
+        // Asked for no more (its agent stopped) long after: not waited for forever.
+        let long_ago = now.checked_sub(Duration::from_secs(60));
+        if let Some(long_ago) = long_ago {
+            diffs.lock().get_mut(&TaskId(1)).unwrap().done = Some(long_ago);
+            assert!(!diffs.waiting());
+        }
     }
 
     #[test]

@@ -147,7 +147,7 @@ impl Pending {
 fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
     let temp = path.with_extension("part");
     fs::write(&temp, bytes).with_context(|| format!("cannot write {}", temp.display()))?;
-    fs::rename(&temp, path).with_context(|| format!("cannot write {}", path.display()))
+    duolo_core::store::replace_file(&temp, path).with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// At start, before anything else runs. With updating automatically on, a version downloaded earlier is installed

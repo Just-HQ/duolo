@@ -185,7 +185,7 @@ fn write_cache(file: &Path, login: &HashMap<OsString, OsString>) {
         .open(&tmp)
         .and_then(|mut f| std::io::Write::write_all(&mut f, &json));
     if written.is_ok() {
-        let _ = std::fs::rename(&tmp, file);
+        let _ = duolo_core::store::replace_file(&tmp, file);
     }
 }
 

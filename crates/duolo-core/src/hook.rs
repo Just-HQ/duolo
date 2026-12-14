@@ -36,7 +36,7 @@ fn write_event(dir: &Path, input: &str) -> std::io::Result<()> {
     let name = format!("{nanos:024}-{}", std::process::id());
     let temp = dir.join(format!(".{name}.tmp"));
     std::fs::write(&temp, value.to_string())?;
-    std::fs::rename(&temp, dir.join(format!("{name}.json")))
+    crate::store::replace_file(&temp, &dir.join(format!("{name}.json")))
 }
 
 /// 目录里还没读的事件，按先后顺序，读完就删掉。读不懂的也删掉。

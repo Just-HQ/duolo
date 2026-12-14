@@ -39,7 +39,7 @@ fn write_file(paths: &Paths, tasks: BTreeMap<u64, LiveTask>) -> Result<()> {
     let path = paths.live_file();
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec(&file)?)?;
-    std::fs::rename(tmp, path)?;
+    duolo_core::store::replace_file(&tmp, &path)?;
     Ok(())
 }
 

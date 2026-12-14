@@ -36,7 +36,7 @@ pub fn install_script(dir: &Path) -> io::Result<PathBuf> {
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!("runner.mjs.{}.tmp", std::process::id()));
         std::fs::write(&tmp, SCRIPT)?;
-        std::fs::rename(&tmp, &path)?;
+        duolo_core::store::replace_file(&tmp, &path)?;
     }
     Ok(path)
 }

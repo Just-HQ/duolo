@@ -66,7 +66,7 @@ fn keep(paths: &Paths, blobs: &dyn Blobs, image: &Image, key: &str) -> Result<()
     std::fs::create_dir_all(paths.attachments())?;
     let partial = path.with_extension("partial");
     std::fs::write(&partial, &data)?;
-    std::fs::rename(&partial, &path)?;
+    duolo_core::store::replace_file(&partial, &path)?;
     blobs.delete(&image.id);
     Ok(())
 }

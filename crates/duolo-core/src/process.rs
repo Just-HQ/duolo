@@ -239,7 +239,7 @@ pub fn write_files(
         let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let temp = dir.join(format!(".{name}.{}.{n}", std::process::id()));
         std::fs::write(&temp, content).map_err(at(&path))?;
-        std::fs::rename(&temp, &path).map_err(at(&path))?;
+        crate::store::replace_file(&temp, &path).map_err(at(&path))?;
     }
     Ok(dir)
 }

@@ -182,7 +182,7 @@ impl Store {
     /// 把损坏的 `state.json` 改名留着，返回新的位置。
     fn set_aside(&self) -> Result<PathBuf> {
         let to = self.sibling(&format!(".damaged-{}", crate::text::now_secs()));
-        replace(&self.path, &to).with_context(|| format!("cannot move {} aside", self.path.display()))?;
+        replace_file(&self.path, &to).with_context(|| format!("cannot move {} aside", self.path.display()))?;
         Ok(to)
     }
 }
@@ -242,15 +242,16 @@ pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     };
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    if let Err(err) = written.and_then(|()| replace(&tmp, path)) {
+    if let Err(err) = written.and_then(|()| replace_file(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(err).with_context(|| format!("cannot save {}", path.display()));
     }
     Ok(())
 }
 
-/// 改名并覆盖。Windows 上目标刚好被杀毒软件或别的进程打开时会短暂失败，稍等再试。
-fn replace(from: &Path, to: &Path) -> io::Result<()> {
+/// Renames `from` over `to`. On Windows this fails for a moment while an antivirus scanner or another process has
+/// the target open, so it waits and tries again; use it wherever a written-aside file is moved into place.
+pub fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
     let mut tries = 10;
     loop {
         tries -= 1;

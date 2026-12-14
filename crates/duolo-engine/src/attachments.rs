@@ -51,7 +51,7 @@ pub fn save_image(paths: &Paths, data: &[u8]) -> Result<Image> {
     // Written aside first: a half-written file never looks like the image.
     let partial = path.with_extension("partial");
     std::fs::write(&partial, data)?;
-    std::fs::rename(&partial, &path)?;
+    duolo_core::store::replace_file(&partial, &path)?;
     Ok(image)
 }
 
@@ -71,7 +71,7 @@ pub fn keep_image(paths: &Paths, image: &Image, data: &[u8]) -> Result<()> {
     std::fs::create_dir_all(paths.attachments())?;
     let partial = path.with_extension("partial");
     std::fs::write(&partial, data)?;
-    std::fs::rename(&partial, &path)?;
+    duolo_core::store::replace_file(&partial, &path)?;
     Ok(())
 }
 

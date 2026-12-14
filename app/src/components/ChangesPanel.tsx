@@ -21,8 +21,33 @@ import { BranchMenu } from "./BranchMenu";
 import { MergeDialog, PrDialog } from "./PublishDialogs";
 import { matches } from "../lib/platform";
 
-/** Keep draft comments per task across panel unmounts. */
+/** Draft comments per task, kept across panel unmounts and restarts (unsent work the user wrote). */
+const DRAFTS_KEY = "duolo.lineCommentDrafts";
 const drafts = new Map<number, LineComment[]>();
+
+function storedDrafts(): Record<string, LineComment[]> {
+  try {
+    return JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, LineComment[]>;
+  } catch {
+    return {};
+  }
+}
+
+function draftsOf(task: number): LineComment[] {
+  return drafts.get(task) ?? storedDrafts()[task] ?? [];
+}
+
+function keepDrafts(task: number, list: LineComment[]) {
+  drafts.set(task, list);
+  try {
+    const all = storedDrafts();
+    if (list.length > 0) all[task] = list;
+    else delete all[task];
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
+  } catch {
+    // Storage may be unavailable: the drafts still last until Duolo quits.
+  }
+}
 
 /** A flattened diff row for range selection. */
 type Row = { kind: "hunk"; section: string; at: string } | { kind: "line"; line: DiffLine };
@@ -56,11 +81,11 @@ export function ChangesPanel({
   const [failure, setFailure] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
-  const [comments, setCommentsState] = useState<LineComment[]>(() => drafts.get(task.id) ?? []);
+  const [comments, setCommentsState] = useState<LineComment[]>(() => draftsOf(task.id));
   const [sent, setSent] = useState(false);
   const [dialog, setDialog] = useState<"merge" | "pr" | null>(null);
   const setComments = (list: LineComment[]) => {
-    drafts.set(task.id, list);
+    keepDrafts(task.id, list);
     setCommentsState(list);
   };
 

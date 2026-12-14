@@ -192,11 +192,16 @@ jobs:
           7z e -y conpty.nupkg runtimes/win-x64/native/conpty.dll -ocrates/duolo-app/gen/conpty
           7z e -y conpty.nupkg build/native/runtimes/x64/OpenConsole.exe -ocrates/duolo-app/gen/conpty/x64
           test -s crates/duolo-app/gen/conpty/conpty.dll && test -s crates/duolo-app/gen/conpty/x64/OpenConsole.exe
+      # The `duolo` command for cmd.exe and PowerShell (crates/duolo-console): the app copies it into ~/.duolo/bin.
+      - name: duolo command
+        run: |
+          cargo build --release -p duolo-console
+          cp target/release/duolo-console.exe crates/duolo-app/gen/
       # 版本号和自动更新的包同 Mac 版。
       - name: 打包
         working-directory: app
         run: |
-          config='{"bundle":{"resources":{"gen/conpty/conpty.dll":"conpty.dll","gen/conpty/x64/OpenConsole.exe":"x64/OpenConsole.exe"}}}'
+          config='{"bundle":{"resources":{"gen/conpty/conpty.dll":"conpty.dll","gen/conpty/x64/OpenConsole.exe":"x64/OpenConsole.exe","gen/duolo-console.exe":"duolo-console.exe"}}}'
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             config=$(jq -c --arg v "${GITHUB_REF#refs/tags/v}" '.version = $v' <<< "$config")
           fi

@@ -1689,6 +1689,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "duolo-console"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "duolo-core"
 version = "0.1.0"
 dependencies = [

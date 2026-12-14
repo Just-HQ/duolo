@@ -24,10 +24,10 @@
 - **装在哪里**：macOS 是 `/Applications`（不可写时 `~/Applications`，`--dir` 可改）；Linux 是 `~/.local/share/duolo/Duolo.AppImage`
   （文件名不带版本号，自动更新原地替换），加一个 `~/.local/share/applications/duolo.desktop`；Windows 是安装程序的默认位置
   `%LOCALAPPDATA%\Duolo`（静默安装 `/S`）。
-- **`duolo` 命令**：写 `~/.duolo/bin/duolo`（Windows 是 `duolo.cmd`），内容和桌面应用每次启动时写的完全一样（`platform::install_cli`），
+- **`duolo` 命令**：写 `~/.duolo/bin/duolo`（Windows 是 `duolo.cmd`；`duolo.exe` 由桌面应用第一次启动时补上），内容和桌面应用每次启动时写的完全一样（`platform::install_cli`），
   然后加到 PATH：macOS / Linux 上 `~/.local/bin` 在 PATH 里就放个链接，否则在 shell 配置文件末尾加一行（行尾带 `# duolo-install`，卸载时按它删）；
   Windows 上改用户的 PATH 环境变量。
-- **卸载**：删应用、`duolo` 命令和 PATH 里加的那一行；`~/.duolo`（任务、设置、账号）保留。
+- **卸载**：删应用、`duolo` 命令（Windows 上连同 `duolo.exe`、`duolo.target`）和 PATH 里加的那一行；`~/.duolo`（任务、设置、账号）保留。
 - **文案**：`locales/*.json` 的 `install.*`，`node server/scripts/install-messages.mjs` 把脚本用到的键复制进脚本，`app/scripts/check-i18n.mjs` 检查是否最新。
   语言取 Duolo 设置里选的，其次是系统语言。
 - **测试**：`server/test/install.test.ts` 用假的发布（`file://`）在 macOS / Linux 上跑完整流程；CI 里还跑 shellcheck 和 PowerShell 语法检查。

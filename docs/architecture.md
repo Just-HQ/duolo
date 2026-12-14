@@ -18,6 +18,7 @@
 | `app/` | 桌面应用界面（React + xterm.js）：侧边栏、首页、任务页、语音 | 只通过 Tauri 命令访问后端 |
 | `duolo-tui` | 终端界面（`duolo tui`，适合 SSH）：自己做 VT 合成 | engine、voice、ratatui |
 | `duolo-cli` | `duolo` 命令行入口，默认打开桌面应用 | 以上全部 |
+| `duolo-console` | Windows 上的 `duolo.exe`：把输入输出交给 `Duolo.exe __cli`（窗口程序经 cmd.exe 拿不到） | 无 |
 
 依赖只能自上而下：`core` 不依赖任何人，`engine` 不依赖 UI。
 
@@ -218,9 +219,13 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - **在哪里做**：每次在项目里新建任务（默认）；发进一个已有的任务接着对话（`Automation.task`，像用户发消息一样用
   `Engine::send_message`）；不针对哪个项目的，放在专门的项目里（`~/DuoloProjects/Automations`，第一次用时新建，
   记在 `State.automations_project`），这些任务不混进用户的代码项目。界面上是一个单独的页面（侧边栏顶部的闹钟），按在哪里做分组。
-- **Agent 在对话里建**：桌面应用启动时在 `~/.duolo/bin` 放一个叫 `duolo` 的小脚本（Windows 是 `duolo.cmd`），带上 `__cli`
+- **Agent 在对话里建**：桌面应用启动时在 `~/.duolo/bin` 放一个叫 `duolo` 的小脚本（Windows 上还有 `duolo.cmd`，安装版再加一个 `duolo.exe`，见下），带上 `__cli`
   运行桌面应用自己，命令都在 `duolo-cli` 库里；这个目录排在 Agent 的 PATH 最前面，不用另外装命令行。命令行按 `DUOLO_TASK_ID`
   （或当前目录在哪个任务的工作目录里）认出当前任务和项目，`--here` 发进当前任务，`--no-project` 不针对项目。
+  Windows 的正式版是窗口程序，cmd.exe 启动窗口程序时不交给它标准输出，经 `duolo.cmd` 运行时输出进了管道或文件就丢了
+  （`duolo ls > a.txt`、Agent 在 PowerShell 里读输出）。所以安装包在应用旁边带一个很小的控制台程序 `duolo-console.exe`
+  （`crates/duolo-console`，不依赖别的 crate），应用启动时把它复制成 `bin/duolo.exe`，旁边的 `duolo.target` 写应用的路径；
+  cmd.exe 和 PowerShell 先找 `.exe`，它把输入输出交给 `应用 __cli 参数…`，等它结束、返回它的退出码。
   插件用 `instructions_args` 把怎么用这个命令追加到 Agent 的系统提示里（Claude 是 `--append-system-prompt`）；
   没有"追加"这种参数的 Agent 不写，免得换掉用户自己的设置。
 

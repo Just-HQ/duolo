@@ -389,15 +389,23 @@ pub fn invoked_as_cli(argv0: &std::ffi::OsStr) -> bool {
 /// folder on their PATH, so `duolo automation add` and the like work in a conversation. Rewritten on every start, so
 /// it follows the app when it moves.
 ///
-/// Windows gets `duolo.cmd` for cmd.exe and PowerShell, and also the sh script, as npm does for its commands: Claude
-/// Code and Codex run commands in Git Bash there, which doesn't find `duolo.cmd` by the name `duolo`.
+/// Windows gets `duolo.exe` (or, without it, `duolo.cmd`) for cmd.exe and PowerShell, and also the sh script, as npm
+/// does for its commands: Claude Code and Codex run commands in Git Bash there, which doesn't find `duolo.cmd` by the
+/// name `duolo`.
 pub fn install_cli(dir: &Path, exe: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
+    let console = exe.with_file_name(CONSOLE_PROGRAM);
     let exe = exe.display().to_string();
     if cfg!(windows) {
         // `%` is written `%%` in a batch file.
         let script = format!("@\"{}\" {} %*\r\n@exit /b %ERRORLEVEL%\r\n", exe.replace('%', "%%"), duolo_cli::CLI_ARG);
         write_if_changed(&dir.join("duolo.cmd"), &script)?;
+        // `duolo.exe` comes before `duolo.cmd` for cmd.exe and PowerShell, and passes the app its output (see the
+        // duolo-console crate). Installed builds have it next to the app.
+        if console.is_file() {
+            write_if_changed(&dir.join("duolo.target"), &exe)?;
+            copy_if_changed(&console, &dir.join("duolo.exe"))?;
+        }
     }
     let file = dir.join("duolo");
     write_if_changed(&file, &sh_script(&exe))?;
@@ -418,6 +426,26 @@ fn sh_script(exe: &str) -> String {
         "#!/bin/sh\n# Duolo's command line, written by the desktop app.\nexec {quoted} {} \"$@\"\n",
         duolo_cli::CLI_ARG
     )
+}
+
+/// The console program the Windows installer puts next to the app (the duolo-console crate), copied into the
+/// `duolo` command's folder as `duolo.exe`.
+const CONSOLE_PROGRAM: &str = "duolo-console.exe";
+
+/// Copies `from` over `to` unless it is already the same. A `duolo` command running at that moment keeps its copy
+/// in use: the new one goes in on the next start, and the old one meanwhile still runs the app in `duolo.target`.
+fn copy_if_changed(from: &Path, to: &Path) -> io::Result<()> {
+    let bytes = std::fs::read(from)?;
+    if std::fs::read(to).is_ok_and(|old| old == bytes) {
+        return Ok(());
+    }
+    let tmp = to.with_extension("new");
+    std::fs::write(&tmp, &bytes)?;
+    if let Err(err) = duolo_core::store::replace_file(&tmp, to) {
+        let _ = std::fs::remove_file(&tmp);
+        eprintln!("cannot update {}: {err}", to.display());
+    }
+    Ok(())
 }
 
 fn write_if_changed(file: &Path, text: &str) -> io::Result<()> {
@@ -1396,6 +1424,24 @@ mod windows_cli_tests {
             .unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(String::from_utf8_lossy(&out.stdout), "__cli|automation|add|a b|", "{stderr}");
+    }
+
+    /// An installed build has the console program next to the app: it becomes `duolo.exe`, set to run the app.
+    #[test]
+    fn copies_the_console_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("Duolo.exe");
+        std::fs::write(&exe, "app").unwrap();
+        let bin = dir.path().join("bin");
+        install_cli(&bin, &exe).unwrap();
+        assert!(!bin.join("duolo.exe").exists());
+        std::fs::write(dir.path().join(super::CONSOLE_PROGRAM), "console v1").unwrap();
+        install_cli(&bin, &exe).unwrap();
+        std::fs::write(dir.path().join(super::CONSOLE_PROGRAM), "console v2").unwrap();
+        install_cli(&bin, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(bin.join("duolo.exe")).unwrap(), "console v2");
+        assert_eq!(std::fs::read_to_string(bin.join("duolo.target")).unwrap(), exe.display().to_string());
+        assert!(!bin.join("duolo.new").exists());
     }
 }
 

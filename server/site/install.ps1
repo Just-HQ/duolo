@@ -466,7 +466,7 @@ function Uninstall-Duolo {
     $found = $true
   }
   $bin = Join-Path (Get-DuoloHome) 'bin'
-  Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin 'duolo.cmd')
+  foreach ($name in 'duolo.cmd', 'duolo.exe', 'duolo.target') { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin $name) }
   $entries = Get-PathEntries (Get-UserPath)
   if ($entries -contains $bin) { Set-UserPath (($entries | Where-Object { $_ -ne $bin }) -join ';') }
   if ($found) { Say "install.uninstalled" @{ path = (Get-DuoloHome) } } else { Say "install.notInstalled" }

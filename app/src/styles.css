@@ -2959,6 +2959,9 @@ body.is-dragging-pane * {
   left: 50%;
   bottom: 24px;
   transform: translateX(-50%);
+  /* Positioned at the middle, it would only get the right half of the terminal to fit in. */
+  width: max-content;
+  max-width: calc(100% - 48px);
   display: flex;
   align-items: center;
   gap: 14px;
@@ -2968,6 +2971,11 @@ body.is-dragging-pane * {
   border-radius: 10px;
   color: var(--muted);
   box-shadow: 0 8px 24px rgba(var(--shadow-rgb), 0.4);
+}
+/* The message wraps, not the buttons: CJK text may break anywhere, squeezing a label onto two lines. */
+.terminal-ended > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .rec-dot {

@@ -66,9 +66,10 @@
   - **没信号时退避兜底**：靠时钟到期的事（状态稳定 1.5 秒、Enter 补按、重试、改动统计、插件的提醒稳定期）没人拉信号。
     刚有变化（或 Agent 刚输出过）的 4 秒内仍每 250 ms 一轮；之后间隔是"距上次变化"的四分之一，最长 5 秒；窗口不在屏幕上
     又没有手机连着时最长 20 秒。`Engine::busy`（状态在稳定、Enter 没按完、审阅在跑）为真时算有变化。
-  - **别的进程的修改先便宜地看**：两轮之间每秒看一次 `Engine::outside_stamp`（`state.json` 和各 Agent 钩子目录的
-    修改时间、大小、inode，只 `stat` 不读文件、不起进程），变了才跑一轮。CLI 的 `duolo new`、`duolo send`、
-    `duolo plan propose` 一秒内生效。
+  - **别的进程的修改先便宜地看**：两轮之间每秒看一次 `Engine::outside_stamp`：`state.json`、各 Agent 的钩子目录，
+    和有 Agent 的任务的 git 指针文件（`duolo_git::refs_paths`，路径找一次缓存起来），都只 `stat` 修改时间、大小、
+    inode，不读文件、不起进程，变了才跑一轮，那一轮再按内容细看（`refs_stamp`）。CLI 的 `duolo new`、`duolo send`、
+    `duolo plan propose`，终端里的提交、切分支、fetch，都在一秒内被看到，和窗口在不在前台无关。
   - **没变就不写**：`live.json` 内容变了才写；桌面运行期间拿着 `live.lock`，命令行看锁有没有人拿判断桌面开没开，
     不再靠每 2 秒重写一次当心跳（文件系统不支持锁时退回心跳）。
   - **跟着的线程也一样**：会话记录线程没新内容时把间隔从 250 ms 翻倍到 5 秒，Agent 在干活时引擎叫醒它

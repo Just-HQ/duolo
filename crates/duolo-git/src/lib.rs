@@ -1148,29 +1148,65 @@ fn git_dir(worktree: &Path) -> Option<PathBuf> {
 /// [`RefsStamp`] of `worktree` for `base`; `None` when its git folder isn't where git usually puts it.
 pub fn refs_stamp(worktree: &Path, base: &str) -> Option<RefsStamp> {
     let taken = std::time::SystemTime::now();
-    let git_dir = git_dir(worktree)?;
-    let common = match std::fs::read_to_string(git_dir.join("commondir")) {
-        Ok(dir) => git_dir.join(dir.trim()),
-        Err(_) => git_dir.clone(),
-    };
-    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
-    let mut refs = vec![
-        common.join("refs").join("heads").join(base),
-        common.join("refs").join("remotes").join("origin").join(base),
-        common.join("refs").join("remotes").join(base),
-        common.join("reftable").join("tables.list"),
-    ];
-    if let Some(branch) = head.trim().strip_prefix("ref:") {
-        refs.push(common.join(branch.trim()));
-    }
+    let found = RefsFiles::find(worktree, base)?;
     // A missing loose ref is in packed-refs (or reftable), stamped below.
     let read = |path: &PathBuf| std::fs::read_to_string(path).ok().map(|text| text.trim().to_string());
-    let refs = std::iter::once(Some(head.trim().to_string())).chain(refs.iter().map(read)).collect();
-    let files =
-        [git_dir.join("FETCH_HEAD"), common.join("FETCH_HEAD"), common.join("packed-refs"), common.join("config")]
-            .map(|path| FileStamp::read(&path));
+    let refs = std::iter::once(Some(found.head)).chain(found.refs.iter().map(read)).collect();
+    let files = found.files.map(|path| FileStamp::read(&path));
     let newest = files.iter().flatten().map(|(_, at)| *at).max();
     Some(RefsStamp { refs, files: files.into_iter().map(|f| f.map(|(stamp, _)| stamp)).collect(), newest, taken })
+}
+
+/// What [`refs_stamp`] looks at.
+struct RefsFiles {
+    head_file: PathBuf,
+    /// HEAD's content: a branch (`ref: refs/heads/…`) or a commit.
+    head: String,
+    /// Read by content.
+    refs: Vec<PathBuf>,
+    /// Stamped by their times, size and inode.
+    files: [PathBuf; 4],
+}
+
+impl RefsFiles {
+    fn find(worktree: &Path, base: &str) -> Option<Self> {
+        let git_dir = git_dir(worktree)?;
+        let common = match std::fs::read_to_string(git_dir.join("commondir")) {
+            Ok(dir) => git_dir.join(dir.trim()),
+            Err(_) => git_dir.clone(),
+        };
+        let head_file = git_dir.join("HEAD");
+        let head = std::fs::read_to_string(&head_file).ok()?.trim().to_string();
+        let mut refs = vec![
+            common.join("refs").join("heads").join(base),
+            common.join("refs").join("remotes").join("origin").join(base),
+            common.join("refs").join("remotes").join(base),
+            common.join("reftable").join("tables.list"),
+        ];
+        if let Some(branch) = head.strip_prefix("ref:") {
+            refs.push(common.join(branch.trim()));
+        }
+        let files =
+            [git_dir.join("FETCH_HEAD"), common.join("FETCH_HEAD"), common.join("packed-refs"), common.join("config")];
+        Some(Self { head_file, head, refs, files })
+    }
+}
+
+/// The files [`refs_stamp`] looks at, for a quicker look than it: only their times, size and inode, no reading.
+/// A different [`RefsGlance`] means git may have done something, and [`refs_stamp`] tells; the same one proves nothing
+/// (two writes within one timestamp tick, or the branch HEAD points at having changed: find the paths again then).
+pub fn refs_paths(worktree: &Path, base: &str) -> Option<Vec<PathBuf>> {
+    let found = RefsFiles::find(worktree, base)?;
+    Some(std::iter::once(found.head_file).chain(found.refs).chain(found.files).collect())
+}
+
+/// See [`refs_paths`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefsGlance(Vec<Option<FileStamp>>);
+
+/// The stamps of `paths` (from [`refs_paths`]): one `stat` each.
+pub fn refs_glance(paths: &[PathBuf]) -> RefsGlance {
+    RefsGlance(paths.iter().map(|path| FileStamp::read(path).map(|(stamp, _)| stamp)).collect())
 }
 
 /// 解析 `git diff --shortstat` 的输出，例如
@@ -1927,6 +1963,24 @@ mod tests {
         git(&wt, &["fetch", "-q", &repo.display().to_string(), &main]).unwrap();
         assert_ne!(stamp(), moved, "fetched");
         assert!(refs_stamp(&repo, &main).is_some(), "the main checkout has one too");
+    }
+
+    /// The quick look sees what the stamp sees, from the same files, without reading them.
+    #[test]
+    fn a_glance_changes_with_what_git_does() {
+        let (_dir, repo, wt) = repo_with_worktree();
+        let main = current_branch(&repo).unwrap();
+        let paths = refs_paths(&wt, &main).expect("a linked worktree has them");
+        let first = refs_glance(&paths);
+        std::fs::write(wt.join("edited.txt"), "1\n").unwrap();
+        git(&wt, &["add", "-A"]).unwrap();
+        assert_eq!(refs_glance(&paths), first, "edits and staging are not looked at");
+        commit_all(&wt, "mine").unwrap();
+        let committed = refs_glance(&paths);
+        assert_ne!(committed, first, "a commit");
+        std::fs::write(repo.join("other.txt"), "1\n").unwrap();
+        commit_all(&repo, "others").unwrap();
+        assert_ne!(refs_glance(&paths), committed, "the base branch moved");
     }
 
     /// A stamp proves nothing while a file it stamps was just written: another write could share its timestamp.

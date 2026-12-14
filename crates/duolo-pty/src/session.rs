@@ -151,7 +151,8 @@ pub struct Session {
     writer: Input,
     /// Set when stopping: the writer thread drops what it hasn't written yet.
     stopping: Arc<AtomicBool>,
-    master: Box<dyn MasterPty + Send>,
+    /// None once closed: on Windows [`Session::stop`] closes the pseudo console first (see there).
+    master: Option<Box<dyn MasterPty + Send>>,
     /// 停止后为 None。
     child: Option<Box<dyn Child + Send + Sync>>,
     tree: ProcessTree,
@@ -260,7 +261,7 @@ impl Session {
             activity,
             writer,
             stopping,
-            master: pair.master,
+            master: Some(pair.master),
             child: Some(child),
             tree,
             pid,
@@ -298,7 +299,9 @@ impl Session {
         if size == self.size {
             return Ok(());
         }
-        self.master.resize(size.to_pty()).context("cannot resize the pseudo terminal")?;
+        if let Some(master) = &self.master {
+            master.resize(size.to_pty()).context("cannot resize the pseudo terminal")?;
+        }
         let (rows, cols) = size.dims();
         self.screen().set_size(rows, cols);
         self.size = size;
@@ -442,6 +445,11 @@ impl Session {
         let Some(mut child) = self.child.take() else { return };
         self.stopping.store(true, Ordering::Relaxed);
         let members = self.tree.members();
+        // Windows has no SIGHUP to send (`ProcessTree::hang_up` does nothing there). Closing the pseudo console is its
+        // hang-up: what runs in it gets CTRL_CLOSE_EVENT (Node takes it as SIGHUP) and can save and quit on its own
+        // before the tree is killed, instead of leaving half a turn or a `.git/index.lock` behind.
+        #[cfg(windows)]
+        drop(self.master.take());
         stop_process(child.as_mut(), &self.tree, members, self.exit.is_some());
         if let Ok(Some(status)) = child.try_wait() {
             self.exit.get_or_insert(Exit { code: status.exit_code(), success: status.success() });
@@ -813,6 +821,64 @@ mod tests {
         assert!(std::fs::rename(&work, dir.path().join("moved")).is_err(), "正在用，不能改名");
         s.stop();
         wait_until(|| std::fs::rename(&work, dir.path().join("moved")).is_ok());
+    }
+
+    /// Smoke test of an agent as Windows users have it: npm's `claude.cmd` shim in front of a Node script, in ConPTY.
+    /// Each step is a bug found by hand on Windows: instructions with line breaks must reach it whole (cmd.exe drops
+    /// them), an Enter written a moment after a paste must arrive on its own (or it's a new line in the input box,
+    /// see `WINDOWS_SUBMIT_DELAY_MS` in duolo-engine), and stopping must let it quit on its own before what it
+    /// started is ended too.
+    #[cfg(windows)]
+    #[test]
+    fn an_npm_installed_agent_gets_its_input_and_stops_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("node_modules").join("fake-agent");
+        std::fs::create_dir_all(&package).unwrap();
+        let script = r#"
+            const fs = require("fs");
+            const log = (entry) => fs.appendFileSync(process.env.AGENT_LOG, JSON.stringify(entry) + "\n");
+            log({ args: process.argv.slice(2) });
+            const helper = require("child_process").spawn("ping", ["-n", "60", "127.0.0.1"], { stdio: "ignore" });
+            log({ helper: helper.pid });
+            process.on("SIGHUP", () => { log({ hangup: true }); process.exit(0); });
+            process.stdin.setRawMode(true);
+            process.stdin.on("data", (data) => log({ input: data.toString() }));
+            process.stdout.write("\x1b[?2004hready> ");
+        "#;
+        std::fs::write(package.join("cli.js"), script).unwrap();
+        // What npm's cmd-shim writes (trimmed to the line Duolo reads).
+        let shim =
+            "@ECHO off\r\nSETLOCAL\r\nSET dp0=%~dp0\r\n\"node\"  \"%dp0%\\node_modules\\fake-agent\\cli.js\" %*\r\n";
+        let program = dir.path().join("claude.cmd");
+        std::fs::write(&program, shim).unwrap();
+        let log = dir.path().join("agent.log");
+        let mut spec = spec(program.to_str().unwrap(), &["--append-system-prompt", "line one\nline two"]);
+        spec.env.push(("AGENT_LOG".into(), log.display().to_string()));
+        let entries = || -> Vec<serde_json::Value> {
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+        };
+
+        let mut s = Session::spawn(spec).unwrap();
+        wait_until(|| s.with_screen(|scr| scr.contents().contains("ready>")));
+        let all = entries();
+        assert_eq!(all[0]["args"], serde_json::json!(["--append-system-prompt", "line one\nline two"]));
+        let helper = all.iter().find_map(|e| e["helper"].as_u64()).expect("the agent started a helper") as u32;
+
+        s.paste("first line\nsecond line").unwrap();
+        thread::sleep(Duration::from_millis(300));
+        s.write(b"\r").unwrap();
+        wait_until(|| entries().iter().any(|e| e["input"] == "\r"));
+        let typed: String = entries().iter().filter_map(|e| e["input"].as_str().map(String::from)).collect();
+        assert!(typed.contains("second line"), "{typed:?}");
+
+        s.stop();
+        assert!(entries().iter().any(|e| e["hangup"] == true), "it was asked to quit before being ended");
+        let running = |pid: u32| {
+            let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output();
+            String::from_utf8_lossy(&out.unwrap().stdout).contains(&pid.to_string())
+        };
+        wait_until(|| !running(helper));
     }
 
     #[test]

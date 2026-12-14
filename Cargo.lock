@@ -1893,6 +1893,7 @@ dependencies = [
  "anyhow",
  "duolo-core",
  "portable-pty",
+ "serde_json",
  "tempfile",
  "vt100",
 ]

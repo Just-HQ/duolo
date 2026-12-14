@@ -53,7 +53,7 @@ header strong{color:#f2f2f2;font-size:14px}
 .call-head .grow{flex:1}
 .call-body{border-top:1px solid #2a2a2a}
 .call-body .sql{border-radius:0}
-.chev{transition:transform .15s}.chev.open{transform:rotate(90deg)}
+.chev{display:flex;transition:transform .15s}.chev.open{transform:rotate(90deg)}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:5px 12px;border-top:1px solid #2a2a2a;font-size:12px;font-variant-numeric:tabular-nums}
 .grid span+span{text-align:right}
 .grid.head{color:#a3a3a3}
@@ -80,13 +80,36 @@ header strong{color:#f2f2f2;font-size:14px}
 .panel-head .x{display:flex;padding:4px;border-radius:5px;color:#a3a3a3;margin-left:auto}
 .panel-scroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
 .conns{padding:10px 14px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid #2a2a2a}
-.conn{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.conn .name{font-weight:600;color:#f2f2f2}
-.seg{display:flex;padding:2px;border-radius:6px;background:#232323;border:1px solid #303030;margin-left:auto}
+.conn-row{display:flex;align-items:center;gap:8px}
+.picker{position:relative;flex:1;min-width:0}
+.select{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:6px;background:#232323;border:1px solid #343434;color:#a3a3a3}
+.select:hover{border-color:#4a4a4a}
+.select .name,.menu-item .name{font-weight:600;color:#f2f2f2}
+.select .down{margin-left:auto;display:flex;color:#767676}
+.menu{position:absolute;top:calc(100% + 4px);left:0;right:-150px;z-index:5;background:#262626;border:1px solid #343434;border-radius:8px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.menu-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px;color:#a3a3a3}
+.menu-item:hover{background:#2e2e2e}
+.menu-item.on{background:#2e2e2e}
+.menu-item .lvl{margin-left:auto;font-size:12px;color:#767676}
+.menu-item .lvl.read{color:#cfcfcf}
+.menu-item .lvl.write{color:#ffa198}
+.menu-foot{margin-top:4px;padding:6px 8px 4px;border-top:1px solid #333;color:#767676;font-size:12px}
+.seg{display:flex;padding:2px;border-radius:6px;background:#232323;border:1px solid #303030;flex:none}
 .seg a{padding:2px 8px;border-radius:4px;font-size:12px;color:#767676}
 .seg a.on{background:#343434;color:#f2f2f2}
 .seg a.on.danger{color:#ffa198}
 .asking{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;background:rgba(210,153,34,.1);color:#e3b341;font-size:12px}
+.tlist{border:1px solid #2a2a2a;border-radius:8px;overflow:hidden}
+.trow{display:flex;align-items:center;gap:8px;padding:6px 10px;color:#cfcfcf;border-top:1px solid #2a2a2a}
+.trow:first-child{border-top:0}
+.trow:hover{background:#222}
+.trow.on{background:#232323;color:#f2f2f2}
+.trow .n{font:12px ui-monospace,"SF Mono",Menlo,monospace}
+.trow .count{margin-left:auto;color:#767676;font-size:12px;font-variant-numeric:tabular-nums}
+.tdetail{background:#1f1f1f;border-top:1px solid #2a2a2a}
+.tdetail.cols .col{padding-left:32px}
+.tdetail .acts{display:flex;gap:14px;padding:6px 10px 8px 32px;font-size:12px;border-top:1px solid #2a2a2a}
+.tdetail .acts a{display:flex;align-items:center;gap:4px}
 .asking span{flex:1}.asking a{color:#f2f2f2;font-weight:600}
 .pending{margin:10px 14px 0;padding:10px;border-radius:8px;border:1px solid rgba(210,153,34,.5);background:rgba(210,153,34,.08);display:flex;flex-direction:column;gap:6px}
 .pending .sql{background:none;padding:0;font-size:11.5px}
@@ -108,14 +131,9 @@ header strong{color:#f2f2f2;font-size:14px}
 .result-head{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px;color:#a3a3a3;background:#1f1f1f}
 .result-head a{margin-left:auto;display:flex;align-items:center;gap:4px}
 .result .grid{padding:5px 10px}
-.tables{display:flex;flex-wrap:wrap;gap:6px}
-.tables a{padding:2px 8px;border-radius:5px;font:12px ui-monospace,"SF Mono",Menlo,monospace;background:#232323;color:#cfcfcf;border:1px solid #303030}
-.tables a.on{background:#343434;color:#f2f2f2;border-color:#4a4a4a}
-.tables a span{color:#767676}
 .cols .col{display:flex;align-items:center;gap:8px;padding:4px 10px;border-top:1px solid #2a2a2a;font-size:12px}
 .cols .col .n{width:96px;flex:none}
 .cols .col .ty{flex:1;min-width:0;color:#a3a3a3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.panel-foot{padding:8px 14px;border-top:1px solid #2a2a2a;color:#767676;font-size:12px}
 </style>
 </head>
 <body>
@@ -129,8 +147,9 @@ header strong{color:#f2f2f2;font-size:14px}
 2. 展开或收起查询卡片
 3. 右侧「Agent 的查询」里点「发给 Agent」，再点发送
 4. 对写操作点「允许执行」或「拒绝」
-5. 切到「表」看外键和索引，切到「编辑器」重跑 Agent 的 SQL
-6. 右上角数据库图标开关面板；左下角「重新演示」</div>
+5. 右侧顶部的下拉框切换连接，旁边改这个任务的权限
+6. 切到「表」点一张表展开字段，切到「编辑器」重跑 Agent 的 SQL
+7. 右上角数据库图标开关面板；左下角「重新演示」</div>
 </div>
 <script>
 // A self-contained, clickable prototype: one state object, re-rendered on every action.
@@ -172,6 +191,7 @@ const icon = {
   db: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/></svg>',
   table: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/></svg>',
   chev: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#767676" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+  down: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
   x: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
   up: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>',
   lock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e3b341" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
@@ -197,7 +217,9 @@ const fresh = () => ({
   write: null,
   editorSql: SQL.q,
   editorRan: false,
-  table: "device",
+  table: "device", // the table opened in the list, or null
+  conn: "duolo", // the connection the panel shows
+  menuOpen: false,
   panelOpen: true,
 });
 let s = fresh();
@@ -232,7 +254,10 @@ const actions = {
   togglePanel: () => set({ panelOpen: !s.panelOpen }),
   showQueries: () => set({ panelOpen: true, tab: "queries" }),
   tab: (id) => set({ tab: id }),
-  table: (name) => set({ table: name }),
+  table: (name) => set({ table: s.table === name ? null : name }),
+  toggleMenu: () => set({ menuOpen: !s.menuOpen }),
+  pickConn: (id) => set({ conn: id, menuOpen: false }),
+  peek: (name) => set({ tab: "editor", editorSql: `SELECT *\nFROM ${name}\nLIMIT 100`, editorRan: false }),
   run: () => set({ editorRan: true }),
   attach: (label) => set({ attached: label }),
   detach: () => set({ attached: null }),
@@ -255,7 +280,10 @@ const actions = {
 
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-act]");
+  // A click anywhere outside the connection picker closes its menu.
+  if (s.menuOpen && !e.target.closest(".picker")) s = { ...s, menuOpen: false };
   if (el) actions[el.dataset.act](el.dataset.arg);
+  else render();
 });
 
 const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -330,6 +358,8 @@ function panel() {
   const list = entries();
   const writePending = s.step >= 2 && s.write === null;
   const tabs = [["queries", "Agent 的查询" + (list.length ? " " + list.length : "")], ["editor", "编辑器"], ["tables", "表"]];
+  const cur = CONNS.find((c) => c.id === s.conn);
+  const levelName = (level) => LEVELS.find(([id]) => id === level)[1];
   let pane = "";
   if (s.tab === "queries") {
     pane = list.length === 0
@@ -343,39 +373,46 @@ function panel() {
         </div>`).join("");
   } else if (s.tab === "editor") {
     pane = `<div class="pane">
-      <div class="card-title" style="font-size:12px"><span class="muted">连接</span><span class="chip" style="font-family:inherit">duolo</span><span class="dim" style="margin-left:auto">你在这里运行的 SQL 不受任务权限限制</span></div>
+      <div class="dim" style="font-size:12px">在 ${cur.name} 上运行 · 你在这里运行的 SQL 不受任务权限限制</div>
       <div class="editor">${esc(s.editorSql)}</div>
       <div class="btns" style="align-items:center"><a class="btn primary" data-act="run" style="display:flex;align-items:center;gap:6px">${icon.play}运行</a><span class="dim" style="font-size:12px">⌘↵</span></div>
       ${when(s.editorRan, `<div class="result"><div class="result-head"><span>4 行 · 29 ms</span><a data-act="attach" data-arg="编辑器结果 · duolo · 4 行">${icon.msg}发给 Agent</a></div>${grid()}</div>`)}
     </div>`;
   } else {
-    pane = `<div class="pane">
-      <div class="tables">${TABLES.map(([name, n]) => `<a class="${s.table === name ? "on" : ""}" data-act="table" data-arg="${name}">${name} <span>${n}</span></a>`).join("")}</div>
-      ${s.table === "device" ? `<div class="result cols">
-        <div class="result-head"><strong class="mono" style="color:#f2f2f2">device</strong><span class="dim">约 3.4k 行 · 12 列</span><a data-act="attach" data-arg="表结构 · device · 12 列">${icon.msg}问 Agent 这张表</a></div>
-        ${COLUMNS.map(([n, ty, tags]) => `<div class="col"><span class="n mono">${n}</span><span class="ty">${ty}</span>${(tags || []).map(([k, t]) => `<span class="tag ${k}">${t}</span>`).join("")}</div>`).join("")}
-      </div>` : `<div class="empty" style="border:1px dashed #343434;border-radius:8px">原型里只展开了 device 这张表</div>`}
+    const detail = (name) => `<div class="tdetail cols">
+      ${name === "device"
+        ? COLUMNS.map(([n, ty, tags]) => `<div class="col"><span class="n mono">${n}</span><span class="ty">${ty}</span>${(tags || []).map(([k, t]) => `<span class="tag ${k}">${t}</span>`).join("")}</div>`).join("")
+        : `<div class="col dim">原型里只展开了 device 这张表</div>`}
+      <div class="acts"><a data-act="attach" data-arg="表结构 · ${name}">${icon.msg}问 Agent 这张表</a><a data-act="peek" data-arg="${name}">${icon.open}查看前 100 行</a></div>
     </div>`;
+    pane = s.conn !== "duolo"
+      ? `<div class="empty">原型里只有 duolo 的表</div>`
+      : `<div class="pane"><div class="tlist">${TABLES.map(([name, n]) => `
+          <a class="trow ${s.table === name ? "on" : ""}" data-act="table" data-arg="${name}"><span class="chev ${s.table === name ? "open" : ""}">${icon.chev}</span>${icon.table}<span class="n">${name}</span><span class="count">${n} 行</span></a>
+          ${when(s.table === name, detail(name))}`).join("")}
+        </div></div>`;
   }
   return `
   <aside class="panel">
     <div class="panel-head">${icon.db}<strong>数据</strong><span class="dim" style="font-size:12px">项目 duolo 的 3 个连接</span><a class="x" title="收起" data-act="togglePanel">${icon.x}</a></div>
     <div class="panel-scroll">
       <div class="conns">
-        <div class="dim" style="font-size:12px">这个任务能用的连接</div>
-        ${CONNS.map((c) => `
-          <div class="conn">
-            <span class="name">${c.name}</span><span class="dim" style="font-size:12px">${c.kind}</span><span class="tag ${c.prod ? "prod" : ""}">${c.env}</span>
-            <div class="seg">${LEVELS.map(([lv, label]) => `<a class="${s.access[c.id] === lv ? "on" : ""} ${c.prod && lv === "write" ? "danger" : ""}" data-act="level" data-arg="${c.id}:${lv}">${label}</a>`).join("")}</div>
+        <div class="conn-row">
+          <div class="picker">
+            <a class="select" data-act="toggleMenu">${icon.db}<span class="name">${cur.name}</span><span style="font-size:12px">${cur.kind}</span><span class="tag ${cur.prod ? "prod" : ""}">${cur.env}</span><span class="down">${icon.down}</span></a>
+            ${when(s.menuOpen, `<div class="menu">
+              ${CONNS.map((c) => `<a class="menu-item ${c.id === s.conn ? "on" : ""}" data-act="pickConn" data-arg="${c.id}"><span class="name">${c.name}</span><span style="font-size:12px">${c.kind}</span><span class="tag ${c.prod ? "prod" : ""}">${c.env}</span><span class="lvl ${s.access[c.id]}">本任务${levelName(s.access[c.id])}</span></a>`).join("")}
+              <div class="menu-foot">添加或管理连接在「项目设置 › 数据库」</div>
+            </div>`)}
           </div>
-          ${when(c.id === "duolo" && s.request === "pending", `<div class="asking"><span>Agent 请求只读</span><a data-act="allowRead">允许</a></div>`)}
-        `).join("")}
+          <div class="seg" title="这个任务对 ${cur.name} 的权限">${LEVELS.map(([lv, label]) => `<a class="${s.access[cur.id] === lv ? "on" : ""} ${cur.prod && lv === "write" ? "danger" : ""}" data-act="level" data-arg="${cur.id}:${lv}">${label}</a>`).join("")}</div>
+        </div>
+        ${when(s.request === "pending", `<div class="asking"><span>Agent 请求只读 duolo</span><a data-act="allowRead">允许</a></div>`)}
       </div>
       ${when(writePending, `<div class="pending"><div class="warn" style="font-weight:600">待你确认 · 写操作</div><div class="sql">${esc(SQL.w)}</div><div class="muted" style="font-size:12px">试跑：将影响 46 行</div><div class="btns"><a class="btn primary small" data-act="allowWrite">允许执行</a><a class="btn small" data-act="denyWrite">拒绝</a></div></div>`)}
       <div class="tabs">${tabs.map(([id, label]) => `<a class="${s.tab === id ? "on" : ""}" data-act="tab" data-arg="${id}">${label}</a>`).join("")}</div>
       ${pane}
     </div>
-    <div class="panel-foot">添加连接、项目默认权限在「项目设置 › 数据库」</div>
   </aside>`;
 }
 

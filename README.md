@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>Every coding agent on your computer, run from one place.</b><br>Claude Code, Codex, Gemini CLI, GitHub Copilot and 12 more, side by side, with the subscriptions you already pay for.<br>One writes, another reviews, and Duolo Bot keeps every task moving.<br>Native Rust, not Electron: a seventh of the size or less, and about a third of the memory.</p>
+<p align="center"><b>Every coding agent on your computer, run from one place.</b><br>Claude Code, Codex, Gemini CLI, GitHub Copilot and 12 more, side by side, with the subscriptions you already pay for.<br>One writes, another reviews, and Duolo Bot keeps every task moving.<br>Native Rust, not Electron: a seventh of the size or less, a third of the memory and half the CPU.</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>
@@ -36,7 +36,7 @@ Pinned at the top of the sidebar, Duolo Bot is where you start. Tell it what you
 
 ### Light enough to leave running
 
-Duolo is a Rust core in a Tauri shell that uses the system's own WebView, and its phone apps are native Swift and Kotlin. That makes it a fraction of the size of tools built on Electron and React Native: a 33 MB download on a Mac and 12 MB on Windows, 10.5 MB on iPhone and 4.5 MB on Android. With ten Claude Code tasks open it uses about 170–270 MB of memory: a third of what Orca uses for the same tasks, and under a quarter with the window hidden. Idle tasks stay cheap. When the window is hidden, its animations, timers and screen updates stop, and a task's changes are counted again only when something could have changed them, so the CPU and GPU go to your agents. Background checks, such as finding task folders whose build output takes disk space, are plain code and cost no tokens.
+Duolo is a Rust core in a Tauri shell that uses the system's own WebView, and its phone apps are native Swift and Kotlin. That makes it a fraction of the size of tools built on Electron and React Native: a 33 MB download on a Mac and 12 MB on Windows, 10.5 MB on iPhone and 4.5 MB on Android. With ten Claude Code tasks open it uses 160–370 MB of memory, a third to a sixth of what Orca uses for the same tasks, and about half its CPU. Idle tasks stay cheap. When the window is hidden, its animations, timers and screen updates stop, and a task's changes are counted again only when something could have changed them, so the CPU and GPU go to your agents. Background checks, such as finding task folders whose build output takes disk space, are plain code and cost no tokens.
 
 ### And more
 
@@ -51,22 +51,35 @@ Every feature, shortcut and setting is in the [Guide](docs/guide.md).
 
 ## Duolo vs. Orca and T3 Code
 
-[Orca](https://github.com/stablyai/orca) and [T3 Code](https://github.com/pingdotgg/t3code) are good open-source tools, and switching is cheap. All three run the agents' real CLIs with your own subscriptions, in git worktrees, with a phone app. Duolo can use the accounts you're already signed in to in Orca, and you can keep both installed while you try it. Where Duolo is ahead: it is a fraction of their size, it uses about a third of the memory, and it does more of the work around the agents for you.
+[Orca](https://github.com/stablyai/orca) and [T3 Code](https://github.com/pingdotgg/t3code) are good open-source tools, and switching is cheap. All three run the agents' real CLIs with your own subscriptions, in git worktrees, with a phone app. Duolo can use the accounts you're already signed in to in Orca, and you can keep both installed while you try it. Where Duolo is ahead: it is a fraction of their size, it uses a third of the memory and half the CPU, and it does more of the work around the agents for you.
 
-### A fraction of the size and memory
+### A fraction of the size
 
 | | Duolo | Orca | T3 Code |
 |---|---|---|---|
 | Download, macOS | **33 MB** | 262 MB (8×) | 249 MB (7.5×) |
 | Download, Windows | **12 MB** | 208 MB (17×) | 415 MB (34×) |
 | Installed on a Mac | **75 MB** | 650 MB (9×) | 636 MB (8.5×) |
-| Memory with 10 Claude Code tasks | **170–270 MB** | 770–810 MB (3–4.5×) | Not measured |
 | iPhone app | **10.5 MB** | 37.6 MB (3.6×) | 126.7 MB (12×) |
 | Android app | **4.5 MB** | 127 MB (28×) | 148 MB (33×) |
 | Desktop app built on | Rust and the system WebView | Electron | Electron |
 | Phone app built on | Native Swift and Kotlin | React Native | React Native |
 
 Why the gap: an Electron app ships its own copy of Chromium and Node.js and runs its window in them. Duolo's core is Rust, and its window uses the WebView the system already has (WebKit on macOS and Linux, WebView2 on Windows). On the phone, a React Native app carries a JavaScript engine, the React Native runtime and its native modules, and on Android one copy of the native parts for each of four CPU types; Duolo's apps are plain Swift and Kotlin.
+
+### Less memory and CPU while it runs
+
+Against Orca on the same Mac, with the same Claude Code tasks (we haven't measured T3 Code):
+
+| | Duolo | Orca |
+|---|---|---|
+| Memory, 10–16 tasks | **160–370 MB** | 940–1,060 MB (3–6×) |
+| CPU, tasks idle, on average | **1.3%** | 2.6% (2×) |
+| CPU, three agents working | **3.5%** | 9.9% (2.8×) |
+| GPU, tasks idle | **0%** | 0–1% |
+| From launch to your tasks on screen | **1.0 s** | 1.6 s |
+
+Duolo stays quiet while nothing changes: it updates the window when an agent writes or a task's state moves, not on a fixed beat, and it counts a task's changes again only when something could have changed them.
 
 ### The same basics, and more on top
 
@@ -92,7 +105,7 @@ Why the gap: an Electron app ships its own copy of Chromium and Node.js and runs
 | Bots in Slack, GitHub and Linear | – | ✓ | – |
 | Web client | – | – | ✓ |
 
-Download sizes are for Duolo 0.2.30 (one Mac build for both Apple silicon and Intel), Orca 1.4.309 and T3 Code 0.1.16 (Apple silicon Mac builds). Installed sizes are Duolo 0.2.32, Orca 1.4.301 and T3 Code 0.1.16 on an Apple silicon Mac. Memory was measured on an Apple silicon Mac with [scripts/measure-resources.py](scripts/measure-resources.py): Duolo 0.2.32 and Orca 1.4.301, each started fresh with an empty data folder, ten tasks each running Claude Code that had answered one message, with the window in front, covered or hidden. Phone sizes are the App Store size and the universal APK on GitHub (Google Play downloads only the part for your phone, which is smaller for the React Native apps). Features are taken from each project's README and website in December 2026; "–" means we couldn't find it there. They move fast, so check their sites for the latest.
+Download sizes are for Duolo 0.2.30 (one Mac build for both Apple silicon and Intel), Orca 1.4.309 and T3 Code 0.1.16 (Apple silicon Mac builds). Installed sizes are Duolo 0.2.32, Orca 1.4.301 and T3 Code 0.1.16 on an Apple silicon Mac. Memory, CPU, GPU and startup were measured on an Apple silicon Mac with [scripts/measure-resources.py](scripts/measure-resources.py), Duolo 0.2.34 against Orca 1.4.301, each started fresh with an empty data folder and ten tasks running Claude Code that had answered one message. Each number is 60 seconds of the app's own processes and the git commands it runs, not the agents, with the window in front, covered or hidden. Duolo's memory is 160 MB with no task open and 320–370 MB with a task's terminal on screen (16 tasks); Orca's stayed at 940–1,060 MB whatever its window showed. Idle CPU averages ten minutes of Duolo (0.3–0.5% in most, about 4% in a minute when it recounts changes) and five of Orca (1.3–2.2% in most, up to 6.7%). "Working" is three agents each running a command that prints a line every second, with the windows hidden. Startup is the middle of five launches; an agent started then also waits for your login shell's variables, as it would in a terminal. Phone sizes are the App Store size and the universal APK on GitHub (Google Play downloads only the part for your phone, which is smaller for the React Native apps). Features are taken from each project's README and website in December 2026; "–" means we couldn't find it there. They move fast, so check their sites for the latest.
 
 ## Install
 

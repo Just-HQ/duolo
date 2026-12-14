@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>电脑上所有的编程 Agent，在一个地方指挥。</b><br>Claude Code、Codex、Gemini CLI、GitHub Copilot 等 16 种 Agent 并排干活，用的是你已经在付费的订阅。<br>一个写，一个审；Duolo Bot 推着每个任务往前走。<br>原生 Rust，不是 Electron：体积不到同类 Electron 工具的七分之一，内存约三分之一。</p>
+<p align="center"><b>电脑上所有的编程 Agent，在一个地方指挥。</b><br>Claude Code、Codex、Gemini CLI、GitHub Copilot 等 16 种 Agent 并排干活，用的是你已经在付费的订阅。<br>一个写，一个审；Duolo Bot 推着每个任务往前走。<br>原生 Rust，不是 Electron：体积不到同类 Electron 工具的七分之一，内存约三分之一，CPU 约一半。</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>
@@ -36,7 +36,7 @@ Duolo Bot 置顶在侧边栏最上面，是你开始干活的地方。告诉它�
 
 ### 轻到可以一直开着
 
-Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView；手机端是原生的 Swift 和 Kotlin。所以它的体积只是 Electron、React Native 做的同类工具的零头：安装包 Mac 上 33 MB、Windows 上 12 MB，iPhone 版 10.5 MB、Android 版 4.5 MB。开着 10 个 Claude Code 任务时，内存约 170–270 MB，是同样的任务下 Orca 的三分之一；窗口收起后不到四分之一。闲着的任务几乎不花资源：窗口收起来后，动画、定时刷新和画面更新都会停下；任务的改动只在可能有变化时才重新统计。CPU 和 GPU 留给 Agent。后台的检查（比如找出构建产物占磁盘的任务目录）用的是固定代码，不花 token。
+Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView；手机端是原生的 Swift 和 Kotlin。所以它的体积只是 Electron、React Native 做的同类工具的零头：安装包 Mac 上 33 MB、Windows 上 12 MB，iPhone 版 10.5 MB、Android 版 4.5 MB。开着 10 个 Claude Code 任务时，内存 160–370 MB，是同样的任务下 Orca 的三分之一到六分之一，CPU 约为它的一半。闲着的任务几乎不花资源：窗口收起来后，动画、定时刷新和画面更新都会停下；任务的改动只在可能有变化时才重新统计。CPU 和 GPU 留给 Agent。后台的检查（比如找出构建产物占磁盘的任务目录）用的是固定代码，不花 token。
 
 ### 还有
 
@@ -51,22 +51,35 @@ Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView；手�
 
 ## 对比 Orca 和 T3 Code
 
-[Orca](https://github.com/stablyai/orca) 和 [T3 Code](https://github.com/pingdotgg/t3code) 都是不错的开源工具，换过来成本很低。三者都跑 Agent 原生的 CLI、用你自己的订阅、在 git worktree 里干活，也都有手机端。Duolo 能直接用你在 Orca 里登录好的账号，试用期间两个都装着也没关系。Duolo 强在三点：体积只有它们的零头，内存约三分之一，Agent 之外的活也替你干得更多。
+[Orca](https://github.com/stablyai/orca) 和 [T3 Code](https://github.com/pingdotgg/t3code) 都是不错的开源工具，换过来成本很低。三者都跑 Agent 原生的 CLI、用你自己的订阅、在 git worktree 里干活，也都有手机端。Duolo 能直接用你在 Orca 里登录好的账号，试用期间两个都装着也没关系。Duolo 强在三点：体积只有它们的零头，内存约三分之一、CPU 约一半，Agent 之外的活也替你干得更多。
 
-### 体积和内存只有零头
+### 体积只有零头
 
 | | Duolo | Orca | T3 Code |
 |---|---|---|---|
 | 安装包，macOS | **33 MB** | 262 MB（8 倍） | 249 MB（7.5 倍） |
 | 安装包，Windows | **12 MB** | 208 MB（17 倍） | 415 MB（34 倍） |
 | 装好后在 Mac 上占用 | **75 MB** | 650 MB（9 倍） | 636 MB（8.5 倍） |
-| 开 10 个 Claude Code 任务时的内存 | **170–270 MB** | 770–810 MB（3–4.5 倍） | 没有测 |
 | iPhone 版 | **10.5 MB** | 37.6 MB（3.6 倍） | 126.7 MB（12 倍） |
 | Android 版 | **4.5 MB** | 127 MB（28 倍） | 148 MB（33 倍） |
 | 电脑端技术栈 | Rust 加系统 WebView | Electron | Electron |
 | 手机端技术栈 | 原生 Swift 和 Kotlin | React Native | React Native |
 
 差这么多的原因：Electron 应用要自带一份 Chromium 和 Node.js，窗口跑在它们里面；Duolo 的内核是 Rust，窗口用系统已经有的 WebView（macOS 和 Linux 上是 WebKit，Windows 上是 WebView2）。手机上，React Native 应用要带上 JavaScript 引擎、React Native 运行时和一堆原生模块，Android 上原生部分还要按四种 CPU 各放一份；Duolo 的手机端就是普通的 Swift 和 Kotlin。
+
+### 跑起来更省内存和 CPU
+
+和 Orca 在同一台 Mac 上、开同样的 Claude Code 任务对比（T3 Code 没有测）：
+
+| | Duolo | Orca |
+|---|---|---|
+| 内存，10–16 个任务 | **160–370 MB** | 940–1,060 MB（3–6 倍） |
+| CPU，任务都闲着，平均 | **1.3%** | 2.6%（2 倍） |
+| CPU，三个 Agent 在干活 | **3.5%** | 9.9%（2.8 倍） |
+| GPU，任务都闲着 | **0%** | 0–1% |
+| 从打开到看见任务列表 | **1.0 秒** | 1.6 秒 |
+
+没有变化时 Duolo 几乎不干活：Agent 有输出、任务状态变了才更新窗口，不按固定节拍刷新；任务的改动也只在可能有变化时才重新统计。
 
 ### 基本功能一样，还多出不少
 
@@ -92,7 +105,7 @@ Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView；手�
 | Slack、GitHub、Linear 里的机器人 | – | ✓ | – |
 | 网页版 | – | – | ✓ |
 
-安装包大小对应 Duolo 0.2.30（Apple 芯片和 Intel 共用一个 Mac 包）、Orca 1.4.309 和 T3 Code 0.1.16（Apple 芯片的 Mac 包）。装好后的占用是 Apple 芯片的 Mac 上的 Duolo 0.2.32、Orca 1.4.301 和 T3 Code 0.1.16。内存是在 Apple 芯片的 Mac 上用 [scripts/measure-resources.py](scripts/measure-resources.py) 量的：Duolo 0.2.32 和 Orca 1.4.301 各用一个空的数据目录重新启动，各开 10 个任务，每个任务里的 Claude Code 回过一条消息，窗口分别在最前面、被挡住和收起时测。手机端是 App Store 上的大小和 GitHub 上的通用 APK（从 Google Play 装只下载适合你手机的部分，React Native 的应用会小一些）。功能依据各项目 2026 年 12 月的 README 和官网，"–"表示我们在那里没找到。它们更新很快，最新情况以各自官网为准。
+安装包大小对应 Duolo 0.2.30（Apple 芯片和 Intel 共用一个 Mac 包）、Orca 1.4.309 和 T3 Code 0.1.16（Apple 芯片的 Mac 包）。装好后的占用是 Apple 芯片的 Mac 上的 Duolo 0.2.32、Orca 1.4.301 和 T3 Code 0.1.16。内存、CPU、GPU 和启动时间是在 Apple 芯片的 Mac 上用 [scripts/measure-resources.py](scripts/measure-resources.py) 量的：Duolo 0.2.34 对 Orca 1.4.301，各用一个空的数据目录重新启动，各开 10 个任务，每个任务里的 Claude Code 回过一条消息。每个数是 60 秒内应用自己的进程加上它起的 git 命令，不算 Agent，窗口分别在最前面、被挡住和收起时测。Duolo 没打开任务时内存 160 MB，打开一个任务的终端时 320–370 MB（16 个任务）；Orca 不管窗口里显示什么都在 940–1,060 MB。闲着时的 CPU 是 Duolo 十分钟、Orca 五分钟的平均：Duolo 大多数分钟 0.3–0.5%，重新统计改动的那一分钟约 4%；Orca 大多数分钟 1.3–2.2%，最高 6.7%。"干活"是三个 Agent 各跑一个每秒输出一行的命令，窗口都收起。启动时间取五次的中间值；这时启动的 Agent 还要等登录 shell 读好你的环境变量，和在终端里一样。手机端是 App Store 上的大小和 GitHub 上的通用 APK（从 Google Play 装只下载适合你手机的部分，React Native 的应用会小一些）。功能依据各项目 2026 年 12 月的 README 和官网，"–"表示我们在那里没找到。它们更新很快，最新情况以各自官网为准。
 
 ## 安装
 

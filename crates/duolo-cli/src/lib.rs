@@ -632,7 +632,7 @@ pub(crate) fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
         .filter(|&id| state.task(id).is_some())
         .or_else(|| {
             let own = |t: &&duolo_core::Task| !t.in_place || state.bot == Some(t.id);
-            state.tasks.iter().filter(own).find(|t| cwd.starts_with(&t.worktree)).map(|t| t.id)
+            state.tasks.iter().filter(own).find(|t| duolo_core::paths::is_within(cwd, &t.worktree)).map(|t| t.id)
         })
 }
 
@@ -657,8 +657,12 @@ fn current_project(engine: &mut Engine, cwd: &Path) -> Result<ProjectId> {
     if let Some(task) = current_task(engine, cwd).and_then(|id| engine.state().task(id)) {
         return Ok(task.project.clone());
     }
-    let inside =
-        engine.state().projects.iter().filter(|p| cwd.starts_with(&p.root)).max_by_key(|p| p.root.as_os_str().len());
+    let inside = engine
+        .state()
+        .projects
+        .iter()
+        .filter(|p| duolo_core::paths::is_within(cwd, &p.root))
+        .max_by_key(|p| p.root.as_os_str().len());
     match inside {
         Some(project) => Ok(project.id.clone()),
         None => engine.add_project(cwd),

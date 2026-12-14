@@ -182,9 +182,37 @@ fn backslashed(path: &str) -> Option<String> {
     (path.contains('/') && !path.starts_with(r"\\?\")).then(|| path.replace('/', "\\"))
 }
 
+/// Whether `path` is `folder` itself or inside it. Windows doesn't tell letter case apart in names: `D:\Code\shop`
+/// typed in a terminal is the project registered as `D:\code\shop`. Elsewhere names are compared as they are.
+pub fn is_within(path: &Path, folder: &Path) -> bool {
+    within(path, folder, cfg!(windows))
+}
+
+/// Whether `a` and `b` name the same folder (see [`is_within`]).
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    within(a, b, cfg!(windows)) && within(b, a, cfg!(windows))
+}
+
+fn within(path: &Path, folder: &Path, fold_case: bool) -> bool {
+    if !fold_case {
+        return path.starts_with(folder);
+    }
+    let fold = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    fold(path).starts_with(fold(folder))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_compare_without_letter_case_on_windows() {
+        let (typed, registered) = (Path::new("/Work/Shop/src"), Path::new("/work/shop"));
+        assert!(within(typed, registered, true));
+        assert!(!within(typed, registered, false), "other systems compare names as they are");
+        assert!(!within(Path::new("/work/shopping"), registered, true), "a longer name is another folder");
+        assert!(within(Path::new("/work/shop"), Path::new("/WORK/SHOP"), true));
+    }
 
     #[test]
     fn windows_paths_from_git_get_backslashes() {

@@ -173,7 +173,7 @@ impl Engine {
         }
         let dir = parent.join(BOT_FOLDER);
         std::fs::create_dir_all(&dir)?;
-        let id = match self.state().projects.iter().find(|p| p.root == dir) {
+        let id = match self.state().projects.iter().find(|p| duolo_core::paths::same_folder(&p.root, &dir)) {
             Some(project) => project.id.clone(),
             None => self.add_project(&dir)?,
         };

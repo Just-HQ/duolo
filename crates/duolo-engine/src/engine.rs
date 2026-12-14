@@ -697,7 +697,7 @@ impl Engine {
         let root = duolo_git::repo_root(path).unwrap_or_else(|_| path.to_path_buf());
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
         self.update(|state| {
-            if let Some(existing) = state.projects.iter().find(|p| p.root == root) {
+            if let Some(existing) = state.projects.iter().find(|p| duolo_core::paths::same_folder(&p.root, &root)) {
                 return Ok(existing.id.clone());
             }
             let id = state.unique_project_id(&name);

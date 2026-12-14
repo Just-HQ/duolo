@@ -91,6 +91,7 @@ full = { TOY_MODE = "auto" }
                            # 用选中的账号运行（和它的会话一样，见 [account]）；报告额度用完（limit_errors）时换下一个账号重审
                            # 审阅中界面上显示它在做什么：默认是它写到 stderr 的内容
 args = ["-p"]
+args_since = { "--restricted" = "2.1.248" }  # args 里从某个版本起才有的参数：装的版本更旧时不加（加了它会拒绝运行），读不出版本时照加
 self_review_args = []      # Optional native review subcommand appended to args for the writer's first pass.
 separator = "--"
 # prompt_flag = "--prompt="  # 或者：提示词和这个参数拼成一个（`-p` 后面以 - 开头的提示词会被当成选项时用），不用 separator

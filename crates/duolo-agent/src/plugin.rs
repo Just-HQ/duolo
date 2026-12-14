@@ -613,7 +613,7 @@ impl Plugin {
 
     fn headless(&self, spec: &HeadlessSpec) -> OneShot {
         let mut argv = vec![self.command().to_string()];
-        argv.extend(spec.args.iter().cloned());
+        argv.extend(headless_args(spec, self.version().as_deref()));
         let gate = |f: &crate::manifest::FeaturesSpec, fresh: bool| FeatureGate {
             list: f.list.clone(),
             allow: f.allow.clone(),
@@ -776,6 +776,12 @@ fn trust_file(spec: &TrustSpec, home: &Home, worktree: &Path) -> std::path::Path
     named.unwrap_or_else(|| home.config_file(&spec.file, spec.env.as_deref(), spec.env_file.as_deref(), worktree))
 }
 
+/// `spec.args` as `version` takes them: without the ones it is too old for (`args_since`).
+fn headless_args(spec: &HeadlessSpec, version: Option<&str>) -> Vec<String> {
+    let too_old =
+        |arg: &String| spec.args_since.get(arg).is_some_and(|since| version.is_some_and(|v| is_older(v, since)));
+    spec.args.iter().filter(|a| !too_old(a)).cloned().collect()
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1305,5 +1311,19 @@ disable = ["--disable", "{feature}"]
         let changed = p.with(&AgentOverride { install: Some("npm i -g x".into()), ..Default::default() });
         assert_eq!(changed.install_runnable(), Some("npm i -g x"));
         assert_eq!(changed.update_command(Some("1.3.0")).unwrap(), ["x", "update"]);
+    }
+
+    /// An argument only newer versions take is left out for an older one, which would refuse to run with it; kept
+    /// when the version is unknown.
+    #[test]
+    fn arguments_an_older_version_lacks_are_left_out() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[review]\n\
+                    args = [\"-p\", \"--restricted\"]\nargs_since = { \"--restricted\" = \"2.1.248\" }\n";
+        let spec = Manifest::parse(text).unwrap().review.unwrap();
+        assert_eq!(super::headless_args(&spec, Some("2.1.81")), ["-p"]);
+        assert_eq!(super::headless_args(&spec, Some("2.1.248")), ["-p", "--restricted"]);
+        assert_eq!(super::headless_args(&spec, None), ["-p", "--restricted"]);
+        // Naming an argument that isn't there is a mistake in the declaration.
+        assert!(Manifest::parse(&text.replace("[\"-p\", \"--restricted\"]", "[\"-p\"]")).is_err());
     }
 }

@@ -99,6 +99,8 @@ args = [
   "--output-format", "stream-json", "--include-partial-messages",
   "--verbose",
 ]
+# Claude Code before 2.1.248 doesn't know --restricted and refuses to run with it.
+args_since = { "--restricted" = "2.1.248" }
 separator = "--"
 stream = "claude"
 

@@ -263,6 +263,9 @@ pub struct PermissionEnv {
 #[serde(default, deny_unknown_fields)]
 pub struct HeadlessSpec {
     pub args: Vec<String>,
+    /// Arguments of `args` only versions from this one on take (argument → version, e.g. `"--restricted" = "2.1.248"`):
+    /// left out for an older version, which would refuse to run. Kept when the version can't be read.
+    pub args_since: std::collections::BTreeMap<String, String>,
     /// Extra arguments selecting the native code review subcommand for the writer's first pass.
     pub self_review_args: Vec<String>,
     /// 放在提示词前面的参数，同 [`StartSpec::separator`]。
@@ -605,6 +608,15 @@ impl Manifest {
         }
         if let Some(npm) = &self.install.npm {
             ensure!(!npm.trim().is_empty() && !npm.contains(char::is_whitespace), "install.npm must be a package name");
+        }
+        for spec in [&self.review, &self.quick].into_iter().flatten() {
+            for (arg, since) in &spec.args_since {
+                ensure!(spec.args.contains(arg), "args_since names {arg:?}, which is not in args");
+                ensure!(
+                    duolo_core::text::parse_version(since).is_some(),
+                    "args_since.{arg} must be a version like 1.2.3"
+                );
+            }
         }
         if let Some(hooks) = &self.hooks {
             ensure!(crate::hooks::format(&hooks.format).is_some(), "unknown hooks format {:?}", hooks.format);

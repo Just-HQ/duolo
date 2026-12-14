@@ -48,10 +48,22 @@ const TERMINAL_COLORS: [keyof ITheme, string][] = [
 export function terminalTheme(): ITheme {
   const theme: ITheme = {
     // Transparent: the surrounding element paints the background, so the input block can sit under the text.
-    background: "rgba(0, 0, 0, 0)", // fixed: transparent, not a color
+    // In the terminal's own color, though: the WebGL renderer draws dim text on it made opaque, which was black.
+    background: transparentOf(cssColor("bg")),
   };
   for (const [key, name] of TERMINAL_COLORS) (theme as Record<string, string>)[key] = cssColor(name);
   return theme;
+}
+
+/** `color` (`#rgb`, `#rrggbb` or `rgb()`) with no opacity; transparent black when it is not one of those. */
+export function transparentOf(color: string): string {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1];
+  if (hex) {
+    const n = parseInt(hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex, 16);
+    return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, 0)`;
+  }
+  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(color);
+  return rgb ? `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)` : "rgba(0, 0, 0, 0)";
 }
 
 /** 终端字体：和 Warp 一样默认用 Hack；中文等字形回退到系统字体。 */

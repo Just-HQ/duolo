@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use duolo_agent::Registry;
 use duolo_chat::testing::{serve_if_asked, FIXTURE_ENV};
-use duolo_chat::{Chat, Entry, Protocol, Spec, Status, Update};
+use duolo_chat::{Attachment, Chat, Entry, Outgoing, Protocol, Spec, Status, Update};
 use duolo_core::{AgentKind, Config, Permission};
 
 /// 被当成假 Agent 运行时，照着录下来的回答；平时什么也不做。
@@ -50,6 +50,28 @@ fn messages_waiting_for_the_turn_can_be_taken_back() {
     let taken = c.take_queued();
     assert_eq!(taken.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["and then lint"]);
     assert!(c.take_queued().is_empty());
+}
+
+/// A message whose image is gone isn't sent: whoever shows the chat is told it failed, with nothing from the agent.
+#[test]
+fn a_message_with_its_image_gone_raises_the_changes() {
+    let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
+    let mut c = chat("permission.txt", Spec { changes: Some(changes.clone()), ..Spec::default() });
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    while changes.wait(Duration::from_millis(200)) {}
+    let image = duolo_core::Image {
+        id: "gone".into(),
+        mime: "image/png".into(),
+        width: 1,
+        height: 1,
+        bytes: 1,
+        sha256: String::new(),
+        key: None,
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/no-such-image.png");
+    c.send(Outgoing { text: "Look".into(), images: vec![Attachment { image, path }] });
+    assert!(changes.wait(Duration::from_secs(10)), "not raised");
+    assert!(c.error().is_some());
 }
 
 #[test]

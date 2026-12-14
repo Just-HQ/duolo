@@ -1013,9 +1013,9 @@ impl Link {
     }
 
     /// Reminders held back in a burst wait for a phone's window to have room (see [`Link::notify`]): whoever calls it
-    /// keeps calling while this is true, with no notices too.
+    /// keeps calling while this is true, with no notices too. Not while paused, when nothing is pushed.
     pub fn holds_pushes(&self) -> bool {
-        self.shared().pushed.values().any(notify::Burst::holds)
+        !self.paused() && self.shared().pushed.values().any(notify::Burst::holds)
     }
 
     /// 有没有配好对的手机（没有时不用写推送的内容）。
@@ -1427,6 +1427,26 @@ mod tests {
         fn execute(&self, _: &str, _: duolo_core::Command) -> duolo_core::CommandResult {
             unreachable!()
         }
+    }
+
+    /// Pushes held back for an offline phone keep the caller's rounds coming, but not while paused: nothing goes then.
+    #[test]
+    fn held_pushes_count_only_while_not_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        assert!(!link.holds_pushes());
+        {
+            let mut shared = link.shared();
+            let burst = shared.pushed.entry("phone".into()).or_default();
+            // A full window, then one more: held for the next.
+            notify::for_phone(burst, 0, &vec![Notice::default(); 3], true);
+            notify::for_phone(burst, 1, &[Notice::default()], true);
+        }
+        assert!(link.holds_pushes());
+        link.set_paused(true);
+        assert!(!link.holds_pushes(), "paused");
+        link.set_paused(false);
+        assert!(link.holds_pushes());
     }
 
     fn offline_link(dir: &std::path::Path) -> Link {

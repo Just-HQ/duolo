@@ -45,15 +45,17 @@ fn write_file(paths: &Paths, tasks: BTreeMap<u64, LiveTask>) -> Result<()> {
 
 /// What the desktop app (or `duolo serve`) keeps while it runs: [`Paths::live_lock`], which tells the command line
 /// it is open, and the states it last wrote, so the file is written only when they change rather than every couple of
-/// seconds as a heartbeat.
+/// seconds as a heartbeat. Only the lock's holder writes: another process (a restarted desktop while the one it
+/// replaces exits, `duolo serve` beside the desktop) waits to take it.
 #[derive(Debug)]
 pub struct LiveWriter {
-    /// None while another process holds it, or where the file system has no locks: then the file is the heartbeat.
+    /// None while another process holds it, or where the file system has no locks.
     lock: Option<File>,
-    /// The file system has no locks: not tried again.
+    /// The file system has no locks: not tried again, and the file is the heartbeat.
     no_locks: bool,
     last: Option<BTreeMap<u64, LiveTask>>,
-    written_at: Option<Instant>,
+    /// When the file was last written, or the lock last tried while another process holds it.
+    at: Option<Instant>,
 }
 
 impl LiveWriter {
@@ -62,12 +64,12 @@ impl LiveWriter {
             Ok(lock) => (Some(lock), false),
             Err(held) => (None, !held),
         };
-        Self { lock, no_locks, last: None, written_at: None }
+        Self { lock, no_locks, last: None, at: None }
     }
 
     /// Writes the states when they changed since the last write (or the heartbeat is due, see [`LiveWriter::due_in`]).
-    /// Without the lock it tries to take it again first: right after a restart (an update) the old process may hold it
-    /// for a moment still, and may write the file meanwhile, so the states are written once it is taken.
+    /// While another process holds the lock it only tries to take it: right after a restart (an update) the old
+    /// process holds it for a moment still, and its states stand until then.
     pub fn write(&mut self, paths: &Paths, tasks: impl IntoIterator<Item = (TaskId, LiveTask)>) -> Result<()> {
         if self.lock.is_none() && !self.no_locks {
             match take_lock(paths) {
@@ -75,7 +77,13 @@ impl LiveWriter {
                     self.lock = Some(lock);
                     self.last = None;
                 }
-                Err(held) => self.no_locks = !held,
+                Err(held) => {
+                    self.no_locks = !held;
+                    if held {
+                        self.at = Some(Instant::now());
+                        return Ok(());
+                    }
+                }
             }
         }
         let tasks: BTreeMap<u64, LiveTask> = tasks.into_iter().map(|(id, live)| (id.0, live)).collect();
@@ -84,18 +92,19 @@ impl LiveWriter {
         }
         write_file(paths, tasks.clone())?;
         self.last = Some(tasks);
-        self.written_at = Some(Instant::now());
+        self.at = Some(Instant::now());
         Ok(())
     }
 
-    /// How soon the file must be written again though nothing changed: only without the lock, where its time is
-    /// how the command line tells the desktop is open.
+    /// How soon [`LiveWriter::write`] must be called again though nothing changed: without the lock, to write the
+    /// heartbeat (no locks, where the file's time is how the command line tells the desktop is open) or to try to
+    /// take the lock again.
     pub fn due_in(&self) -> Option<Duration> {
         if self.lock.is_some() {
             return None;
         }
         let every = Duration::from_millis(LIVE_EVERY_MS);
-        Some(self.written_at.map_or(Duration::ZERO, |at| every.saturating_sub(at.elapsed())))
+        Some(self.at.map_or(Duration::ZERO, |at| every.saturating_sub(at.elapsed())))
     }
 }
 
@@ -165,6 +174,23 @@ mod tests {
         assert!(read_live(&paths).is_none(), "closed: the lock is gone and the file is old");
     }
 
+    #[test]
+    fn only_the_lock_holder_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let mut holder = LiveWriter::open(&paths);
+        let mut other = LiveWriter::open(&paths);
+        let (writing, written) = (
+            LiveTask { state: TaskState::Writing, reviewing: false },
+            LiveTask { state: TaskState::Written, reviewing: false },
+        );
+        holder.write(&paths, [(TaskId(1), written)]).unwrap();
+        other.write(&paths, [(TaskId(1), writing)]).unwrap();
+        drop(other);
+        holder.write(&paths, [(TaskId(1), written)]).unwrap();
+        assert_eq!(read_live(&paths).unwrap()[&TaskId(1)], written, "the other process wrote nothing");
+    }
+
     /// Waits until nobody holds the lock: a process another test starts may hold a copy of a dropped writer's
     /// lock for a moment, until it runs its program (which closes it).
     fn let_go(paths: &Paths) {
@@ -181,7 +207,7 @@ mod tests {
         let paths = Paths::at(dir.path());
         let old = LiveWriter::open(&paths);
         let mut new = LiveWriter::open(&paths);
-        assert!(new.due_in().is_some(), "still held by the process being replaced: a heartbeat meanwhile");
+        assert!(new.due_in().is_some(), "still held by the process being replaced: tried again meanwhile");
         drop(old);
         let_go(&paths);
         let idle = LiveTask { state: TaskState::Written, reviewing: false };

@@ -644,6 +644,8 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             // An image gone since it was queued: the message isn't sent without it, nor shown as sent.
             if message.missing_image().is_some() {
                 inner.error = Some(image_unavailable());
+                drop(inner);
+                link.changed();
                 continue;
             }
             inner.working = true;

@@ -176,5 +176,6 @@ export function useProjectsHome(host: string | null = null) {
   return dir;
 }
 
-/** 把家目录写成 `~`。 */
-export const tildify = (path: string) => path.replace(/^\/Users\/[^/]+/, "~");
+/** Writes the home folder as `~`: `/Users/me` (macOS), `/home/me` (Linux), `C:\\Users\\me` (Windows). */
+export const tildify = (path: string) =>
+  path.replace(/^(?:\/Users\/[^/]+|\/home\/[^/]+|[a-z]:\\Users\\[^\\]+)(?=$|[\\/])/i, "~");

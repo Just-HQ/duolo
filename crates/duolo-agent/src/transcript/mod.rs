@@ -332,8 +332,9 @@ impl Pace {
 
 /// 多久看一次有没有新内容。
 const POLL_EVERY: Duration = Duration::from_millis(250);
-/// Nothing new, the wait doubles up to this: an agent at work is nudged back to [`POLL_EVERY`] by its owner.
-const POLL_IDLE: Duration = Duration::from_secs(2);
+/// Nothing new, the wait doubles up to this: an agent at work is nudged back to [`POLL_EVERY`] by its owner, so an
+/// idle one is only looked at for what happens without it (another program appending to its record).
+const POLL_IDLE: Duration = Duration::from_secs(5);
 /// 多久找一次新的会话文件（Agent 刚启动时文件还没建好，或者换了会话）。
 const LOCATE_EVERY: Duration = Duration::from_secs(2);
 /// The same once its file is found and nothing new came for a while: a new session starts with the agent at work.

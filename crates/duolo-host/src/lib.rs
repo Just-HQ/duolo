@@ -153,8 +153,9 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
             };
             let looked = phones(link);
             let held = std::time::Instant::now();
-            let (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting) = {
+            let (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting, waited) = {
                 let mut engine = state.engine();
+                let waited = held.elapsed();
                 // Before reading in: whatever another process changes from here on shows to the next look.
                 let seen = engine.outside_stamp();
                 let accounts = engine.accounts_rev();
@@ -174,7 +175,7 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
                 };
                 let starting = engine.state().plans.iter().any(|p| p.starting);
                 let (busy, quiet) = (engine.busy(), engine.output_quiet_for());
-                (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting)
+                (snapshot, events, overview, due, pushes, accounts, busy, quiet, seen, starting, waited)
             };
             // `duolo plan propose` (or an approval) left a plan to start: the plan loop starts it now.
             if starting {
@@ -186,9 +187,10 @@ fn spawn_snapshot_loop(state: Arc<Runtime>, ui: Arc<dyn Ui>, plans: Arc<duolo_co
             }
             // Each task's live state for the command line (the dispatch bot's `duolo status`), when it changed.
             live::write_live(&mut live, &paths, &snapshot);
-            // 拿着锁的这段挡住所有按键和手机命令，太久时记一笔，方便找界面、手机变慢的原因。
+            // While the lock is held, every key press and phone command waits: a long hold is logged, to find why the
+            // UI or the phone got slow. The wait for the lock is told apart: then someone else held it that long.
             if held.elapsed() > SLOW_SNAPSHOT {
-                eprintln!("snapshot: held the engine for {:?}", held.elapsed());
+                eprintln!("snapshot: held the engine for {:?} (of which waiting for it {waited:?})", held.elapsed());
             }
             // The remote hosts' tasks: reminded, pushed and counted like this computer's.
             let remote = state.remote.states();

@@ -82,7 +82,7 @@ GitHub 网页允许有权限的维护者提前点击发布，草稿发布前请�
 
 ## iPhone 版
 
-手动签名：发布证书加上两个 App Store 描述文件——主应用的（`IOS_APPSTORE_PROFILE`，带推送）和通知扩展的
+手动签名：发布证书加上两个 App Store 描述文件——主应用的（`IOS_APPSTORE_PROFILE`，带推送和 Apple 登录）和通知扩展的
 （`IOS_APPSTORE_PUSH_PROFILE`），导出成上架用的 ipa（`app-store-connect`）。两个目标各用各的：发布流程把 UUID 传给
 `DUOLO_APP_PROFILE` / `DUOLO_PUSH_PROFILE`，`mobile/ios/project.yml` 里各自的 `PROVISIONING_PROFILE_SPECIFIER` 读它们
 （本地自动签名时为空）。App ID 加了能力（例如推送）后旧的描述文件会作废，要重新生成并更新这两个 Secrets。
@@ -118,7 +118,7 @@ versionCode 是这次运行的编号加 101，versionName 取标签。
 | `MACOS_CERTIFICATE`、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGNING_IDENTITY` | Developer ID Application 证书（p12，base64）、密码、证书名 |
 | `IOS_CERTIFICATE`、`IOS_CERTIFICATE_PASSWORD` | Apple Development 证书（p12，base64）和密码，装测试手机用；发布流程不用 |
 | `IOS_DISTRIBUTION_CERTIFICATE`、`IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | Apple Distribution 证书（p12，base64）和密码 |
-| `IOS_APPSTORE_PROFILE` | 主应用 `io.duolo.app` 的 App Store 描述文件（base64，带推送），和发布证书配对 |
+| `IOS_APPSTORE_PROFILE` | 主应用 `io.duolo.app` 的 App Store 描述文件（base64，带推送和 Apple 登录），和发布证书配对 |
 | `IOS_APPSTORE_PUSH_PROFILE` | 通知扩展 `io.duolo.app.push` 的 App Store 描述文件（base64），和发布证书配对 |
 | `IOS_PROVISIONING_PROFILE` | 开发描述文件（base64），装测试手机用；发布流程不用 |
 | `ANDROID_UPLOAD_KEYSTORE`、`ANDROID_UPLOAD_KEYSTORE_PASSWORD`、`ANDROID_UPLOAD_KEY_ALIAS` | Google Play 上传密钥（PKCS12，base64）、密码（密钥库和密钥同一个）、别名 |

@@ -79,3 +79,23 @@ it("says when nothing was used", async () => {
   expect(document.querySelector(".token-summary")).toBeNull();
   expect(document.querySelector(".automations-empty")).not.toBeNull();
 });
+
+it("drops a refresh's answer once another period is picked", async () => {
+  const waiting: ((r: TokenReport) => void)[] = [];
+  mockIPC((cmd, args) => {
+    if (cmd !== "token_usage") return null;
+    const days = (args as { days: number }).days;
+    return new Promise<TokenReport>((answer) => waiting.push(() => answer(report(days))));
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root.render(<TokenPage onError={vi.fn()} />));
+  await act(async () => waiting.shift()!(report(7)));
+  // Refreshed (7 days), then 30 days picked before the refresh is answered.
+  await act(async () => document.querySelector<HTMLButtonElement>(".token-page .icon-btn")!.click());
+  await act(async () => document.querySelectorAll<HTMLButtonElement>(".token-periods button")[2].click());
+  const [refresh, thirty] = waiting.splice(0);
+  await act(async () => thirty(report(30)));
+  await act(async () => refresh(report(7)));
+  expect(document.querySelectorAll(".token-col")).toHaveLength(30);
+  expect(document.querySelector(".token-page .icon-btn")!.hasAttribute("disabled")).toBe(false);
+});

@@ -220,6 +220,21 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var diffs by mutableStateOf<Map<DiffKey, Loaded<FileDiffOverview>>>(emptyMap())
         private set
 
+    /** The tokens the computer's agents used, by the period asked (in days), the latest the computer sent. */
+    var tokenReports by mutableStateOf<Map<Int, TokenReport>>(emptyMap())
+        private set
+
+    /** The periods asked and not answered yet. */
+    var tokenLoading by mutableStateOf<Set<Int>>(emptySet())
+        private set
+
+    /** The periods last asked without an answer, and why (an error code: `computerOffline`, `noReply`). */
+    var tokenFailed by mutableStateOf<Map<Int, String>>(emptyMap())
+        private set
+
+    /** The wait for each period's answer, ended when it comes ([loadTokenUsage]). */
+    private val tokenWaits = mutableMapOf<Int, Job>()
+
     /** Whether tasks older than the window may still be read, by project ("" for all); unknown until a page says. */
     var olderMore by mutableStateOf<Map<String, Boolean>>(emptyMap())
         private set
@@ -305,6 +320,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         accountsRefresh = null
         changes = emptyMap()
         diffs = emptyMap()
+        // The last computer's tokens aren't this one's, offline or not.
+        tokenWaits.values.forEach { it.cancel() }
+        tokenWaits.clear()
+        tokenReports = emptyMap()
+        tokenLoading = emptySet()
+        tokenFailed = emptyMap()
         olderMore = emptyMap()
         historyPlans = emptyList()
         historyStates = emptyMap()
@@ -358,6 +379,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 val report = change.report
                 if (report.at >= (tokenReports[report.days]?.at ?: 0)) tokenReports = tokenReports + (report.days to report)
                 tokenLoading = tokenLoading - report.days
+                tokenFailed = tokenFailed - report.days
                 tokenWaits.remove(report.days)?.cancel()
             }
             is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
@@ -1016,18 +1038,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     fun diff(task: Long, changes: ChangesOverview, file: FileChangeOverview): Loaded<FileDiffOverview>? = diffs[DiffKey(task, file.path, changes.to)]
 
-    /** The tokens the computer's agents used, by the period asked (in days), the latest the computer sent. */
-    var tokenReports by mutableStateOf<Map<Int, TokenReport>>(emptyMap())
-        private set
-
-    /** The periods asked and not answered yet. */
-    var tokenLoading by mutableStateOf<Set<Int>>(emptySet())
-        private set
-
     /** The computer can say how many tokens its agents used (its token usage plugin is on): the token tab is there. */
     val tokenUsageOn: Boolean get() = overview?.features?.contains(Feature.TOKEN_USAGE) == true
-
-    private val tokenWaits = mutableMapOf<Int, Job>()
 
     /**
      * Asks the computer for the tokens used in the last [days] days (1: the last 24 hours, by the hour). Waits for the
@@ -1037,10 +1049,13 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val engine = engine ?: return
         if (!tokenUsageOn) return
         tokenLoading = tokenLoading + days
+        tokenFailed = tokenFailed - days
         tokenWaits.remove(days)?.cancel()
         tokenWaits[days] = scope.launch {
-            if (engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())) delay(ANSWER_WITHIN)
+            val sent = engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())
+            if (sent) delay(ANSWER_WITHIN)
             tokenLoading = tokenLoading - days
+            tokenFailed = tokenFailed + (days to if (sent) "noReply" else "computerOffline")
         }
     }
 

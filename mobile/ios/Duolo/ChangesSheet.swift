@@ -195,7 +195,8 @@ private struct Loading: View {
 }
 
 /// Why there's nothing to show, with a way to try again when it may work then.
-private struct Problem: View {
+/// What went wrong loading something the computer sends, with a way to ask again (the token page's too).
+struct Problem: View {
     @Environment(AppModel.self) private var model
     let text: String
     var retry: (() -> Void)?

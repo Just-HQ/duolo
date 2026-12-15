@@ -28,7 +28,7 @@ pub const MAX_DAYS: u32 = 90;
 const FRESH: Duration = Duration::from_secs(15);
 /// Folders deeper than this under a root aren't looked in (a link back up would go on for ever).
 const MAX_DEPTH: usize = 8;
-/// The start of a file, to tell it was written over rather than added to.
+/// The start of a file and the end of what was read of it, to tell it was written over rather than added to.
 const GUARD_BYTES: usize = 64;
 /// Bumped when what is kept changes meaning: an older file is read again from the start.
 const VERSION: u32 = 2;
@@ -90,6 +90,9 @@ struct Scanned {
     /// Read up to here: the end of its last whole line.
     offset: u64,
     guard: u64,
+    /// The hash of the bytes just before `offset`.
+    #[serde(default)]
+    tail: u64,
     #[serde(default)]
     state: UsageState,
     /// The models of its records, by index.
@@ -318,6 +321,10 @@ fn session_files(root: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64, SystemTi
             }
             let meta = if kind.is_symlink() { fs::metadata(&path) } else { entry.metadata() };
             let Ok(meta) = meta else { continue };
+            // Only plain files: opening a pipe would wait for it to be written to.
+            if !meta.is_file() {
+                continue;
+            }
             let Ok(modified) = meta.modified() else { continue };
             if modified >= cutoff {
                 found.push((path, meta.len(), modified));
@@ -334,7 +341,9 @@ fn read(file: &mut Scanned, path: &Path, source: &TokenSource, len: u64, modifie
     let mut head = vec![0; GUARD_BYTES];
     let head_len = read_up_to(&mut f, &mut head);
     let guard = hash(&head[..head_len]);
-    if file.agent != source.agent || len < file.offset || guard != file.guard {
+    // Written over with the same start (the same session header) and no shorter: what was read isn't there any more.
+    let tail = hash_before(&mut f, file.offset);
+    if file.agent != source.agent || len < file.offset || guard != file.guard || tail != file.tail {
         *file = Scanned { agent: source.agent.clone(), guard, ..Scanned::default() };
     }
     file.len = len;
@@ -388,7 +397,16 @@ fn read(file: &mut Scanned, path: &Path, source: &TokenSource, len: u64, modifie
             recent.truncate(RECENT);
         }
     }
+    file.tail = hash_before(reader.get_mut(), file.offset);
     true
+}
+
+/// The hash of the [`GUARD_BYTES`] (or fewer, at the start) before `end`.
+fn hash_before(f: &mut File, end: u64) -> u64 {
+    let start = end.saturating_sub(GUARD_BYTES as u64);
+    let mut bytes = vec![0; (end - start) as usize];
+    let read = f.seek(SeekFrom::Start(start)).map_or(0, |_| read_up_to(f, &mut bytes));
+    hash(&bytes[..read])
 }
 
 /// How many replies back a repeated line is looked for.
@@ -572,6 +590,58 @@ mod tests {
         let pi = source("pi", "pi", vec![dir.path().join("sessions")]).unwrap();
         let report = TokenLedger::new(dir.path().join("tokens.json")).report(&[pi], 1, 0, at("2026-12-15T12:00:00Z"));
         assert_eq!(report.total.input, 20);
+    }
+
+    #[test]
+    fn a_codex_session_moved_to_the_archive_counts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines = [
+            r#"{"timestamp":"2026-12-15T10:00:00Z","type":"session_meta","payload":{"id":"s1","cwd":"/w"}}"#,
+            r#"{"timestamp":"2026-12-15T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":15},"last_token_usage":{"input_tokens":10,"output_tokens":5}}}}"#,
+        ]
+        .map(str::to_string);
+        let live = dir.path().join("sessions/2026/12/15/rollout-s1.jsonl");
+        write(&live, &lines);
+        let codex =
+            || source("codex", "codex", vec![dir.path().join("sessions"), dir.path().join("archived_sessions")]);
+        let ledger = TokenLedger::new(dir.path().join("tokens.json"));
+        let now = at("2026-12-15T12:00:00Z");
+        assert_eq!(ledger.report(&[codex().unwrap()], 1, 0, now).total.input, 10);
+        // Moved between two reads: what was counted at the old path stays, and is the same requests.
+        fs::create_dir_all(dir.path().join("archived_sessions")).unwrap();
+        fs::rename(&live, dir.path().join("archived_sessions/rollout-s1.jsonl")).unwrap();
+        let again = TokenLedger::new(dir.path().join("tokens.json"));
+        assert_eq!(again.report(&[codex().unwrap()], 1, 0, now).total.input, 10);
+    }
+
+    #[test]
+    fn a_file_written_over_with_the_same_start_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join("projects/-w/a.jsonl");
+        let header = r#"{"type":"summary","summary":"a header line longer than the guard at the start of the file"}"#;
+        write(&session, &[header.to_string(), claude_line("2026-12-15T10:00:00Z", "1", 10, 0)]);
+        let now = at("2026-12-15T12:00:00Z");
+        assert_eq!(
+            TokenLedger::new(dir.path().join("tokens.json")).report(&[claude(dir.path())], 1, 0, now).total.input,
+            10
+        );
+        fs::remove_file(&session).unwrap();
+        write(&session, &[header.to_string(), claude_line("2026-12-15T10:00:00Z", "1", 100, 0)]);
+        let again = TokenLedger::new(dir.path().join("tokens.json"));
+        assert_eq!(again.report(&[claude(dir.path())], 1, 0, now).total.input, 100);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_a_session_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("projects/-w")).unwrap();
+        let made =
+            std::process::Command::new("mkfifo").arg(dir.path().join("projects/-w/pipe.jsonl")).status().unwrap();
+        assert!(made.success());
+        write(&dir.path().join("projects/-w/a.jsonl"), &[claude_line("2026-12-15T10:00:00Z", "1", 3, 0)]);
+        let ledger = TokenLedger::new(dir.path().join("tokens.json"));
+        assert_eq!(ledger.report(&[claude(dir.path())], 1, 0, at("2026-12-15T12:00:00Z")).total.input, 3);
     }
 
     #[test]

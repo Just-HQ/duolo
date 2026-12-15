@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,6 +91,9 @@ fun TokensScreen() {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(18.dp)) {
                 val report = model.tokenReports[days]
                 when {
+                    // Asked once it is back.
+                    report == null && !online -> Problem(t.error("computerOffline"))
+                    report == null && days in model.tokenFailed -> Problem(t.error(model.tokenFailed.getValue(days))) { model.loadTokenUsage(days) }
                     report == null -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp), color = palette.green, strokeWidth = 2.dp)
                         Label(t("tokens.reading"), size = 14.sp, color = palette.muted)
@@ -194,6 +198,8 @@ private fun Chart(report: TokenReport) {
                     }
                     Label(
                         if ((report.buckets.lastIndex - b) % every == 0) label(bucket.start, report.hourly) else " ",
+                        // As wide as it is, past its bar's (90 bars a few dp each): its neighbours have none.
+                        Modifier.wrapContentWidth(unbounded = true),
                         size = 10.sp, weight = if (last) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (last) palette.text else palette.muted, maxLines = 1, align = TextAlign.Center,
                         style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),

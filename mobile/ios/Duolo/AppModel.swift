@@ -199,6 +199,10 @@ final class AppModel {
         accountsRefresh = nil
         changes = [:]
         diffs = [:]
+        // The last computer's tokens aren't this one's, offline or not.
+        tokenReports = [:]
+        tokenLoading = []
+        tokenFailed = [:]
         olderMore = [:]
         historyPlans = []
         historyStates = [:]
@@ -249,6 +253,7 @@ final class AppModel {
         case .tokenUsage(let report):
             if report.at >= tokenReports[report.days]?.at ?? 0 { tokenReports[report.days] = report }
             tokenLoading.remove(report.days)
+            tokenFailed[report.days] = nil
         case .forked(let from, let to):
             if opened?.id == from { forkedTask = to }
         case .roundUnavailable(let task, let round):
@@ -812,6 +817,8 @@ final class AppModel {
     private(set) var tokenReports: [Int: TokenReport] = [:]
     /// The periods asked and not answered yet.
     private(set) var tokenLoading: Set<Int> = []
+    /// The periods last asked without an answer, and why (an error code: `computerOffline`, `noReply`).
+    private(set) var tokenFailed: [Int: String] = [:]
     /// The computer can say how many tokens its agents used (its token usage plugin is on): the token tab is there.
     var tokenUsageOn: Bool { overview?.features.contains(Feature.tokenUsage) == true }
 
@@ -821,13 +828,17 @@ final class AppModel {
     func loadTokenUsage(days: Int) async {
         guard let engine, tokenUsageOn else { return }
         tokenLoading.insert(days)
-        if await engine.requestTokenUsage(days: days, request: UUID().uuidString) {
-            let until = ContinuousClock.now + Self.answerWithin
-            while tokenLoading.contains(days), ContinuousClock.now < until, !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(200))
-            }
+        tokenFailed[days] = nil
+        guard await engine.requestTokenUsage(days: days, request: UUID().uuidString) else {
+            tokenLoading.remove(days)
+            tokenFailed[days] = "computerOffline"
+            return
         }
-        tokenLoading.remove(days)
+        let until = ContinuousClock.now + Self.answerWithin
+        while tokenLoading.contains(days), ContinuousClock.now < until, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        if tokenLoading.remove(days) != nil && !Task.isCancelled { tokenFailed[days] = "noReply" }
     }
 
     // MARK: Accounts

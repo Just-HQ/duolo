@@ -161,9 +161,11 @@ impl Engine {
 
     /// Where every agent keeps its sessions, for counting the tokens they used (`duolo_agent::tokens`): in every
     /// folder it is signed in from, also two with one login (each keeps its own sessions), with the variables the
-    /// user set for that kind of agent (e.g. CODEX_HOME). Only looks at folders: quick.
+    /// user set for that kind of agent (e.g. CODEX_HOME), a relative one from every task's folder. Only looks at
+    /// folders: quick.
     pub fn token_sources(&self) -> Vec<duolo_agent::tokens::TokenSource> {
         let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
+        let cwds: Vec<_> = self.state.tasks.iter().map(|task| task.worktree.clone()).collect();
         self.available_agents()
             .iter()
             .filter_map(|plugin| {
@@ -171,7 +173,7 @@ impl Engine {
                 let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(settings.env_for(&kind.0)));
                 let accounts = plugin.account_folders(&self.own_accounts(&kind), &self.live.home);
                 let homes: Vec<_> = accounts.iter().map(|account| plugin.home_for(&home, account)).collect();
-                plugin.token_source(&homes)
+                plugin.token_source(&homes, &cwds)
             })
             .collect()
     }

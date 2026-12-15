@@ -118,7 +118,7 @@ struct HomeView: View {
         case .automations:
             AutomationsView(open: show)
         case .tokens:
-            TokensView()
+            TokensView(shown: shown == .tokens)
         case _ where model.overview == nil:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
         case .tasks:

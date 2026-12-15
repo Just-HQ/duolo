@@ -221,8 +221,9 @@ private fun Loading() {
 }
 
 /** Why there's nothing to show, with a way to try again when it may work then. */
+/** What went wrong loading something the computer sends, with a way to ask again (the token page's too). */
 @Composable
-private fun Problem(text: String, retry: (() -> Unit)? = null) {
+internal fun Problem(text: String, retry: (() -> Unit)? = null) {
     val t = LocalModel.current.t
     Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Label(text, size = 15.sp, color = palette.muted, align = TextAlign.Center)

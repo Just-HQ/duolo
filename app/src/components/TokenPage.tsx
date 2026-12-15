@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 
 import { useI18n } from "../i18n";
@@ -43,25 +43,20 @@ export function TokenPage({ onError }: { onError(err: unknown): void }) {
   const [days, setDays] = useState(savedPeriod);
   const [report, setReport] = useState<TokenReport | null>(null);
   const [loading, setLoading] = useState(true);
+  // The latest question asked, polled or refreshed: an answer to an earlier one (another period) is dropped.
+  const latest = useRef(0);
   const load = useCallback(() => {
+    const asked = ++latest.current;
     setLoading(true);
-    let live = true;
     api.tokenUsage(days).then(
-      (r) => live && setReport(r),
-      (err) => live && onError(err),
-    ).finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
+      (r) => asked === latest.current && setReport(r),
+      (err) => asked === latest.current && onError(err),
+    ).finally(() => asked === latest.current && setLoading(false));
   }, [days, onError]);
   useEffect(() => {
-    let stop: (() => void) | undefined;
-    const stopPolling = pollVisible(() => {
-      stop?.();
-      stop = load();
-    }, POLL_MS);
+    const stopPolling = pollVisible(load, POLL_MS);
     return () => {
-      stop?.();
+      latest.current++;
       stopPolling();
     };
   }, [load]);

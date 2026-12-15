@@ -3,7 +3,7 @@
 use duolo_core::process::{self, FeatureGate, OneShot};
 use duolo_core::{AgentKind, AgentOverride, AgentRole, Permission};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use duolo_core::text::{is_older, version_in};
 
@@ -700,17 +700,24 @@ impl Plugin {
     }
 
     /// Where its sessions are kept with each of `homes` (its accounts'), for counting the tokens it used; None when
-    /// its records don't say how many it used.
-    pub fn token_source(&self, homes: &[Home]) -> Option<crate::tokens::TokenSource> {
+    /// its records don't say how many it used. A data folder set to a relative path is in each of `cwds` (the folders
+    /// it was started in: the tasks') and the home folder.
+    pub fn token_source(&self, homes: &[Home], cwds: &[PathBuf]) -> Option<crate::tokens::TokenSource> {
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        let roots = homes
+        let mut roots: Vec<PathBuf> = homes
             .iter()
             .flat_map(|home| {
-                let data = home.data_dir(&spec.home, &transcript_envs(spec), &home.home());
-                format.usage_roots(&data)
+                let user = home.home();
+                std::iter::once(user.as_path())
+                    .chain(cwds.iter().map(PathBuf::as_path))
+                    .map(|cwd| home.data_dir(&spec.home, &transcript_envs(spec), cwd))
+                    .collect::<Vec<_>>()
             })
+            .flat_map(|data| format.usage_roots(&data))
             .collect();
+        roots.sort();
+        roots.dedup();
         crate::tokens::source(self.id(), &spec.format, roots)
     }
 

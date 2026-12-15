@@ -13,7 +13,11 @@ struct TokensView: View {
         let days: Int
         let online: Bool
         let on: Bool
+        let shown: Bool
     }
+
+    /// Its tab is the one shown: every tab stays alive under it (`HomeView`), and it asks only while it is seen.
+    let shown: Bool
 
     @Environment(AppModel.self) private var model
     @AppStorage("tokenPeriod") private var days = 7
@@ -38,9 +42,10 @@ struct TokensView: View {
             .refreshable { await model.loadTokenUsage(days: days) }
         }
         .background(Palette.bg)
-        // Asked again once the computer is there: shown before it was, the question didn't go.
-        .task(id: Ask(days: days, online: model.computerOnline, on: model.tokenUsageOn)) {
-            if model.computerOnline { await model.loadTokenUsage(days: days) }
+        // Asked each time the tab is opened, and again once the computer is there: shown before it was, the question
+        // didn't go.
+        .task(id: Ask(days: days, online: model.computerOnline, on: model.tokenUsageOn, shown: shown)) {
+            if shown && model.computerOnline { await model.loadTokenUsage(days: days) }
         }
     }
 
@@ -59,6 +64,11 @@ struct TokensView: View {
                     Text(t("tokens.note")).font(.app(12, relativeTo: .caption)).foregroundStyle(Palette.dim)
                 }
             }
+        } else if !model.computerOnline {
+            // Asked once it is back.
+            Problem(text: t.error("computerOffline"))
+        } else if let code = model.tokenFailed[days] {
+            Problem(text: t.error(code)) { Task { await model.loadTokenUsage(days: days) } }
         } else {
             HStack(spacing: 10) {
                 ProgressView()

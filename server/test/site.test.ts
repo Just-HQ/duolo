@@ -5,11 +5,16 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 
+import { Releases } from "../src/releases.js";
 import { registerSite } from "../src/site.js";
+
+// GitHub's latest.json, answered without the network; `reachable` turns it off.
+let reachable = true;
+const latest = async () => (reachable ? Response.json({ version: "0.2.38" }) : new Response("", { status: 502 }));
 
 const app = Fastify();
 const publicUrl = "https://relay.example.org:9443";
-registerSite(app, publicUrl + "/");
+registerSite(app, publicUrl + "/", undefined, new Releases(latest as typeof fetch));
 
 const get = (url: string, headers: Record<string, string> = {}) => app.inject({ method: "GET", url, headers });
 
@@ -21,6 +26,54 @@ describe("site", () => {
     expect(en.body).toContain("Download for Mac");
     expect((await get("/", { "accept-language": "ja-JP,ja;q=0.9" })).body).toContain("Mac 版をダウンロード");
     expect((await get("/?lang=zh-CN", { "accept-language": "en" })).body).toContain("下载 Mac 版");
+  });
+
+  it("offers the visitor's own system first", async () => {
+    const windows = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" };
+    expect((await get("/", windows)).body).toMatch(/id="[\w-]+-windows" checked/);
+    expect((await get("/")).body).toMatch(/id="[\w-]+-mac" checked/);
+    const phone = (await get("/", { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" })).body;
+    expect(phone).toContain("https://apps.apple.com/");
+    expect(phone).toContain("relay.example.org:9443/download");
+  });
+
+  it("lists every package on the download page, with the latest version once known", async () => {
+    await get("/download");
+    const page = (await get("/download?lang=de")).body;
+    expect(page).toContain("Neueste Version v0.2.38");
+    for (const name of ["mac", "windows", "windows-msi", "appimage", "deb", "rpm", "cli", "apk"]) {
+      expect(page).toContain(`href="/download/${name}"`);
+    }
+  });
+
+  it("sends a download link straight to the file of the latest release", async () => {
+    const to = async (url: string) => (await get(url)).headers.location;
+    const release = "https://github.com/OtterMind/duolo/releases";
+    expect(await to("/download/mac")).toBe(`${release}/download/v0.2.38/Duolo_0.2.38_universal.dmg`);
+    expect(await to("/download/rpm-arm64")).toBe(`${release}/download/v0.2.38/Duolo-0.2.38-1.aarch64.rpm`);
+    expect(await to("/download/mac-app")).toBe(`${release}/latest/download/Duolo.app.tar.gz`);
+    expect(await to("/download/nothing")).toBe("/download");
+    expect(await to("/download/__proto__")).toBe("/download");
+  });
+
+  it("falls back to the release page when GitHub can't be reached", async () => {
+    reachable = false;
+    try {
+      const offline = Fastify();
+      registerSite(offline, publicUrl, undefined, new Releases(latest as typeof fetch));
+      const res = await offline.inject({ method: "GET", url: "/download/windows" });
+      expect(res.headers.location).toBe("https://github.com/OtterMind/duolo/releases/latest");
+      expect((await offline.inject({ method: "GET", url: "/download" })).body).not.toContain("v0.2.38");
+    } finally {
+      reachable = true;
+    }
+  });
+
+  it("sends the QR code to the phone's own store", async () => {
+    const to = async (ua: string) => (await get("/app", { "user-agent": ua })).headers.location;
+    expect(await to("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)")).toMatch(/^https:\/\/apps\.apple\.com\//);
+    expect(await to("Mozilla/5.0 (Linux; Android 15; Pixel 9)")).toMatch(/^https:\/\/play\.google\.com\//);
+    expect(await to("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)")).toBe("/download#phone");
   });
 
   it("serves the privacy policy and terms in English and Simplified Chinese", async () => {

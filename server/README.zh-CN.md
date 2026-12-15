@@ -7,14 +7,14 @@
 
 - Node 22 + TypeScript，Fastify（HTTP）+ `ws`（WebSocket）
 - PostgreSQL
-- 登录用开源的 [better-auth](https://www.better-auth.com)：邮箱验证码登录，原生客户端用 `Authorization: Bearer <令牌>`
+- 登录用开源的 [better-auth](https://www.better-auth.com)：邮箱验证码、Google、GitHub、Apple，原生客户端用 `Authorization: Bearer <令牌>`。手机配对前必须登录（见 [docs/design/mobile-sign-in.md](../docs/design/mobile-sign-in.md)）；电脑一直是匿名的，直到登录的手机和它配对
 
 ## 现状
 
 还在开发，不能用于生产：
 
 - 手机应用已经接入，带端到端加密（见 [docs/mobile.md](../docs/mobile.md)）。桌面应用还没有接入；在那之前，`true mobile-sandbox` 启动服务端和一台模拟电脑。
-- 没有接邮件服务，任何环境下验证码都只打印在日志里。要发真实邮件，实现 `src/mailer.ts` 里的 `Mailer` 接口，并在 `src/main.ts` 里换上。
+- 设了 `SMTP_URL` 时验证码通过 SMTP 发邮件，没设时只打印在日志里。
 - 推送通知：任务在等你、做完了时，电脑端请服务端提醒没开着应用的配对手机。内容由电脑端加密，服务端只是交给 APNs / FCM（`src/push.ts`）。没配置凭据就不发。
 
 ## 本地运行
@@ -52,6 +52,12 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `VOICE_ORGANIZE_TIMEOUT_MS` | 整理最多等多久，超时用原话 | `4000` |
 | `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone 的推送通知：APNs 密钥（.p8 的内容，换行可以写成 `\n`）、密钥 ID、Apple 团队 ID、应用的 Bundle ID（`io.duolo.app`）。有一项为空就不给 iPhone 发 | 空 |
 | `FCM_SERVICE_ACCOUNT_JSON` | Android 的推送通知：Firebase 服务账号密钥（整个 JSON 写成一行）。为空就不给 Android 发 | 空 |
+| `AUTH_REQUIRED` | 手机必须登录（不能是匿名）才能配对。`false` 时和有账号之前一样，不登录也能配对 | `true` |
+| `SMTP_URL` / `MAIL_FROM` | 验证码邮件走哪个 SMTP（`smtps://用户:密码@主机:465`）、发件人。`SMTP_URL` 为空时验证码只打在日志里 | 空 |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google 登录：OAuth 客户端，重定向地址 `$PUBLIC_URL/v1/auth/callback/google`。服务器要能访问 Google。为空就不提供 | 空 |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub 登录：OAuth 应用，回调地址 `$PUBLIC_URL/v1/auth/callback/github`。为空就不提供 | 空 |
+| `APPLE_APP_BUNDLE_ID` | iPhone 应用里的 Apple 登录（`io.duolo.app`）：Apple 身份令牌的受众。为空就不提供 | 空 |
+| `REVIEW_EMAIL` / `REVIEW_CODE` | 给应用审核用的账号：这个邮箱用这个 6 位验证码登录，不发邮件 | 空 |
 
 ## 接口
 
@@ -59,14 +65,21 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 |---|---|
 | `POST /v1/auth/email-otp/send-verification-otp` | 发验证码：`{ email, type: "sign-in" }`，邮件按 `Accept-Language` 选语言 |
 | `POST /v1/auth/sign-in/email-otp` | 用验证码登录：`{ email, otp }` → `{ token, user }`，第一次登录自动注册 |
-| `POST /v1/auth/sign-in/anonymous` | 不注册也能拿到一个匿名会话 → `{ token, user }`。电脑端用它做语音输入；以后用邮箱登录时合并成正式账号 |
+| `POST /v1/auth/sign-in/anonymous` | 不注册也能拿到一个匿名会话 → `{ token, user }`。电脑端用它做语音输入和配对；登录的手机和它配对时把它并入自己的账号 |
+| `POST /v1/auth/sign-in/social` | iPhone 用 Apple 的身份令牌登录：`{ provider: "apple", idToken: { token, nonce } }` → `{ token, user }` |
+| `GET /v1/account/options` | `{ required, methods }`：手机配对前是否必须登录、能用哪些方式（`apple`、`google`、`github`、`email`） |
+| `GET /v1/account/native/start?provider&challenge` | 手机的浏览器开始用 Google 或 GitHub 登录；`challenge` 是手机留着的校验串的 SHA-256（base64url）。登录完回到 `duolo://signed-in?flow=…`（失败带 `&error=signInFailed`） |
+| `POST /v1/account/native/exchange` | 手机领走浏览器登录留下的会话：`{ flow, verifier }` → `{ token }`，只能领一次 |
+| `GET /v1/account`、`DELETE /v1/account` | 谁登录着；删除账号时一起删掉它的设备（电脑会重新匿名登录）、会话和数据 |
+| `POST /v1/account/adopt` | 把登录前配对的电脑并入账号：`{ token }` 是手机连这台电脑用的令牌。电脑在别的账号下时回 `pairingOtherAccount` |
+| `POST /v1/account/sign-out` | 结束账号会话（不能用来结束设备的会话） |
 | `POST /v1/devices` | 登记当前设备：`{ name, platform: "mac" \| "windows" \| "linux" \| "ios" \| "android", publicKey }` |
 | `GET /v1/devices` | 我的设备、公钥、是否在线 |
 | `DELETE /v1/devices/:id` | 解除一台设备：它的登录会话失效，连接断开 |
 | `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token, sandbox?, locale? }`。`sandbox` 是 iPhone 的开发版，`locale` 用来选通用文案的语言。`DELETE` 不再推送 |
 | `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body, collapse? }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。`collapse`（可选，最多 64 个 `A-Z a-z 0-9 _ -`）作为 `apns-collapse-id` 交给 APNs，手机上同一个任务只显示最新一条；它由电脑用服务器没有的密钥算出来。在线的手机不推，失效的令牌删掉，每台电脑十分钟最多 30 次（`rateLimited`） |
 | `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效），放进二维码；手机调用返回 `desktopOnly` |
-| `POST /v1/pairings/claim` | 手机用配对码登录同一个账号：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥） |
+| `POST /v1/pairings/claim` | 手机用配对码配对：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥；`token` 是手机连这台电脑专用的）。带着登录（`Authorization`）时电脑并入手机的账号；`AUTH_REQUIRED` 时不登录回 `signInRequired`；电脑在别的账号下回 `pairingOtherAccount` |
 | `PUT /v1/blobs/:id` | 存一张发送方加密好的图片（请求体，`application/octet-stream`），收件设备写在 `Duolo-To` 请求头里，必须是同一个用户的。解密的密钥只放在端到端加密的命令里（见 `docs/design/attachments.md`）。`id` 是 16 到 64 个 `A-Z a-z 0-9 _ -`；同一张重发没关系，编号被别的图片占了回 `exists`。单张最大 `BLOB_MAX_MB`，一个用户等着取的合计最多 `BLOB_QUOTA_MB`（`blobQuotaExceeded`），每台设备每分钟最多 60 张。和消息保存一样久（`MAILBOX_TTL_DAYS`） |
 | `GET /v1/blobs/:id`、`DELETE /v1/blobs/:id` | 收件设备（或发送方）取加密的图片，存好以后删掉 |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |

@@ -37,6 +37,8 @@ data class AppError(val code: String) : Exception(code) {
         val computerOffline = AppError("computerOffline")
         val storage = AppError("storage")
         val badPairingLink = AppError("badPairingLink")
+        /** The server wants this phone signed in before it pairs. */
+        val signInRequired = AppError("signInRequired")
         /** A decision went to the computer but no result came back in time: it may or may not have been done. */
         val noReply = AppError("noReply")
     }
@@ -54,6 +56,9 @@ fun interface ImageServer {
      *  `blobQuotaExceeded` or `imageTooLarge` when the server won't keep it, [AppError.network] when it can't be asked now. */
     suspend fun putImage(id: String, sealed: ByteArray, to: String, token: String)
 }
+
+/** Error codes the server gives that are shown as they are (`error.<code>`). */
+private val SHOWN = setOf("invalidPairingCode", "signInRequired", "pairingOtherAccount", "signInFailed", "signInExpired")
 
 class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
     private val http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
@@ -90,10 +95,73 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
     @Serializable
     private data class ClaimBody(val code: String, val device: DeviceBody)
 
-    /** 用配对码登录，登记这台手机。 */
-    suspend fun claim(code: String, name: String, platform: String, publicKey: ByteArray): Claim {
+    /** Registers this phone with a pairing code. [account]: the token this phone signed in to the server with; the computer
+     *  joins that account. Throws `signInRequired` without one where the server requires it. */
+    suspend fun claim(code: String, name: String, platform: String, publicKey: ByteArray, account: String? = null): Claim {
         val body = ClaimBody(code, DeviceBody(name.take(80), platform, Base64.getEncoder().encodeToString(publicKey)))
-        return call("POST", "/v1/pairings/claim", Claim.serializer(), WireJson.encodeToString(body).toRequestBody("application/json".toMediaType()))
+        return call("POST", "/v1/pairings/claim", Claim.serializer(), json(WireJson.encodeToString(body)), account)
+    }
+
+    // ---- Account (docs/design/mobile-sign-in.md) ----
+
+    @Serializable
+    private data class Token(val token: String)
+
+    @Serializable
+    private data class User(val email: String)
+
+    @Serializable
+    private data class AccountBody(val user: User)
+
+    private fun json(text: String) = text.toRequestBody("application/json".toMediaType())
+
+    private fun json(vararg fields: Pair<String, String>) = json(buildJsonObject { for ((k, v) in fields) put(k, v) }.toString())
+
+    /** Whether this server wants phones signed in, and how they can sign in. A server from before accounts: [SignInOptions.none]. */
+    suspend fun signInOptions(): SignInOptions = try {
+        call("GET", "/v1/account/options", SignInOptions.serializer())
+    } catch (e: AppError) {
+        if (e == AppError.network) throw e
+        SignInOptions.none
+    }
+
+    /** Mails a sign-in code, in [locale]'s language. */
+    suspend fun sendCode(email: String, locale: String) = answered(AppError("invalidEmail")) {
+        call("POST", "/v1/auth/email-otp/send-verification-otp", JsonObject.serializer(), json("email" to email, "type" to "sign-in"), locale = locale)
+    }
+
+    /** Signs in with a mailed code; the account's token. */
+    suspend fun signIn(email: String, code: String): String = answered(AppError("invalidSignInCode")) {
+        call("POST", "/v1/auth/sign-in/email-otp", Token.serializer(), json("email" to email, "otp" to code)).token
+    }
+
+    /** Takes the session a sign-in in the browser left for this phone ([BrowserSignIn]). */
+    suspend fun exchange(flow: String, verifier: String): String =
+        call("POST", "/v1/account/native/exchange", Token.serializer(), json("flow" to flow, "verifier" to verifier)).token
+
+    /** The email of the account; `unauthorized` when the sign-in ended. */
+    suspend fun accountEmail(token: String): String = call("GET", "/v1/account", AccountBody.serializer(), token = token).user.email
+
+    /** Takes a computer paired before signing in into the account, by this phone's token for it. Throws
+     *  `pairingOtherAccount` when it is in another account. */
+    suspend fun adopt(computerToken: String, token: String) {
+        call("POST", "/v1/account/adopt", JsonObject.serializer(), json("token" to computerToken), token)
+    }
+
+    suspend fun signOut(token: String) {
+        call("POST", "/v1/account/sign-out", JsonObject.serializer(), token = token)
+    }
+
+    /** Deletes the account: every phone and computer in it is disconnected. */
+    suspend fun deleteAccount(token: String) {
+        call("DELETE", "/v1/account", JsonObject.serializer(), token = token)
+    }
+
+    /** What [body] gives; any refusal from the server (better-auth's, which aren't our codes) becomes [refusal]. */
+    private suspend fun <T> answered(refusal: AppError, body: suspend () -> T): T = try {
+        body()
+    } catch (e: AppError) {
+        throw if (e == AppError.network) e else refusal
     }
 
     @Serializable
@@ -110,9 +178,12 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
         call("DELETE", "/v1/devices/$device", JsonObject.serializer(), token = token)
     }
 
-    private suspend fun <T> call(method: String, path: String, type: KSerializer<T>, body: RequestBody? = null, token: String? = null): T {
-        val request = Request.Builder().url(server + path).method(method, body)
+    private suspend fun <T> call(
+        method: String, path: String, type: KSerializer<T>, body: RequestBody? = null, token: String? = null, locale: String? = null,
+    ): T {
+        val request = Request.Builder().url(server + path).method(method, body ?: if (method == "POST") ByteArray(0).toRequestBody() else null)
         if (token != null) request.header("authorization", "Bearer $token")
+        if (locale != null) request.header("accept-language", locale)
         val response = try {
             http.newCall(request.build()).await()
         } catch (_: IOException) {
@@ -128,7 +199,7 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
                 val code = runCatching { (WireJson.decodeFromString<JsonObject>(text)["error"] as? JsonPrimitive)?.contentOrNull }.getOrNull()
                 throw when {
                     it.code == 401 -> AppError.unauthorized
-                    code == "invalidPairingCode" -> AppError(code)
+                    code in SHOWN -> AppError(code!!)
                     else -> AppError.server
                 }
             }

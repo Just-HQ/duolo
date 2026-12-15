@@ -233,7 +233,20 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - **Agent 图标**：来自插件自带的 `icon.svg`，颜色是插件的 `icon_color`（随数据发给手机）。插件有增减时运行
   `node mobile/scripts/gen-agent-icons.mjs`；没有图标的 Agent 两边都显示首字母。代码里不写死任何 Agent。
 
+## 登录
+
+服务器要求时（`GET /v1/account/options` 的 `required`，默认要求），手机先登录才能配对，设计见 docs/design/mobile-sign-in.md。
+
+- 打开应用时问当前电脑的服务器（没有电脑时是 `config/public-url.txt` 的地址），要求登录又没登录就停在登录页；答案存下来，下次打开不闪。
+  每次回到前台再问一次，顺便查登录还有没有效（`GET /v1/account`，`401` 就忘掉，回到登录页）。
+- 登录方式按服务器给的显示：Apple（只有 iOS，用系统的按钮）、Google、GitHub（系统浏览器，规则和样例在 `mobile/contract/signin.json`）、邮箱验证码。
+- 扫的码是另一台要求登录的服务器时，确认页里接着登录，登录完自动连接。
+- 账号的令牌一台服务器一个，和电脑的令牌分开存（钥匙串 / 系统密钥库）。配对时带着它，电脑并入这个账号；登录前配对的电脑登录后用 `adopt` 并入，每台一次。
+- 设置里显示账号的邮箱，可以退出登录（同时断开这台服务器上的电脑）和删除账号。
+
 ## 端到端加密
+
+登录只决定设备属于哪个账号；信任哪台电脑仍然只看二维码里的公钥和 `secret`，服务器给的公钥不算数。
 
 服务器只转发密文，它换掉公钥也看不到内容、冒充不了任何一边。
 
@@ -366,7 +379,7 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 ## 运行和测试
 
 ```sh
-# 联调沙箱（先 cd server && docker compose up -d && pnpm install）
+# 联调沙箱（先 cd server && docker compose up -d && pnpm install）。手机要先登录：sandbox@example.com，验证码 123456
 pnpm --dir server mobile-sandbox
 
 # iOS
@@ -383,6 +396,7 @@ DUOLO_SANDBOX=http://localhost:8788 mobile/android/gradlew -p mobile/android :co
 
 ### 商店审核用的演示工作区
 
-审核员在手机浏览器打开部署地址下的 `/review-demo`，生成链接后点连接，也可以复制到配对页。链接十分钟内可用一次。
+应用打开先要登录：审核员用服务端 `REVIEW_EMAIL` / `REVIEW_CODE` 配的邮箱和验证码登录（不发邮件），提交审核时写在备注里。
+登录后，审核员在手机浏览器打开部署地址下的 `/review-demo`，生成链接后点连接，也可以复制到配对页。链接十分钟内可用一次。
 服务端在独立的 `/demo/v1` 路径下模拟电脑，支持同步列表、查看任务、回答问题、发送消息、创建任务和审阅。每台手机拥有独立的内存会话，90 分钟后过期。
 需要访问本机网页、实时运行 Agent、语音识别或推送通知时，使用正常的桌面配对流程。配对页和设置都提供隐私政策入口。

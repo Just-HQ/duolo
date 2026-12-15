@@ -84,8 +84,12 @@ struct SignInView: View {
                 .textContentType(.oneTimeCode).keyboardType(.numberPad)
                 .onChange(of: code) { _, next in
                     let digits = String(next.filter(\.isNumber).prefix(6))
-                    if digits != next { code = digits }
-                    if digits.count == 6 && !working { submitCode() }
+                    // Tidied up, it comes back here once more: sent then.
+                    if digits != next {
+                        code = digits
+                    } else if digits.count == 6 && !working {
+                        submitCode()
+                    }
                 }
             Button(t("mobile.signIn.submit"), action: submitCode).buttonStyle(PrimaryButtonStyle()).disabled(code.count != 6)
             HStack {

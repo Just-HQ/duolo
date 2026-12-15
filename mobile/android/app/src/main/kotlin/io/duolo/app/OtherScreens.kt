@@ -120,7 +120,7 @@ fun PairScreen(cancel: (() -> Unit)? = null) {
 
 /** 标志：实心圆叠一个圆环，代表一写一审。和应用图标一致。 */
 @Composable
-private fun Logo() = Box {
+fun Logo() = Box {
     Box(Modifier.offset(x = 12.dp).size(38.dp).border(4.4.dp, palette.text, CircleShape))
     Box(Modifier.size(38.dp).clip(CircleShape).background(palette.text))
 }
@@ -134,24 +134,35 @@ fun PairConfirm(link: PairingLink) {
     val scope = rememberCoroutineScope()
     var working by remember(link) { mutableStateOf(false) }
     var failure by remember(link) { mutableStateOf<AppError?>(null) }
+    /** The link's server wants this phone signed in first. */
+    var signingIn by remember(link) { mutableStateOf(false) }
+    fun connect() {
+        working = true
+        failure = null
+        scope.launch {
+            try {
+                model.pair(link)
+                model.pendingPairing = null
+            } catch (e: AppError) {
+                if (e == AppError.signInRequired) signingIn = true else failure = e
+            }
+            working = false
+        }
+    }
     DuoloSheet({ if (!working) model.pendingPairing = null }, containerColor = palette.bg, contentColor = palette.text) {
         Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp), Arrangement.spacedBy(12.dp)) {
+            if (signingIn) {
+                SignInScreen(link.server, compact = true) {
+                    signingIn = false
+                    connect()
+                }
+                BigButton(t("common.cancel"), primary = false, enabled = !working) { model.pendingPairing = null }
+                return@Column
+            }
             Label(t("mobile.pair.confirm", "server" to link.serverName), size = 20.sp, weight = FontWeight.SemiBold)
             Label(t("mobile.pair.privacy"), size = 14.sp, color = palette.muted)
             failure?.let { Label(t.error(it.code), size = 14.sp, color = palette.bad) }
-            BigButton(t(if (working) "mobile.connecting" else "mobile.pair.connect"), enabled = !working) {
-                working = true
-                failure = null
-                scope.launch {
-                    try {
-                        model.pair(link)
-                        model.pendingPairing = null
-                    } catch (e: AppError) {
-                        failure = e
-                    }
-                    working = false
-                }
-            }
+            BigButton(t(if (working) "mobile.connecting" else "mobile.pair.connect"), enabled = !working) { connect() }
             BigButton(t("common.cancel"), primary = false, enabled = !working) { model.pendingPairing = null }
         }
     }
@@ -456,6 +467,8 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var disconnecting by remember { mutableStateOf<Computer?>(null) }
+    var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var licenses by rememberSaveable { mutableStateOf(false) }
     BackHandler(licenses) { licenses = false }
 
@@ -489,6 +502,15 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
                     SettingsItem(R.drawable.ic_device_desktop, computer.name, note, current && model.computers.size > 1) { model.select(computer) }
                 }
                 SettingsItem(R.drawable.ic_plus, t("mobile.menu.add"), onClick = addComputer)
+                model.homeAccount?.let { account ->
+                    HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = palette.line)
+                    SettingsHeading(t("mobile.duoloAccount.title"))
+                    SettingsItem(R.drawable.ic_mail, account.email) {}
+                    Column(Modifier.padding(horizontal = 12.dp)) {
+                        Link(t("mobile.duoloAccount.signOut")) { confirmSignOut = true }
+                        Link(t("mobile.duoloAccount.delete"), palette.bad) { confirmDelete = true }
+                    }
+                }
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), color = palette.line)
                 // The computer's AI accounts; greyed out with why on a computer that can't tell.
                 val accountsAvailable = model.availability(Feature.ACCOUNTS)
@@ -540,6 +562,42 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
             dismissButton = { TextButton({ disconnecting = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
         )
     }
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Label(t("mobile.duoloAccount.signOutTitle"), size = 18.sp, weight = FontWeight.SemiBold) },
+            text = {
+                Label(t("mobile.duoloAccount.signOutBody", "server" to android.net.Uri.parse(model.homeServer).host.orEmpty()), size = 14.sp, color = palette.muted)
+            },
+            confirmButton = {
+                TextButton({
+                    confirmSignOut = false
+                    scope.launch { model.signOut() }
+                }) { Label(t("mobile.duoloAccount.signOut"), color = palette.bad, weight = FontWeight.Medium) }
+            },
+            dismissButton = { TextButton({ confirmSignOut = false }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Label(t("mobile.duoloAccount.deleteTitle"), size = 18.sp, weight = FontWeight.SemiBold) },
+            text = { Label(t("mobile.duoloAccount.deleteBody"), size = 14.sp, color = palette.muted) },
+            confirmButton = {
+                TextButton({
+                    confirmDelete = false
+                    scope.launch {
+                        try {
+                            model.deleteAccount()
+                        } catch (e: AppError) {
+                            model.problem = e
+                        }
+                    }
+                }) { Label(t("mobile.duoloAccount.deleteAction"), color = palette.bad, weight = FontWeight.Medium) }
+            },
+            dismissButton = { TextButton({ confirmDelete = false }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+        )
+    }
 }
 
 /** How many scheduled tasks want a look (paused after failing, or their last run needs you); the Settings tab's dot. */
@@ -547,10 +605,10 @@ val AppModel.automationsNeedingLook: Int
     get() = if (overview?.automationsDisabled == true) 0 else overview?.automations.orEmpty().count { it.needsLook }
 
 @Composable
-private fun PrivacyPolicyLink() {
+fun PrivacyPolicyLink() {
     val model = LocalModel.current
     val uri = LocalUriHandler.current
-    val server = model.pendingPairing?.server ?: model.current?.server ?: BuildConfig.PUBLIC_URL
+    val server = model.pendingPairing?.server ?: model.homeServer
     Link(model.t("site.privacy")) {
         val policy = android.net.Uri.parse(server).buildUpon().path("/privacy").clearQuery()
             .fragment(null).appendQueryParameter("lang", model.t.code).build()

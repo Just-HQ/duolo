@@ -104,7 +104,9 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalModel provides model) {
                 DuoloTheme(model.appearance, model.themeColors) {
                     Root(debugRoute)
-                    if (next == AccessFlow.Guide) AccessGuide {
+                    // The guide comes once signed in.
+                    val signedIn = model.signInServer == null && !model.checkingSignIn
+                    if (next == AccessFlow.Guide && (signedIn || model.pendingPairing != null)) AccessGuide {
                         prefs.edit().putBoolean("seenAccessGuide", true).apply()
                         guide = false
                     }
@@ -119,8 +121,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent) {
-        // 链接可能来自别的应用：先问用户，不能直接连。
-        intent.data?.takeIf { it.scheme == "duolo" }?.let { model.handlePairing(it.toString()) }
+        // A link may come from another app: ask before connecting. The browser coming back from signing in is a link too.
+        intent.data?.takeIf { it.scheme == "duolo" }?.let {
+            if (it.host == "signed-in") model.browserSignedIn(it.toString()) else model.handlePairing(it.toString())
+        }
         // 点了通知：打开那个任务。
         intent.getStringExtra(Push.EXTRA_COMPUTER)?.let { computer ->
             val plan = intent.getLongExtra(Push.EXTRA_PLAN, 0).takeIf { it > 0 }
@@ -140,7 +144,13 @@ class MainActivity : ComponentActivity() {
 private fun Root(debugRoute: String?) {
     val model = LocalModel.current
     Box(Modifier.fillMaxSize().background(palette.bg)) {
-        if (model.computers.isEmpty()) PairScreen() else MainScreens(debugRoute)
+        val signInServer = model.signInServer
+        when {
+            signInServer != null -> SignInScreen(signInServer)
+            model.checkingSignIn -> {}
+            model.computers.isEmpty() -> PairScreen()
+            else -> MainScreens(debugRoute)
+        }
         VoiceOverlay()
         ProblemBanner()
         model.pendingPairing?.let { PairConfirm(it) }

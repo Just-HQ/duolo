@@ -1,111 +1,69 @@
-# 手机端登录（草稿，待定稿）
+# 手机端登录
 
-目标：手机端**默认必须登录**，支持 Google、GitHub、邮箱验证码。服务端继续用已有的 better-auth。
+手机端**默认必须登录**才能配对电脑，支持 Apple（iOS）、Google、GitHub、邮箱验证码。服务端用 better-auth。
 
-## 现状
+## 为什么
 
-- 服务端已经是 better-auth（`server/src/auth.ts`）：邮箱验证码（`emailOTP`）、令牌（`bearer`）、匿名（`anonymous`）。
-- 电脑端从不让用户登录：后台自动领一个**匿名身份**（`duolo-link` 的 `sign_in_anonymous`）。
-- 手机端也没有登录：扫电脑的二维码，`POST /v1/pairings/claim` 直接给**电脑那个匿名用户**建一个会话。
-  所以"账号"实际上是"一台电脑"：两台电脑就是两个匿名用户，手机为每台电脑各存一份令牌。
-- 二维码里有电脑的公钥和 `secret`，端到端加密的信任来自扫码，服务器换不了公钥。
-- 邮件没有接真正的服务：`main.ts` 用的是 `ConsoleMailer`，验证码只打在日志里。
+加登录之前，电脑在后台自动领一个匿名身份，手机扫码后直接用电脑那个匿名用户，"账号"其实就是"一台电脑"：
+多台电脑之间没有关系，语音额度、防刷只能按匿名身份和 IP 算，设备也只能在每台电脑上管。有了账号以后，一个人的电脑和手机在一个账号下，
+可以在手机上退出、删除账号（App Store 5.1.1(v) 要求能在应用内删除）。
 
-## 要不要加
+**登录不替代扫码**：账号决定"设备是谁的"，扫码决定"信任哪台电脑的公钥"。只凭登录就相信服务器给的公钥，服务器（或拿到账号的人）就能冒充电脑。
+所以换了手机仍然要重新扫码。
 
-要。现在缺的东西都要靠账号解决：
+## 参考：T3 Code
 
-| 问题 | 有账号以后 |
-|---|---|
-| 换手机、重装应用，每台电脑都得重新扫码 | 登录后列出账号下的电脑，密钥按下面"信任"一节恢复 |
-| 多台电脑各是一个匿名用户，彼此无关 | 一个账号下的所有电脑、手机 |
-| 语音额度、防刷只能按匿名身份和 IP 算 | 按真实用户算，匿名额度可以收紧 |
-| 设备管理只能在每台电脑上做 | 账号级的设备列表、远程解除 |
+T3 Code 没有用 better-auth：云端身份用 Clerk（T3 Connect），本地/局域网用一次性配对链接，两条路独立。借鉴了两点：
+原生端登录走系统浏览器加 PKCE；长期令牌不放进地址。Clerk 是托管服务，自托管和国内服务都用不了，所以照原来的 better-auth 扩展。
 
-**登录不替代扫码**：账号决定"是谁的设备"，扫码决定"信任哪台电脑的公钥"。只靠登录就把服务器给的公钥当真，
-服务器（或拿到账号的人）就能冒充电脑。
+## 定下来的
 
-## T3 Code 怎么做的（参考）
+1. 只有手机必须登录。电脑本地使用不用登录（匿名照旧，能用语音）；登录的手机和它配对时，服务器把电脑的匿名用户**并入**手机的账号，
+   电脑的令牌不变、不用重连。电脑已经在别的账号下时，配对回 `pairingOtherAccount`。电脑上的登录入口以后再做。
+2. 邮件走 SMTP（`SMTP_URL`），哪家都能用（SES、Resend、阿里云邮件推送）。国内服务暂不加微信登录。
+3. 换手机时重新扫码，不做"在旧设备上确认"。
 
-T3 Code 没有用 better-auth：云端身份用 Clerk（T3 Connect），本地/局域网用一次性配对链接（`t3code://pair`），
-两条路独立。值得借的两点：
+## 服务端
 
-1. 环境（电脑）自己签发会话、自己检查权限，中转"看不到会话令牌"；配对给的会话 30 天不用就过期。
-2. 原生端登录走系统浏览器 + PKCE；WebSocket 用一次性票据，不把长期令牌放进地址。
+- `server/src/auth.ts`：better-auth 加上 Google、GitHub、Apple（各自配了才启用），同一个已验证邮箱的几种登录进同一个账号
+  （`accountLinking`）。`REVIEW_EMAIL` / `REVIEW_CODE` 给应用审核用：这个邮箱总是这个验证码，不发邮件。
+- `server/src/account.ts`：
+  - `GET /v1/account/options` → `{ required, methods }`。`AUTH_REQUIRED` 默认 `true`。国内服务不配 Google、GitHub 就只给邮箱。
+  - Google、GitHub 在手机的系统浏览器里登录：手机生成 `verifier`，打开 `/v1/account/native/start?provider=…&challenge=<SHA-256(verifier)>`；
+    服务器调 better-auth 的 `signIn.social`，回调后到 `/v1/account/native/done`：结束浏览器里的会话，给手机另建一个，记在这次登录下，
+    浏览器跳到 `duolo://signed-in?flow=…`；手机 `POST /v1/account/native/exchange { flow, verifier }` 领走令牌，只能领一次，
+    `verifier` 不对就作废。所以别的应用抢注了 `duolo://` 也拿不到会话，令牌也不出现在地址里。
+  - Apple 用 iPhone 系统的按钮拿身份令牌，直接 `POST /v1/auth/sign-in/social`（带 nonce）。
+  - `POST /v1/account/adopt { token }`：登录前配对的电脑，凭手机连它的令牌并入账号。
+  - `POST /v1/account/sign-out`、`GET /v1/account`、`DELETE /v1/account`（删掉账号的设备、会话、数据；电脑会重新匿名登录）。
+- 配对（`POST /v1/pairings/claim`）：带着非匿名的登录时，先把电脑的匿名用户并入账号（检查通过才用掉配对码），再给手机另建一个这台电脑专用的会话；
+  `AUTH_REQUIRED` 时不登录回 `signInRequired`。
+- 并入时设备换了用户，服务器用关闭码 4002 让它们重连（不是 4401：那是被解除），连在别的实例上的也一样。
+- 测试：`server/test/account.test.ts`。
 
-我们的结构接近：中转只转密文、信任来自扫码。所以照现在的 better-auth 扩展即可，不必换 Clerk
-（Clerk 是托管服务，自托管和国内服务都用不了）。
+## 手机端
 
-## 方案
+两端行为一致，样例在 `mobile/contract/signin.json`（校验串、浏览器起点、回到应用的链接）。
 
-### 服务端（better-auth）
+- 打开应用时问当前电脑的服务器（没有电脑时是应用自带的地址）要不要登录，要就停在登录页；答案存下来，下次打开不闪。
+  每次回到前台再问一次，并查登录是否还有效，失效就回到登录页。
+- 扫到另一台要求登录的服务器的码时，在确认页里登录，登录完自动连接。
+- 账号令牌一台服务器一个，存在钥匙串 / 系统密钥库，和电脑的令牌分开；配对时带上，电脑并入账号。登录前配对的电脑登录后逐台 `adopt`。
+- 设置里显示账号的邮箱；退出登录同时断开这台服务器上的电脑（它们属于这个账号），删除账号要确认。
+- iOS 用 `ASWebAuthenticationSession`，Android 用系统浏览器，`duolo://signed-in` 回到应用（`AndroidManifest.xml` 的 intent-filter）。
+  Android 不显示 Apple。
 
-```ts
-socialProviders: {
-  google: { clientId, clientSecret },   // 环境变量为空就不启用
-  github: { clientId, clientSecret },
-  apple:  { clientId, clientSecret },   // iOS 上架必需，见下
-},
-account: { accountLinking: { enabled: true, trustedProviders: ["google", "github", "apple", "email-otp"] } },
-plugins: [emailOTP(...), bearer(), anonymous({ onLinkAccount }), oneTimeToken()],
-```
+## 上线
 
-- 同一邮箱的 Google / GitHub / 邮箱验证码进同一个账号（GitHub 只认已验证的主邮箱）。
-- 新增 `GET /v1/auth/options` → `{ required, providers: ["email", "google", "github", "apple"] }`。
-  手机按它显示登录按钮：国内服务只配邮箱（Google、GitHub 在国内打不开），自托管没配邮件服务时可以关掉 `required`。
-- `AUTH_REQUIRED`（默认 `true`）：为真时 `pairings/claim` 要求请求带着**已登录、非匿名**的会话。
-- 邮件：实现 `Mailer`（Resend / SES / 阿里云邮件推送二选一，国内服务单独配），这是"必须登录"的前提。
+1. 先部署这一版服务端，设 `AUTH_REQUIRED=false`：新接口都能用，但手机还不必登录，旧版应用照常配对。
+   同时配好 `SMTP_URL`、`MAIL_FROM`，以及要提供的 Google / GitHub OAuth 应用（回调 `$PUBLIC_URL/v1/auth/callback/google|github`；
+   国内服务器访问不了 Google 时不要配）、`APPLE_APP_BUNDLE_ID=io.duolo.app`、`REVIEW_EMAIL` / `REVIEW_CODE`。
+   Apple Developer 里给 `io.duolo.app` 打开 Sign in with Apple。
+2. 发新版应用。提交审核时在备注里写上审核账号的邮箱和验证码。
+3. 新版普及后去掉 `AUTH_REQUIRED=false`（默认要求登录）。旧版应用这时扫码会失败，要更新应用。
+   已配对的手机照常能用；新版打开会先要求登录，登录后它的电脑自动并入账号，不用重新扫码。
 
-### 原生应用的 OAuth（Swift / Kotlin，不用 Expo 插件）
+## 以后
 
-1. 手机生成 `verifier`，打开系统浏览器（iOS `ASWebAuthenticationSession`，Android Custom Tabs）到
-   `/v1/auth/native/start?provider=github&challenge=<S256(verifier)>`。
-2. 服务端调 better-auth 的 `signIn.social`，回调落到 `/v1/auth/native/done`：用 `oneTimeToken` 生成一次性令牌
-   （1 分钟、用一次），和 `challenge` 绑在一起，重定向到 `duolo://auth?ott=...`。
-3. 手机 `POST /v1/auth/native/exchange { ott, verifier }` 换成长期的 bearer 令牌，存钥匙串。
-
-重定向里只放一次性令牌，并且要有 `verifier` 才换得到：Android 上别的应用抢注 `duolo://` 也拿不走会话。
-iOS 的 Apple 登录用原生按钮拿 `idToken`，直接 `signIn.social({ provider: "apple", idToken })`。
-邮箱验证码不经过浏览器，直接调现有接口。
-
-### 手机端流程
-
-- 首次打开：登录页（Apple / Google / GitHub / 邮箱，按 `/v1/auth/options` 显示）→ 登录后是"连接电脑"（扫码）。
-- 已登录、换了手机：列出账号下的电脑，**仍要扫一次该电脑的码**拿公钥（或者以后做"已有设备确认"，见待定 3）。
-- 扫码时手机带着自己的令牌调 `claim`：电脑还是匿名用户的，服务器把这台电脑（设备、会话、信箱、图片、语音用量）
-  **并入手机登录的账号**，电脑的令牌不变、不用重连，电脑设置里显示"已关联到 xx@yy"。
-  电脑已经属于别的账号的，回 `pairingOtherAccount`。
-- 设置里加"账号"：邮箱、登录方式、退出登录、**删除账号**（App Store 5.1.1(v) 要求能在应用内删账号）。
-
-### 老用户迁移
-
-已配对的手机拿的是匿名用户的会话。更新后：
-
-1. 服务器先保持 `AUTH_REQUIRED=false`，新版手机提示"登录以保留你的电脑"，旧令牌照常可用。
-2. 手机带着旧令牌登录：`onLinkAccount` 把匿名用户名下的设备、会话都挪到正式账号，不用重新扫码；
-   手机连着多台电脑（多个匿名用户）时逐个并入。
-3. 新版普及后再把 `AUTH_REQUIRED` 设为 `true`。旧版手机这时扫码会失败，提示更新应用（错误码 `signInRequired`）。
-
-### 上架合规
-
-- **iOS 用了 Google / GitHub 登录，就必须同时提供 Sign in with Apple**（App Store 4.8）。
-- 必须能在应用内删除账号（5.1.1(v)）。
-- 审核：现在的 `/review-demo` 不需要登录；必须登录后要给审核员一个演示账号（固定邮箱 + 固定验证码，只在演示工作区生效）。
-- 隐私政策补上：收集邮箱、第三方登录拿到的姓名和头像。
-
-## 工作量（粗估）
-
-| 部分 | 内容 |
-|---|---|
-| 服务端 | 社交登录配置、`options`/`native/*` 接口、`claim` 要求登录和并入、账号删除、真实邮件、测试 |
-| iOS / Android | 登录页、浏览器登录、Apple 登录（iOS）、账号设置、删除账号；`mobile/contract` 加样例，两端一起改 |
-| 电脑端 | 设置里显示关联的账号；可选：电脑上也能登录（待定 1） |
-| 运维 | Google / GitHub / Apple 的 OAuth 应用、回调地址、邮件服务的发信域名 |
-| 文案 | 14 种语言 |
-
-## 待定
-
-1. "默认必须登录"只管手机，还是电脑也要登录？建议：电脑本地使用不要求登录（匿名照旧，能用语音），
-   **连手机的那一刻**通过扫码并入手机的账号；电脑设置里另给一个可选的登录入口。
-2. 邮件服务用哪家；国内服务除了邮箱要不要加微信登录。
-3. 换手机时，要不要支持"在已登录的旧设备上点确认"代替重新扫码（需要旧设备把电脑公钥转交，额外设计）。
+- 电脑上显示属于哪个账号，以及在电脑上登录、离开账号。
+- 国内服务的微信登录。

@@ -4,11 +4,11 @@ import { authOptions, createAuth } from "./auth.js";
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createPool, migrate } from "./db.js";
-import { ConsoleMailer } from "./mailer.js";
+import { createMailer } from "./mailer.js";
 
 const config = loadConfig();
 const pool = createPool(config.databaseUrl);
-const mailer = new ConsoleMailer();
+const mailer = createMailer(config.account.smtpUrl, config.account.mailFrom);
 await migrate(pool, authOptions(config, pool, mailer));
 const app = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
 await app.listen({ port: config.port, host: config.host });

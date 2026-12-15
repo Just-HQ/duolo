@@ -3,6 +3,8 @@
 //   docker compose up -d        # PostgreSQL
 //   pnpm mobile-sandbox         # 打印配对链接；要在真机上用：pnpm mobile-sandbox -- --host 192.168.x.x
 //
+// Phones sign in first: with sandbox@example.com and the code 123456 (no mail is sent).
+//
 // GET http://localhost:8788/link   换一个新的配对链接（配对码只能用一次）
 // GET http://localhost:8788/state  模拟电脑现在的状态和收到过的命令（自动化测试用）
 // POST http://localhost:8788/offline、/online  让模拟电脑离线、上线
@@ -56,7 +58,11 @@ process.on("uncaughtException", (err) => {
 const databaseUrl = ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`);
 const pool = new pg.Pool({ connectionString: databaseUrl });
 const mailer = new MemoryMailer();
-const config = { ...loadConfig({ NODE_ENV: "test" }), databaseUrl, publicUrl: `http://${host}:${port}` };
+const config = {
+  ...loadConfig({ NODE_ENV: "test", REVIEW_EMAIL: "sandbox@example.com", REVIEW_CODE: "123456" }),
+  databaseUrl,
+  publicUrl: `http://${host}:${port}`,
+};
 await migrate(pool, authOptions(config, pool, mailer));
 const app = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
 await app.listen({ port, host: "0.0.0.0" });
@@ -77,11 +83,8 @@ async function call(path: string, init: { method?: string; body?: unknown; token
 
 // ---- 模拟电脑：登录、密钥、配对 ----
 
-const email = "sandbox@example.com";
-await call("/v1/auth/email-otp/send-verification-otp", { body: { email, type: "sign-in" } });
-await new Promise((r) => setTimeout(r, 50));
-const otp = mailer.sent.at(-1)!.text.match(/\b\d{6}\b/)![0];
-const { token } = await call("/v1/auth/sign-in/email-otp", { body: { email, otp } });
+// Anonymous, as a computer is: the first phone that pairs takes it into its account.
+const { token } = await call("/v1/auth/sign-in/anonymous", { body: {} });
 
 const keys = generateKeyPairSync("x25519");
 const rawPublic = keys.publicKey.export({ format: "der", type: "spki" }).subarray(-32);
@@ -1105,7 +1108,8 @@ createServer(async (req, res) => {
   }
 }).listen(controlPort, "127.0.0.1");
 
-console.log(`[sandbox] relay ${config.publicUrl}\n[sandbox] pair with:\n${await pairingLink()}`);
+console.log(`[sandbox] relay ${config.publicUrl}\n[sandbox] sign in with sandbox@example.com, code 123456`);
+console.log(`[sandbox] pair with:\n${await pairingLink()}`);
 
 let closing = false;
 async function shutdown() {

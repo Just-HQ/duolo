@@ -43,6 +43,8 @@ export const BACKLOG_PAGE = 500;
 export const MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** How often the mailbox is counted while it has room: once every this many messages to a device. */
 const MAILBOX_CHECK_EVERY = 100;
+/** Close code for a device that moved to another user (see `Hub.reconnect`). */
+const CLOSE_MOVED = 4002;
 /** How long a device looked up to pass a message on is used again without asking the database. */
 const TARGET_CACHE_MS = 60_000;
 /** Backpressure (docs/design/realtime-sync.md, C4): past HIGH bytes waiting to go to a device, what comes for it is only
@@ -386,6 +388,14 @@ export class Hub {
     this.bus?.publish({ kind: "disconnect", device: deviceId, code: 4401, reason: "unlinked" });
   }
 
+  /** The device moved to another user (an anonymous one taken into an account): it connects again, to be known as
+   * that user's. Clients reconnect after any close but 4401. */
+  reconnect(deviceId: string) {
+    this.targets.delete(deviceId);
+    this.sockets.get(deviceId)?.socket.close(CLOSE_MOVED, "moved");
+    this.bus?.publish({ kind: "disconnect", device: deviceId, code: CLOSE_MOVED, reason: "moved" });
+  }
+
   private async onBus(event: BusEvent) {
     switch (event.kind) {
       case "deliver": {
@@ -429,7 +439,7 @@ export class Hub {
         this.announce();
         return;
       case "disconnect": {
-        if (event.code === 4401) this.targets.delete(event.device);
+        if (event.code === 4401 || event.code === CLOSE_MOVED) this.targets.delete(event.device);
         const conn = this.sockets.get(event.device);
         if (!conn) return;
         // 被别处的新连接顶掉：先摘掉，关闭时不再广播"离线"（它在别处在线）。

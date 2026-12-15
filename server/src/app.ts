@@ -1,15 +1,16 @@
-// HTTP 接口。返回给客户端的错误是错误码（`{ error: "invalidPairingCode" }`），客户端按自己的语言显示。
+// The HTTP API. Errors go to clients as codes (`{ error: "invalidPairingCode" }`), shown in their own language.
 //
-//   /v1/auth/*                  better-auth：邮箱验证码登录等（见 auth.ts）
-//   POST   /v1/devices          登记当前设备（名字、平台、加密公钥）
-//   GET    /v1/devices          我的设备和是否在线
-//   DELETE /v1/devices/:id      解除一台设备（它的登录会话一起失效）
-//   PUT    /v1/devices/me/push  上报推送令牌（DELETE 不再推送）
-//   POST   /v1/push             电脑端请服务器提醒配对的手机（内容是加密的，见 push.ts）
-//   POST   /v1/pairings         电脑端生成配对码（放进二维码）
-//   POST   /v1/pairings/claim   手机用配对码登录同一个账号，并拿到电脑端的公钥
-//   GET    /v1/connect          WebSocket 转发（见 relay.ts）
-//   GET    /v1/voice            WebSocket 语音识别（见 voice.ts），匿名登录的也能用
+//   /v1/auth/*                  better-auth: signing in (see auth.ts)
+//   /v1/account/*               Accounts as phones use them: ways to sign in, the browser's sign-in, deleting (see account.ts)
+//   POST   /v1/devices          Registers this device (name, platform, encryption public key)
+//   GET    /v1/devices          My devices and whether they are online
+//   DELETE /v1/devices/:id      Removes a device (its session ends with it)
+//   PUT    /v1/devices/me/push  Reports a push token (DELETE: no more pushes)
+//   POST   /v1/push             A computer asks to notify a paired phone (encrypted, see push.ts)
+//   POST   /v1/pairings         A computer makes a pairing code (for its QR code)
+//   POST   /v1/pairings/claim   A phone pairs with the code and gets the computer's public key
+//   GET    /v1/connect          WebSocket relay (see relay.ts)
+//   GET    /v1/voice            WebSocket voice recognition (see voice.ts), anonymous sessions too
 //   GET    /, /privacy, /terms, /support   Public website (see site.ts).
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
@@ -17,6 +18,7 @@ import websocket from "@fastify/websocket";
 import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 
+import { registerAccount } from "./account.js";
 import type { Auth } from "./auth.js";
 import type { Config } from "./config.js";
 import { createPushSender, RateLimiter, type PushSender } from "./push.js";
@@ -148,6 +150,7 @@ export async function buildApp({
   // Asked every few seconds by the gateway's health checks: not logged, or it would be nearly all of the log.
   app.get("/health", { logLevel: "silent" }, async () => ({ ok: true }));
   registerSite(app, config.publicUrl, registerDemo(app, config.publicUrl));
+  const account = registerAccount(app, { config, auth, store, hub });
 
   // ---- 设备 ----
 
@@ -253,15 +256,24 @@ export async function buildApp({
     const input = z.object({ code: z.string().min(4).max(32), device: DeviceInput }).safeParse(request.body);
     if (!input.success) return reply.status(400).send({ error: "badRequest" });
     if (DESKTOP_PLATFORMS.includes(input.data.device.platform)) return reply.status(400).send({ error: "badRequest" });
-    const pairing = await store.consumePairing(input.data.code);
-    if (!pairing) return reply.status(404).send({ error: "invalidPairingCode" });
-    const desktop = await store.device(pairing.desktopDeviceId);
+    // Signed in, the phone takes the computer into its account; without, it joins the computer's (anonymous) user,
+    // where the server allows that.
+    const signedIn = await account.signedIn(request.headers);
+    if (!signedIn && config.account.required) return reply.status(403).send({ error: "signInRequired" });
+    const found = await store.pairing(input.data.code);
+    const desktop = found && (await store.device(found.desktopDeviceId));
     if (!desktop) return reply.status(404).send({ error: "invalidPairingCode" });
-    // 手机不用单独登录：直接给同一个用户建一个会话。
+    // Checked before the code is used up: the right account can still use it.
+    if (signedIn && !(await account.takeIn(desktop.userId, signedIn.user.id))) {
+      return reply.status(409).send({ error: "pairingOtherAccount" });
+    }
+    if (!(await store.consumePairing(input.data.code))) return reply.status(404).send({ error: "invalidPairingCode" });
+    const userId = signedIn?.user.id ?? desktop.userId;
+    // The phone's own session for this computer, apart from the one it signed in with.
     const ctx = await auth.$context;
-    const session = await ctx.internalAdapter.createSession(pairing.userId, false);
+    const session = await ctx.internalAdapter.createSession(userId, false);
     if (!session) return reply.status(500).send({ error: "internal" });
-    const device = await store.upsertDevice({ userId: pairing.userId, sessionId: session.id, ...input.data.device });
+    const device = await store.upsertDevice({ userId, sessionId: session.id, ...input.data.device });
     return {
       token: session.token,
       device: hub.peerView(device),

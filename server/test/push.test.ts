@@ -277,7 +277,8 @@ describe("push API", () => {
     await admin.end();
     const databaseUrl = ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`);
     const pool = new pg.Pool({ connectionString: databaseUrl });
-    const config = { ...loadConfig({ NODE_ENV: "test" }), databaseUrl, publicUrl: "http://localhost" };
+    // Phones here pair without signing in, as servers that don't require it allow (account.test.ts signs in).
+  const config = { ...loadConfig({ NODE_ENV: "test", AUTH_REQUIRED: "false" }), databaseUrl, publicUrl: "http://localhost" };
     await migrate(pool, authOptions(config, pool, mailer));
     const app = await buildApp({ config, pool, auth: createAuth(config, pool, mailer), push: fake });
     await app.listen({ port: 0, host: "127.0.0.1" });

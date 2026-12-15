@@ -83,6 +83,15 @@ create table if not exists relay_transient (
   created_at timestamptz not null default now(),
   primary key (to_device, id)
 );
+
+-- A phone signing in with Google or GitHub in the system browser (see account.ts): the challenge the phone made, then
+-- the session it gets, taken once with the matching verifier.
+create table if not exists native_sign_in (
+  id text primary key,
+  challenge text not null,
+  token text,
+  expires_at timestamptz not null
+);
 `;
 
 /** 建表：better-auth 的表和我们自己的表。 */

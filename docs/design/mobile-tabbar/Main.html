@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot 首页 · 浅色（新底栏）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#07C160}a:hover{color:#06AD56}
+.glass{background:rgba(255,255,255,0.62);backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);border:0.5px solid rgba(0,0,0,0.08);box-shadow:0 8px 28px rgba(31,35,40,0.14),inset 0 0.5px 0 rgba(255,255,255,0.9)}
+</style>
+<style>html,body{width:390px;height:844px}body>div{border-radius:44px;overflow:hidden;}</style>
+</head>
+<body>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #ffffff; font-family: 'Mona Sans', -apple-system, 'PingFang SC', sans-serif; color: #1F2328">
+  <div style="height: 54px; display: flex; align-items: center; justify-content: space-between; padding: 0 30px; font-size: 16px; font-weight: 600">
+    <span>9:41</span>
+    <span style="display: flex; gap: 6px; align-items: center">
+      <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#1F2328"></rect><rect x="5" y="5" width="3" height="7" rx="1" fill="#1F2328"></rect><rect x="10" y="2" width="3" height="10" rx="1" fill="#1F2328"></rect><rect x="15" y="0" width="3" height="12" rx="1" fill="#1F2328"></rect></svg>
+      <svg width="26" height="12" viewBox="0 0 26 12"><rect x="0.5" y="0.5" width="22" height="11" rx="3" fill="none" stroke="#1F2328" stroke-opacity="0.4"></rect><rect x="2" y="2" width="17" height="8" rx="2" fill="#1F2328"></rect></svg>
+    </span>
+  </div>
+  <div style="display: flex; flex-direction: column; align-items: center; padding: 4px 0 10px; border-bottom: 0.5px solid #D1D9E0">
+    <div style="font-size: 17px; font-weight: 600">Duolo Bot</div>
+    <div style="font-size: 12px; color: #59636E; margin-top: 2px">3 个任务在做 · 1 个等你</div>
+  </div>
+  <div style="padding: 18px 16px 0; display: flex; flex-direction: column; gap: 16px; font-size: 15px; line-height: 1.5">
+    <div style="align-self: flex-end; max-width: 78%; background: #F2F3F5; border-radius: 18px; padding: 9px 14px">把订单导出改成按月分文件，顺便补上测试</div>
+    <div>好的，已经交给 Claude 在 <b>shop</b> 里做了：先改导出，再补测试。做完会让 Codex 审一遍。</div>
+    <div style="align-self: flex-end; max-width: 78%; background: #F2F3F5; border-radius: 18px; padding: 9px 14px">这周 token 用了多少？</div>
+    <div>这 7 天一共 <b>1.82 亿</b> token，其中 91% 读的是缓存。Claude 用得最多（1.41 亿），其次是 Codex。底栏的统计里能看到每天的明细。</div>
+    <div style="color: #59636E">昨天下午 Codex 的用量比平时高，主要是两次大的审阅。</div>
+  </div>
+  <div style="position: absolute; left: 0; right: 0; bottom: 104px; padding: 0 16px; display: flex; flex-direction: column; gap: 10px; align-items: center">
+    <div style="display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: #FFF8E6; color: #9A6700; font-size: 13px; font-weight: 500">
+      <span style="width: 6px; height: 6px; border-radius: 3px; background: #D4A72C"></span>2 件待你确认
+    </div>
+    <div style="width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: 24px; border: 0.5px solid #D1D9E0; background: #ffffff">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#59636E" stroke-width="1.75" stroke-linecap="round"><path d="M12 6v12M6 12h12"></path></svg>
+      <span style="flex: 1; color: #818B98; font-size: 15px">和 Duolo Bot 说…</span>
+      <span style="width: 32px; height: 32px; border-radius: 16px; background: #07C160; display: flex; align-items: center; justify-content: center">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg>
+      </span>
+    </div>
+  </div>
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 34px; display: flex; gap: 12px; align-items: center">
+    <div class="glass" style="width: 58px; height: 58px; border-radius: 29px; flex: none; display: flex; align-items: center; justify-content: center; position: relative">
+      <svg width="28" height="28" viewBox="0 0 63.02 63.02"><circle cx="23.92" cy="31.51" r="23.92" fill="#07C160"></circle><circle cx="39.1" cy="31.51" r="21.16" fill="none" stroke="#07C160" stroke-width="5.52"></circle></svg>
+      <span style="position: absolute; top: 4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #D4A72C; color: #ffffff; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">2</span>
+    </div>
+    <div class="glass" style="flex: 1; height: 58px; border-radius: 29px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; padding: 0 5px">
+      <div style="display: flex; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#59636E" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M8 12.5l2.8 2.8L16.2 9.6"></path></svg></div>
+      <div style="display: flex; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#59636E" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3.2 2"></path></svg></div>
+      <div style="display: flex; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#59636E" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16M7 16.5v-5M12 16.5V6.5M17 16.5v-8"></path></svg></div>
+      <div style="display: flex; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#59636E" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg></div>
+    </div>
+  </div>
+  <div style="position: absolute; left: 50%; bottom: 8px; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: #1F2328"></div>
+</div>
+</body>
+</html>

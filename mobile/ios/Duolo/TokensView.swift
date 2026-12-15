@@ -66,7 +66,7 @@ struct TokensView: View {
             }
         } else if !model.computerOnline {
             // Asked once it is back.
-            Problem(text: t.error("computerOffline"))
+            Problem(text: t.error("offlineToView"))
         } else if let code = model.tokenFailed[days] {
             Problem(text: t.error(code)) { Task { await model.loadTokenUsage(days: days) } }
         } else {

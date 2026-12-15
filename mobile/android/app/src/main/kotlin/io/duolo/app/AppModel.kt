@@ -228,7 +228,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var tokenLoading by mutableStateOf<Set<Int>>(emptySet())
         private set
 
-    /** The periods last asked without an answer, and why (an error code: `computerOffline`, `noAnswer`). */
+    /** The periods last asked without an answer, and why (an error code: `offlineToView`, `noAnswer`). */
     var tokenFailed by mutableStateOf<Map<Int, String>>(emptyMap())
         private set
 
@@ -1012,7 +1012,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         if (changes[task] !is Loaded.Ready) changes = changes + (task to Loaded.Loading)
         scope.launch {
             if (!engine.requestChanges(task)) {
-                if (changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed("computerOffline"))
+                if (changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed("offlineToView"))
                 return@launch
             }
             delay(ANSWER_WITHIN)
@@ -1028,7 +1028,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         diffs = diffs + (key to Loaded.Loading)
         scope.launch {
             if (!engine.requestFileDiff(task, changes.from, changes.to, file.path, file.oldPath)) {
-                diffs = diffs + (key to Loaded.Failed("computerOffline"))
+                diffs = diffs + (key to Loaded.Failed("offlineToView"))
                 return@launch
             }
             delay(ANSWER_WITHIN)
@@ -1055,7 +1055,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             val sent = engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())
             if (sent) delay(ANSWER_WITHIN)
             tokenLoading = tokenLoading - days
-            tokenFailed = tokenFailed + (days to if (sent) "noAnswer" else "computerOffline")
+            tokenFailed = tokenFailed + (days to if (sent) "noAnswer" else "offlineToView")
         }
     }
 

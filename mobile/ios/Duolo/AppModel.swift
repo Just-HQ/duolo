@@ -787,7 +787,7 @@ final class AppModel {
         guard let engine else { return }
         if changes[task]?.value == nil { changes[task] = .loading }
         guard await engine.requestChanges(task: task) else {
-            if changes[task] == .loading { changes[task] = .failed("computerOffline") }
+            if changes[task] == .loading { changes[task] = .failed("offlineToView") }
             return
         }
         try? await Task.sleep(for: Self.answerWithin)
@@ -800,7 +800,7 @@ final class AppModel {
         guard let engine, diffs[key]?.value == nil, diffs[key] != .loading else { return }
         diffs[key] = .loading
         guard await engine.requestFileDiff(task: task, from: changes.from, to: changes.to, path: file.path, oldPath: file.oldPath) else {
-            diffs[key] = .failed("computerOffline")
+            diffs[key] = .failed("offlineToView")
             return
         }
         try? await Task.sleep(for: Self.answerWithin)
@@ -817,7 +817,7 @@ final class AppModel {
     private(set) var tokenReports: [Int: TokenReport] = [:]
     /// The periods asked and not answered yet.
     private(set) var tokenLoading: Set<Int> = []
-    /// The periods last asked without an answer, and why (an error code: `computerOffline`, `noAnswer`).
+    /// The periods last asked without an answer, and why (an error code: `offlineToView`, `noAnswer`).
     private(set) var tokenFailed: [Int: String] = [:]
     /// The computer can say how many tokens its agents used (its token usage plugin is on): the token tab is there.
     var tokenUsageOn: Bool { overview?.features.contains(Feature.tokenUsage) == true }
@@ -831,7 +831,7 @@ final class AppModel {
         tokenFailed[days] = nil
         guard await engine.requestTokenUsage(days: days, request: UUID().uuidString) else {
             tokenLoading.remove(days)
-            tokenFailed[days] = "computerOffline"
+            tokenFailed[days] = "offlineToView"
             return
         }
         let until = ContinuousClock.now + Self.answerWithin

@@ -187,6 +187,7 @@
   "error.commandExpired": "Chegou tarde demais ao seu computador e não foi executado.",
   "error.computerTooOld": "O Duolo no seu computador é antigo demais para isso. Atualize o Duolo no computador e tente de novo.",
   "error.commandUnconfirmed": "Seu computador parou antes de confirmar se isso foi executado. Confira a tarefa antes de enviar de novo.",
+  "error.offlineToView": "Seu computador está offline. Veja de novo quando ele se conectar.",
   "error.noAnswer": "Seu computador não respondeu a tempo. Tente novamente.",
   "error.noReply": "Seu computador não respondeu a tempo, então não é certo que isso foi feito. Verifique antes de tentar de novo.",
   "error.badPairingLink": "Este não é um código de pareamento do Duolo. Escaneie o que aparece no seu computador.",

@@ -167,7 +167,7 @@ private fun RoundContent(task: TaskOverview, round: Int) {
         // Asked for once; while the computer is away it is asked for again when it is back.
         LaunchedEffect(task.id, round) { model.fetchRound(task.id, round) }
         if (model.link != SyncEngine.Link.Connected(true)) {
-            Label(model.t.error("computerOffline"), size = 14.sp, color = palette.muted)
+            Label(model.t.error("offlineToView"), size = 14.sp, color = palette.muted)
         } else {
             Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
         }

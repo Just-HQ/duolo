@@ -187,6 +187,7 @@
   "error.commandExpired": "Der Befehl kam zu spät auf deinem Computer an und wurde nicht ausgeführt.",
   "error.computerTooOld": "Duolo auf deinem Computer ist dafür zu alt. Aktualisiere Duolo auf dem Computer und versuche es dann noch einmal.",
   "error.commandUnconfirmed": "Dein Computer wurde beendet, bevor er bestätigen konnte, ob dies ausgeführt wurde. Prüfe die Aufgabe, bevor du es erneut sendest.",
+  "error.offlineToView": "Dein Computer ist offline. Sieh nach, sobald er verbunden ist.",
   "error.noAnswer": "Dein Computer hat nicht rechtzeitig geantwortet. Versuche es erneut.",
   "error.noReply": "Dein Computer hat nicht rechtzeitig geantwortet, daher ist unklar, ob es ausgeführt wurde. Prüfe es, bevor du es erneut versuchst.",
   "error.badPairingLink": "Das ist kein Duolo-Kopplungscode. Scanne den Code auf deinem Computer.",

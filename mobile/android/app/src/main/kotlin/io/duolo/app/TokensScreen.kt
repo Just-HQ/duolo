@@ -92,7 +92,7 @@ fun TokensScreen() {
                 val report = model.tokenReports[days]
                 when {
                     // Asked once it is back.
-                    report == null && !online -> Problem(t.error("computerOffline"))
+                    report == null && !online -> Problem(t.error("offlineToView"))
                     report == null && days in model.tokenFailed -> Problem(t.error(model.tokenFailed.getValue(days))) { model.loadTokenUsage(days) }
                     report == null -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp), color = palette.green, strokeWidth = 2.dp)

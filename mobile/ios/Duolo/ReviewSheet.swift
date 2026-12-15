@@ -141,7 +141,7 @@ struct EarlierRounds: View {
                 if model.link == .connected(computerOnline: true) {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 44)
                 } else {
-                    Text(t.error("computerOffline")).font(.app(14)).foregroundStyle(Palette.muted)
+                    Text(t.error("offlineToView")).font(.app(14)).foregroundStyle(Palette.muted)
                 }
             }
             .task(id: round) { await model.fetchRound(task: task.id, round: round) }

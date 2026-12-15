@@ -187,6 +187,7 @@
   "error.commandExpired": "È arrivato troppo tardi sul computer, quindi non è stato eseguito.",
   "error.computerTooOld": "Duolo sul tuo computer è troppo vecchio per questo. Aggiorna Duolo sul computer e riprova.",
   "error.commandUnconfirmed": "Il computer si è fermato prima di confermare se è stato eseguito. Controlla l’attività prima di inviarlo di nuovo.",
+  "error.offlineToView": "Il computer è offline. Torna a guardare quando è connesso.",
   "error.noAnswer": "Il computer non ha risposto in tempo. Riprova.",
   "error.noReply": "Il computer non ha risposto in tempo, quindi non è certo che sia stato fatto. Controlla prima di riprovare.",
   "error.badPairingLink": "Questo non è un codice di abbinamento Duolo. Scansiona quello mostrato sul computer.",

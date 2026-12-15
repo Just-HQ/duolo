@@ -33,6 +33,11 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
   任务页的"改动"同一套（`duolo_engine::changes`）。每次打开都重新问电脑，不存本地；WSL 主机上的任务由电脑转去问那台主机。
   电脑太旧时变灰写原因；直接在项目文件夹里运行的任务没有分支可比，也变灰。按行留言、合并、提 PR 还在电脑上做。
   界面在 `ChangesSheet.swift`、`ChangesScreen.kt`。
+- 底栏（设计稿 docs/design/mobile-tabbar/）：只有图标，Duolo Bot 单独一颗圆，其余（任务、定时任务、Token 用量、设置）连成一条胶囊，
+  浮在页面上；选中的变微信绿、垫一块淡色。iOS 26 用系统的 Liquid Glass、之前用 ultraThinMaterial，页面从它下面透过去；
+  Android 画不了背后的模糊，用半透明底、细描边和阴影，页面不穿过它。深色下没选中的图标用 `tabIcon`（比 `dim` 亮）。
+- Token 用量：电脑的 Token 用量插件开着（`features` 里有 `token_usage`）时底栏多一个图表图标，和电脑端同样的数字
+  （总量、四类、每天或每小时按 Agent、按模型）。界面在 `TokensView.swift`、`TokensScreen.kt`。
 - 语音的"整理成指令"需要电脑端的整理命令，手机上没有。
 - 语音用配对的服务器识别（`/v1/voice`，和电脑端同一个接口），带上打开着的任务的热词和对话（`VoiceHints`，
   规则和电脑端 `duolo-voice/src/hints.rs` 一样，三端测试用同一组样例）；不用系统自带的识别。

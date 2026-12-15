@@ -775,6 +775,7 @@ cat > /dev/null"#,
         HostEntry { id: "flaky".into(), name: "Flaky".into(), launch }
     }
 
+    #[cfg(unix)]
     fn until(hosts: &Hosts, done: impl Fn(&Status) -> bool) -> Status {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         loop {

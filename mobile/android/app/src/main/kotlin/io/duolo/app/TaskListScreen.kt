@@ -142,7 +142,7 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
                     },
                     Modifier.weight(1f).fillMaxWidth(),
                 ) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp + LocalTabBarInset.current)) {
                         items(waiting, { it.id }) { PendingRow(it) }
                         for ((group, rows) in sections) {
                             item(group) {

@@ -178,8 +178,8 @@ fun BotHomeHeader(newConversation: (() -> Unit)? = null, crew: (() -> Unit)? = n
 }
 
 /**
- * What Duolo Bot says before the first message: a greeting for the time of day, who it is and four lines on what it does.
- * The rest of what it can do is under the + by the input.
+ * What Duolo Bot says before the first message: a greeting for the time of day, who it is, and that what it can do is
+ * under the + by the input. Kept short; the shortcuts above the input show the rest.
  */
 @Composable
 fun BotIntro(modifier: Modifier = Modifier) {
@@ -189,16 +189,9 @@ fun BotIntro(modifier: Modifier = Modifier) {
         DuoloMark(60.dp, dot = true)
         Label(t(greeting), Modifier.padding(top = 22.dp), size = 30.sp, weight = FontWeight.SemiBold)
         Label(t("bot.introBody"), Modifier.padding(top = 8.dp), size = 16.sp, color = palette.muted)
-        Column(Modifier.padding(top = 28.dp), Arrangement.spacedBy(16.dp)) {
-            listOf(
-                R.drawable.ic_git_merge to "bot.introSplit", R.drawable.ic_eye to "bot.introFollow", R.drawable.ic_alert to "bot.introAsk",
-                R.drawable.ic_plus to "bot.introMore",
-            ).forEach { (icon, key) ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(icon, Modifier.padding(top = 2.dp), size = 17.dp, tint = palette.muted)
-                    Label(t(key), size = 15.sp, color = if (key == "bot.introMore") palette.muted else palette.text)
-                }
-            }
+        Row(Modifier.padding(top = 20.dp), Arrangement.spacedBy(12.dp)) {
+            Icon(R.drawable.ic_plus, Modifier.padding(top = 2.dp), size = 17.dp, tint = palette.muted)
+            Label(t("bot.introMore"), size = 15.sp, color = palette.muted)
         }
     }
 }

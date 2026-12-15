@@ -13,6 +13,8 @@ struct TaskListView: View {
     @Environment(AppModel.self) private var model
     let open: (Int64) -> Void
     let newTask: () -> Void
+    /// Scrolling down hides the home screen's tab bar.
+    var barHidden: Binding<Bool> = .constant(false)
     @State private var searching = false
     @State private var query = ""
     @State private var answering: Answering?
@@ -183,6 +185,7 @@ struct TaskListView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 0)
+            .modifier(HidesTabBarOnScroll(hidden: barHidden))
             .refreshable { await model.refresh() }
         }
     }

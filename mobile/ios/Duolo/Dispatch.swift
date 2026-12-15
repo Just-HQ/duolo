@@ -204,8 +204,8 @@ extension TaskRow.Group {
     }
 }
 
-/// What Duolo Bot says before the first message: a greeting for the time of day, who it is and four lines on what it does.
-/// The rest of what it can do is under the + by the input.
+/// What Duolo Bot says before the first message: a greeting for the time of day, who it is, and that what it can do is
+/// under the + by the input. Kept short; the shortcuts above the input show the rest.
 struct BotIntro: View {
     @Environment(AppModel.self) private var model
 
@@ -215,13 +215,7 @@ struct BotIntro: View {
             DuoloMark(size: 60, dot: true)
             Text(t(BotGreeting.key(hour: Calendar.current.component(.hour, from: .now)))).font(.app(30, .semibold, relativeTo: .largeTitle)).padding(.top, 22)
             Text(t("bot.introBody")).font(.app(16)).foregroundStyle(Palette.muted).padding(.top, 8)
-            VStack(alignment: .leading, spacing: 16) {
-                line("git-merge", t("bot.introSplit"))
-                line("eye", t("bot.introFollow"))
-                line("alert", t("bot.introAsk"))
-                line("plus", t("bot.introMore")).foregroundStyle(Palette.muted)
-            }
-            .padding(.top, 28)
+            line("plus", t("bot.introMore")).foregroundStyle(Palette.muted).padding(.top, 20)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 32)

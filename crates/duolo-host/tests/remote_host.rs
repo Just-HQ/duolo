@@ -212,12 +212,10 @@ impl Desktop {
     }
 }
 
-/// Whatever happens, the host's own messages end up in the CI log.
-struct ShowLog(std::path::PathBuf);
-
-impl Drop for ShowLog {
+/// Whatever happens, the host's own messages end up in the CI log, in every scenario.
+impl Drop for Desktop {
     fn drop(&mut self) {
-        let text = std::fs::read_to_string(&self.0).unwrap_or_default();
+        let text = std::fs::read_to_string(self.hosts.log_path(ID)).unwrap_or_default();
         eprintln!("--- host log ---\n{text}--- end of host log ---");
     }
 }
@@ -229,7 +227,6 @@ fn installs_and_serves(target: &Target) {
     // A second time it is found installed and not downloaded again.
     wsl::ensure_installed(&target.name, build(), &target.shell, |_| panic!("installed twice")).unwrap();
     let desktop = Desktop::new();
-    let _show = ShowLog(desktop.hosts.log_path(ID));
     desktop.connect(target);
     desktop.connected(&log);
 
@@ -305,7 +302,6 @@ fn reconnect_keeps_one_host(target: &Target) {
     let log = Log::new(&format!("reconnect keeps one host in {}", target.name));
     target.install(&log);
     let desktop = Desktop::new();
-    let _show = ShowLog(desktop.hosts.log_path(ID));
     desktop.connect(target);
     desktop.connected(&log);
     desktop.connect(target);
@@ -377,7 +373,6 @@ fn typing_stays_quick(target: &Target) {
     target.install(&log);
     terminal_task(target);
     let desktop = Desktop::new();
-    let _show = ShowLog(desktop.hosts.log_path(ID));
     desktop.connect(target);
     desktop.connected(&log);
     let open = || {
@@ -450,7 +445,6 @@ fn agents_get_the_login_environment(target: &Target) {
         ));
     };
     let desktop = Desktop::new();
-    let _show = ShowLog(desktop.hosts.log_path(ID));
     desktop.connect(target);
     desktop.connected(&log);
     desktop.call("start_agent", json!({ "task": 1, "agent": 1 }));
@@ -492,7 +486,6 @@ fn terminal_works(target: &Target) {
     target.install(&log);
     terminal_task(target);
     let desktop = Desktop::new();
-    let _show = ShowLog(desktop.hosts.log_path(ID));
     desktop.connect(target);
     desktop.connected(&log);
     let agent = desktop.call("open_shell", json!({ "task": 1 })).as_u64().unwrap();
@@ -685,7 +678,6 @@ mod in_wsl {
         let log = Log::new("the distro stops under a connected host");
         target.install(&log);
         let desktop = Desktop::new();
-        let _show = ShowLog(desktop.hosts.log_path(ID));
         desktop.connect(&target);
         desktop.connected(&log);
         let out = wsl_exe(&["--terminate", &target.name]);

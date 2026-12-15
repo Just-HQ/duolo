@@ -144,6 +144,9 @@ pub const RETRY_AFTER: [Duration; 5] = [
     Duration::from_secs(60),
 ];
 
+/// How long a first connection whose host went away before answering waits before its one more try.
+const FIRST_RETRY_AFTER: Duration = Duration::from_secs(1);
+
 /// Failures connecting again may fix: the host went away, or a download broke off. Not those the user has to act on
 /// (another build, a machine Duolo isn't built for, WSL missing).
 fn worth_retrying(error: &Error) -> bool {
@@ -244,11 +247,24 @@ impl Hosts {
         );
         (self.on_event)(Event::Status { host: id.clone(), status: Status::Connecting });
         let hosts = self.clone();
+        let reconnecting = lock(&self.retries).contains_key(&id);
         thread::spawn(move || {
-            let status = match hosts.start(&entry, generation) {
+            let attempt = |fresh_log| match hosts.start(&entry, generation, fresh_log) {
                 Ok(status) => status,
                 Err(error) => Status::Failed { error },
             };
+            let mut status = attempt(true);
+            // Right after its distro starts, WSL 1 now and then ends a host before it answers, saying nothing: a
+            // first connection that went away like that is started once more before the failure is shown (a
+            // reconnection has its own attempts).
+            let went_away = |s: &Status| matches!(s, Status::Failed { error } if error.code() == "hostDisconnected");
+            if !reconnecting && went_away(&status) {
+                hosts.end_process(&id, generation);
+                thread::sleep(FIRST_RETRY_AFTER);
+                if hosts.still_connecting(&id, generation) {
+                    status = attempt(false);
+                }
+            }
             let failed = matches!(status, Status::Failed { .. });
             if matches!(status, Status::Connected { .. }) {
                 lock(&hosts.retries).remove(&id);
@@ -266,7 +282,13 @@ impl Hosts {
         });
     }
 
-    fn start(self: &Arc<Self>, entry: &HostEntry, generation: u64) -> Res<Status> {
+    fn still_connecting(&self, id: &str, generation: u64) -> bool {
+        lock(&self.conns).get(id).is_some_and(|c| c.generation == generation && c.status == Status::Connecting)
+    }
+
+    /// Starts the host and waits for its `hello`; `fresh_log` starts its log over, otherwise it is added to (a
+    /// second try keeps what the first one said).
+    fn start(self: &Arc<Self>, entry: &HostEntry, generation: u64, fresh_log: bool) -> Res<Status> {
         let mut run = None;
         let mut cmd = match &entry.launch {
             Launch::Command { program, args, env } => {
@@ -293,7 +315,7 @@ impl Hosts {
                 cmd
             }
         };
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(self.log_file(&entry.id));
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(self.log_file(&entry.id, fresh_log));
         let (mut child, tree) = duolo_core::process::spawn_tree(&mut cmd)?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(Error::internal("no pipes to the host".into()));
@@ -328,7 +350,10 @@ impl Hosts {
             }
         }
         let hello = remote.hello_within(*lock(&self.hello_timeout)).map_err(|err| match remote.is_closed() {
-            true => UserError::HostDisconnected { host: entry.name.clone() }.into(),
+            true => {
+                self.note_exit(entry, generation);
+                UserError::HostDisconnected { host: entry.name.clone() }.into()
+            }
             false => err,
         })?;
         if !hello.compatible() {
@@ -344,10 +369,35 @@ impl Hosts {
         self.paths.root().join("logs").join(format!("host-{name}.log"))
     }
 
-    fn log_file(&self, id: &str) -> Stdio {
+    fn log_file(&self, id: &str, fresh: bool) -> Stdio {
         let path = self.log_path(id);
         let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
-        std::fs::File::create(&path).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
+        let mut options = std::fs::OpenOptions::new();
+        match fresh {
+            true => options.write(true).create(true).truncate(true),
+            false => options.append(true).create(true),
+        };
+        options.open(&path).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
+    }
+
+    /// How a host that closed its output before answering ended, for the desktop's log: often it says nothing
+    /// itself (`wsl.exe` under WSL 1 right after the distro started).
+    fn note_exit(&self, entry: &HostEntry, generation: u64) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let exited = loop {
+            let exited = match lock(&self.conns).get_mut(&entry.id).filter(|c| c.generation == generation) {
+                Some(Conn { process: Some((child, _)), .. }) => child.try_wait().ok().flatten(),
+                _ => return,
+            };
+            if exited.is_some() || std::time::Instant::now() >= deadline {
+                break exited;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        match exited {
+            Some(status) => eprintln!("hosts: {} ended before answering ({status})", entry.name),
+            None => eprintln!("hosts: {} closed its output before answering and is still running", entry.name),
+        }
     }
 
     /// Connects the host again after the next wait, unless it was connected, stopped or removed meanwhile, or its
@@ -703,6 +753,81 @@ mod tests {
         assert_eq!(hosts.task_on(7), None);
         // Unknown hosts' numbers aren't taken for anything.
         assert_eq!(hosts.task_on(remote_task("wsl:Ubuntu", 7)), None);
+    }
+
+    /// A stand-in host: the first time it ends at once after saying `first try` on its error output, as hosts in
+    /// WSL 1 now and then do right after the distro starts; then it answers `hello` and waits, as a real one does.
+    #[cfg(unix)]
+    fn flaky_host(dir: &std::path::Path) -> HostEntry {
+        let marker = dir.join("started-once");
+        let script = format!(
+            r#"if [ ! -e '{marker}' ]; then touch '{marker}'; echo 'first try' >&2; exit 3; fi
+read -r line
+id=$(printf %s "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocol":{protocol},"build":"{build}","os":"linux","arch":"x86_64"}}}}\n' "$id"
+cat > /dev/null"#,
+            marker = marker.display(),
+            protocol = crate::rpc::PROTOCOL,
+            build = crate::rpc::build(),
+        );
+        let launch =
+            Launch::Command { program: "/bin/sh".into(), args: vec!["-c".into(), script], env: BTreeMap::new() };
+        HostEntry { id: "flaky".into(), name: "Flaky".into(), launch }
+    }
+
+    fn until(hosts: &Hosts, done: impl Fn(&Status) -> bool) -> Status {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some((_, status)) = hosts.list().into_iter().find(|(e, s)| e.id == "flaky" && done(s)) {
+                return status;
+            }
+            assert!(std::time::Instant::now() < deadline, "{:?}", hosts.list());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A first connection whose host ends before answering is tried once more before it fails, and the log keeps
+    /// what the first try said.
+    #[cfg(unix)]
+    #[test]
+    fn a_host_gone_at_once_is_started_once_more() {
+        let (dir, paths) = paths();
+        let failed = Arc::new(Mutex::new(false));
+        let seen = failed.clone();
+        let hosts = Hosts::new(paths, move |event| {
+            if let Event::Status { status: Status::Failed { .. }, .. } = event {
+                *lock(&seen) = true;
+            }
+        });
+        hosts.connect(flaky_host(dir.path()));
+        let status = until(&hosts, |s| matches!(s, Status::Connected { .. } | Status::Failed { .. }));
+        assert!(matches!(status, Status::Connected { .. }), "{status:?}");
+        // The first try's failure wasn't shown.
+        assert!(!*lock(&failed));
+        let log = std::fs::read_to_string(hosts.log_path("flaky")).unwrap();
+        assert!(log.contains("first try"), "{log:?}");
+        hosts.disconnect("flaky", Duration::from_millis(200));
+    }
+
+    /// Only once: a host that keeps ending at once fails, and isn't started again and again.
+    #[cfg(unix)]
+    #[test]
+    fn a_host_that_keeps_going_away_fails() {
+        let (dir, paths) = paths();
+        let launch = Launch::Command {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "exit 3".into()],
+            env: BTreeMap::new(),
+        };
+        let hosts = Hosts::new(paths, |_| {});
+        hosts.connect(HostEntry { id: "flaky".into(), name: "Flaky".into(), launch });
+        let started = std::time::Instant::now();
+        let status = until(&hosts, |s| matches!(s, Status::Failed { .. }));
+        assert!(matches!(&status, Status::Failed { error } if error.code() == "hostDisconnected"), "{status:?}");
+        assert!(started.elapsed() >= FIRST_RETRY_AFTER, "{:?}", started.elapsed());
+        thread::sleep(FIRST_RETRY_AFTER * 2);
+        assert!(matches!(until(&hosts, |_| true), Status::Failed { .. }));
+        drop(dir);
     }
 
     /// A host that isn't connected says so by name, in the user's language.

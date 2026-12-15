@@ -1,16 +1,16 @@
 import DuoloKit
 import SwiftUI
 
-/// The home screen (docs/mobile.md): four tabs along the bottom, the chat with Duolo Bot, the task list, the scheduled tasks
-/// and settings. A task opens over them, and back returns to the tab. With the bot turned off on the computer there is no
-/// Bot tab, and with scheduled tasks turned off no tab for them.
+/// The home screen (docs/mobile.md): tabs along the bottom, the chat with Duolo Bot, the task list, the scheduled tasks, the
+/// tokens used and settings. A task opens over them, and back returns to the tab. With the bot turned off on the computer
+/// there is no Bot tab, with scheduled tasks turned off no tab for them, and with its token usage plugin off none for tokens.
 struct HomeView: View {
     enum Route: Hashable {
         case task(Int64)
     }
 
     enum Tab: Hashable {
-        case bot, tasks, automations, settings
+        case bot, tasks, automations, tokens, settings
     }
 
     /// The new task page; `text` is what was said, to edit before sending.
@@ -30,31 +30,35 @@ struct HomeView: View {
     private var botHome: Bool { model.overview?.dispatchDisabled == false }
     private var tabs: [Tab] {
         // Scheduled tasks once the computer says they are on, as the bot's tab.
-        (botHome ? [.bot] : []) + [.tasks] + (model.overview?.automationsDisabled == false ? [.automations] : []) + [.settings]
+        (botHome ? [.bot] : []) + [.tasks] + (model.overview?.automationsDisabled == false ? [.automations] : [])
+            + (model.tokenUsageOn ? [.tokens] : []) + [.settings]
     }
     /// The tab shown: Bot's is the task list while the bot is off.
     private var shown: Tab { tabs.contains(tab) ? tab : .tasks }
 
     var body: some View {
         NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                // Every tab stays alive under the one shown, so a draft or a scroll position survives switching.
-                ZStack {
-                    ForEach(tabs, id: \.self) { item in
-                        let on = item == shown
-                        page(item).opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on)
-                    }
+            // Every tab stays alive under the one shown, so a draft or a scroll position survives switching.
+            ZStack {
+                ForEach(tabs, id: \.self) { item in
+                    let on = item == shown
+                    page(item).opacity(on ? 1 : 0).allowsHitTesting(on).accessibilityHidden(!on)
                 }
-                .frame(maxHeight: .infinity)
-                // A little swipe down anywhere puts the keyboard away, also where nothing scrolls: the tab bar is away
-                // while it is up.
-                .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { drag in
-                    let down = drag.translation.height
-                    if keyboard && down > 24 && down > abs(drag.translation.width) { hideKeyboard() }
-                })
+            }
+            .frame(maxHeight: .infinity)
+            // A little swipe down anywhere puts the keyboard away, also where nothing scrolls: the tab bar is away
+            // while it is up.
+            .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { drag in
+                let down = drag.translation.height
+                if keyboard && down > 24 && down > abs(drag.translation.width) { hideKeyboard() }
+            })
+            // The tab bar floats over the pages: what scrolls goes on under its glass.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !keyboard {
-                    if shown != .settings { NotificationReminder() }
-                    HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
+                    VStack(spacing: 0) {
+                        if shown != .settings { NotificationReminder() }
+                        HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
+                    }
                 }
             }
             .background(Palette.bg)
@@ -71,6 +75,10 @@ struct HomeView: View {
         // Scheduled tasks turned off while their tab was open: on the task list, not back on them if they come back on.
         .onChange(of: model.overview?.automationsDisabled) { _, off in
             if off == true && tab == .automations { tab = .tasks }
+        }
+        // The same for the tokens, when the computer's token usage plugin is turned off.
+        .onChange(of: model.tokenUsageOn) { _, on in
+            if !on && tab == .tokens { tab = .tasks }
         }
         // A fork from the open task: open the new one on top, so back returns to the first.
         .task(id: model.forkedTask) {
@@ -93,6 +101,7 @@ struct HomeView: View {
             case "tasks": tab = .tasks
             case "settings", "pair", "accounts": tab = .settings
             case "automations": tab = .automations
+            case "tokens": tab = .tokens
             case "voice":
                 model.voice.begin(model) { _, _ in }
                 model.voice.keepListening()
@@ -108,6 +117,8 @@ struct HomeView: View {
             SettingsView()
         case .automations:
             AutomationsView(open: show)
+        case .tokens:
+            TokensView()
         case _ where model.overview == nil:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
         case .tasks:
@@ -147,22 +158,30 @@ struct HomeView: View {
     }
 }
 
-/// The tabs along the bottom of the home screen. Only the first carries a number: what waits for you (the "N to confirm"
-/// above Duolo Bot's input, or the tasks that need you while the bot is off). Settings gets a dot when a scheduled task wants
-/// a look.
+/// The tabs along the bottom of the home screen (docs/design/mobile-tabbar): Duolo Bot on its own on the left, the others
+/// joined in one glass capsule, icons only, floating over the page. The one shown is green on a faint capsule. Only the
+/// first carries a number: what waits for you (the "N to confirm" above Duolo Bot's input, or the tasks that need you while
+/// the bot is off). Scheduled tasks get a dot when one wants a look.
 private struct HomeTabBar: View {
     @Environment(AppModel.self) private var model
     let tabs: [HomeView.Tab]
     @Binding var selected: HomeView.Tab
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(tabs, id: \.self) { item($0) }
+        HStack(spacing: 12) {
+            if tabs.contains(.bot) {
+                item(.bot)
+                    .frame(width: 58, height: 58)
+                    .glass(Circle())
+            }
+            HStack(spacing: 0) {
+                ForEach(tabs.filter { $0 != .bot }, id: \.self) { item($0) }
+            }
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .glass(Capsule())
         }
-        // The whole width in equal parts, as the system's own tab bar (WeChat's) has them.
-        .padding(.top, 6).padding(.bottom, 2)
-        .background(Palette.bg.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) { Palette.line.frame(height: 0.5) }
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 6)
     }
 
     private func item(_ tab: HomeView.Tab) -> some View {
@@ -170,23 +189,21 @@ private struct HomeTabBar: View {
         let on = tab == selected
         let (label, count, note) = describe(tab, t)
         return Button { selected = tab } label: {
-            VStack(spacing: 3) {
-                icon(tab)
-                    .frame(width: 24, height: 24)
-                    .overlay(alignment: .topTrailing) {
-                        if count > 0 {
-                            Text(count > 99 ? "99+" : "\(count)").font(.app(11, .semibold, relativeTo: .caption2)).foregroundStyle(Palette.bg)
-                                .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18).background(Palette.wait, in: .capsule)
-                                .fixedSize().offset(x: 12, y: -6)
-                        } else if note != nil {
-                            Circle().fill(Palette.wait).frame(width: 8, height: 8).offset(x: 4, y: -1)
-                        }
+            icon(tab)
+                .frame(width: 24, height: 24)
+                .overlay(alignment: .topTrailing) {
+                    if count > 0 {
+                        Text(count > 99 ? "99+" : "\(count)").font(.app(11, .semibold, relativeTo: .caption2)).foregroundStyle(Palette.bg)
+                            .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18).background(Palette.wait, in: .capsule)
+                            .fixedSize().offset(x: 12, y: -8)
+                    } else if note != nil {
+                        Circle().fill(Palette.wait).frame(width: 8, height: 8).offset(x: 4, y: -1)
                     }
-                Text(label).font(.app(10, .medium, relativeTo: .caption2)).lineLimit(1)
-            }
-            .foregroundStyle(on ? Palette.greenText : Palette.dim)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .contentShape(Rectangle())
+                }
+                .foregroundStyle(on ? Palette.green : Palette.tabIcon)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background { if on && tab != .bot { Capsule().fill(Palette.text.opacity(0.08)) } }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -197,9 +214,10 @@ private struct HomeTabBar: View {
 
     @ViewBuilder private func icon(_ tab: HomeView.Tab) -> some View {
         switch tab {
-        case .bot: DuoloGlyph(size: 22)
+        case .bot: DuoloGlyph(size: 26)
         case .tasks: Icon("check-circle", size: 22)
         case .automations: Icon("clock", size: 22)
+        case .tokens: Icon("chart", size: 24)
         case .settings: Icon("gear", size: 22)
         }
     }
@@ -217,8 +235,23 @@ private struct HomeTabBar: View {
         case .automations:
             let n = model.automationsNeedingLook
             return (t("automation.title"), 0, n > 0 ? t("sidebar.needsYou", ["count": "\(n)"]) : nil)
+        case .tokens:
+            return (t("tokens.title"), 0, nil)
         case .settings:
             return (t("settings.title"), 0, nil)
+        }
+    }
+}
+
+private extension View {
+    /// The tab bar's glass: the system's Liquid Glass on iOS 26, else its thinnest material with a hairline and a shadow.
+    @ViewBuilder func glass<S: Shape>(_ shape: S) -> some View {
+        if #available(iOS 26, *) {
+            glassEffect(.regular.interactive(), in: shape)
+        } else {
+            background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(Palette.line, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.14), radius: 14, y: 8)
         }
     }
 }

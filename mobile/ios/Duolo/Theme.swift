@@ -36,6 +36,8 @@ enum Palette {
     static var write: Color { pair("write", 0x0969DA, 0x4493F8) }
     static var review: Color { pair("review", 0x8250DF, 0xAB7DF8) }
     static var gray: Color { pair("gray", 0x59636E, 0x9198A1) }
+    /// The tab bar's icons not shown: brighter than `dim` in the dark, over the glass (docs/design/mobile-tabbar).
+    static var tabIcon: Color { pair("tabIcon", 0x59636E, 0xD1D7E0) }
 
     private static func pair(_ name: String, _ light: UInt32, _ dark: UInt32) -> Color {
         // Read now, while the caller draws: this is what Observation tracks.

@@ -14,7 +14,9 @@ const ICONS = [
   "check-circle", "check-circle-fill", "x-circle-fill", "skip", "issue-draft", "dependabot", "git-merge", "link", "circle", "person",
 ];
 // Octicons 里没有麦克风，用一组声波代替；状态圆里的问号不要外圈，自己画。
+// No bar chart either (`graph` is a line): the token tab's is drawn here.
 const CUSTOM = {
+  chart: { viewport: 24, width: 2, stroke: "M4 20h16M7 16.5v-5M12 16.5V6.5M17 16.5v-8" },
   mic: { viewport: 24, width: 2, stroke: "M12 4v16M8 8v8M16 8v8M4 11v2M20 11v2" },
   ask: { viewport: 16, width: 1.8, stroke: "M5.6 6.1a2.4 2.4 0 1 1 3.4 2.2c-.65.32-1 .82-1 1.5v.45M8 12.6v.01" },
 };

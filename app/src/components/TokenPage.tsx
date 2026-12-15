@@ -74,7 +74,7 @@ export function TokenPage({ onError }: { onError(err: unknown): void }) {
     }
   };
 
-  const number = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+  const number = new Intl.NumberFormat(locale, { notation: "compact", maximumSignificantDigits: 3 });
   const exact = new Intl.NumberFormat(locale);
   const shown = report?.days === days ? report : null;
   const colors = shown?.agents.map((a, i) => a.color ?? SERIES[i % SERIES.length]) ?? [];

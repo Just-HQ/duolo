@@ -295,6 +295,45 @@ const accounts: Record<string, Record<string, unknown>[]> = {
   ],
 };
 
+/** The tokens the agents used, as the computer answers `token_usage` (duolo-core `TokenReport`): made up, the same
+ *  for the same period, with days starting at the phone's midnight. */
+function tokenReport(days: number, offset: number, request?: string) {
+  const hourly = days === 1;
+  const count = hourly ? 24 : days;
+  const length = hourly ? 3600 : 86_400;
+  const now = Math.floor(Date.now() / 1000);
+  const first = hourly
+    ? (Math.floor(now / 3600) - 23) * 3600
+    : (Math.floor((now + offset * 60) / 86_400) - days + 1) * 86_400 - offset * 60;
+  const wave = (i: number, scale: number) => Math.round(scale * (0.35 + 0.65 * Math.abs(Math.sin(i * 1.7 + scale))));
+  const buckets = Array.from({ length: count }, (_, i) => ({
+    start: first + i * length,
+    agents: [wave(i, hourly ? 2_000_000 : 40_000_000), i % 3 ? wave(i + 2, hourly ? 600_000 : 12_000_000) : 0],
+  }));
+  const sums = [0, 1].map((a) => buckets.reduce((n, b) => n + b.agents[a], 0));
+  const split = (n: number) => ({
+    input: Math.round(n * 0.04), cacheRead: Math.round(n * 0.87), cacheWrite: Math.round(n * 0.06), output: Math.round(n * 0.03),
+  });
+  const add = (a: ReturnType<typeof split>, b: ReturnType<typeof split>) =>
+    ({ input: a.input + b.input, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, output: a.output + b.output });
+  const claude = split(sums[0]);
+  const codex = split(sums[1]);
+  return {
+    v: 1, type: "token_usage", at: Date.now(), days, hourly, total: add(claude, codex), sessions: 6 * Math.min(days, 30) + 4,
+    agents: [
+      { agent: "claude", name: "Claude", color: "#d97757", tokens: claude, sessions: 5 * Math.min(days, 30) },
+      { agent: "codex", name: "Codex", tokens: codex, sessions: Math.min(days, 30) + 4 },
+    ],
+    models: [
+      { model: "claude-opus-5-5", agent: "claude", tokens: split(sums[0] * 0.88) },
+      { model: "gpt-5.5-codex", agent: "codex", tokens: codex },
+      { model: "claude-sonnet-5-5", agent: "claude", tokens: split(sums[0] * 0.12) },
+    ],
+    buckets,
+    ...(request ? { request } : {}),
+  };
+}
+
 /** The accounts as the computer answers `accounts`: `checked` says when usage was last read. */
 function accountsOverview(checked: boolean) {
   return {
@@ -631,7 +670,7 @@ function overview() {
     }),
     agents: Object.keys(NAMES).map(agent),
     // What this simulated computer can do beyond the first version (wire.rs `feature`).
-    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images"],
+    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images", "token_usage"],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
@@ -979,6 +1018,10 @@ function onPhoneMessage(phone: Phone, text: string) {
       // Like the computer: what's known at once, then again once usage is read.
       sendTo(phone, accountsOverview(false));
       later(message.force ? 2500 : 1200, () => sendTo(phone, accountsOverview(true)));
+      return;
+    case "token_usage":
+      // The first read of the records takes a moment on the computer.
+      later(600, () => sendTo(phone, tokenReport(Number(message.days), Number(message.offset ?? 0), message.request as string | undefined)));
       return;
     case "changes": {
       // Like the computer: a task run right in the project folder has no branch to compare.

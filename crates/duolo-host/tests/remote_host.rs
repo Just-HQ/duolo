@@ -339,7 +339,7 @@ fn desktop_crash_ends_the_host(target: &Target) {
         let exited = child.try_wait();
         panic!("{err}; the launcher: {exited:?}; it printed: {:?}", remote.stray_output())
     });
-    log.step(format_args!("hello: {hello:?}"));
+    log.step(format_args!("hello: {hello:?}; printed before: {:?}", remote.stray_output()));
     assert_eq!(target.serving().len(), 1);
     // Only the launcher (`wsl.exe`, `docker exec`) is ended, as when the desktop process dies.
     child.kill().unwrap();

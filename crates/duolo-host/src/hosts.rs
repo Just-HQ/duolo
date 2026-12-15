@@ -349,13 +349,25 @@ impl Hosts {
                 }
             }
         }
-        let hello = remote.hello_within(*lock(&self.hello_timeout)).map_err(|err| match remote.is_closed() {
-            true => {
-                self.note_exit(entry, generation, &remote.stray_output());
-                UserError::HostDisconnected { host: entry.name.clone() }.into()
+        let hello = remote.hello_within(*lock(&self.hello_timeout)).map_err(|err| {
+            // A host that ended before the request went out fails the write ("Broken pipe"); its output ends a
+            // moment later.
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while err.code() != crate::error::TIMED_OUT && !remote.is_closed() && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
             }
-            false => err,
+            match remote.is_closed() {
+                true => {
+                    self.note_exit(entry, generation, &remote.stray_output());
+                    UserError::HostDisconnected { host: entry.name.clone() }.into()
+                }
+                false => err,
+            }
         })?;
+        let printed = remote.stray_output();
+        if !printed.is_empty() {
+            eprintln!("hosts: {} printed before serving: {printed:?}", entry.name);
+        }
         if !hello.compatible() {
             let (theirs, ours) = (hello.build, crate::rpc::build().to_string());
             return Err(UserError::HostOtherBuild { host: entry.name.clone(), theirs, ours }.into());

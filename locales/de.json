@@ -969,6 +969,7 @@
   "phone.none": "Noch keine Handys.",
   "phone.onlineNow": "Online",
   "phone.offlineNow": "Offline",
+  "phone.pairedOn": "Gekoppelt am {date}",
   "phone.remove": "Entfernen",
   "phone.removeTitle": "{name} entfernen?",
   "phone.removeBody": "Das Handy wird abgemeldet und erreicht diesen Rechner nicht mehr. Du kannst es später wieder koppeln.",

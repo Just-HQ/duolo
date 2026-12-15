@@ -969,6 +969,7 @@
   "phone.none": "Todavía no hay móviles.",
   "phone.onlineNow": "En línea",
   "phone.offlineNow": "Sin conexión",
+  "phone.pairedOn": "Vinculado el {date}",
   "phone.remove": "Quitar",
   "phone.removeTitle": "¿Quitar {name}?",
   "phone.removeBody": "El móvil cerrará sesión y ya no podrá conectarse a este ordenador. Podrás volver a emparejarlo más adelante.",

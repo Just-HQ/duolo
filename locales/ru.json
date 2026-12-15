@@ -969,6 +969,7 @@
   "phone.none": "Телефонов пока нет.",
   "phone.onlineNow": "В сети",
   "phone.offlineNow": "Не в сети",
+  "phone.pairedOn": "Подключён {date}",
   "phone.remove": "Отключить",
   "phone.removeTitle": "Отключить {name}?",
   "phone.removeBody": "Телефон выйдет из учётной записи и больше не сможет связаться с этим компьютером. Позже его можно подключить снова.",

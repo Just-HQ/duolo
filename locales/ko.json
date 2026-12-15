@@ -969,6 +969,7 @@
   "phone.none": "아직 휴대폰이 없습니다.",
   "phone.onlineNow": "온라인",
   "phone.offlineNow": "오프라인",
+  "phone.pairedOn": "{date}에 페어링됨",
   "phone.remove": "해제",
   "phone.removeTitle": "{name}을(를) 해제할까요?",
   "phone.removeBody": "이 휴대폰은 로그아웃되어 더 이상 이 컴퓨터에 연결할 수 없습니다. 나중에 다시 페어링할 수 있습니다.",

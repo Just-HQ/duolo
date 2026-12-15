@@ -969,6 +969,7 @@
   "phone.none": "Nenhum celular ainda.",
   "phone.onlineNow": "Online",
   "phone.offlineNow": "Offline",
+  "phone.pairedOn": "Pareado em {date}",
   "phone.remove": "Remover",
   "phone.removeTitle": "Remover {name}?",
   "phone.removeBody": "O celular sai da conta e não consegue mais acessar este computador. Você pode pareá-lo de novo depois.",

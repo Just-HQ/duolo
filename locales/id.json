@@ -969,6 +969,7 @@
   "phone.none": "Belum ada ponsel.",
   "phone.onlineNow": "Online",
   "phone.offlineNow": "Offline",
+  "phone.pairedOn": "Ditautkan {date}",
   "phone.remove": "Hapus",
   "phone.removeTitle": "Hapus {name}?",
   "phone.removeBody": "Ponsel akan keluar dan tidak bisa lagi terhubung ke komputer ini. Anda bisa memasangkannya lagi nanti.",

@@ -969,6 +969,7 @@
   "phone.none": "还没有配对手机。",
   "phone.onlineNow": "在线",
   "phone.offlineNow": "离线",
+  "phone.pairedOn": "{date}配对",
   "phone.remove": "解除",
   "phone.removeTitle": "解除「{name}」？",
   "phone.removeBody": "这台手机会退出登录，不能再连这台电脑。以后可以重新配对。",

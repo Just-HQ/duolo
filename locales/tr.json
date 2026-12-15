@@ -969,6 +969,7 @@
   "phone.none": "Henüz telefon yok.",
   "phone.onlineNow": "Çevrimiçi",
   "phone.offlineNow": "Çevrimdışı",
+  "phone.pairedOn": "{date} tarihinde eşlendi",
   "phone.remove": "Kaldır",
   "phone.removeTitle": "{name} kaldırılsın mı?",
   "phone.removeBody": "Telefonun oturumu kapanır ve artık bu bilgisayara ulaşamaz. Daha sonra yeniden eşleştirebilirsin.",

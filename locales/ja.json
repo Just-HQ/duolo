@@ -969,6 +969,7 @@
   "phone.none": "まだスマホがありません。",
   "phone.onlineNow": "オンライン",
   "phone.offlineNow": "オフライン",
+  "phone.pairedOn": "{date}にペアリング",
   "phone.remove": "解除",
   "phone.removeTitle": "{name} を解除しますか？",
   "phone.removeBody": "このスマホはサインアウトされ、このパソコンに接続できなくなります。あとで再びペアリングできます。",

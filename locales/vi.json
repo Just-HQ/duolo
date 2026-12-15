@@ -969,6 +969,7 @@
   "phone.none": "Chưa có điện thoại nào.",
   "phone.onlineNow": "Trực tuyến",
   "phone.offlineNow": "Ngoại tuyến",
+  "phone.pairedOn": "Ghép nối ngày {date}",
   "phone.remove": "Gỡ",
   "phone.removeTitle": "Gỡ {name}?",
   "phone.removeBody": "Điện thoại sẽ bị đăng xuất và không kết nối với máy tính này được nữa. Bạn có thể ghép nối lại sau.",

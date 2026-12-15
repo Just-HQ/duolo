@@ -969,6 +969,7 @@
   "phone.none": "No phones yet.",
   "phone.onlineNow": "Online",
   "phone.offlineNow": "Offline",
+  "phone.pairedOn": "Paired {date}",
   "phone.remove": "Remove",
   "phone.removeTitle": "Remove {name}?",
   "phone.removeBody": "The phone is signed out and can no longer reach this computer. You can pair it again later.",

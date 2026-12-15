@@ -327,6 +327,11 @@ enum Frame {
         device: String,
         online: bool,
     },
+    /// A device of the account was removed (unlinked, signed out); older servers don't say, and it goes at the next
+    /// hello.
+    Removed {
+        device: String,
+    },
     Message {
         id: String,
         from: String,
@@ -353,6 +358,7 @@ impl Frame {
         match self {
             Frame::Hello { .. } => "hello",
             Frame::Presence { .. } => "presence",
+            Frame::Removed { .. } => "removed",
             Frame::Message { .. } => "message",
             Frame::Error { .. } => "error",
             Frame::Pong { .. } => "pong",
@@ -401,6 +407,13 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
         Frame::Presence { device, online } => {
             link.log(&format!("phone {} {}", crate::log::short(&device), if online { "online" } else { "offline" }));
             link.set_online(&device, online);
+        }
+        Frame::Removed { device } => {
+            let known = link.shared().saved.phones.iter().any(|p| p.id == device);
+            if known {
+                link.log(&format!("phone {} removed", crate::log::short(&device)));
+                link.forget(&[device])?;
+            }
         }
         Frame::Message { id, from, body, at } => {
             // How long after the server took it this computer got it: past a second, the way here is backed up.
@@ -756,6 +769,11 @@ mod tests {
         // A pong says the server's time; an older server's doesn't.
         assert!(matches!(serde_json::from_str(r#"{"type":"pong","at":5}"#), Ok(Frame::Pong { at: Some(5) })));
         assert!(matches!(serde_json::from_str(r#"{"type":"pong"}"#), Ok(Frame::Pong { at: None })));
+        // A removed device is named; servers may add types this computer doesn't know.
+        assert!(
+            matches!(serde_json::from_str(r#"{"type":"removed","device":"p"}"#), Ok(Frame::Removed { device }) if device == "p")
+        );
+        assert!(matches!(serde_json::from_str(r#"{"type":"later","x":1}"#), Ok(Frame::Other)));
     }
 
     #[test]

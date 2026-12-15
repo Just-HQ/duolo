@@ -969,6 +969,7 @@
   "phone.none": "Aucun téléphone pour l'instant.",
   "phone.onlineNow": "En ligne",
   "phone.offlineNow": "Hors ligne",
+  "phone.pairedOn": "Associé le {date}",
   "phone.remove": "Retirer",
   "phone.removeTitle": "Retirer {name} ?",
   "phone.removeBody": "Le téléphone est déconnecté et ne peut plus joindre cet ordinateur. Vous pourrez l'associer à nouveau plus tard.",

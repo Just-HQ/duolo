@@ -969,6 +969,7 @@
   "phone.none": "還沒有配對手機。",
   "phone.onlineNow": "在線",
   "phone.offlineNow": "離線",
+  "phone.pairedOn": "{date}配對",
   "phone.remove": "解除",
   "phone.removeTitle": "解除「{name}」？",
   "phone.removeBody": "這台手機會登出，不能再連這台電腦。之後可以重新配對。",

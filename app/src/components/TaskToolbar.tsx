@@ -570,8 +570,19 @@ type MenuItem = { label: string; kbd?: string; run(): void; danger?: boolean; di
 
 function MoreMenu({ items, overflow, onDismiss }: { items: MenuItem[]; overflow: ReactNode[]; onDismiss(): void }) {
   useEffect(() => {
+    // Esc closes the menu and goes no further: the terminal, often focused meanwhile, would pass it to the agent.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      onDismiss();
+    };
     window.addEventListener("mousedown", onDismiss);
-    return () => window.removeEventListener("mousedown", onDismiss);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("mousedown", onDismiss);
+      window.removeEventListener("keydown", onKey, true);
+    };
   }, [onDismiss]);
   return (
     <div className="menu more-menu">

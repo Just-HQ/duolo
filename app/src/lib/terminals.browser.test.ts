@@ -5,7 +5,7 @@ import "../styles.css";
 import { api } from "./api";
 import { bindDocuments, type DocumentChoice } from "./documentLinks";
 import { isMac } from "./platform";
-import { attach, closeShell, disposeTask, inputBlock, mount, terminalFor } from "./terminals";
+import { attach, closeShell, disposeTask, fit, inputBlock, mount, terminalFor } from "./terminals";
 
 it("opens OSC 8 targets and wrapped file paths on click but not on drag", async () => {
   const ref = { task: 14, agent: 0 };
@@ -296,6 +296,43 @@ it("gives the WebGL context back when taken out or while the window is hidden", 
   } finally {
     if (original) Object.defineProperty(document, "hidden", original);
     else Reflect.deleteProperty(document, "hidden");
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});
+
+it("reflows the prompt line when the terminal gets narrower but leaves it when it gets wider", async () => {
+  const ref = { task: 23, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 900px; height: 200px";
+  const unmount = mount(ref, host);
+  const entry = terminalFor(ref)!;
+  const { term } = entry;
+  const write = (data: string) => new Promise<void>((resolve) => term.write(data, resolve));
+  const buf = () => term.buffer.active;
+  const row = (y: number) => buf().getLine(y)?.translateToString(true) ?? "";
+  try {
+    // As on Windows (see `reflowsCursorLine`).
+    entry.reflowCursorLine = true;
+    fit(ref);
+    const prompt = "PS " + "x".repeat(60) + "> ";
+    expect(term.cols).toBeGreaterThan(prompt.length);
+    await write("out\r\n" + prompt);
+    host.style.width = "300px";
+    fit(ref);
+    const narrow = term.cols;
+    const end = [1 + Math.floor(prompt.length / narrow), prompt.length % narrow];
+    expect([1, 2, 3].map(row).join("").trimEnd()).toBe(prompt.trimEnd());
+    await write("");
+    expect([buf().cursorY, buf().cursorX]).toEqual(end);
+    host.style.width = "900px";
+    fit(ref);
+    expect(term.cols).toBeGreaterThan(narrow);
+    expect([buf().cursorY, buf().cursorX]).toEqual(end);
+    await write("echo");
+    expect(row(end[0])).toBe(prompt.slice((end[0] - 1) * narrow) + "echo");
+  } finally {
     unmount();
     disposeTask(ref.task);
     host.remove();

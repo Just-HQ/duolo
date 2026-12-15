@@ -107,6 +107,8 @@ interface Entry {
   sent: { data: string; at: number }[];
   /** An input method is composing: its unfinished text is drawn at the cursor, where the hint is. */
   composing: boolean;
+  /** Reflow the cursor's line when the terminal gets narrower (see `reflowsCursorLine`); set by `mount`. */
+  reflowCursorLine: boolean;
 }
 
 const pool = new Map<string, Entry>();
@@ -409,7 +411,7 @@ function create(ref: AgentRef): Entry {
   const entry: Entry = {
     term, directories, disposeLabels, fit, el, input: { key: "", decorations: [] }, block, opened: false,
     paintFrame: null, attachment: null, webgl: null, follow: true,
-    blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false,
+    blockListeners: new Set(), shift: 0, hint: null, sent: [], composing: false, reflowCursorLine: false,
   };
   term.onData((data) => {
     entry.sent.push({ data, at: performance.now() });
@@ -452,7 +454,7 @@ export function mount(ref: AgentRef, container: HTMLElement, remote = false): ()
   const { term } = entry;
   // Left alone, the prompt line was cut off at the narrower width (see `reflowsCursorLine`). A shell on another host
   // (WSL, SSH) redraws it itself.
-  term.options.reflowCursorLine = reflowsCursorLine && !remote;
+  entry.reflowCursorLine = reflowsCursorLine && !remote;
   container.appendChild(entry.el);
   if (!entry.opened) {
     entry.opened = true;
@@ -560,9 +562,41 @@ export function fit(ref: AgentRef): { rows: number; cols: number } | null {
   const entry = pool.get(agentKey(ref));
   if (!entry || isClosedShell(ref) || !entry.opened || !entry.el.isConnected) return null;
   const follow = atBottom(entry.term);
+  const cols = entry.fit.proposeDimensions()?.cols ?? entry.term.cols;
+  const reflow = entry.reflowCursorLine && cols < entry.term.cols;
+  const cell = reflow ? cursorCell(entry.term) : null;
+  entry.term.options.reflowCursorLine = reflow;
   entry.fit.fit();
+  if (cell !== null) placeCursor(entry.term, cell);
   if (follow) entry.term.scrollToBottom();
   return { rows: entry.term.rows, cols: entry.term.cols };
+}
+
+/** The row the cursor's line starts on: the cursor's row, or the first of the rows it wraps over. */
+function cursorLineStart(term: Terminal): number {
+  const buf = term.buffer.active;
+  let start = buf.baseY + buf.cursorY;
+  while (start > 0 && buf.getLine(start)?.isWrapped) start--;
+  return start;
+}
+
+/** Which cell of its line (counting the rows it wraps over) the cursor is on, in the normal screen. */
+function cursorCell(term: Terminal): number | null {
+  const buf = term.buffer.active;
+  if (buf.type !== "normal") return null;
+  return (buf.baseY + buf.cursorY - cursorLineStart(term)) * term.cols + buf.cursorX;
+}
+
+/**
+ * Puts the cursor back on `cell` of its line after xterm reflowed that line, which keeps the cursor in the line but
+ * not in its column: at a narrower width it stood at the right edge instead of after the prompt.
+ */
+function placeCursor(term: Terminal, cell: number) {
+  const buf = term.buffer.active;
+  const row = cursorLineStart(term) + Math.floor(cell / term.cols) - buf.baseY;
+  const col = cell % term.cols;
+  if (row < 0 || row >= term.rows || (row === buf.cursorY && col === buf.cursorX)) return;
+  term.write(`\x1b[${row + 1};${col + 1}H`);
 }
 
 /**

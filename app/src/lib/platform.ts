@@ -14,6 +14,8 @@ export const isWindows = navigator.userAgent.includes("Windows");
 /**
  * When a terminal gets narrower, the line the cursor is on is reflowed by the terminal itself: Windows' ConPTY sends
  * nothing then and PowerShell doesn't redraw its prompt. Elsewhere the shell redraws that line and xterm leaves it alone.
+ * Not when it gets wider: PowerShell keeps writing what the user types from where its prompt ended, in the row the
+ * prompt wrapped onto, so that row has to stay where it is.
  */
 export const reflowsCursorLine = isWindows;
 

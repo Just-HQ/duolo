@@ -60,6 +60,9 @@ pub mod feature {
     pub const OVERVIEW_ACK: &str = "overview_ack";
     /// Sends [`super::DesktopMessage::SyncAgain`] to a heartbeat's `sync` with no rows whose rev isn't the one last sent.
     pub const SYNC_AGAIN: &str = "sync_again";
+    /// [`super::PhoneMessage::TokenUsage`]: the tokens the agents used. Not in [`ALL`]: only while the token usage
+    /// plugin is on.
+    pub const TOKEN_USAGE: &str = "token_usage";
 
     /// Everything this version can do, in the overview.
     pub const ALL: &[&str] = &[
@@ -221,6 +224,15 @@ pub enum PhoneMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         old_path: Option<String>,
     },
+    /// The tokens the agents used in the last `days` days, answered with [`DesktopMessage::TokenUsage`]. `offset` is
+    /// the phone's UTC offset in minutes, where its days start. Only sent to computers with [`feature::TOKEN_USAGE`].
+    TokenUsage {
+        days: u32,
+        #[serde(default)]
+        offset: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// 执行一条命令。`id` 由手机生成，同一个编号只执行一次；`at` 是发出的时间（Unix 毫秒）。
     Command { id: String, at: u64, command: Command },
 }
@@ -257,6 +269,8 @@ pub enum DesktopMessage {
     },
     /// The agents' accounts and their usage; phones keep the one with the latest `at`.
     Accounts(Box<AccountsOverview>),
+    /// The tokens the agents used ([`PhoneMessage::TokenUsage`]), with its `request`.
+    TokenUsage(Box<crate::tokens::TokenReport>),
     /// The files a task changed, or the error code saying why they couldn't be read.
     Changes {
         task: TaskId,

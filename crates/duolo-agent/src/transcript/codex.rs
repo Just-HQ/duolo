@@ -4,11 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use duolo_core::tokens::Tokens;
 use duolo_core::{Finding, Severity};
 use serde_json::Value;
 
 use super::{
-    first_lines, recent_sessions, short, sorted_dirs, tool_target, user_text, Context, Entry, Format, StreamLine,
+    first_lines, recent_sessions, short, sorted_dirs, tool_target, user_text, Context, Entry, Format, StreamLine, Usage,
+    UsageState,
 };
 
 #[derive(Debug)]
@@ -168,6 +170,54 @@ impl Format for Codex {
             .as_u64()
             .or_else(|| Some(last["input_tokens"].as_u64()? + last["output_tokens"].as_u64().unwrap_or(0)))?;
         Some(Context { tokens, window: info["model_context_window"].as_u64() })
+    }
+
+    /// Archived sessions were moved (or copied) out of `sessions`.
+    fn usage_roots(&self, data: &Path) -> Vec<PathBuf> {
+        vec![data.join("sessions"), data.join("archived_sessions")]
+    }
+
+    fn usage_markers(&self) -> &'static [&'static str] {
+        &["token_count", "turn_context", "session_meta"]
+    }
+
+    /// `token_count` events: `last_token_usage` is the request's (its input includes the part read from the cache),
+    /// `total_token_usage` the session's so far; an event repeating the total (said again after a rate limit update)
+    /// is no new request. The model is the last `turn_context`'s, the session the first `session_meta`'s.
+    fn usage(&self, v: &Value, file: &mut UsageState) -> Option<Usage> {
+        let p = &v["payload"];
+        match v["type"].as_str() {
+            Some("session_meta") => {
+                if file.session.is_none() {
+                    file.session = p["id"].as_str().map(str::to_string);
+                }
+                None
+            }
+            Some("turn_context") => {
+                file.model = p["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string).or(file.model.take());
+                None
+            }
+            Some("event_msg") if p["type"] == "token_count" => {
+                let info = &p["info"];
+                let last = &info["last_token_usage"];
+                let total = info["total_token_usage"]["total_tokens"].as_u64();
+                if !last.is_object() || (total.is_some() && total == file.total) {
+                    return None;
+                }
+                file.total = total.or(file.total);
+                let n = |key: &str| last[key].as_u64().unwrap_or(0);
+                let cached = n("cached_input_tokens").min(n("input_tokens"));
+                let tokens = Tokens {
+                    input: n("input_tokens") - cached,
+                    cache_read: cached,
+                    cache_write: 0,
+                    output: n("output_tokens"),
+                };
+                let key = total.zip(file.session.as_ref()).map(|(total, session)| format!("{session}:{total}"));
+                (!tokens.is_empty()).then(|| Usage { tokens, model: file.model.clone(), key })
+            }
+            _ => None,
+        }
     }
 }
 

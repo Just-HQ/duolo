@@ -40,6 +40,28 @@ pub struct Context {
     pub window: Option<u64>,
 }
 
+/// The tokens one reply used ([`Format::usage`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Usage {
+    pub tokens: duolo_core::tokens::Tokens,
+    pub model: Option<String>,
+    /// The same for every copy of the reply: lines repeating it (one per part of the reply, or copied into another
+    /// session file) count once.
+    pub key: Option<String>,
+}
+
+/// What earlier lines of a session file said, for reading the usage in the lines after them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct UsageState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The session's running total so far, where the record keeps one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+}
+
 /// 一种会话记录的格式：一行一个 JSON 对象，`timestamp` 是 UTC 时间。
 pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     /// 在 `worktree` 里工作的会话写在哪些文件：`data` 是 Agent 的数据目录，`since` 之前就没再写过的不算。
@@ -68,6 +90,22 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
 
     /// The model a line with a context ([`Format::context`]) was answered by, when the record says.
     fn model(&self, _line: &Value) -> Option<String> {
+        None
+    }
+
+    /// The folders under the data folder `data` holding all its session records, for counting the tokens it used
+    /// (`crate::tokens`); none when its records don't say ([`Format::usage`]).
+    fn usage_roots(&self, _data: &Path) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// Only lines with one of these in them can say anything to [`Format::usage`]: the others aren't parsed.
+    fn usage_markers(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// The tokens a reply used, from one line of its record; `file` is what earlier lines of the file said.
+    fn usage(&self, _line: &Value, _file: &mut UsageState) -> Option<Usage> {
         None
     }
 

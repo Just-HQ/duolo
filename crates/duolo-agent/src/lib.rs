@@ -9,6 +9,7 @@ mod hooks;
 mod manifest;
 mod plugin;
 mod registry;
+pub mod tokens;
 mod transcript;
 mod trust;
 mod usage;

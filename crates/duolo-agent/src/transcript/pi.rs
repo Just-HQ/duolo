@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use duolo_core::tokens::Tokens;
 use serde_json::Value;
 
-use super::{first_lines, recent_sessions, tool_target, user_text, Entry, Format};
+use super::{first_lines, recent_sessions, tool_target, user_text, Entry, Format, Usage, UsageState};
 
 #[derive(Debug)]
 pub(super) struct Pi;
@@ -65,6 +66,29 @@ impl Format for Pi {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn usage_roots(&self, data: &Path) -> Vec<PathBuf> {
+        vec![data.join("sessions")]
+    }
+
+    fn usage_markers(&self) -> &'static [&'static str] {
+        &["\"usage\""]
+    }
+
+    /// An assistant message's `usage`: `input` doesn't include what was read from the cache.
+    fn usage(&self, v: &Value, _file: &mut UsageState) -> Option<Usage> {
+        let message = &v["message"];
+        if v["type"] != "message" || message["role"] != "assistant" {
+            return None;
+        }
+        let usage = &message["usage"];
+        let n = |key: &str| usage[key].as_u64().unwrap_or(0);
+        let tokens =
+            Tokens { input: n("input"), cache_read: n("cacheRead"), cache_write: n("cacheWrite"), output: n("output") };
+        let model = message["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string);
+        let key = v["id"].as_str().map(str::to_string);
+        (!tokens.is_empty()).then_some(Usage { tokens, model, key })
     }
 }
 

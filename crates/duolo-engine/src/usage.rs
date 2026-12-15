@@ -159,6 +159,20 @@ impl Engine {
         accounts.into_iter().filter_map(|account| self.account_usage_target(kind, account)).collect()
     }
 
+    /// Where every agent keeps its sessions, with each of its accounts, for counting the tokens they used
+    /// (`duolo_agent::tokens`). Only looks at folders: quick.
+    pub fn token_sources(&self) -> Vec<duolo_agent::tokens::TokenSource> {
+        self.available_agents()
+            .iter()
+            .filter_map(|plugin| {
+                let home = self.live.home.with_vars(plugin.start_env());
+                let accounts = self.accounts_of(&plugin.kind()).unwrap_or_default();
+                let homes: Vec<_> = accounts.iter().map(|account| plugin.home_for(&home, account)).collect();
+                plugin.token_source(&homes)
+            })
+            .collect()
+    }
+
     /// One account's usage target, by its id (`Account::id`), or by the one phones know it by when `token` is set
     /// (`account_token`).
     pub fn usage_target_of(&self, kind: &AgentKind, id: &str, token: bool) -> Option<UsageTarget> {

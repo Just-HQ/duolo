@@ -692,6 +692,21 @@ impl Plugin {
         Some(transcript::Context { window: Some(window), ..found })
     }
 
+    /// Where its sessions are kept with each of `homes` (its accounts'), for counting the tokens it used; None when
+    /// its records don't say how many it used.
+    pub fn token_source(&self, homes: &[Home]) -> Option<crate::tokens::TokenSource> {
+        let spec = self.manifest.transcript.as_ref()?;
+        let format = transcript::format(&spec.format)?;
+        let roots = homes
+            .iter()
+            .flat_map(|home| {
+                let data = home.data_dir(&spec.home, &transcript_envs(spec), &home.home());
+                format.usage_roots(&data)
+            })
+            .collect();
+        crate::tokens::source(self.id(), &spec.format, roots)
+    }
+
     /// 开始跟着它在 `worktree` 里的会话记录；读不了它的记录时为 None。
     /// `env_remove`: the variables the agent is started without (see `Registry::env_remove`), which its session
     /// list goes without too.

@@ -6,9 +6,10 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use duolo_core::tokens::Tokens;
 use serde_json::Value;
 
-use super::{claude::dir_name, recent_sessions, tool_target, user_text, Context, Entry, Format};
+use super::{claude::dir_name, recent_sessions, tool_target, user_text, Context, Entry, Format, Usage, UsageState};
 
 #[derive(Debug)]
 pub(super) struct Qwen;
@@ -58,6 +59,34 @@ impl Format for Qwen {
         }
         let tokens = v["usageMetadata"]["totalTokenCount"].as_u64().filter(|&t| t > 0)?;
         Some(Context { tokens, window: v["contextWindowSize"].as_u64() })
+    }
+
+    fn usage_roots(&self, data: &Path) -> Vec<PathBuf> {
+        vec![data.join("projects")]
+    }
+
+    fn usage_markers(&self) -> &'static [&'static str] {
+        &["usageMetadata"]
+    }
+
+    /// Gemini's `usageMetadata`: the prompt includes the part read from the cache, the reasoning (`thoughts`) isn't
+    /// in the candidates.
+    fn usage(&self, v: &Value, _file: &mut UsageState) -> Option<Usage> {
+        if v["type"] != "assistant" {
+            return None;
+        }
+        let usage = &v["usageMetadata"];
+        let n = |key: &str| usage[key].as_u64().unwrap_or(0);
+        let cached = n("cachedContentTokenCount").min(n("promptTokenCount"));
+        let tokens = Tokens {
+            input: n("promptTokenCount") - cached,
+            cache_read: cached,
+            cache_write: 0,
+            output: n("candidatesTokenCount") + n("thoughtsTokenCount"),
+        };
+        let model = v["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string);
+        let key = v["uuid"].as_str().map(str::to_string);
+        (!tokens.is_empty()).then_some(Usage { tokens, model, key })
     }
 }
 

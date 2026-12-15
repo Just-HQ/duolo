@@ -3,9 +3,12 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use duolo_core::tokens::Tokens;
 use serde_json::Value;
 
-use super::{first_lines, recent_sessions, tool_target, user_text, Context, Entry, Format, StreamLine};
+use super::{
+    first_lines, recent_sessions, tool_target, user_text, Context, Entry, Format, StreamLine, Usage, UsageState,
+};
 
 #[derive(Debug)]
 pub(super) struct Claude;
@@ -122,6 +125,37 @@ impl Format for Claude {
 
     fn model(&self, v: &Value) -> Option<String> {
         v["message"]["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string)
+    }
+
+    /// Every session, a subagent's too (`<session>/subagents/`).
+    fn usage_roots(&self, data: &Path) -> Vec<PathBuf> {
+        vec![data.join("projects")]
+    }
+
+    fn usage_markers(&self) -> &'static [&'static str] {
+        &["\"usage\""]
+    }
+
+    /// A reply's `message.usage`; one line for each part of it, all with the same message and request ids. The ones
+    /// Claude Code makes up itself (`<synthetic>`, when something failed) used nothing.
+    fn usage(&self, v: &Value, _file: &mut UsageState) -> Option<Usage> {
+        if v["type"] != "assistant" {
+            return None;
+        }
+        let message = &v["message"];
+        let usage = &message["usage"];
+        let model = message["model"].as_str().filter(|m| !m.is_empty() && *m != "<synthetic>")?;
+        let n = |key: &str| usage[key].as_u64().unwrap_or(0);
+        let tokens = Tokens {
+            input: n("input_tokens"),
+            cache_read: n("cache_read_input_tokens"),
+            cache_write: n("cache_creation_input_tokens"),
+            output: n("output_tokens"),
+        };
+        let (id, request) = (message["id"].as_str(), v["requestId"].as_str());
+        let key = (id.is_some() || request.is_some())
+            .then(|| format!("{}:{}", id.unwrap_or_default(), request.unwrap_or_default()));
+        (!tokens.is_empty()).then(|| Usage { tokens, model: Some(model.into()), key })
     }
 }
 

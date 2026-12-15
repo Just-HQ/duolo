@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.journeyapps.barcodescanner.ScanContract
@@ -109,11 +110,13 @@ fun PairScreen(cancel: (() -> Unit)? = null) {
             model.handlePairing(clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty())
         }
         var access by rememberSaveable { mutableStateOf(false) }
-        Link(t("access.title")) { access = true }
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally)) {
+            Link(t("access.title"), modifier = Modifier, size = 14.sp) { access = true }
+            PrivacyPolicyLink(Modifier, size = 14.sp)
+        }
         if (access) AccessGuide { access = false }
-        PrivacyPolicyLink()
         Label(
-            t("mobile.pair.privacy"), Modifier.fillMaxWidth().padding(vertical = 16.dp), size = 13.sp, color = palette.dim, align = TextAlign.Center,
+            t("mobile.pair.privacy"), Modifier.fillMaxWidth().padding(bottom = 16.dp), size = 13.sp, color = palette.dim, align = TextAlign.Center,
         )
     }
 }
@@ -605,11 +608,11 @@ val AppModel.automationsNeedingLook: Int
     get() = if (overview?.automationsDisabled == true) 0 else overview?.automations.orEmpty().count { it.needsLook }
 
 @Composable
-fun PrivacyPolicyLink(alignment: Alignment = Alignment.CenterStart) {
+fun PrivacyPolicyLink(modifier: Modifier = Modifier.fillMaxWidth(), alignment: Alignment = Alignment.CenterStart, size: TextUnit = 16.sp) {
     val model = LocalModel.current
     val uri = LocalUriHandler.current
     val server = model.pendingPairing?.server ?: model.homeServer
-    Link(model.t("site.privacy"), alignment = alignment) {
+    Link(model.t("site.privacy"), modifier = modifier, alignment = alignment, size = size) {
         val policy = android.net.Uri.parse(server).buildUpon().path("/privacy").clearQuery()
             .fragment(null).appendQueryParameter("lang", model.t.code).build()
         uri.openUri(policy.toString())
@@ -617,7 +620,14 @@ fun PrivacyPolicyLink(alignment: Alignment = Alignment.CenterStart) {
 }
 
 @Composable
-private fun Link(text: String, color: Color = palette.text, alignment: Alignment = Alignment.CenterStart, onClick: () -> Unit) = Box(
-    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 52.dp).semantics { contentDescription = text },
+private fun Link(
+    text: String,
+    color: Color = palette.text,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    alignment: Alignment = Alignment.CenterStart,
+    size: TextUnit = 16.sp,
+    onClick: () -> Unit,
+) = Box(
+    modifier.clickable(role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 52.dp).semantics { contentDescription = text },
     alignment,
-) { Label(text, color = color) }
+) { Label(text, size = size, color = color) }

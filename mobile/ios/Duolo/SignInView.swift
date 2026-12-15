@@ -39,18 +39,20 @@ struct SignInView: View {
                         .padding(.bottom, 32)
                 }
                 VStack(spacing: 8) {
-                    if methods.contains("apple") { appleButton }
-                    if methods.contains("google") {
-                        Button { browser("google") } label: {
-                            HStack(spacing: 8) { Icon("logo-google", size: 16, original: true); Text(t("mobile.signIn.google")) }
+                    VStack(spacing: 12) {
+                        if methods.contains("apple") { appleButton }
+                        if methods.contains("google") {
+                            Button { browser("google") } label: {
+                                HStack(spacing: 8) { Icon("logo-google", size: 16, original: true); Text(t("mobile.signIn.google")) }
+                            }
+                            .buttonStyle(SecondaryButtonStyle(small: true))
                         }
-                        .buttonStyle(SecondaryButtonStyle(small: true))
-                    }
-                    if methods.contains("github") {
-                        Button { browser("github") } label: {
-                            HStack(spacing: 8) { Icon("mark-github", size: 16); Text(t("mobile.signIn.github")) }
+                        if methods.contains("github") {
+                            Button { browser("github") } label: {
+                                HStack(spacing: 8) { Icon("mark-github", size: 16); Text(t("mobile.signIn.github")) }
+                            }
+                            .buttonStyle(SecondaryButtonStyle(small: true))
                         }
-                        .buttonStyle(SecondaryButtonStyle(small: true))
                     }
                     if methods.contains("email") {
                         if methods.count > 1 {

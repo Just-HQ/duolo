@@ -131,8 +131,10 @@ fun SignInScreen(server: String, compact: Boolean = false, onSignedIn: () -> Uni
             VSpace(32)
         }
         Column(Modifier.alpha(if (busy) 0.6f else 1f), Arrangement.spacedBy(8.dp)) {
-            if ("google" in methods) ProviderButton(t("mobile.signIn.google"), R.drawable.ic_logo_google, null, !busy) { browser("google") }
-            if ("github" in methods) ProviderButton(t("mobile.signIn.github"), R.drawable.ic_mark_github, palette.text, !busy) { browser("github") }
+            if (methods.any { it == "google" || it == "github" }) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if ("google" in methods) ProviderButton(t("mobile.signIn.google"), R.drawable.ic_logo_google, null, !busy) { browser("google") }
+                if ("github" in methods) ProviderButton(t("mobile.signIn.github"), R.drawable.ic_mark_github, palette.text, !busy) { browser("github") }
+            }
             if ("email" in methods) {
                 if (methods.size > 1) {
                     Label(t("mobile.signIn.or"), Modifier.fillMaxWidth().padding(vertical = 8.dp), size = 14.sp, color = palette.dim, align = TextAlign.Center)
@@ -174,7 +176,7 @@ fun SignInScreen(server: String, compact: Boolean = false, onSignedIn: () -> Uni
         }
         if (!compact) {
             VSpace(32)
-            PrivacyPolicyLink(Alignment.Center)
+            PrivacyPolicyLink(alignment = Alignment.Center)
             Label(
                 t("mobile.pair.privacy"), Modifier.fillMaxWidth().padding(vertical = 16.dp), size = 13.sp, color = palette.dim, align = TextAlign.Center,
             )

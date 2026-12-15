@@ -257,6 +257,14 @@ Claude Code 设了 `CLAUDE_CODE_DISABLE_1M_CONTEXT` 时所有模型都只用 20 
 `context_window_cap_env`，按 Agent 启动时的环境看它。上下文已经超过声明的窗口时（例如用 `[1m]` 给老模型开了 1M 窗口，
 记录里看不出来），当作不知道窗口，接回原会话；记录里自己写了的窗口（Codex 的 `model_context_window`）照用。
 
+**Token 用量**（内置插件 `duolo.token-usage`，见 guide 的"Token usage"）也读会话记录，但读的是 Agent 数据目录里的全部会话、
+不只 Duolo 任务的：格式实现 `Format::usage_roots`（会话都在哪些目录）、`usage_markers`（只有含这些字的行才解析）和
+`usage`（一行说的这条回复的用量、模型、去重用的键）。插件声明不用改：有 `[transcript]` 且格式会读用量的 Agent 自动算进去，
+每个账号的数据目录都看（链接到同一份的只算一次）。读到哪里、每条回复按小时的用量记在 `~/.duolo/token-usage.json`
+（`duolo_agent::tokens::TokenLedger`），之后只读新写的部分；文件开头变了（被重写）就从头读。同一条回复的多行
+（Claude 每个内容块一行）和被复制到别的会话文件里的同一条（恢复、归档）按键只算一次，取各项最大的那份。目前 Claude、
+Codex、Qwen Code、pi 的格式会读用量。
+
 开了新会话时记一条 `fresh_session { from, to, tokens, window }` 事件：
 
 - **电脑**：任务顶部（终端、聊天模式都有）显示一行提示："上下文已有约 11 万 token（窗口的 54%），为了省新账号的额度，

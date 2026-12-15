@@ -70,6 +70,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `plan_history { before?, beforeId?, limit, request? }` | 窗口外的计划（「请求记录」用），从新到旧，接在手机已有的最旧一个（创建时间 `before`、编号 `beforeId`）之后 |
 | `branches { project }` | 一个项目的分支（新建任务选基础分支用） |
 | `overview_ack { rev }` | 手机已经有了这个版本的总览（整份或补丁都回）。电脑的 `features` 里有 `overview_ack`、手机的 `features` 里也带着时才用：电脑等到确认才发下一份，最多等 10 秒（docs/design/push-pacing.md）。不进服务器的离线信箱 |
+| `token_usage { days, offset, request? }` | 要各 Agent 最近 `days` 天用的 token（1 是最近 24 小时，按小时）；`offset` 是手机的时区（相对 UTC 的分钟数），按手机的零点分天。电脑的 `features` 里有 `token_usage`（Token 用量插件开着）时才发 |
 
 电脑 → 手机：
 
@@ -78,6 +79,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `overview { rev, projects, tasks, … }` | 列表页的全部内容，整份替换；`rev` 比手机上的旧就忽略。每个任务带着电脑算好的 `state`（见下一节）。电脑连着 WSL 主机时，那边的项目和任务也在里面：带可选的 `host`（主机名，如 `Ubuntu`），任务编号是电脑给的（主机号 × 2³² + 主机上的编号，不会和本机的撞），项目 id 是 `主机 + \u001f + id`；手机原样用这些编号发命令，电脑转给对应的主机。列表上显示 `label`（"shop · Ubuntu"） |
 | `events { task, events, latest }` | 任务的事件，编号连续；`latest` 是电脑上最后一条 |
 | `review { task, finishedAt, output }` | 最近一次审阅的全文，`fetch` 时一起发 |
+| `token_usage { at, days, hourly, total, sessions, agents, models, buckets, request? }` | 回答 `token_usage`：总量（`input`、`cacheRead`、`cacheWrite`、`output`）、按 Agent、按模型，`buckets` 是每小时或每天各 Agent 的总量（顺序同 `agents`）。读法见 `duolo_agent::tokens` |
 | `result { id, result }` | 命令的结果 |
 | `accounts { at, autoSwitch, agents, request?, checked? }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次（带 `checked`）；手机按 `at` 留新的，下拉刷新以带着自己 `request` 的 `checked` 那份为准（旧电脑不带这两项）。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
 | `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |

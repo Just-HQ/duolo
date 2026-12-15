@@ -351,7 +351,7 @@ impl Hosts {
         }
         let hello = remote.hello_within(*lock(&self.hello_timeout)).map_err(|err| match remote.is_closed() {
             true => {
-                self.note_exit(entry, generation);
+                self.note_exit(entry, generation, &remote.stray_output());
                 UserError::HostDisconnected { host: entry.name.clone() }.into()
             }
             false => err,
@@ -380,9 +380,9 @@ impl Hosts {
         options.open(&path).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
     }
 
-    /// How a host that closed its output before answering ended, for the desktop's log: often it says nothing
-    /// itself (`wsl.exe` under WSL 1 right after the distro started).
-    fn note_exit(&self, entry: &HostEntry, generation: u64) {
+    /// How a host that closed its output before answering ended, and what it printed on its output meanwhile
+    /// (`wsl.exe` prints its own errors there), for the desktop's log.
+    fn note_exit(&self, entry: &HostEntry, generation: u64, printed: &str) {
         let deadline = std::time::Instant::now() + Duration::from_secs(1);
         let exited = loop {
             let exited = match lock(&self.conns).get_mut(&entry.id).filter(|c| c.generation == generation) {
@@ -394,10 +394,11 @@ impl Hosts {
             }
             thread::sleep(Duration::from_millis(20));
         };
-        match exited {
-            Some(status) => eprintln!("hosts: {} ended before answering ({status})", entry.name),
-            None => eprintln!("hosts: {} closed its output before answering and is still running", entry.name),
-        }
+        let how = match exited {
+            Some(status) => format!("ended before answering ({status})"),
+            None => "closed its output before answering and is still running".to_string(),
+        };
+        eprintln!("hosts: {} {how}; it printed: {printed:?}", entry.name);
     }
 
     /// Connects the host again after the next wait, unless it was connected, stopped or removed meanwhile, or its

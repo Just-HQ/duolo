@@ -27,26 +27,30 @@ struct SignInView: View {
     var body: some View {
         let t = model.t
         let methods = model.signInMethods(server)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        // Full screen, the whole of it sits in the middle, centered; in the pairing sheet, at the top as the sheet's.
+        GeometryReader { screen in ScrollView {
+            VStack(alignment: compact ? .leading : .center, spacing: 0) {
                 if compact {
                     Text(t("mobile.signIn.toConnect", ["server": serverName])).font(.app(20, .semibold, relativeTo: .title3))
                         .accessibilityAddTraits(.isHeader).padding(.bottom, 20)
                 } else {
-                    Logo().padding(.top, 56).padding(.bottom, 32)
+                    Logo().padding(.bottom, 32)
                     Text(t("mobile.signIn.title")).font(.app(28, .semibold, relativeTo: .title)).accessibilityAddTraits(.isHeader)
-                    Text(t("mobile.signIn.body")).foregroundStyle(Palette.muted).lineSpacing(4).padding(.top, 12).padding(.bottom, 32)
+                        .padding(.bottom, 32)
                 }
                 VStack(spacing: 8) {
                     if methods.contains("apple") { appleButton }
                     if methods.contains("google") {
-                        Button(t("mobile.signIn.google")) { browser("google") }.buttonStyle(SecondaryButtonStyle())
+                        Button { browser("google") } label: {
+                            HStack(spacing: 8) { Icon("logo-google", size: 16, original: true); Text(t("mobile.signIn.google")) }
+                        }
+                        .buttonStyle(SecondaryButtonStyle(small: true))
                     }
                     if methods.contains("github") {
                         Button { browser("github") } label: {
                             HStack(spacing: 8) { Icon("mark-github", size: 16); Text(t("mobile.signIn.github")) }
                         }
-                        .buttonStyle(SecondaryButtonStyle())
+                        .buttonStyle(SecondaryButtonStyle(small: true))
                     }
                     if methods.contains("email") {
                         if methods.count > 1 {
@@ -57,7 +61,8 @@ struct SignInView: View {
                 }
                 .disabled(working)
                 if let failure {
-                    Text(t.error(failure.code)).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.bad).padding(.top, 12)
+                    Text(t.error(failure.code)).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.bad)
+                        .multilineTextAlignment(compact ? .leading : .center).padding(.top, 12)
                 }
                 if !compact {
                     VStack(spacing: 8) {
@@ -67,8 +72,9 @@ struct SignInView: View {
                     .frame(maxWidth: .infinity).padding(.top, 32)
                 }
             }
-            .padding(.horizontal, compact ? 0 : 24).padding(.bottom, 16)
-        }
+            .padding(.horizontal, compact ? 0 : 24).padding(.vertical, compact ? 0 : 24).padding(.bottom, 16)
+            .frame(minHeight: compact ? nil : screen.size.height, alignment: compact ? .top : .center)
+        } }
         .scrollDismissesKeyboard(.interactively)
         .foregroundStyle(Palette.text)
     }
@@ -79,7 +85,7 @@ struct SignInView: View {
         let t = model.t
         if codeSent {
             Text(t("mobile.signIn.codeSent", ["email": email])).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(compact ? .leading : .center).frame(maxWidth: .infinity, alignment: compact ? .leading : .center)
             field(t("mobile.signIn.code"), text: $code)
                 .textContentType(.oneTimeCode).keyboardType(.numberPad)
                 .onChange(of: code) { _, next in
@@ -91,7 +97,7 @@ struct SignInView: View {
                         submitCode()
                     }
                 }
-            Button(t("mobile.signIn.submit"), action: submitCode).buttonStyle(PrimaryButtonStyle()).disabled(code.count != 6)
+            Button(t("mobile.signIn.submit"), action: submitCode).buttonStyle(PrimaryButtonStyle(small: true)).disabled(code.count != 6)
             HStack {
                 Button(t("mobile.signIn.otherEmail")) {
                     codeSent = false
@@ -106,15 +112,15 @@ struct SignInView: View {
             field(t("mobile.signIn.email"), text: $email)
                 .textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .submitLabel(.send).onSubmit(sendCode)
-            Button(t("mobile.signIn.sendCode"), action: sendCode).buttonStyle(PrimaryButtonStyle()).disabled(!looksLikeEmail)
+            Button(t("mobile.signIn.sendCode"), action: sendCode).buttonStyle(PrimaryButtonStyle(small: true)).disabled(!looksLikeEmail)
         }
     }
 
     private func field(_ placeholder: String, text: Binding<String>) -> some View {
         TextField(placeholder, text: text)
             .focused($focused)
-            .font(.app(16))
-            .padding(.horizontal, 20).frame(minHeight: 50)
+            .font(.app(15))
+            .padding(.horizontal, 20).frame(minHeight: 44)
             .background(Palette.raised, in: .capsule)
             .overlay(Capsule().stroke(Palette.line))
     }
@@ -140,7 +146,7 @@ struct SignInView: View {
             }
         }
         .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-        .frame(height: 50).clipShape(.capsule)
+        .frame(height: 44).clipShape(.capsule)
         // Its style is read once: made anew when the appearance changes.
         .id(colorScheme)
     }

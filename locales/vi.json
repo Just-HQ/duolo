@@ -584,7 +584,6 @@
   "mobile.pair.connect": "Kết nối",
   "mobile.pair.camera": "Cho phép dùng máy ảnh trong Cài đặt để quét mã.",
   "mobile.signIn.title": "Đăng nhập Duolo",
-  "mobile.signIn.body": "Các máy tính bạn kết nối sẽ thuộc tài khoản của bạn. Nội dung bạn gửi được mã hóa đầu cuối giữa điện thoại này và máy tính.",
   "mobile.signIn.toConnect": "Đăng nhập để kết nối với {server}",
   "mobile.signIn.google": "Tiếp tục với Google",
   "mobile.signIn.github": "Tiếp tục với GitHub",

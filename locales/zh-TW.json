@@ -584,7 +584,6 @@
   "mobile.pair.connect": "連接",
   "mobile.pair.camera": "請在系統設定中允許使用相機，才能掃碼。",
   "mobile.signIn.title": "登入 Duolo",
-  "mobile.signIn.body": "連接的電腦會歸到你的帳號下。傳送的內容在這支手機和電腦之間端對端加密。",
   "mobile.signIn.toConnect": "登入後連接 {server}",
   "mobile.signIn.google": "使用 Google 繼續",
   "mobile.signIn.github": "使用 GitHub 繼續",

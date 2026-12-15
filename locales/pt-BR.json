@@ -584,7 +584,6 @@
   "mobile.pair.connect": "Conectar",
   "mobile.pair.camera": "Permita o acesso à câmera nos Ajustes para escanear o código.",
   "mobile.signIn.title": "Entrar no Duolo",
-  "mobile.signIn.body": "Os computadores que você conectar entram na sua conta. O que você envia fica criptografado de ponta a ponta entre este celular e seu computador.",
   "mobile.signIn.toConnect": "Entre para se conectar a {server}",
   "mobile.signIn.google": "Continuar com o Google",
   "mobile.signIn.github": "Continuar com o GitHub",

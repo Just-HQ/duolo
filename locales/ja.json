@@ -584,7 +584,6 @@
   "mobile.pair.connect": "接続",
   "mobile.pair.camera": "コードをスキャンするには、設定でカメラを許可してください。",
   "mobile.signIn.title": "Duolo にサインイン",
-  "mobile.signIn.body": "接続したコンピュータはあなたのアカウントに追加されます。送信内容はこのスマートフォンとコンピュータの間でエンドツーエンド暗号化されます。",
   "mobile.signIn.toConnect": "{server} に接続するにはサインイン",
   "mobile.signIn.google": "Google で続ける",
   "mobile.signIn.github": "GitHub で続ける",

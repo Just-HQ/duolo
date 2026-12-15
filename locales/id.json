@@ -584,7 +584,6 @@
   "mobile.pair.connect": "Hubungkan",
   "mobile.pair.camera": "Izinkan kamera di Pengaturan untuk memindai kode.",
   "mobile.signIn.title": "Masuk ke Duolo",
-  "mobile.signIn.body": "Komputer yang kamu hubungkan masuk ke akunmu. Yang kamu kirim tetap terenkripsi end-to-end antara ponsel ini dan komputermu.",
   "mobile.signIn.toConnect": "Masuk untuk terhubung ke {server}",
   "mobile.signIn.google": "Lanjutkan dengan Google",
   "mobile.signIn.github": "Lanjutkan dengan GitHub",

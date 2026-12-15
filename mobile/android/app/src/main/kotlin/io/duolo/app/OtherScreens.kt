@@ -605,11 +605,11 @@ val AppModel.automationsNeedingLook: Int
     get() = if (overview?.automationsDisabled == true) 0 else overview?.automations.orEmpty().count { it.needsLook }
 
 @Composable
-fun PrivacyPolicyLink() {
+fun PrivacyPolicyLink(alignment: Alignment = Alignment.CenterStart) {
     val model = LocalModel.current
     val uri = LocalUriHandler.current
     val server = model.pendingPairing?.server ?: model.homeServer
-    Link(model.t("site.privacy")) {
+    Link(model.t("site.privacy"), alignment = alignment) {
         val policy = android.net.Uri.parse(server).buildUpon().path("/privacy").clearQuery()
             .fragment(null).appendQueryParameter("lang", model.t.code).build()
         uri.openUri(policy.toString())
@@ -617,7 +617,7 @@ fun PrivacyPolicyLink() {
 }
 
 @Composable
-private fun Link(text: String, color: Color = palette.text, onClick: () -> Unit) = Box(
+private fun Link(text: String, color: Color = palette.text, alignment: Alignment = Alignment.CenterStart, onClick: () -> Unit) = Box(
     Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 52.dp).semantics { contentDescription = text },
-    Alignment.CenterStart,
+    alignment,
 ) { Label(text, color = color) }

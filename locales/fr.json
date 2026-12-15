@@ -584,7 +584,6 @@
   "mobile.pair.connect": "Connecter",
   "mobile.pair.camera": "Autorisez l’appareil photo dans les réglages pour scanner le code.",
   "mobile.signIn.title": "Se connecter à Duolo",
-  "mobile.signIn.body": "Les ordinateurs que vous connectez rejoignent votre compte. Ce que vous envoyez reste chiffré de bout en bout entre ce téléphone et votre ordinateur.",
   "mobile.signIn.toConnect": "Connectez-vous pour rejoindre {server}",
   "mobile.signIn.google": "Continuer avec Google",
   "mobile.signIn.github": "Continuer avec GitHub",

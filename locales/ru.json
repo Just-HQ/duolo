@@ -584,7 +584,6 @@
   "mobile.pair.connect": "Подключить",
   "mobile.pair.camera": "Разрешите доступ к камере в настройках, чтобы отсканировать код.",
   "mobile.signIn.title": "Вход в Duolo",
-  "mobile.signIn.body": "Подключённые компьютеры добавляются в ваш аккаунт. Всё, что вы отправляете, шифруется сквозным шифрованием между этим телефоном и компьютером.",
   "mobile.signIn.toConnect": "Войдите, чтобы подключиться к {server}",
   "mobile.signIn.google": "Продолжить с Google",
   "mobile.signIn.github": "Продолжить с GitHub",

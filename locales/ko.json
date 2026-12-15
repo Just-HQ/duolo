@@ -584,7 +584,6 @@
   "mobile.pair.connect": "연결",
   "mobile.pair.camera": "코드를 스캔하려면 설정에서 카메라를 허용하세요.",
   "mobile.signIn.title": "Duolo에 로그인",
-  "mobile.signIn.body": "연결한 컴퓨터는 내 계정에 추가됩니다. 보내는 내용은 이 휴대폰과 컴퓨터 사이에서 종단 간 암호화됩니다.",
   "mobile.signIn.toConnect": "{server}에 연결하려면 로그인하세요",
   "mobile.signIn.google": "Google로 계속하기",
   "mobile.signIn.github": "GitHub로 계속하기",

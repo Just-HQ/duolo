@@ -3,7 +3,9 @@
 //   docker compose up -d        # PostgreSQL
 //   pnpm mobile-sandbox         # 打印配对链接；要在真机上用：pnpm mobile-sandbox -- --host 192.168.x.x
 //
-// Phones sign in first: with sandbox@example.com and the code 123456 (no mail is sent).
+// Phones sign in first: with sandbox@example.com and the code 123456 (no mail is sent). Google, GitHub and Apple are
+// offered too where they are set in the environment (GOOGLE_CLIENT_ID and _SECRET, GITHUB_…, APPLE_APP_BUNDLE_ID), to
+// see their buttons; signing in with them needs their callback at this address.
 //
 // GET http://localhost:8788/link   换一个新的配对链接（配对码只能用一次）
 // GET http://localhost:8788/state  模拟电脑现在的状态和收到过的命令（自动化测试用）
@@ -59,7 +61,16 @@ const databaseUrl = ADMIN_URL.replace(/\/[^/]*$/, `/${dbName}`);
 const pool = new pg.Pool({ connectionString: databaseUrl });
 const mailer = new MemoryMailer();
 const config = {
-  ...loadConfig({ NODE_ENV: "test", REVIEW_EMAIL: "sandbox@example.com", REVIEW_CODE: "123456" }),
+  ...loadConfig({
+    ...Object.fromEntries(
+      ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "APPLE_APP_BUNDLE_ID"]
+        .filter((name) => process.env[name])
+        .map((name) => [name, process.env[name]]),
+    ),
+    NODE_ENV: "test",
+    REVIEW_EMAIL: "sandbox@example.com",
+    REVIEW_CODE: "123456",
+  }),
   databaseUrl,
   publicUrl: `http://${host}:${port}`,
 };

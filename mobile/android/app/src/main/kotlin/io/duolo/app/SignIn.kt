@@ -8,11 +8,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,6 +40,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -107,40 +110,35 @@ fun SignInScreen(server: String, compact: Boolean = false, onSignedIn: () -> Uni
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(model.startBrowserSignIn(provider, server))))
     }
 
+    // Full screen, the whole of it sits in the middle, centered; in the pairing sheet, at the top as the sheet's.
     val outer = if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()
-        .imePadding().padding(horizontal = 24.dp)
-    Column(outer.verticalScroll(rememberScrollState())) {
+        .imePadding()
+    BoxWithConstraints(outer) { Column(
+        Modifier.verticalScroll(rememberScrollState()).then(
+            if (compact) Modifier else Modifier.heightIn(min = maxHeight).padding(horizontal = 24.dp, vertical = 24.dp),
+        ),
+        if (compact) Arrangement.Top else Arrangement.Center,
+        if (compact) Alignment.Start else Alignment.CenterHorizontally,
+    ) {
+        val text = if (compact) TextAlign.Start else TextAlign.Center
         if (compact) {
             Label(t("mobile.signIn.toConnect", "server" to URI(server).authority), Modifier.semantics { heading() }, size = 20.sp, weight = FontWeight.SemiBold)
             VSpace(20)
         } else {
-            VSpace(56)
             Logo()
             VSpace(32)
-            Label(t("mobile.signIn.title"), Modifier.semantics { heading() }, size = 28.sp, weight = FontWeight.SemiBold)
-            VSpace(8)
-            Label(t("mobile.signIn.body"), color = palette.muted)
+            Label(t("mobile.signIn.title"), Modifier.semantics { heading() }, size = 28.sp, weight = FontWeight.SemiBold, align = text)
             VSpace(32)
         }
         Column(Modifier.alpha(if (busy) 0.6f else 1f), Arrangement.spacedBy(8.dp)) {
-            if ("google" in methods) BigButton(t("mobile.signIn.google"), primary = false, enabled = !busy) { browser("google") }
-            if ("github" in methods) {
-                Row(
-                    Modifier.fillMaxWidth().defaultMinSize(minHeight = 50.dp).clip(RoundedCornerShape(25.dp)).background(palette.button)
-                        .clickable(!busy, role = Role.Button) { browser("github") }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    Alignment.CenterVertically,
-                ) {
-                    Icon(R.drawable.ic_mark_github, size = 16.dp)
-                    Label(t("mobile.signIn.github"), weight = FontWeight.Medium)
-                }
-            }
+            if ("google" in methods) ProviderButton(t("mobile.signIn.google"), R.drawable.ic_logo_google, null, !busy) { browser("google") }
+            if ("github" in methods) ProviderButton(t("mobile.signIn.github"), R.drawable.ic_mark_github, palette.text, !busy) { browser("github") }
             if ("email" in methods) {
                 if (methods.size > 1) {
                     Label(t("mobile.signIn.or"), Modifier.fillMaxWidth().padding(vertical = 8.dp), size = 14.sp, color = palette.dim, align = TextAlign.Center)
                 }
                 if (codeSent) {
-                    Label(t("mobile.signIn.codeSent", "email" to email), size = 14.sp, color = palette.muted)
+                    Label(t("mobile.signIn.codeSent", "email" to email), Modifier.fillMaxWidth(), size = 14.sp, color = palette.muted, align = text)
                     LaunchedEffect(Unit) { codeFocus.requestFocus() }
                     Field(
                         code, t("mobile.signIn.code"), KeyboardType.NumberPassword, ImeAction.Done, Modifier.focusRequester(codeFocus),
@@ -149,7 +147,7 @@ fun SignInScreen(server: String, compact: Boolean = false, onSignedIn: () -> Uni
                         code = next.filter(Char::isDigit).take(6)
                         if (code.length == 6 && !busy) submitCode()
                     }
-                    BigButton(t("mobile.signIn.submit"), enabled = code.length == 6 && !busy) { submitCode() }
+                    BigButton(t("mobile.signIn.submit"), enabled = code.length == 6 && !busy, small = true) { submitCode() }
                     Row(Modifier.fillMaxWidth()) {
                         Label(
                             t("mobile.signIn.otherEmail"),
@@ -167,19 +165,33 @@ fun SignInScreen(server: String, compact: Boolean = false, onSignedIn: () -> Uni
                     }
                 } else {
                     Field(email, t("mobile.signIn.email"), KeyboardType.Email, ImeAction.Send, onDone = ::sendCode) { email = it }
-                    BigButton(t("mobile.signIn.sendCode"), enabled = looksLikeEmail && !busy) { sendCode() }
+                    BigButton(t("mobile.signIn.sendCode"), enabled = looksLikeEmail && !busy, small = true) { sendCode() }
                 }
             }
         }
-        (failure ?: model.browserSignInFailure)?.let { Label(t.error(it.code), Modifier.padding(top = 12.dp), size = 14.sp, color = palette.bad) }
+        (failure ?: model.browserSignInFailure)?.let {
+            Label(t.error(it.code), Modifier.padding(top = 12.dp), size = 14.sp, color = palette.bad, align = text)
+        }
         if (!compact) {
             VSpace(32)
-            PrivacyPolicyLink()
+            PrivacyPolicyLink(Alignment.Center)
             Label(
                 t("mobile.pair.privacy"), Modifier.fillMaxWidth().padding(vertical = 16.dp), size = 13.sp, color = palette.dim, align = TextAlign.Center,
             )
         }
-    }
+    } }
+}
+
+/** A "Continue with …" button: the provider's mark, then its name. `tint = null` keeps the mark's own colors. */
+@Composable
+private fun ProviderButton(label: String, icon: Int, tint: Color?, enabled: Boolean, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(22.dp)).background(palette.button)
+        .clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+    Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+    Alignment.CenterVertically,
+) {
+    Icon(icon, size = 16.dp, tint = tint)
+    Label(label, size = 15.sp, weight = FontWeight.Medium)
 }
 
 @Composable
@@ -193,16 +205,16 @@ private fun Field(
     onChange: (String) -> Unit,
 ) = BasicTextField(
     value, onChange,
-    modifier.fillMaxWidth().defaultMinSize(minHeight = 50.dp).clip(RoundedCornerShape(25.dp)).background(palette.raised)
-        .border(1.dp, palette.line, RoundedCornerShape(25.dp)),
-    textStyle = LocalTextStyle.current.copy(fontSize = 16.sp, color = palette.text),
+    modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(22.dp)).background(palette.raised)
+        .border(1.dp, palette.line, RoundedCornerShape(22.dp)),
+    textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, color = palette.text),
     cursorBrush = SolidColor(palette.green),
     singleLine = true,
     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = keyboard, imeAction = ime),
     keyboardActions = KeyboardActions { onDone() },
 ) { field ->
-    Box(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), Alignment.CenterStart) {
-        if (value.isEmpty()) Label(placeholder, color = palette.muted)
+    Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), Alignment.CenterStart) {
+        if (value.isEmpty()) Label(placeholder, size = 15.sp, color = palette.muted)
         field()
     }
 }

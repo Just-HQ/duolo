@@ -584,7 +584,6 @@
   "mobile.pair.connect": "Bağlan",
   "mobile.pair.camera": "Kodu taramak için Ayarlar'dan kamera erişimine izin verin.",
   "mobile.signIn.title": "Duolo'ya giriş yap",
-  "mobile.signIn.body": "Bağladığın bilgisayarlar hesabına eklenir. Gönderdiklerin bu telefon ile bilgisayarın arasında uçtan uca şifreli kalır.",
   "mobile.signIn.toConnect": "{server} sunucusuna bağlanmak için giriş yap",
   "mobile.signIn.google": "Google ile devam et",
   "mobile.signIn.github": "GitHub ile devam et",

@@ -165,10 +165,10 @@ fun Label(
     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, textAlign = align, style = style,
 )
 
-/** GitHub Octicons。 */
+/** GitHub Octicons, in [tint]; `tint = null` keeps a logo's own colors (Google's "G"). */
 @Composable
-fun Icon(id: Int, modifier: Modifier = Modifier, size: Dp = 18.dp, tint: Color = palette.text) =
-    Image(painterResource(id), null, modifier.size(size), colorFilter = ColorFilter.tint(tint))
+fun Icon(id: Int, modifier: Modifier = Modifier, size: Dp = 18.dp, tint: Color? = palette.text) =
+    Image(painterResource(id), null, modifier.size(size), colorFilter = tint?.let { ColorFilter.tint(it) })
 
 /** 图标按钮：点按区 48×48，读屏时念 `label`。 */
 @Composable
@@ -179,14 +179,19 @@ fun IconButton(id: Int, label: String, modifier: Modifier = Modifier, tint: Colo
 ) { Icon(id, tint = tint) }
 
 @Composable
-fun BigButton(text: String, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) = Box(
-    modifier.fillMaxWidth().defaultMinSize(minHeight = 50.dp).clip(RoundedCornerShape(25.dp))
+/** [small]: a size down, where several are stacked (signing in). */
+fun BigButton(
+    text: String, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, small: Boolean = false, onClick: () -> Unit,
+) = Box(
+    modifier.fillMaxWidth().defaultMinSize(minHeight = if (small) 44.dp else 50.dp).clip(RoundedCornerShape(if (small) 22.dp else 25.dp))
         .background(if (primary) palette.green else palette.button)
         .clickable(enabled, role = Role.Button, onClick = onClick)
         .alpha(if (enabled) 1f else 0.45f)
-        .padding(horizontal = 16.dp, vertical = 12.dp),
+        .padding(horizontal = 16.dp, vertical = if (small) 10.dp else 12.dp),
     Alignment.Center,
-) { Label(text, weight = FontWeight.Medium, color = if (primary) palette.onGreen else palette.text, align = TextAlign.Center) }
+) {
+    Label(text, size = if (small) 15.sp else 16.sp, weight = FontWeight.Medium, color = if (primary) palette.onGreen else palette.text, align = TextAlign.Center)
+}
 
 /** `#rrggbb`，读不出来时为空。 */
 fun hexColor(hex: String?): Color? =

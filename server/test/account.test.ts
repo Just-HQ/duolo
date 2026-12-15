@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
 import { authOptions, createAuth } from "../src/auth.js";
@@ -211,6 +211,62 @@ describe("accounts", () => {
     const ok = await call("/v1/account/native/exchange", { body: { flow: second, verifier } });
     expect(ok.status).toBe(200);
     expect((await call("/v1/account", { token: ok.json.token })).json.user).toMatchObject({ email: "eve@example.com" });
+  });
+
+  it("joins GitHub to an account, or makes one, only for an address GitHub has verified", async () => {
+    // GitHub as better-auth asks it: a token for the code, the user, and the user's addresses.
+    let emails: { email: string; primary: boolean; verified: boolean }[] = [];
+    let githubId = 4000;
+    const realFetch = globalThis.fetch;
+    const github = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+      if (url.startsWith("https://github.com/login/oauth/access_token")) return json({ access_token: "gho_secret", token_type: "bearer", scope: "user:email" });
+      if (url === "https://api.github.com/user") return json({ id: githubId, login: "someone", name: "Someone", email: null, avatar_url: "" });
+      if (url === "https://api.github.com/user/emails") return json(emails);
+      return realFetch(input, init);
+    });
+    try {
+      /** Signs in with GitHub as `email`; where the callback sends the browser. */
+      const signInWithGitHub = async (email: string, verified: boolean) => {
+        emails = [{ email, primary: true, verified }];
+        githubId++;
+        const challenge = createHash("sha256").update(randomBytes(32)).digest("base64url");
+        const start = await call(`/v1/account/native/begin?provider=github&challenge=${challenge}`);
+        const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+        const cookie = start.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+        const back = await call(`/v1/auth/callback/github?code=from-github&state=${state}`, { cookie });
+        return back.headers.get("location") ?? "";
+      };
+      const githubOf = async (email: string) =>
+        (await db.query(`select a.* from account a join "user" u on u.id = a."userId" where u.email = $1 and a."providerId" = 'github'`, [email])).rows;
+
+      // Someone adds ada's address to their GitHub, unconfirmed: it doesn't get them into her account.
+      const ada = await signIn("linked-ada@example.com");
+      expect(await signInWithGitHub("linked-ada@example.com", false)).toContain("error=");
+      expect(await githubOf("linked-ada@example.com")).toEqual([]);
+      // Nor does it make an account for an address that has none, for its owner to sign in to later.
+      expect(await signInWithGitHub("nobody-yet@example.com", false)).toContain("error=");
+      expect((await db.query(`select 1 from "user" where email = 'nobody-yet@example.com'`)).rowCount).toBe(0);
+
+      // Verified by GitHub: the same account, and GitHub's token is kept encrypted.
+      expect(await signInWithGitHub("linked-ada@example.com", true)).not.toContain("error=");
+      const [linked] = await githubOf("linked-ada@example.com");
+      expect(linked.userId).toBe((await call("/v1/account", { token: ada.token })).json.user.id);
+      expect(linked.accessToken).toBeTruthy();
+      expect(linked.accessToken).not.toContain("gho_secret");
+    } finally {
+      github.mockRestore();
+    }
+  });
+
+  it("sends an address only so many codes, from wherever asked", async () => {
+    const send = () => call("/v1/auth/email-otp/send-verification-otp", { body: { email: "Flooded@Example.com", type: "sign-in" } });
+    for (let i = 0; i < 5; i++) expect((await send()).status).toBe(200);
+    const refused = await send();
+    expect(refused.status).toBe(429);
+    expect(refused.json).toEqual({ error: "tooManyCodes" });
+    expect((await call("/v1/auth/email-otp/send-verification-otp", { body: { email: "flooded@example.com", type: "sign-in" } })).status).toBe(429);
   });
 
   it("signs app review in with its code, without mail", async () => {

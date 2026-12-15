@@ -65,7 +65,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 
 | 接口 | 说明 |
 |---|---|
-| `POST /v1/auth/email-otp/send-verification-otp` | 发验证码：`{ email, type: "sign-in" }`，邮件按 `Accept-Language` 选语言 |
+| `POST /v1/auth/email-otp/send-verification-otp` | 发验证码：`{ email, type: "sign-in" }`，邮件按 `Accept-Language` 选语言。每个邮箱每小时最多 5 次（`tooManyCodes`） |
 | `POST /v1/auth/sign-in/email-otp` | 用验证码登录：`{ email, otp }` → `{ token, user }`，第一次登录自动注册 |
 | `POST /v1/auth/sign-in/anonymous` | 不注册也能拿到一个匿名会话 → `{ token, user }`。电脑端用它做语音输入和配对；登录的手机和它配对时把它并入自己的账号 |
 | `POST /v1/auth/sign-in/social` | iPhone 用 Apple 的身份令牌登录：`{ provider: "apple", idToken: { token, nonce } }` → `{ token, user }` |

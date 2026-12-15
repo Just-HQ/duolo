@@ -64,7 +64,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 
 | Endpoint | Description |
 |---|---|
-| `POST /v1/auth/email-otp/send-verification-otp` | Send a sign-in code: `{ email, type: "sign-in" }`. The email language follows `Accept-Language` |
+| `POST /v1/auth/email-otp/send-verification-otp` | Send a sign-in code: `{ email, type: "sign-in" }`. The email language follows `Accept-Language`. An address gets at most 5 codes an hour (`tooManyCodes`) |
 | `POST /v1/auth/sign-in/email-otp` | Sign in with the code: `{ email, otp }` → `{ token, user }`. The first sign-in creates the account |
 | `POST /v1/auth/sign-in/anonymous` | Get an anonymous session without signing up → `{ token, user }`. Desktops use it for voice input and pairing; a signed-in phone that pairs takes it into its account |
 | `POST /v1/auth/sign-in/social` | Sign in with Apple's id token from the iPhone: `{ provider: "apple", idToken: { token, nonce } }` → `{ token, user }` |

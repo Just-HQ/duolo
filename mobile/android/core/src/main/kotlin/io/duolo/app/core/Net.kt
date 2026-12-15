@@ -58,7 +58,7 @@ fun interface ImageServer {
 }
 
 /** Error codes the server gives that are shown as they are (`error.<code>`). */
-private val SHOWN = setOf("invalidPairingCode", "signInRequired", "pairingOtherAccount", "signInFailed", "signInExpired")
+private val SHOWN = setOf("invalidPairingCode", "signInRequired", "pairingOtherAccount", "signInFailed", "signInExpired", "tooManyCodes")
 
 class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
     private val http = http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()

@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "이 컴퓨터는 다른 Duolo 계정에 속해 있습니다. 그 계정으로 로그인하면 연결할 수 있습니다.",
   "error.signInFailed": "로그인하지 못했습니다. 다시 시도하세요.",
   "error.signInExpired": "로그인 시간이 너무 오래 걸렸습니다. 다시 시도하세요.",
+  "error.tooManyCodes": "이 주소로 보낸 코드가 너무 많습니다. 가장 최근 코드를 사용하거나 1시간 후에 다시 시도하세요.",
   "error.invalidSignInCode": "코드가 틀렸거나 만료되었습니다. 이메일을 확인하거나 새 코드를 받으세요.",
   "error.invalidEmail": "이 주소로 코드를 보낼 수 없습니다. 확인 후 다시 시도하세요.",
   "error.network": "서버에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요.",

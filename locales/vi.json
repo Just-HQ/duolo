@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "Máy tính này thuộc một tài khoản Duolo khác. Hãy đăng nhập bằng tài khoản đó để kết nối.",
   "error.signInFailed": "Không đăng nhập được. Hãy thử lại.",
   "error.signInExpired": "Đăng nhập mất quá lâu. Hãy thử lại.",
+  "error.tooManyCodes": "Đã gửi quá nhiều mã đến địa chỉ này. Hãy dùng mã mới nhất hoặc thử lại sau một giờ.",
   "error.invalidSignInCode": "Mã sai hoặc đã hết hạn. Hãy kiểm tra email hoặc gửi mã mới.",
   "error.invalidEmail": "Không gửi được mã đến địa chỉ này. Hãy kiểm tra và thử lại.",
   "error.network": "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",

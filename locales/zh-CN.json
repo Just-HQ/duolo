@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "这台电脑在另一个 Duolo 账号下，用那个账号登录才能连接。",
   "error.signInFailed": "登录失败，请再试一次。",
   "error.signInExpired": "登录用时太久，请再试一次。",
+  "error.tooManyCodes": "这个邮箱收到的验证码太多了。请用最新的一封，或者一小时后再试。",
   "error.invalidSignInCode": "验证码不对或已过期。检查一下邮件，或者重新发送。",
   "error.invalidEmail": "没能给这个地址发验证码，检查后再试。",
   "error.network": "连不上服务器，检查网络后再试。",

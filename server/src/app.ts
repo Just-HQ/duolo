@@ -44,6 +44,10 @@ const ANONYMOUS_WINDOW_MS = 60 * 60 * 1000;
 /** 每个地址十分钟内最多试多少次配对码。 */
 const CLAIM_LIMIT = 30;
 const CLAIM_WINDOW_MS = 10 * 60 * 1000;
+/** Sign-in codes an address may be sent in an hour, from anywhere: limits mail to someone else's address, and guessing
+ * (each code takes 5 tries) with new codes from many addresses. */
+const CODE_LIMIT = 5;
+const CODE_WINDOW_MS = 60 * 60 * 1000;
 /** How many images a device may upload a minute: nine a message, several messages in a row. */
 const BLOB_LIMIT = 60;
 const BLOB_WINDOW_MS = 60 * 1000;
@@ -93,6 +97,7 @@ export async function buildApp({
   const pushLimit = new RateLimiter(PUSH_LIMIT, PUSH_WINDOW_MS);
   const anonymousLimit = new RateLimiter(ANONYMOUS_LIMIT, ANONYMOUS_WINDOW_MS);
   const claimLimit = new RateLimiter(CLAIM_LIMIT, CLAIM_WINDOW_MS);
+  const codeLimit = new RateLimiter(CODE_LIMIT, CODE_WINDOW_MS);
   const blobLimit = new RateLimiter(BLOB_LIMIT, BLOB_WINDOW_MS);
   const voiceSessions = new Map<string, number>();
   await app.register(websocket, { options: { maxPayload: config.maxMessageBytes + 4096 } });
@@ -116,6 +121,12 @@ export async function buildApp({
       const url = new URL(request.url, config.publicUrl);
       if (request.method === "POST" && url.pathname === "/v1/auth/sign-in/anonymous" && !anonymousLimit.allow(request.ip)) {
         return reply.status(429).send({ error: "rateLimited" });
+      }
+      if (request.method === "POST" && url.pathname === "/v1/auth/email-otp/send-verification-otp") {
+        const email = (request.body as { email?: unknown } | undefined)?.email;
+        if (typeof email === "string" && !codeLimit.allow(email.trim().toLowerCase())) {
+          return reply.status(429).send({ error: "tooManyCodes" });
+        }
       }
       const body = request.body === undefined ? undefined : JSON.stringify(request.body);
       const response = await auth.handler(

@@ -53,8 +53,21 @@ export function authOptions(config: Config, pool: Pool, mailer: Mailer): BetterA
     session: { expiresIn: 60 * 60 * 24 * 90, updateAge: 60 * 60 * 24 },
     socialProviders: socialProviders(config),
     // Signing in with Google, GitHub or Apple to an address that has an account already (from an email code, say)
-    // joins that account: all of them confirm the address is the user's.
-    account: { accountLinking: { enabled: true, trustedProviders: ["google", "github", "apple", "email-otp"] } },
+    // joins that account, but only when the provider says it has verified the address: GitHub, for one, gives
+    // addresses its user hasn't confirmed, and anyone can add someone else's. The providers' own tokens aren't used
+    // after signing in; they are kept encrypted.
+    account: { accountLinking: { enabled: true }, encryptOAuthTokens: true },
+    // Nor does such an address make a new account, which its owner would sign in to later with a code, the other
+    // account still in it. Email codes make verified users; anonymous ones (computers) have no real address.
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => {
+            if (!user.emailVerified && !(user as { isAnonymous?: boolean | null }).isAnonymous) return false;
+          },
+        },
+      },
+    },
     plugins: [
       emailOTP({
         otpLength: 6,

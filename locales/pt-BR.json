@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "Este computador está em outra conta Duolo. Entre com essa conta para conectá-lo.",
   "error.signInFailed": "Não foi possível entrar. Tente de novo.",
   "error.signInExpired": "Entrar demorou demais. Tente de novo.",
+  "error.tooManyCodes": "Foram enviados códigos demais para este endereço. Use o mais recente ou tente de novo em uma hora.",
   "error.invalidSignInCode": "O código está errado ou expirou. Confira o e-mail ou envie um novo código.",
   "error.invalidEmail": "Não foi possível enviar um código para este endereço. Confira e tente de novo.",
   "error.network": "Não foi possível acessar o servidor. Verifique a conexão e tente de novo.",

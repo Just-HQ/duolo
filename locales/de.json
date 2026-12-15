@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "Dieser Computer gehört zu einem anderen Duolo-Konto. Melde dich mit diesem Konto an, um ihn zu verbinden.",
   "error.signInFailed": "Anmeldung fehlgeschlagen. Versuche es noch einmal.",
   "error.signInExpired": "Die Anmeldung hat zu lange gedauert. Versuche es noch einmal.",
+  "error.tooManyCodes": "An diese Adresse wurden zu viele Codes gesendet. Verwende den neuesten oder versuche es in einer Stunde noch einmal.",
   "error.invalidSignInCode": "Der Code ist falsch oder abgelaufen. Prüfe die E-Mail oder sende einen neuen Code.",
   "error.invalidEmail": "An diese Adresse konnte kein Code gesendet werden. Prüfe sie und versuche es noch einmal.",
   "error.network": "Der Server ist nicht erreichbar. Prüfe die Verbindung und versuche es erneut.",

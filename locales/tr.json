@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "Bu bilgisayar başka bir Duolo hesabına ait. Bağlamak için o hesapla giriş yap.",
   "error.signInFailed": "Giriş yapılamadı. Tekrar dene.",
   "error.signInExpired": "Giriş çok uzun sürdü. Tekrar dene.",
+  "error.tooManyCodes": "Bu adrese çok fazla kod gönderildi. En son geleni kullan veya bir saat sonra tekrar dene.",
   "error.invalidSignInCode": "Kod yanlış veya süresi dolmuş. E-postayı kontrol et ya da yeni bir kod gönder.",
   "error.invalidEmail": "Bu adrese kod gönderilemedi. Kontrol edip tekrar dene.",
   "error.network": "Sunucuya ulaşılamıyor. Bağlantınızı kontrol edip yeniden deneyin.",

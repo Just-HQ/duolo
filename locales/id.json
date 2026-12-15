@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "Komputer ini ada di akun Duolo lain. Masuk dengan akun itu untuk menghubungkannya.",
   "error.signInFailed": "Tidak bisa masuk. Coba lagi.",
   "error.signInExpired": "Proses masuk terlalu lama. Coba lagi.",
+  "error.tooManyCodes": "Terlalu banyak kode dikirim ke alamat ini. Gunakan yang terbaru, atau coba lagi dalam satu jam.",
   "error.invalidSignInCode": "Kode salah atau sudah kedaluwarsa. Periksa email, atau kirim kode baru.",
   "error.invalidEmail": "Tidak bisa mengirim kode ke alamat ini. Periksa lalu coba lagi.",
   "error.network": "Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.",

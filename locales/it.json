@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "Questo computer appartiene a un altro account Duolo. Accedi con quell'account per collegarlo.",
   "error.signInFailed": "Accesso non riuscito. Riprova.",
   "error.signInExpired": "L'accesso ha richiesto troppo tempo. Riprova.",
+  "error.tooManyCodes": "Sono stati inviati troppi codici a questo indirizzo. Usa il più recente o riprova tra un'ora.",
   "error.invalidSignInCode": "Il codice è errato o scaduto. Controlla l'email o invia un nuovo codice.",
   "error.invalidEmail": "Impossibile inviare un codice a questo indirizzo. Controllalo e riprova.",
   "error.network": "Impossibile raggiungere il server. Controlla la connessione e riprova.",

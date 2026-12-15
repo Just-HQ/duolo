@@ -195,6 +195,7 @@
   "error.pairingOtherAccount": "Cet ordinateur appartient à un autre compte Duolo. Connectez-vous avec ce compte pour le connecter.",
   "error.signInFailed": "Connexion impossible. Réessayez.",
   "error.signInExpired": "La connexion a pris trop de temps. Réessayez.",
+  "error.tooManyCodes": "Trop de codes ont été envoyés à cette adresse. Utilisez le plus récent ou réessayez dans une heure.",
   "error.invalidSignInCode": "Ce code est incorrect ou a expiré. Vérifiez l’e-mail ou envoyez un nouveau code.",
   "error.invalidEmail": "Impossible d’envoyer un code à cette adresse. Vérifiez-la et réessayez.",
   "error.network": "Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.",

@@ -26,7 +26,12 @@ T3 Code 没有用 better-auth：云端身份用 Clerk（T3 Connect），本地/�
 ## 服务端
 
 - `server/src/auth.ts`：better-auth 加上 Google、GitHub、Apple（各自配了才启用），同一个已验证邮箱的几种登录进同一个账号
-  （`accountLinking`）。`REVIEW_EMAIL` / `REVIEW_CODE` 给应用审核用：这个邮箱总是这个验证码，不发邮件。
+  （`accountLinking`）。只认第三方自己说验证过的邮箱：GitHub 会给出用户没确认过的邮箱，谁都能把别人的邮箱加到自己的 GitHub 上。
+  没验证过的邮箱既不并入已有账号，也不新建账号（否则邮箱的主人以后用验证码登录，进的是别人绑着 GitHub 的账号）。
+  第三方给的访问令牌登录后用不到，加密保存（`encryptOAuthTokens`）。`REVIEW_EMAIL` / `REVIEW_CODE` 给应用审核用：
+  这个邮箱总是这个验证码，不发邮件。
+- 验证码：6 位，10 分钟有效，每个码最多试 5 次；每个 IP 每分钟最多发 3 次（better-auth），每个邮箱每小时最多发 5 次
+  （不管从哪里请求，回 `tooManyCodes`），防的是给别人的邮箱狂发和换着码猜。
 - `server/src/account.ts`：
   - `GET /v1/account/options` → `{ required, methods }`。`AUTH_REQUIRED` 默认 `true`。国内服务不配 Google、GitHub 就只给邮箱。
   - Google、GitHub 在手机的系统浏览器里登录：手机生成 `verifier`，打开 `/v1/account/native/start?provider=…&challenge=<SHA-256(verifier)>`；

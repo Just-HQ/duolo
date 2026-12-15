@@ -204,7 +204,9 @@ public struct ServerAPI: Sendable {
     }
 
     /// Error codes the server gives that are shown as they are (`error.<code>`).
-    private static let shown: Set<String> = ["invalidPairingCode", "signInRequired", "pairingOtherAccount", "signInFailed", "signInExpired"]
+    private static let shown: Set<String> = [
+        "invalidPairingCode", "signInRequired", "pairingOtherAccount", "signInFailed", "signInExpired", "tooManyCodes",
+    ]
 
     /// `refusals`: what better-auth's error codes mean for this call, so that only a refusal of what the user typed is
     /// shown as one.

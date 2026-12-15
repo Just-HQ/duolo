@@ -324,21 +324,36 @@ fn desktop_crash_ends_the_host(target: &Target) {
     let log = Log::new(&format!("a desktop crash ends the host in {}", target.name));
     target.install(&log);
     let (program, args) = target.serve_command();
-    let mut child = duolo_core::process::command(&program)
-        .args(&args)
-        .envs(target.shell.env.iter().map(|(k, v)| (k, v)))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
-        .spawn()
-        .unwrap();
-    let remote =
-        Remote::start(BufReader::new(child.stdout.take().unwrap()), child.stdin.take().unwrap(), |_, _| {}, || {});
-    let hello = remote.hello().unwrap_or_else(|err| {
-        std::thread::sleep(Duration::from_millis(500));
-        let exited = child.try_wait();
-        panic!("{err}; the launcher: {exited:?}; it printed: {:?}", remote.stray_output())
-    });
+    let start = || {
+        let mut child = duolo_core::process::command(&program)
+            .args(&args)
+            .envs(target.shell.env.iter().map(|(k, v)| (k, v)))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let remote =
+            Remote::start(BufReader::new(child.stdout.take().unwrap()), child.stdin.take().unwrap(), |_, _| {}, || {});
+        (child, remote)
+    };
+    // As the desktop does, a start that `wsl.exe` failed with an error that goes away by itself is tried again.
+    let mut tries = 0;
+    let (mut child, remote, hello) = loop {
+        let (mut child, remote) = start();
+        match remote.hello() {
+            Ok(hello) => break (child, remote, hello),
+            Err(err) => {
+                std::thread::sleep(Duration::from_millis(500));
+                let (exited, printed) = (child.try_wait(), remote.stray_output());
+                log.step(format_args!("{err}; the launcher: {exited:?}; it printed: {printed:?}"));
+                tries += 1;
+                assert!(wsl::says_transient(&printed) && tries < 3, "{err}");
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    };
     log.step(format_args!("hello: {hello:?}; printed before: {:?}", remote.stray_output()));
     assert_eq!(target.serving().len(), 1);
     // Only the launcher (`wsl.exe`, `docker exec`) is ended, as when the desktop process dies.

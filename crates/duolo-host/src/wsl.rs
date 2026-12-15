@@ -417,8 +417,12 @@ pub fn run_patiently(shell: &Shell, script: &str, input: &[u8]) -> std::io::Resu
 }
 
 fn transient(output: &Output) -> bool {
-    let said = || decode(&output.stderr) + &decode(&output.stdout);
-    !output.status.success() && TRANSIENT.iter().any(|code| said().contains(code))
+    !output.status.success() && says_transient(&(decode(&output.stderr) + &decode(&output.stdout)))
+}
+
+/// Whether what `wsl.exe` said is one of the errors that go away by themselves ([`TRANSIENT`]).
+pub fn says_transient(said: &str) -> bool {
+    TRANSIENT.iter().any(|code| said.contains(code))
 }
 
 /// Downloads a release file and checks it against the `.sha256` next to it.

@@ -254,9 +254,9 @@ impl Hosts {
                 Err(error) => Status::Failed { error },
             };
             let mut status = attempt(true);
-            // Right after its distro starts, WSL 1 now and then ends a host before it answers, saying nothing: a
-            // first connection that went away like that is started once more before the failure is shown (a
-            // reconnection has its own attempts).
+            // Starting a WSL 1 distro, the WSL service now and then answers "not found" (`wsl::TRANSIENT`) and
+            // `wsl.exe` ends at once: a first connection that went away before answering is started once more
+            // before the failure is shown (a reconnection has its own attempts).
             let went_away = |s: &Status| matches!(s, Status::Failed { error } if error.code() == "hostDisconnected");
             if !reconnecting && went_away(&status) {
                 hosts.end_process(&id, generation);

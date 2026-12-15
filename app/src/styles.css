@@ -912,10 +912,6 @@ body.is-resizing * {
 .phone-btn {
   position: relative;
 }
-.phone-btn.is-open {
-  background: var(--active);
-  color: var(--text);
-}
 .phone-btn-dot {
   position: absolute;
   top: 4px;
@@ -924,7 +920,7 @@ body.is-resizing * {
   height: 7px;
   border-radius: 50%;
   background: var(--pass);
-  box-shadow: 0 0 0 2px var(--side);
+  box-shadow: 0 0 0 2px var(--raised);
 }
 .phone-btn-dot.is-inline {
   position: static;
@@ -6239,4 +6235,187 @@ html[data-page-hidden] :is(
 }
 .access-on {
   color: var(--pass);
+}
+
+/* The token usage page (plugin duolo.token-usage): periods, the total and its kinds, the chart, the lists. */
+.token-body {
+  width: 720px;
+}
+.token-periods {
+  display: flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+.token-periods button {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.token-periods button:hover {
+  color: var(--text);
+}
+.token-periods button.is-on {
+  background: var(--active);
+  color: var(--text-strong);
+}
+.token-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.token-total {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.token-total strong {
+  font-size: 30px;
+  font-weight: 650;
+  color: var(--text-strong);
+  letter-spacing: -0.5px;
+}
+.token-kinds-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+.token-kinds-bar span {
+  flex-basis: 0;
+  min-width: 2px;
+}
+.token-kinds {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 18px;
+  margin-top: 4px;
+}
+.token-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.token-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.token-kind-input {
+  background: var(--muted);
+}
+.token-kind-cacheRead {
+  background: rgba(var(--brand-rgb), 0.4);
+}
+.token-kind-cacheWrite {
+  background: var(--brand);
+}
+.token-kind-output {
+  background: var(--need);
+}
+.token-section {
+  display: flex;
+  flex-direction: column;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.token-section-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.token-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+.token-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.token-chart {
+  display: grid;
+  gap: 3px;
+  height: 160px;
+}
+.token-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  min-width: 0;
+  gap: 4px;
+}
+.token-stack {
+  display: flex;
+  flex-direction: column-reverse;
+  border-radius: 3px;
+  overflow: hidden;
+  min-height: 1px;
+  max-width: 28px;
+  width: 100%;
+  margin: 0 auto;
+}
+.token-stack span {
+  flex-basis: 0;
+}
+.token-col:hover .token-stack {
+  opacity: 0.8;
+}
+.token-axis {
+  height: 14px;
+  font-size: 10.5px;
+  color: var(--dim);
+  text-align: center;
+  white-space: nowrap;
+  overflow: visible;
+}
+.token-axis.is-last {
+  color: var(--muted);
+}
+.token-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.token-row:last-child {
+  border-bottom: 0;
+}
+.token-share {
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--raised);
+  overflow: hidden;
+  flex: none;
+}
+.token-share span {
+  display: block;
+  height: 100%;
+}
+.token-pct {
+  width: 36px;
+  text-align: right;
+  flex: none;
+}
+.token-num {
+  width: 64px;
+  text-align: right;
+  flex: none;
+  color: var(--text);
 }

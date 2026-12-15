@@ -1,20 +1,20 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api } from "./api";
+import { api, type AccountPlugins } from "./api";
 
-let current = { revision: 0, meter: false };
+let current = { revision: 0, meter: false, tokens: false };
 const listeners = new Set<() => void>();
 
-function update(meter: boolean) {
-  current = { revision: current.revision + 1, meter };
+function update(plugins: AccountPlugins) {
+  current = { revision: current.revision + 1, ...plugins };
   listeners.forEach((listener) => listener());
 }
 
 export async function loadAccountPlugins() {
-  await listen<boolean>("account-plugins-changed", ({ payload }) => update(payload));
+  await listen<AccountPlugins>("account-plugins-changed", ({ payload }) => update(payload));
   const previous = current;
-  const meter = await api.usageMeterEnabled();
-  if (previous === current) update(meter);
+  const plugins = await api.accountPlugins();
+  if (previous === current) update(plugins);
 }
 
 function subscribe(listener: () => void) {

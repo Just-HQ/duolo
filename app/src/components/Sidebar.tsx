@@ -2,6 +2,7 @@ import { useAccountPlugins } from "../lib/accountPlugins";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
+  ChartColumn,
   CircleArrowUp,
   Command as CommandIcon,
   Ellipsis,
@@ -69,6 +70,8 @@ interface Props {
   onRemoveProject(project: string): void;
   /** 打开定时任务页面；`project` 不为空时只看这个项目的。 */
   onAutomations(project: string | null): void;
+  /** Opens the token usage page. */
+  onTokens(): void;
   /** 把任务从并排的格子里拿掉（任务不关）。 */
   onClosePane(task: number): void;
   /** 打开任务，在它下方开一个终端。 */
@@ -110,6 +113,8 @@ export function Sidebar(props: Props) {
   const t = useT();
   const [width, startResize] = useResizableWidth();
   const [query, setQuery] = useState("");
+  // The search box is folded into a button until it's used (clicked, ⌘K): the top row has room for the entries.
+  const [searching, setSearching] = useState(false);
   const [foldOverrides, setFold] = useFoldOverrides();
   /** 项目右键（或 ⋯）菜单：哪个项目、在哪里弹出。 */
   const [projectMenu, setProjectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -185,8 +190,12 @@ export function Sidebar(props: Props) {
   const waiting = projects.flatMap((p) => p.tasks).filter((task) => writerOf(task)?.status === "needs_input").length;
 
   useEffect(() => {
-    if (props.focusSearch) search.current?.focus();
+    if (props.focusSearch) setSearching(true);
+    search.current?.focus();
   }, [props.focusSearch]);
+  useEffect(() => {
+    if (searching) search.current?.focus();
+  }, [searching]);
   const allProjects = snap?.projects;
   useEffect(
     () =>
@@ -203,6 +212,7 @@ export function Sidebar(props: Props) {
   const commands = needle ? props.commands.filter((c) => c.label.toLowerCase().includes(needle)) : [];
   const runCommand = (command: SearchCommand) => {
     setQuery("");
+    setSearching(false);
     search.current?.blur();
     command.run();
   };
@@ -219,7 +229,18 @@ export function Sidebar(props: Props) {
       <WallpaperLayer region="sidebar" />
       <div className="sidebar-top" data-tauri-drag-region />
       <div className="side-search">
-        <label className="search-box" title={`${t("sidebar.search")} (${kbd("⌘K")})`}>
+        {!searching && (
+          <button
+            className="square-btn"
+            title={`${t("sidebar.search")} (${kbd("⌘K")})`}
+            aria-label={t("sidebar.search")}
+            onClick={() => setSearching(true)}
+          >
+            <Search {...ICON} />
+          </button>
+        )}
+        {!searching && <span className="grow" />}
+        {searching && <label className="search-box" title={`${t("sidebar.search")} (${kbd("⌘K")})`}>
           <Search {...ICON} />
           <input
             ref={search}
@@ -227,15 +248,18 @@ export function Sidebar(props: Props) {
             placeholder={t("sidebar.search")}
             aria-label={t("sidebar.search")}
             onChange={(e) => setQuery(e.target.value)}
+            onBlur={(e) => !e.currentTarget.value && setSearching(false)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 setQuery("");
+                setSearching(false);
                 e.currentTarget.blur();
               } else if (e.key === "Enter" && !e.nativeEvent.isComposing && needle) {
                 // 回车：打开第一个找到的任务，没有任务时执行第一条命令。
                 const task = projects.flatMap((p) => p.tasks).find(matches);
                 if (task) {
                   setQuery("");
+                  setSearching(false);
                   e.currentTarget.blur();
                   props.onOpenTask(task.id);
                 } else if (commands[0]) runCommand(commands[0]);
@@ -243,7 +267,18 @@ export function Sidebar(props: Props) {
             }}
           />
           {!query && <kbd className={isMac ? undefined : "long"}>{kbd("⌘K")}</kbd>}
-        </label>
+        </label>}
+        {accountPlugins.tokens && (
+          <button
+            className={`square-btn ${view.kind === "tokens" ? "is-on" : ""}`}
+            title={t("tokens.title")}
+            aria-label={t("tokens.title")}
+            aria-pressed={view.kind === "tokens"}
+            onClick={props.onTokens}
+          >
+            <ChartColumn {...ICON} />
+          </button>
+        )}
         <button
           className={`square-btn ${view.kind === "automations" ? "is-on" : ""}`}
           title={t("automation.title")}
@@ -252,6 +287,7 @@ export function Sidebar(props: Props) {
         >
           <AlarmClock {...ICON} />
         </button>
+        {phone.button}
         <button className="square-btn" title={t("sidebar.addProjectShortcut")} onClick={onAddProject}>
           <FolderPlus {...ICON} />
         </button>
@@ -430,7 +466,6 @@ export function Sidebar(props: Props) {
             <CircleArrowUp {...ICON} />
           </button>
         )}
-        {phone.button}
         {footerEntries.map((entry) => {
           // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
           const Icon = pluginIcon(entry.icon);

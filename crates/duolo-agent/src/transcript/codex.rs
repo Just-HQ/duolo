@@ -9,8 +9,8 @@ use duolo_core::{Finding, Severity};
 use serde_json::Value;
 
 use super::{
-    first_lines, recent_sessions, short, sorted_dirs, tool_target, user_text, Context, Entry, Format, StreamLine, Usage,
-    UsageState,
+    first_lines, recent_sessions, short, sorted_dirs, tool_target, user_text, Context, Entry, Format, StreamLine,
+    Usage, UsageState,
 };
 
 #[derive(Debug)]

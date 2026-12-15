@@ -13,7 +13,7 @@ const POLL_IDLE_MS = 15000;
 const DISMISS_KEY = "duolo.phoneCardDismissed";
 
 /**
- * The phone entry at the bottom of the sidebar (docs/design/bot-roles/Sidebar*.html): a button by Settings with a green
+ * The phone entry in the sidebar (docs/design/bot-roles/Sidebar*.html): a button at the top, by Automations, with a green
  * dot while a phone is online, its panel (how to install and pair, or the paired phones), and, until a phone is paired,
  * a card above the footer that can be dismissed. Returns the card and the button for the sidebar to place.
  */
@@ -64,7 +64,7 @@ export function usePhoneEntry({ onOpenSettings, onError }: { onOpenSettings(): v
     <>
       <button
         ref={anchor}
-        className={`icon-btn phone-btn ${open ? "is-open" : ""}`}
+        className={`square-btn phone-btn ${open ? "is-on" : ""}`}
         title={label}
         aria-label={label}
         aria-expanded={open}
@@ -110,16 +110,22 @@ function PhonePanel({
 }) {
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ left: number; bottom: number } | null>(null);
+  const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
   const { pairing, making, pair } = usePairing(phones, onError);
 
-  // Beside the sidebar, its bottom level with the button's.
+  // Beside the sidebar, level with the button: its top with the button's in the upper half of the window, its bottom
+  // with the button's in the lower half.
   useLayoutEffect(() => {
     if (!anchor) return;
     const update = () => {
       const rect = anchor.getBoundingClientRect();
       const side = anchor.closest(".sidebar")?.getBoundingClientRect();
-      setPlace({ left: (side?.right ?? rect.right) + 8, bottom: Math.max(8, window.innerHeight - rect.bottom) });
+      const left = (side?.right ?? rect.right) + 8;
+      setPlace(
+        rect.top < window.innerHeight / 2
+          ? { left, top: Math.max(8, rect.top) }
+          : { left, bottom: Math.max(8, window.innerHeight - rect.bottom) },
+      );
     };
     update();
     window.addEventListener("resize", update);
@@ -161,7 +167,7 @@ function PhonePanel({
       className="phone-panel"
       role="dialog"
       aria-label={t("settings.phone")}
-      style={place ? { left: place.left, bottom: place.bottom } : { visibility: "hidden" }}
+      style={place ? { left: place.left, top: place.top, bottom: place.bottom } : { visibility: "hidden" }}
     >
       <div className="phone-panel-head">
         <span className="grow">{t("settings.phone")}</span>

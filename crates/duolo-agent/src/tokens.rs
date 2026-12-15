@@ -217,10 +217,7 @@ impl Saved {
                     once.push(reply);
                     continue;
                 }
-                replies
-                    .entry(record.2)
-                    .and_modify(|had| had.3 = biggest(&had.3, &reply.3))
-                    .or_insert(reply);
+                replies.entry(record.2).and_modify(|had| had.3 = biggest(&had.3, &reply.3)).or_insert(reply);
             }
             if used {
                 *sessions.entry(file.agent.as_str()).or_default() += 1;
@@ -330,15 +327,8 @@ fn read(file: &mut Scanned, path: &Path, source: &TokenSource, len: u64, modifie
     let mut reader = BufReader::new(f);
     let mut line = Vec::new();
     // The last few replies read, to put a repeated one (a line for each part of it) together with the first.
-    let mut recent: Vec<(u64, usize)> = file
-        .records
-        .iter()
-        .enumerate()
-        .rev()
-        .take(RECENT)
-        .filter(|(_, r)| r.2 != 0)
-        .map(|(i, r)| (r.2, i))
-        .collect();
+    let mut recent: Vec<(u64, usize)> =
+        file.records.iter().enumerate().rev().take(RECENT).filter(|(_, r)| r.2 != 0).map(|(i, r)| (r.2, i)).collect();
     loop {
         line.clear();
         match reader.read_until(b'\n', &mut line) {
@@ -505,7 +495,8 @@ mod tests {
             )
         };
         let lines = [
-            r#"{"timestamp":"2026-12-15T10:00:00Z","type":"session_meta","payload":{"id":"s1","cwd":"/w"}}"#.to_string(),
+            r#"{"timestamp":"2026-12-15T10:00:00Z","type":"session_meta","payload":{"id":"s1","cwd":"/w"}}"#
+                .to_string(),
             r#"{"timestamp":"2026-12-15T10:00:00Z","type":"turn_context","payload":{"model":"gpt-5.5"}}"#.to_string(),
             token_count(105, 100, 60),
             // Said again with a rate limit update: no new request.

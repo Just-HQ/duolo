@@ -36,6 +36,8 @@ import { DesktopPrompts } from "./components/DesktopPrompts";
 import { QuitDialog } from "./components/QuitDialog";
 import { HandoffDialog, type Handoff } from "./components/HandoffDialog";
 import { AutomationsPage } from "./components/AutomationsPage";
+import { TokenPage } from "./components/TokenPage";
+import { useAccountPlugins } from "./lib/accountPlugins";
 import { Notice } from "./components/Notice";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
@@ -80,13 +82,16 @@ export type View =
   | { kind: "empty" }
   | { kind: "task"; task: number }
   /** 定时任务页面：`project` 只看这个项目的；`near` 是打开前在看的任务所在的项目（新建时默认用它）。 */
-  | { kind: "automations"; project: string | null; near: string | null };
+  | { kind: "automations"; project: string | null; near: string | null }
+  /** The tokens the agents used (plugin `duolo.token-usage`). */
+  | { kind: "tokens" };
 
 /** The ready update is offered at most this often when the window is opened again and again. */
 const UPDATE_OFFER_EVERY_MS = 60 * 60 * 1000;
 
 export function App() {
   const t = useT();
+  const accountPlugins = useAccountPlugins();
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const { env, status: envStatus, check: checkEnv } = useEnvironment();
   /** Checks the environment again, e.g. after the user installed Claude or Codex. Returns nothing: it is also run as an effect. */
@@ -830,6 +835,7 @@ export function App() {
     { id: "next-task", label: t("menu.nextTask"), keys: "⌘⌥↓", run: run("next-task") },
     ...(snap?.dispatch ? [{ id: "bot-panel", label: t("bot.panelPending"), keys: "⌘⇧Y", run: run("bot-panel") }] : []),
     { id: "automations", label: t("command.automations"), run: () => openAutomations(null) },
+    ...(accountPlugins.tokens ? [{ id: "tokens", label: t("tokens.title"), run: () => setView({ kind: "tokens" }) }] : []),
     ...(snap?.dispatch
       ? [
           {
@@ -988,6 +994,7 @@ export function App() {
         onShowProject={showProject}
         onRemoveProject={requestRemoveProject}
         onAutomations={openAutomations}
+        onTokens={() => setView({ kind: "tokens" })}
         onClosePane={closePane}
         onOpenShell={(task) => {
           openTask(task);
@@ -1058,6 +1065,8 @@ export function App() {
               );
             }}
           />
+        ) : view.kind === "tokens" && accountPlugins.tokens ? (
+          <TokenPage onError={fail} />
         ) : view.kind === "automations" && snap ? (
           <AutomationsPage
             snap={snap}

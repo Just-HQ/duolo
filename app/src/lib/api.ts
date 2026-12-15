@@ -633,6 +633,34 @@ export interface AccountUsage {
   problem: "signedOut" | "expired" | "failed" | null;
 }
 
+/** `AccountPlugins` in `duolo-host/src/plugins.rs`. */
+export interface AccountPlugins {
+  meter: boolean;
+  tokens: boolean;
+}
+
+/** Tokens by kind (`duolo_core::tokens::Tokens`): `input` is what wasn't read from the cache. */
+export interface Tokens {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+/** `duolo_core::tokens::TokenReport`. */
+export interface TokenReport {
+  at: number;
+  days: number;
+  /** The buckets are hours, not days. */
+  hourly: boolean;
+  total: Tokens;
+  sessions: number;
+  agents: { agent: string; name: string; color?: string; tokens: Tokens; sessions: number }[];
+  models: { model: string; agent: string; tokens: Tokens }[];
+  /** Oldest first; `start` in Unix seconds, `agents` each agent's total in `agents`' order. */
+  buckets: { start: number; agents: number[] }[];
+}
+
 export interface ProviderUsage {
   plugin: string;
   id: string;
@@ -1458,7 +1486,12 @@ export const api = {
   /** Spends one of the account's usage-limit resets (Codex's); what it did. */
   resetUsageLimit: (agent: string, id: string) =>
     invoke<"reset" | "nothingToReset" | "noCredit">("reset_usage_limit", { agent, id }),
-  usageMeterEnabled: () => invoke<boolean>("usage_meter_enabled"),
+  /** Which account features built-in plugins supply are on. */
+  accountPlugins: () => invoke<AccountPlugins>("account_plugins"),
+  /** The tokens the agents used in the last `days` days, days starting at this computer's midnight. The first read of
+   *  the agents' records can take a while. */
+  tokenUsage: (days: number) =>
+    invoke<TokenReport>("token_usage", { days, offset: -new Date().getTimezoneOffset() }),
   autoSwitchAccount: () => invoke<boolean | null>("auto_switch_account"),
   /** 任务现在用的账号的额度；不支持、查不到时为 null。后端按账号缓存，过一两分钟重新查。 */
   reportedUsage: () => invoke<ProviderUsage[]>("reported_usage"),

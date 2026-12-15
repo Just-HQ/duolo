@@ -9,7 +9,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 
 import { agentKey, api, type AgentRef } from "./api";
 import { documentPath, registerDocumentLabels, registerDocuments, requestDocument, trackDirectories } from "./documentLinks";
-import { forcesTerminalSelection, isMac } from "./platform";
+import { forcesTerminalSelection, isMac, reflowsCursorLine } from "./platform";
 import { onTerminalFontSizeChange, terminalFontSize } from "./terminalFont";
 
 /** Reads a color variable: the `:root` block in styles.css, or the theme set on top of it (lib/theme.ts). */
@@ -446,10 +446,13 @@ function cancelPaint(entry: Entry) {
  * A terminal taken out keeps receiving the agent's output, but gives back its WebGL context (so does a shown one while
  * the window is hidden); it gets a new one when shown, redrawing the whole screen.
  */
-export function mount(ref: AgentRef, container: HTMLElement): () => void {
+export function mount(ref: AgentRef, container: HTMLElement, remote = false): () => void {
   const entry = terminalFor(ref);
   if (!entry) return () => {};
   const { term } = entry;
+  // Left alone, the prompt line was cut off at the narrower width (see `reflowsCursorLine`). A shell on another host
+  // (WSL, SSH) redraws it itself.
+  term.options.reflowCursorLine = reflowsCursorLine && !remote;
   container.appendChild(entry.el);
   if (!entry.opened) {
     entry.opened = true;

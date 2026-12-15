@@ -11,6 +11,11 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 export const isMac = navigator.userAgent.includes("Mac");
 /** Windows: the only system with WSL. */
 export const isWindows = navigator.userAgent.includes("Windows");
+/**
+ * When a terminal gets narrower, the line the cursor is on is reflowed by the terminal itself: Windows' ConPTY sends
+ * nothing then and PowerShell doesn't redraw its prompt. Elsewhere the shell redraws that line and xterm leaves it alone.
+ */
+export const reflowsCursorLine = isWindows;
 
 /**
  * The URL of a file a plugin ships (served by crates/duolo-app/src/plugin_files.rs). Tauri knows how each

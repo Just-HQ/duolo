@@ -2,8 +2,9 @@
 // app needs around it:
 //
 //   GET    /v1/account/options         Whether a phone must sign in to pair, and the ways it can
-//   GET    /v1/account/native/start    The phone's browser starts signing in with Google or GitHub
-//   GET    /v1/account/native/done     …and comes back here: on to `duolo://signed-in?flow=…`
+//   GET    /v1/account/native/start    The phone's browser starts signing in with Google or GitHub, on to `begin`
+//   GET    /v1/account/native/begin    …at `PUBLIC_URL`, off to the provider
+//   GET    /v1/account/native/done     …and back here: on to `duolo://signed-in?flow=…`
 //   POST   /v1/account/native/exchange The phone takes its session, with the verifier of the challenge it started with
 //   GET    /v1/account                 Who is signed in
 //   POST   /v1/account/adopt           Takes a computer paired before signing in (by the phone's token for it) into the account
@@ -71,7 +72,18 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
   // which makes the phone a session of its own (the browser's is ended) and hands the browser on to the app. The app
   // takes the session with the verifier: another app that catches `duolo://` can't, and the token is never in a URL.
 
+  const publicUrl = config.publicUrl.replace(/\/$/, "");
+
+  // The phone opens `start` by the name it pairs with, which may be another name for this server. The provider calls
+  // back at `PUBLIC_URL`, and better-auth checks a cookie there that ties its answer to this browser, so the browser
+  // goes on to `PUBLIC_URL` first. Always, as the server can't tell by which name it was reached (the gateway may
+  // rewrite `Host`).
   app.get("/v1/account/native/start", async (request, reply) => {
+    const query = new URLSearchParams(request.query as Record<string, string>);
+    return reply.header("cache-control", "no-store").redirect(`${publicUrl}/v1/account/native/begin?${query}`);
+  });
+
+  app.get("/v1/account/native/begin", async (request, reply) => {
     const query = z.object({ provider: z.string(), challenge: z.string().regex(B64URL_32) }).safeParse(request.query);
     if (!query.success || !BROWSER_PROVIDERS.includes(query.data.provider) || !signInMethods(config).includes(query.data.provider)) {
       return reply.status(400).send({ error: "badRequest" });
@@ -79,9 +91,9 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
     if (!nativeLimit.allow(request.ip)) return reply.status(429).send({ error: "rateLimited" });
     const flow = b64url(randomBytes(32));
     await store.startNativeSignIn(flow, query.data.challenge, NATIVE_TTL_MS);
-    const done = `${config.publicUrl.replace(/\/$/, "")}/v1/account/native/done?flow=${flow}`;
+    const done = `${publicUrl}/v1/account/native/done?flow=${flow}`;
     const response = await auth.handler(
-      new Request(`${config.publicUrl.replace(/\/$/, "")}/v1/auth/sign-in/social`, {
+      new Request(`${publicUrl}/v1/auth/sign-in/social`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ provider: query.data.provider, callbackURL: done, errorCallbackURL: done, disableRedirect: true }),

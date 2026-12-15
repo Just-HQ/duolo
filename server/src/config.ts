@@ -31,6 +31,10 @@ export interface Config {
   voice: VoiceConfig;
   /** 推送通知的凭据（APNs、FCM），见 push.ts。没配置的不发。 */
   push: PushConfig;
+  /** An HTTP proxy for the outside services this server can't reach directly (Google from mainland China), and the
+   * domains that go through it (see proxy.ts). Empty: none. */
+  outboundProxy: string;
+  outboundProxyDomains: string[];
   /** Sign-in: whether a phone must be signed in to pair, and the ways to sign in (see auth.ts). */
   account: AccountConfig;
 }
@@ -84,6 +88,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       },
     },
     push: pushConfigFromEnv(env),
+    outboundProxy: env.OUTBOUND_PROXY ?? "",
+    outboundProxyDomains: (env.OUTBOUND_PROXY_DOMAINS ?? "google.com,googleapis.com,github.com")
+      .split(",")
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean),
     account: {
       required: env.AUTH_REQUIRED !== "false",
       google: { clientId: env.GOOGLE_CLIENT_ID ?? "", clientSecret: env.GOOGLE_CLIENT_SECRET ?? "" },

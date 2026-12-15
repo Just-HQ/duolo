@@ -172,9 +172,14 @@ describe("accounts", () => {
   it("signs in in the phone's browser and hands the session over for the verifier only", async () => {
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
-    expect((await call(`/v1/account/native/start?provider=google&challenge=${challenge}`)).status).toBe(400);
-    expect((await call(`/v1/account/native/start?provider=github&challenge=short`)).status).toBe(400);
-    const start = await call(`/v1/account/native/start?provider=github&challenge=${challenge}`);
+    // `start`, by whatever name the phone uses, goes on to `begin` at `PUBLIC_URL`, where the provider calls back.
+    const hop = await call(`/v1/account/native/start?provider=github&challenge=${challenge}`);
+    expect(hop.status).toBe(302);
+    expect(hop.headers.get("location")).toBe(`http://localhost/v1/account/native/begin?provider=github&challenge=${challenge}`);
+    const begin = (provider: string, challenge: string) => call(`/v1/account/native/begin?provider=${provider}&challenge=${challenge}`);
+    expect((await begin("google", challenge)).status).toBe(400);
+    expect((await begin("github", "short")).status).toBe(400);
+    const start = await begin("github", challenge);
     expect(start.status).toBe(302);
     const to = new URL(start.headers.get("location")!);
     expect(to.origin + to.pathname).toBe("https://github.com/login/oauth/authorize");
@@ -199,7 +204,7 @@ describe("accounts", () => {
     // Taken: even the right verifier is too late now.
     expect((await call("/v1/account/native/exchange", { body: { flow, verifier } })).json).toEqual({ error: "signInExpired" });
 
-    const again = (await call(`/v1/account/native/start?provider=github&challenge=${challenge}`)).headers.get("location");
+    const again = (await begin("github", challenge)).headers.get("location");
     expect(again).toBeTruthy();
     const second = (await db.query("select id from native_sign_in where challenge = $1 and token is null", [challenge])).rows[0].id;
     await call(`/v1/account/native/done?flow=${second}`, { cookie: (await signIn("eve@example.com")).cookie });

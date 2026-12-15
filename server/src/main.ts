@@ -5,8 +5,10 @@ import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createPool, migrate } from "./db.js";
 import { createMailer } from "./mailer.js";
+import { useOutboundProxy } from "./proxy.js";
 
 const config = loadConfig();
+useOutboundProxy(config.outboundProxy, config.outboundProxyDomains);
 const pool = createPool(config.databaseUrl);
 const mailer = createMailer(config.account.smtpUrl, config.account.mailFrom);
 await migrate(pool, authOptions(config, pool, mailer));

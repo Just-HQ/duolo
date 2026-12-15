@@ -33,6 +33,11 @@ T3 Code 没有用 better-auth：云端身份用 Clerk（T3 Connect），本地/�
     服务器调 better-auth 的 `signIn.social`，回调后到 `/v1/account/native/done`：结束浏览器里的会话，给手机另建一个，记在这次登录下，
     浏览器跳到 `duolo://signed-in?flow=…`；手机 `POST /v1/account/native/exchange { flow, verifier }` 领走令牌，只能领一次，
     `verifier` 不对就作废。所以别的应用抢注了 `duolo://` 也拿不到会话，令牌也不出现在地址里。
+  - 第三方的回调落在 `PUBLIC_URL`，better-auth 在那里核对浏览器的 state cookie。手机可能用别名打开 `start`（`duolo.ottermind.cn`
+    和 `duo.ottermind.cn` 是同一个集群），所以 `start` 总是先跳到 `PUBLIC_URL` 的 `/v1/account/native/begin`，在那里种下 cookie、
+    再去第三方。
+  - 国内服务器访问不了 Google：设 `OUTBOUND_PROXY` 后，`OUTBOUND_PROXY_DOMAINS`（默认 Google、GitHub）的请求走这个 HTTP 代理，
+    别的照旧直连（`server/src/proxy.ts`）。
   - Apple 用 iPhone 系统的按钮拿身份令牌，直接 `POST /v1/auth/sign-in/social`（带 nonce）。
   - `POST /v1/account/adopt { token }`：登录前配对的电脑，凭手机连它的令牌并入账号。
   - `POST /v1/account/sign-out`、`GET /v1/account`、`DELETE /v1/account`（删掉账号的设备、会话、数据；电脑会重新匿名登录）。
@@ -57,7 +62,8 @@ T3 Code 没有用 better-auth：云端身份用 Clerk（T3 Connect），本地/�
 
 1. 先部署这一版服务端，设 `AUTH_REQUIRED=false`：新接口都能用，但手机还不必登录，旧版应用照常配对。
    同时配好 `SMTP_URL`、`MAIL_FROM`，以及要提供的 Google / GitHub OAuth 应用（回调 `$PUBLIC_URL/v1/auth/callback/google|github`；
-   国内服务器访问不了 Google 时不要配）、`APPLE_APP_BUNDLE_ID=io.duolo.app`、`REVIEW_EMAIL` / `REVIEW_CODE`。
+   国内集群的 `PUBLIC_URL` 用 `https://duo.ottermind.cn`，登录时浏览器里看到的就是它；配 Google 要同时配 `OUTBOUND_PROXY`）、
+   `APPLE_APP_BUNDLE_ID=io.duolo.app`、`REVIEW_EMAIL` / `REVIEW_CODE`。
    Apple Developer 里给 `io.duolo.app` 打开 Sign in with Apple。
 2. 发新版应用。提交审核时在备注里写上审核账号的邮箱和验证码。
 3. 新版普及后去掉 `AUTH_REQUIRED=false`（默认要求登录）。旧版应用这时扫码会失败，要更新应用。

@@ -54,8 +54,10 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `FCM_SERVICE_ACCOUNT_JSON` | Android 的推送通知：Firebase 服务账号密钥（整个 JSON 写成一行）。为空就不给 Android 发 | 空 |
 | `AUTH_REQUIRED` | 手机必须登录（不能是匿名）才能配对。`false` 时和有账号之前一样，不登录也能配对 | `true` |
 | `SMTP_URL` / `MAIL_FROM` | 验证码邮件走哪个 SMTP（`smtps://用户:密码@主机:465`）、发件人。`SMTP_URL` 为空时验证码只打在日志里 | 空 |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google 登录：OAuth 客户端，重定向地址 `$PUBLIC_URL/v1/auth/callback/google`。服务器要能访问 Google。为空就不提供 | 空 |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google 登录：OAuth 客户端，重定向地址 `$PUBLIC_URL/v1/auth/callback/google`。服务器要能访问 Google（见 `OUTBOUND_PROXY`）。为空就不提供 | 空 |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub 登录：OAuth 应用，回调地址 `$PUBLIC_URL/v1/auth/callback/github`。为空就不提供 | 空 |
+| `OUTBOUND_PROXY` | HTTP 代理（`http://主机:端口`），给服务器直接访问不了的外部服务用，比如国内访问 Google。只有 `OUTBOUND_PROXY_DOMAINS` 里的域名和它们的子域名走代理 | 空 |
+| `OUTBOUND_PROXY_DOMAINS` | 走 `OUTBOUND_PROXY` 的域名，逗号分隔 | `google.com,googleapis.com,github.com` |
 | `APPLE_APP_BUNDLE_ID` | iPhone 应用里的 Apple 登录（`io.duolo.app`）：Apple 身份令牌的受众。为空就不提供 | 空 |
 | `REVIEW_EMAIL` / `REVIEW_CODE` | 给应用审核用的账号：这个邮箱用这个 6 位验证码登录，不发邮件 | 空 |
 

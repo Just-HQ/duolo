@@ -53,8 +53,10 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `FCM_SERVICE_ACCOUNT_JSON` | Android push notifications: the Firebase service account key (the whole JSON on one line). Empty sends nothing to Android | empty |
 | `AUTH_REQUIRED` | Phones must sign in (not anonymously) to pair. `false` lets them pair without, as before accounts | `true` |
 | `SMTP_URL` / `MAIL_FROM` | Where sign-in codes are mailed (`smtps://user:pass@host:465`) and who they are from. Empty `SMTP_URL` prints codes to the log | empty |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Sign in with Google: an OAuth client with the redirect URI `$PUBLIC_URL/v1/auth/callback/google`. The server must be able to reach Google. Empty: not offered | empty |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Sign in with Google: an OAuth client with the redirect URI `$PUBLIC_URL/v1/auth/callback/google`. The server must be able to reach Google (see `OUTBOUND_PROXY`). Empty: not offered | empty |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Sign in with GitHub: an OAuth app with the callback URL `$PUBLIC_URL/v1/auth/callback/github`. Empty: not offered | empty |
+| `OUTBOUND_PROXY` | An HTTP proxy (`http://host:port`) for the outside services the server can't reach directly, such as Google from mainland China. Only `OUTBOUND_PROXY_DOMAINS` and their subdomains go through it | empty |
+| `OUTBOUND_PROXY_DOMAINS` | Comma-separated domains sent through `OUTBOUND_PROXY` | `google.com,googleapis.com,github.com` |
 | `APPLE_APP_BUNDLE_ID` | Sign in with Apple from the iPhone app (`io.duolo.app`): the audience of Apple's id tokens. Empty: not offered | empty |
 | `REVIEW_EMAIL` / `REVIEW_CODE` | An account for app review: this address signs in with this 6-digit code, and no mail is sent | empty |
 

@@ -255,6 +255,9 @@ describe("Duolo server", () => {
     const got = phone.received.filter((m) => m.type === "message").map((m) => m.id);
     expect(got).toEqual(["kept", "new"]);
     phone.send({ type: "ack", ids: got });
+    // The next test counts this mailbox. A socket close can finish before the database processes the acknowledgment.
+    const store = new Store(db);
+    await expect.poll(() => store.pendingCount(phoneId)).toBe(0);
     await phone.closeAndWait();
     await mac.closeAndWait();
   });

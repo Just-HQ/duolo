@@ -35,8 +35,11 @@ pub fn device_name() -> String {
     } else {
         duolo_core::process::command("hostname").output()
     };
-    let name =
-        output.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    // `hostname` on Windows writes in the system's code page.
+    let name = output
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| duolo_core::text::decode_local(&o.stdout).trim().to_string());
     name.filter(|n| !n.is_empty()).unwrap_or_else(|| "Duolo".into())
 }
 
@@ -255,6 +258,12 @@ pub fn open_url(url: &str) -> io::Result<()> {
 ///
 /// 不让 Agent 自己读剪贴板：在访达里复制文件时，剪贴板里附带的图像是文件图标，它读到的就是图标。
 pub fn clipboard_paths() -> io::Result<Vec<String>> {
+    // Every Ctrl+V in a terminal asks here first, and PowerShell takes from 0.3 to 2 seconds to start: only when
+    // there is a file or an image to ask about.
+    #[cfg(windows)]
+    if !clipboard_has_files_or_image() {
+        return Ok(Vec::new());
+    }
     let dir = std::env::temp_dir().join("duolo-paste");
     std::fs::create_dir_all(&dir)?;
     let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
@@ -263,8 +272,12 @@ pub fn clipboard_paths() -> io::Result<Vec<String>> {
     let output = if cfg!(target_os = "macos") {
         Command::new("osascript").args(["-l", "JavaScript", "-e", CLIPBOARD_SCRIPT, &image]).output()?
     } else if cfg!(windows) {
+        // UTF-8 output (without a byte order mark, which would stick to the first path): piped, PowerShell writes in
+        // the console's code page (GBK on Chinese Windows), and a file with a Chinese name reached the agent as a
+        // garbled path.
         let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; \
+            "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; \
+             Add-Type -AssemblyName System.Windows.Forms, System.Drawing; \
              $f = [Windows.Forms.Clipboard]::GetFileDropList(); \
              if ($f.Count -gt 0) {{ $f }} elseif ([Windows.Forms.Clipboard]::ContainsImage()) {{ \
              [Windows.Forms.Clipboard]::GetImage().Save('{}', [Drawing.Imaging.ImageFormat]::Png); '{}' }}",
@@ -280,6 +293,18 @@ pub fn clipboard_paths() -> io::Result<Vec<String>> {
     };
     let text = String::from_utf8_lossy(&output.stdout);
     Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+}
+
+/// Whether the clipboard holds copied files or an image. Asks without opening the clipboard, so it takes no time.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn clipboard_has_files_or_image() -> bool {
+    use windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable;
+    use windows_sys::Win32::System::Ole::{CF_BITMAP, CF_DIB, CF_DIBV5, CF_HDROP};
+    // SAFETY: only asks which formats are there; no handle or pointer is involved.
+    [CF_HDROP, CF_BITMAP, CF_DIB, CF_DIBV5]
+        .into_iter()
+        .any(|format| unsafe { IsClipboardFormatAvailable(format.into()) } != 0)
 }
 
 /// 见 clipboard.js。osascript 用 `-e` 运行时，后面的参数就是 `run(argv)` 的 argv。
@@ -323,8 +348,10 @@ pub fn open_wsl_terminal(wsl_exe: &Path, args: &[String]) -> io::Result<()> {
     if duolo_core::process::command("wt").arg(wsl_exe).args(args).spawn().is_ok() {
         return Ok(());
     }
-    // `start` opens a new console; its first quoted argument is the window title.
-    duolo_core::process::command("cmd").args(["/C", "start", "\"\""]).arg(wsl_exe).args(args).spawn().map(drop)
+    // `start` opens a new console; its first quoted argument is the window title. The empty title goes in as an
+    // empty argument, which comes out as `""`: written as `"\"\""`, it came out as `\"\"`, and `start` looked for a
+    // program named `\`.
+    duolo_core::process::command("cmd").args(["/C", "start", ""]).arg(wsl_exe).args(args).spawn().map(drop)
 }
 
 /// Opens the OS settings for a permission or device.
@@ -1020,7 +1047,7 @@ mod login {
         if out.status.success() {
             return Ok(());
         }
-        Err(io::Error::other(String::from_utf8_lossy(&out.stderr).trim().to_string()))
+        Err(io::Error::other(duolo_core::text::decode_local(&out.stderr).trim().to_string()))
     }
 }
 

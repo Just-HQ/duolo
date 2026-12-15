@@ -358,6 +358,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 val report = change.report
                 if (report.at >= (tokenReports[report.days]?.at ?: 0)) tokenReports = tokenReports + (report.days to report)
                 tokenLoading = tokenLoading - report.days
+                tokenWaits.remove(report.days)?.cancel()
             }
             is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
             is SyncEngine.Change.RoundUnavailable ->
@@ -1026,13 +1027,20 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** The computer can say how many tokens its agents used (its token usage plugin is on): the token tab is there. */
     val tokenUsageOn: Boolean get() = overview?.features?.contains(Feature.TOKEN_USAGE) == true
 
-    /** Asks the computer for the tokens used in the last [days] days (1: the last 24 hours, by the hour). */
+    private val tokenWaits = mutableMapOf<Int, Job>()
+
+    /**
+     * Asks the computer for the tokens used in the last [days] days (1: the last 24 hours, by the hour). Waits for the
+     * answer [ANSWER_WITHIN] at most (the link dropped, or the computer's plugin turned off: none comes), as on iOS.
+     */
     fun loadTokenUsage(days: Int) {
         val engine = engine ?: return
         if (!tokenUsageOn) return
         tokenLoading = tokenLoading + days
-        scope.launch {
-            if (!engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())) tokenLoading = tokenLoading - days
+        tokenWaits.remove(days)?.cancel()
+        tokenWaits[days] = scope.launch {
+            if (engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())) delay(ANSWER_WITHIN)
+            tokenLoading = tokenLoading - days
         }
     }
 

@@ -248,17 +248,7 @@ impl Plugin {
     /// 能用的账号：默认的、在 Duolo 里添加的（`own_root` 下）、别的软件里登录好的（`home` 是用户的家目录时）。
     /// 不支持多个账号时只有默认的。只看文件夹，很快。
     pub fn accounts(&self, own_root: &Path, home: &Home) -> Vec<Account> {
-        let mut found = vec![Account::default_account()];
-        let Some(spec) = self.manifest.account.as_ref().filter(|a| a.home_env.is_some()) else { return found };
-        found.extend(accounts::own(own_root));
-        if matches!(home, Home::User) {
-            for app in &spec.import {
-                found.extend(accounts::imported(app, expand));
-            }
-        }
-        // 同一个文件夹只算一次（例如导入的路径和自己的重了）。
-        let mut seen = std::collections::HashSet::new();
-        found.retain(|a| seen.insert(a.id()));
+        let mut found = self.account_folders(own_root, home);
         // The same login in another folder (the default one, signed in to again in Orca) is the same account with the
         // same quota: listed once, as the first found (the default, then Duolo's, then other apps').
         if let Some(source) = self.usage_source().and_then(crate::usage_source) {
@@ -268,6 +258,23 @@ impl Plugin {
                 None => true,
             });
         }
+        found
+    }
+
+    /// Every folder it is signed in from, the default first, each once: unlike [`Plugin::accounts`], one login in
+    /// two folders is two, for what is kept in each folder rather than shared by the login (its sessions).
+    pub fn account_folders(&self, own_root: &Path, home: &Home) -> Vec<Account> {
+        let mut found = vec![Account::default_account()];
+        let Some(spec) = self.manifest.account.as_ref().filter(|a| a.home_env.is_some()) else { return found };
+        found.extend(accounts::own(own_root));
+        if matches!(home, Home::User) {
+            for app in &spec.import {
+                found.extend(accounts::imported(app, expand));
+            }
+        }
+        // The same folder once (an imported path that is also one of Duolo's own).
+        let mut seen = std::collections::HashSet::new();
+        found.retain(|a| seen.insert(a.id()));
         found
     }
 

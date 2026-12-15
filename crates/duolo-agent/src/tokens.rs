@@ -4,7 +4,8 @@
 //!
 //! Reading every session takes a while the first time (gigabytes for a heavy user): what was read is kept in a file,
 //! and afterwards only what was written since is read. It is read only when asked (the token pages are open), never
-//! on a timer, and never with the engine's lock held.
+//! on a timer, and never with the engine's lock held. What was counted stays when its session file is deleted (Claude
+//! Code deletes those a month old) until it is older than the longest period.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
@@ -30,7 +31,13 @@ const MAX_DEPTH: usize = 8;
 /// The start of a file, to tell it was written over rather than added to.
 const GUARD_BYTES: usize = 64;
 /// Bumped when what is kept changes meaning: an older file is read again from the start.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Records are kept by the quarter hour, the finest a time zone's offset goes: days and hours start at local midnight
+/// and on the local hour in every zone (India's +5:30, Nepal's +5:45).
+const QUARTER: u64 = 900;
+/// Written to its file at most this often while agents keep adding to their sessions: what wasn't is read again from
+/// the sessions next time.
+const SAVE_EVERY: Duration = Duration::from_secs(300);
 
 /// Where one kind of agent keeps its sessions ([`crate::Plugin::token_source`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +67,9 @@ struct Ledger {
     read_at: Option<Instant>,
     /// The sources last read, to read again at once when they change (an account added).
     sources: Vec<TokenSource>,
+    /// When it was last written to its file, and whether it changed since.
+    saved_at: Option<Instant>,
+    unsaved: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -89,7 +99,7 @@ struct Scanned {
     records: Vec<Record>,
 }
 
-/// One reply: the hour (Unix seconds / 3600), the model's index in [`Scanned::models`] (`u32::MAX`: not said), the
+/// One reply: the quarter hour (Unix seconds / [`QUARTER`]), the model's index in [`Scanned::models`] (`u32::MAX`: not said), the
 /// hash of its key (0: none, never the same as another) and the tokens by kind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Record(u32, u32, u64, u64, u64, u64, u64);
@@ -117,8 +127,10 @@ impl TokenLedger {
         let ledger = inner.get_or_insert_with(|| Ledger { saved: load(&self.file), ..Ledger::default() });
         let fresh = ledger.read_at.is_some_and(|at| at.elapsed() < FRESH) && ledger.sources == sources;
         if !fresh {
-            if ledger.saved.scan(sources, now) {
-                save(&self.file, &ledger.saved);
+            ledger.unsaved |= ledger.saved.scan(sources, now);
+            if ledger.unsaved && ledger.saved_at.is_none_or(|at| at.elapsed() >= SAVE_EVERY) {
+                ledger.saved_at = Some(Instant::now());
+                ledger.unsaved = !save(&self.file, &ledger.saved);
             }
             ledger.read_at = Some(Instant::now());
             ledger.sources = sources.to_vec();
@@ -136,15 +148,15 @@ fn load(file: &Path) -> Saved {
     }
 }
 
-/// Written whole to a file beside it first: a reader never finds half of it.
-fn save(file: &Path, saved: &Saved) {
-    let Ok(bytes) = serde_json::to_vec(saved) else { return };
-    let Some(dir) = file.parent() else { return };
-    let _ = fs::create_dir_all(dir);
-    let Ok(mut temp) = tempfile::NamedTempFile::new_in(dir) else { return };
-    if std::io::Write::write_all(&mut temp, &bytes).is_ok() {
-        let _ = temp.persist(file);
+/// True when it was written. Not written, it is tried again the next time it is read (after [`SAVE_EVERY`]).
+fn save(file: &Path, saved: &Saved) -> bool {
+    let written = serde_json::to_vec(saved)
+        .map_err(anyhow::Error::from)
+        .and_then(|bytes| duolo_core::store::save_bytes(file, &bytes));
+    if let Err(err) = &written {
+        eprintln!("tokens: {err:#}");
     }
+    written.is_ok()
 }
 
 fn millis(time: SystemTime) -> u64 {
@@ -155,7 +167,7 @@ impl Saved {
     /// Reads what was written since; true when anything changed.
     fn scan(&mut self, sources: &[TokenSource], now: SystemTime) -> bool {
         let cutoff = now.checked_sub(Duration::from_secs(KEEP_DAYS * 86_400)).unwrap_or(UNIX_EPOCH);
-        let oldest_hour = (millis(cutoff) / 3_600_000) as u32;
+        let oldest = (millis(cutoff) / 1000 / QUARTER) as u32;
         let mut seen = HashSet::new();
         let mut changed = false;
         for source in sources {
@@ -174,31 +186,27 @@ impl Saved {
                 }
             }
         }
-        let before = self.files.len();
-        self.files.retain(|path, _| seen.contains(path));
-        changed |= self.files.len() != before;
         for file in self.files.values_mut() {
             let had = file.records.len();
-            file.records.retain(|r| r.0 >= oldest_hour);
+            file.records.retain(|r| r.0 >= oldest);
             changed |= file.records.len() != had;
         }
-        changed
+        // A file gone (deleted, or its agent's package turned off) keeps what was counted until that is too old.
+        let before = self.files.len();
+        self.files.retain(|path, file| seen.contains(path) || !file.records.is_empty());
+        changed | (self.files.len() != before)
     }
 
     fn report(&self, days: u32, offset: i32, now: SystemTime) -> TokenReport {
         let now_secs = millis(now) / 1000;
         let shift = i64::from(offset) * 60;
         let hourly = days == 1;
-        // Buckets: hours (the last 24, this one included) or local days (the last `days`, today included).
-        let (first, count, length) = if hourly {
-            ((now_secs / 3600) as i64 - 23, 24usize, 3600i64)
-        } else {
-            let today = (now_secs as i64 + shift).div_euclid(86_400);
-            (today - i64::from(days) + 1, days as usize, 86_400)
-        };
-        let bucket_of = |hour: u32| -> Option<usize> {
-            let at = i64::from(hour) * 3600;
-            let index = if hourly { i64::from(hour) - first } else { (at + shift).div_euclid(86_400) - first };
+        // Buckets: local hours (the last 24, this one included) or local days (the last `days`, today included).
+        let (count, length) = if hourly { (24usize, 3600i64) } else { (days as usize, 86_400) };
+        let first = (now_secs as i64 + shift).div_euclid(length) - count as i64 + 1;
+        let bucket_of = |quarter: u32| -> Option<usize> {
+            let at = i64::from(quarter) * QUARTER as i64;
+            let index = (at + shift).div_euclid(length) - first;
             (0..count as i64).contains(&index).then_some(index as usize)
         };
 
@@ -256,7 +264,7 @@ impl Saved {
             .into_iter()
             .enumerate()
             .map(|(i, by)| TokenBucket {
-                start: ((first + i as i64) * length - if hourly { 0 } else { shift }).max(0) as u64,
+                start: ((first + i as i64) * length - shift).max(0) as u64,
                 agents: agents.iter().map(|a| by.get(a.agent.as_str()).copied().unwrap_or(0)).collect(),
             })
             .collect();
@@ -283,24 +291,36 @@ fn biggest(a: &Tokens, b: &Tokens) -> Tokens {
     }
 }
 
-/// The `.jsonl` files under `root` written since `cutoff`, with their lengths and when they were written.
+/// The `.jsonl` files under `root` (its real path) written since `cutoff`, by their real paths, with their lengths and
+/// when they were written. Only links are resolved: what is under a real folder is already at its real path.
 fn session_files(root: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64, SystemTime)> {
     let mut found = Vec::new();
     let mut dirs = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = dirs.pop() {
         for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
             // Follows links: an account's folder links to the shared one.
-            let Ok(meta) = fs::metadata(&path) else { continue };
-            if meta.is_dir() {
+            let (path, is_dir) = if kind.is_symlink() {
+                let Ok(path) = entry.path().canonicalize() else { continue };
+                let is_dir = path.is_dir();
+                (path, is_dir)
+            } else {
+                (entry.path(), kind.is_dir())
+            };
+            if is_dir {
                 if depth < MAX_DEPTH {
                     dirs.push((path, depth + 1));
                 }
-            } else if path.extension().is_some_and(|e| e == "jsonl") {
-                let Ok(modified) = meta.modified() else { continue };
-                if modified >= cutoff {
-                    found.push((path.canonicalize().unwrap_or(path), meta.len(), modified));
-                }
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "jsonl") {
+                continue;
+            }
+            let meta = if kind.is_symlink() { fs::metadata(&path) } else { entry.metadata() };
+            let Ok(meta) = meta else { continue };
+            let Ok(modified) = meta.modified() else { continue };
+            if modified >= cutoff {
+                found.push((path, meta.len(), modified));
             }
         }
     }
@@ -343,7 +363,7 @@ fn read(file: &mut Scanned, path: &Path, source: &TokenSource, len: u64, modifie
         }
         let Ok(value) = serde_json::from_str::<Value>(text) else { continue };
         let Some(usage) = format.usage(&value, &mut file.state) else { continue };
-        let Some(at) = timestamp(&value).or(Some(modified / 1000)) else { continue };
+        let at = timestamp(&value).unwrap_or(modified / 1000);
         let model = match usage.model {
             Some(model) => match file.models.iter().position(|m| *m == model) {
                 Some(i) => i as u32,
@@ -360,7 +380,7 @@ fn read(file: &mut Scanned, path: &Path, source: &TokenSource, len: u64, modifie
             file.records[i].set_tokens(&biggest(&had, &usage.tokens));
             continue;
         }
-        let mut record = Record((at / 3600) as u32, model, key, 0, 0, 0, 0);
+        let mut record = Record((at / QUARTER) as u32, model, key, 0, 0, 0, 0);
         record.set_tokens(&usage.tokens);
         file.records.push(record);
         if key != 0 {
@@ -484,6 +504,74 @@ mod tests {
         let ahead = ledger.report(&[claude(dir.path())], 2, 480, now);
         assert_eq!(ahead.buckets.iter().map(|b| b.agents[0]).collect::<Vec<_>>(), vec![0, 101]);
         assert_eq!(ahead.buckets[1].start, millis(at("2026-12-14T16:00:00Z")) / 1000);
+    }
+
+    #[test]
+    fn hours_and_days_are_local_in_half_hour_zones() {
+        let dir = tempfile::tempdir().unwrap();
+        // 23:50 local in India (+5:30): the day before, the 23:00 hour there.
+        write(&dir.path().join("projects/-w/a.jsonl"), &[claude_line("2026-12-14T18:20:00Z", "1", 1, 0)]);
+        let ledger = TokenLedger::new(dir.path().join("tokens.json"));
+        let now = at("2026-12-15T06:00:00Z");
+        let days = ledger.report(&[claude(dir.path())], 2, 330, now);
+        assert_eq!(days.buckets.iter().map(|b| b.agents[0]).collect::<Vec<_>>(), vec![101, 0]);
+        assert_eq!(days.buckets[1].start, millis(at("2026-12-14T18:30:00Z")) / 1000);
+        let hours = ledger.report(&[claude(dir.path())], 1, 330, now);
+        // Now is 11:30 there: the last bucket is the 11:00 hour, the 23:00 one twelve before it.
+        assert_eq!(hours.buckets[23].start, millis(at("2026-12-15T05:30:00Z")) / 1000);
+        assert_eq!(hours.buckets[11].start, millis(at("2026-12-14T17:30:00Z")) / 1000);
+        assert_eq!(hours.buckets[11].agents, vec![101]);
+    }
+
+    #[test]
+    fn keeps_what_was_counted_when_a_session_file_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("projects/-w/old.jsonl");
+        write(&old, &[claude_line("2026-12-10T10:00:00Z", "1", 40, 0)]);
+        let now = at("2026-12-15T12:00:00Z");
+        assert_eq!(
+            TokenLedger::new(dir.path().join("tokens.json")).report(&[claude(dir.path())], 7, 0, now).total.input,
+            40
+        );
+        fs::remove_file(&old).unwrap();
+        let again = TokenLedger::new(dir.path().join("tokens.json"));
+        assert_eq!(again.report(&[claude(dir.path())], 7, 0, now).total.input, 40);
+        // Its agent no longer asked about (its package turned off): still there.
+        assert_eq!(again.report(&[], 7, 0, now).total.input, 40);
+        // Gone when it is older than what is kept.
+        let later = now + Duration::from_secs(KEEP_DAYS * 86_400);
+        let third = TokenLedger::new(dir.path().join("tokens.json"));
+        assert_eq!(third.report(&[claude(dir.path())], MAX_DAYS, 0, later).total.input, 0);
+        assert!(load(&dir.path().join("tokens.json")).files.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_linked_to_from_another_account_counts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        write(&dir.path().join("shared/projects/-w/a.jsonl"), &[claude_line("2026-12-15T10:00:00Z", "1", 9, 0)]);
+        fs::create_dir_all(dir.path().join("account")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("shared/projects"), dir.path().join("account/projects")).unwrap();
+        let both = source("claude", "claude", vec![dir.path().join("shared/projects"), dir.path().join("account")]);
+        let report =
+            TokenLedger::new(dir.path().join("tokens.json")).report(&[both.unwrap()], 1, 0, at("2026-12-15T12:00:00Z"));
+        assert_eq!((report.total.input, report.sessions), (9, 1));
+    }
+
+    #[test]
+    fn pi_replies_of_two_sessions_with_one_id_both_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = |id: &str| {
+            [
+                format!(r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-12-15T10:00:00Z","cwd":"/w"}}"#),
+                r#"{"type":"message","id":"a1b2c3d4","timestamp":"2026-12-15T10:00:01Z","message":{"role":"assistant","model":"m","usage":{"input":10,"output":2,"cacheRead":0,"cacheWrite":0}}}"#.to_string(),
+            ]
+        };
+        write(&dir.path().join("sessions/--w--/one.jsonl"), &session("s1"));
+        write(&dir.path().join("sessions/--w--/two.jsonl"), &session("s2"));
+        let pi = source("pi", "pi", vec![dir.path().join("sessions")]).unwrap();
+        let report = TokenLedger::new(dir.path().join("tokens.json")).report(&[pi], 1, 0, at("2026-12-15T12:00:00Z"));
+        assert_eq!(report.total.input, 20);
     }
 
     #[test]

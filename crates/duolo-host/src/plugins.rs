@@ -28,8 +28,9 @@ pub fn start(state: &Arc<Runtime>, ui: Arc<dyn Ui>, options: HostOptions) {
     // Read the saved choices now, so built-ins that are on stay on (for phone links already running) while the
     // host starts; `refresh_native_plugins` keeps them current afterwards.
     let registry = duolo_plugin_host::Registry::for_mode(&paths, options.safe, &options.builtins);
-    let accounts = Arc::new(RwLock::new(registry.native_accounts()));
-    state.phone.set_token_usage(registry.native_accounts().token_usage);
+    let native = registry.native_accounts();
+    state.phone.set_token_usage(native.token_usage);
+    let accounts = Arc::new(RwLock::new(native));
     let bundled = Arc::new(RwLock::new(enabled_builtins(&registry)));
     let tools = Arc::new(RwLock::new(Vec::new()));
     let bot_tools = Arc::new(RwLock::new(duolo_plugin_host::bot_tools::list(&registry)));

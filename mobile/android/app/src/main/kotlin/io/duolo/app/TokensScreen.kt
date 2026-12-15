@@ -1,5 +1,6 @@
 package io.duolo.app
 
+import android.content.Context
 import android.icu.text.CompactDecimalFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,12 +30,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -62,7 +64,10 @@ private val PERIODS = listOf(1, 7, 30, 90)
 fun TokensScreen() {
     val model = LocalModel.current
     val t = model.t
-    var days by rememberSaveable { mutableIntStateOf(7) }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    // Kept across launches, as on iOS.
+    var days by remember { mutableIntStateOf(prefs.getInt("tokenPeriod", 7).takeIf { it in PERIODS } ?: 7) }
     val online = model.link == SyncEngine.Link.Connected(true)
     // Asked again once the computer is there: shown before it was, the question didn't go.
     LaunchedEffect(days, online, model.tokenUsageOn) {
@@ -77,7 +82,10 @@ fun TokensScreen() {
                 size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
             )
         }
-        Periods(days) { days = it }
+        Periods(days) {
+            days = it
+            prefs.edit().putInt("tokenPeriod", it).apply()
+        }
         PullToRefreshBox(days in model.tokenLoading && model.tokenReports[days] != null, { model.loadTokenUsage(days) }, Modifier.weight(1f).fillMaxWidth()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(18.dp)) {
                 val report = model.tokenReports[days]

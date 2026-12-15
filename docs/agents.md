@@ -260,8 +260,11 @@ Claude Code 设了 `CLAUDE_CODE_DISABLE_1M_CONTEXT` 时所有模型都只用 20 
 **Token 用量**（内置插件 `duolo.token-usage`，见 guide 的"Token usage"）也读会话记录，但读的是 Agent 数据目录里的全部会话、
 不只 Duolo 任务的：格式实现 `Format::usage_roots`（会话都在哪些目录）、`usage_markers`（只有含这些字的行才解析）和
 `usage`（一行说的这条回复的用量、模型、去重用的键）。插件声明不用改：有 `[transcript]` 且格式会读用量的 Agent 自动算进去，
-每个账号的数据目录都看（链接到同一份的只算一次）。读到哪里、每条回复按小时的用量记在 `~/.duolo/token-usage.json`
-（`duolo_agent::tokens::TokenLedger`），之后只读新写的部分；文件开头变了（被重写）就从头读。同一条回复的多行
+每个登录过的数据目录都看（同一个账号登在两个目录里也是两个，会话各存各的；链接到同一份的只算一次），也带上设置里给这种 Agent
+设的环境变量（如 `CODEX_HOME`）。读到哪里、每条回复按 15 分钟（半小时、45 分钟时区也能按当地整点分）的用量记在
+`~/.duolo/token-usage.json`
+（`duolo_agent::tokens::TokenLedger`），之后只读新写的部分；文件开头变了（被重写）就从头读；会话文件被删了（Claude Code 默认删一个月前的）或 Agent
+被关掉，已经算过的照样留着，过了 92 天才删。同一条回复的多行
 （Claude 每个内容块一行）和被复制到别的会话文件里的同一条（恢复、归档）按键只算一次，取各项最大的那份。目前 Claude、
 Codex、Qwen Code、pi 的格式会读用量。
 

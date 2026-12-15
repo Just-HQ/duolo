@@ -815,11 +815,19 @@ final class AppModel {
     /// The computer can say how many tokens its agents used (its token usage plugin is on): the token tab is there.
     var tokenUsageOn: Bool { overview?.features.contains(Feature.tokenUsage) == true }
 
-    /// Asks the computer for the tokens used in the last `days` days (1: the last 24 hours, by the hour).
+    /// Asks the computer for the tokens used in the last `days` days (1: the last 24 hours, by the hour). Returns once
+    /// the answer is here, or after `answerWithin` (the link dropped, or the computer's plugin turned off: none comes),
+    /// as on Android: pulled to refresh, the page spins until then.
     func loadTokenUsage(days: Int) async {
         guard let engine, tokenUsageOn else { return }
         tokenLoading.insert(days)
-        if await !engine.requestTokenUsage(days: days, request: UUID().uuidString) { tokenLoading.remove(days) }
+        if await engine.requestTokenUsage(days: days, request: UUID().uuidString) {
+            let until = ContinuousClock.now + Self.answerWithin
+            while tokenLoading.contains(days), ContinuousClock.now < until, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        tokenLoading.remove(days)
     }
 
     // MARK: Accounts

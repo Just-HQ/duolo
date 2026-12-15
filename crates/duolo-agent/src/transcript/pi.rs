@@ -73,11 +73,16 @@ impl Format for Pi {
     }
 
     fn usage_markers(&self) -> &'static [&'static str] {
-        &["\"usage\""]
+        &["\"usage\"", "\"type\":\"session\""]
     }
 
-    /// An assistant message's `usage`: `input` doesn't include what was read from the cache.
-    fn usage(&self, v: &Value, _file: &mut UsageState) -> Option<Usage> {
+    /// An assistant message's `usage`: `input` doesn't include what was read from the cache. Entry ids are unique only
+    /// within a session: the key has the header's session id in it.
+    fn usage(&self, v: &Value, file: &mut UsageState) -> Option<Usage> {
+        if v["type"] == "session" {
+            file.session = v["id"].as_str().map(str::to_string);
+            return None;
+        }
         let message = &v["message"];
         if v["type"] != "message" || message["role"] != "assistant" {
             return None;
@@ -87,7 +92,7 @@ impl Format for Pi {
         let tokens =
             Tokens { input: n("input"), cache_read: n("cacheRead"), cache_write: n("cacheWrite"), output: n("output") };
         let model = message["model"].as_str().filter(|m| !m.is_empty()).map(str::to_string);
-        let key = v["id"].as_str().map(str::to_string);
+        let key = v["id"].as_str().map(|id| format!("{}:{id}", file.session.as_deref().unwrap_or_default()));
         (!tokens.is_empty()).then_some(Usage { tokens, model, key })
     }
 }

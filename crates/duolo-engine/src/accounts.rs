@@ -57,7 +57,7 @@ impl Accounts {
 
 impl Engine {
     /// 在 Duolo 里添加的账号放在哪里。
-    fn own_accounts(&self, kind: &AgentKind) -> PathBuf {
+    pub(crate) fn own_accounts(&self, kind: &AgentKind) -> PathBuf {
         self.paths.root().join("accounts").join(&kind.0)
     }
 

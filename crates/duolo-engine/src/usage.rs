@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use duolo_agent::ResetOutcome;
 use duolo_agent::{Account, Extra, Home, Plugin, UsageReport, UsageWindow};
-use duolo_core::{AgentKind, AgentRole, TaskId};
+use duolo_core::{AgentKind, AgentRole, Settings, TaskId};
 
 use crate::engine::Engine;
 
@@ -159,14 +159,17 @@ impl Engine {
         accounts.into_iter().filter_map(|account| self.account_usage_target(kind, account)).collect()
     }
 
-    /// Where every agent keeps its sessions, with each of its accounts, for counting the tokens they used
-    /// (`duolo_agent::tokens`). Only looks at folders: quick.
+    /// Where every agent keeps its sessions, for counting the tokens they used (`duolo_agent::tokens`): in every
+    /// folder it is signed in from, also two with one login (each keeps its own sessions), with the variables the
+    /// user set for that kind of agent (e.g. CODEX_HOME). Only looks at folders: quick.
     pub fn token_sources(&self) -> Vec<duolo_agent::tokens::TokenSource> {
+        let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
         self.available_agents()
             .iter()
             .filter_map(|plugin| {
-                let home = self.live.home.with_vars(plugin.start_env());
-                let accounts = self.accounts_of(&plugin.kind()).unwrap_or_default();
+                let kind = plugin.kind();
+                let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(settings.env_for(&kind.0)));
+                let accounts = plugin.account_folders(&self.own_accounts(&kind), &self.live.home);
                 let homes: Vec<_> = accounts.iter().map(|account| plugin.home_for(&home, account)).collect();
                 plugin.token_source(&homes)
             })

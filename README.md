@@ -41,6 +41,9 @@ Duolo is a Rust core in a Tauri shell that uses the system's own WebView, and it
 ### And more
 
 - **Voice that knows your code.** Press `⌥Space` and talk. Recognition knows the task's file names and code names, and joins names said in pieces ("use state" → `useState`). Works on your phone too.
+- **Point the agent at exactly what you mean.** Type `@` in chat, or press `⌘⇧U` in the terminal, to attach a file, the task's changes, a branch, a table or the rows you picked from a query. The agent gets what you chose, as data, and nothing is sent until you send it.
+- **Agents that can read your database.** Add a SQLite, PostgreSQL, MySQL or MariaDB connection to a project, then decide per task: read only, confirm each write, or read and write. The agent asks when it needs more, and beside the task you see every query it ran, with the results as a table or a chart. Passwords are kept in the system's credential store.
+- **Plugins.** Install them from the catalog, or ask Duolo Bot to make one for you. A plugin that runs code stays off until you agree to what it may do.
 - **Doesn't stop at a usage limit.** Sign in to several Claude or ChatGPT accounts. When one runs out, the task moves to the next and continues the same conversation.
 - **Nothing gets lost.** Closing a task commits its uncommitted changes to its branch first. Merging never touches your own checkout if that could lose anything.
 - **Your phone, end to end encrypted.** Check on tasks, answer agents, start new ones and open your dev server's page. The Duolo server only relays messages it can't read.

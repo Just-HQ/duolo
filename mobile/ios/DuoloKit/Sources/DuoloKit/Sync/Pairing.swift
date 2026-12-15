@@ -6,7 +6,7 @@ public struct Pairing: Sendable {
     let secrets: any SecretStore
     let session: URLSession
 
-    public init(store: LocalStore, secrets: any SecretStore, session: URLSession = .shared) {
+    public init(store: LocalStore, secrets: any SecretStore, session: URLSession = .duolo) {
         self.store = store
         self.secrets = secrets
         self.session = session

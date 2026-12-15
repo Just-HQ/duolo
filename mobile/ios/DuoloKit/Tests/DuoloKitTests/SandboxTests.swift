@@ -33,6 +33,13 @@ private let sandbox = ProcessInfo.processInfo.environment["DUOLO_SANDBOX"].flatM
         await #expect(throws: AppError("signInRequired")) {
             try await pairing.connect(link, deviceName: "Test iPhone", platform: "ios", now: 1)
         }
+        // A session cookie an earlier build kept from signing in isn't sent: with it and no Origin, the server refuses.
+        let cookie = HTTPCookie(properties: [
+            .domain: link.server.host()!, .path: "/", .name: "better-auth.session_token", .value: "left.over",
+        ])!
+        HTTPCookieStorage.shared.setCookie(cookie)
+        defer { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        await #expect(throws: AppError("invalidEmail")) { try await api.sendCode(email: "not-an-address", locale: "en") }
         try await api.sendCode(email: "sandbox@example.com", locale: "en")
         await #expect(throws: AppError("invalidSignInCode")) { try await api.signIn(email: "sandbox@example.com", code: "000000") }
         let account = try await api.signIn(email: "sandbox@example.com", code: "123456")

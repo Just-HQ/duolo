@@ -126,13 +126,20 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
     }
 
     /** Mails a sign-in code, in [locale]'s language. */
-    suspend fun sendCode(email: String, locale: String) = answered(AppError("invalidEmail")) {
-        call("POST", "/v1/auth/email-otp/send-verification-otp", JsonObject.serializer(), json("email" to email, "type" to "sign-in"), locale = locale)
+    suspend fun sendCode(email: String, locale: String) {
+        call(
+            "POST", "/v1/auth/email-otp/send-verification-otp", JsonObject.serializer(), json("email" to email, "type" to "sign-in"), locale = locale,
+            refusals = mapOf("INVALID_EMAIL" to AppError("invalidEmail")),
+        )
     }
 
     /** Signs in with a mailed code; the account's token. */
-    suspend fun signIn(email: String, code: String): String = answered(AppError("invalidSignInCode")) {
-        call("POST", "/v1/auth/sign-in/email-otp", Token.serializer(), json("email" to email, "otp" to code)).token
+    suspend fun signIn(email: String, code: String): String {
+        val wrong = AppError("invalidSignInCode")
+        return call(
+            "POST", "/v1/auth/sign-in/email-otp", Token.serializer(), json("email" to email, "otp" to code),
+            refusals = mapOf("INVALID_OTP" to wrong, "OTP_EXPIRED" to wrong, "TOO_MANY_ATTEMPTS" to wrong),
+        ).token
     }
 
     /** Takes the session a sign-in in the browser left for this phone ([BrowserSignIn]). */
@@ -157,13 +164,6 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
         call("DELETE", "/v1/account", JsonObject.serializer(), token = token)
     }
 
-    /** What [body] gives; any refusal from the server (better-auth's, which aren't our codes) becomes [refusal]. */
-    private suspend fun <T> answered(refusal: AppError, body: suspend () -> T): T = try {
-        body()
-    } catch (e: AppError) {
-        throw if (e == AppError.network) e else refusal
-    }
-
     @Serializable
     private data class PushBody(val kind: String, val token: String, val locale: String)
 
@@ -178,8 +178,11 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
         call("DELETE", "/v1/devices/$device", JsonObject.serializer(), token = token)
     }
 
+    /** [refusals]: what better-auth's error codes mean for this call, so that only a refusal of what the user typed is
+     *  shown as one. Ours give `error`; better-auth's give `code`. */
     private suspend fun <T> call(
         method: String, path: String, type: KSerializer<T>, body: RequestBody? = null, token: String? = null, locale: String? = null,
+        refusals: Map<String, AppError> = emptyMap(),
     ): T {
         val request = Request.Builder().url(server + path).method(method, body ?: if (method == "POST") ByteArray(0).toRequestBody() else null)
         if (token != null) request.header("authorization", "Bearer $token")
@@ -196,8 +199,11 @@ class ServerApi(private val server: String, http: OkHttpClient) : ImageServer {
                 throw AppError.network
             }
             if (!it.isSuccessful) {
-                val code = runCatching { (WireJson.decodeFromString<JsonObject>(text)["error"] as? JsonPrimitive)?.contentOrNull }.getOrNull()
+                val error = runCatching { WireJson.decodeFromString<JsonObject>(text) }.getOrNull()
+                fun field(name: String) = (error?.get(name) as? JsonPrimitive)?.contentOrNull
+                val code = field("error")
                 throw when {
+                    field("code") in refusals -> refusals.getValue(field("code")!!)
                     it.code == 401 -> AppError.unauthorized
                     code in SHOWN -> AppError(code!!)
                     else -> AppError.server

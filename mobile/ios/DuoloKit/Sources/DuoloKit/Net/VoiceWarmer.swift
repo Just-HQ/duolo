@@ -23,7 +23,7 @@ import Foundation
     /// The route the server refused: not tried again till kept anew.
     private var refused: Route?
 
-    public nonisolated init(session: URLSession = .shared) {
+    public nonisolated init(session: URLSession = .duolo) {
         self.session = session
     }
 

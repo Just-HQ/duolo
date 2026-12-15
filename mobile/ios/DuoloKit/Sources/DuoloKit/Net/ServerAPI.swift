@@ -1,5 +1,18 @@
 import Foundation
 
+extension URLSession {
+    /// The session for Duolo's servers. It keeps no cookies: the account goes by its bearer token, and a session cookie
+    /// left from signing in would make the server's sign-in routes refuse a request without an Origin, as a browser's
+    /// cross-site one.
+    public static let duolo: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        return URLSession(configuration: configuration)
+    }()
+}
+
 /// 给用户看的错误：错误码，文案是 `error.<code>`。
 public struct AppError: Error, Hashable, Sendable {
     public let code: String
@@ -40,12 +53,13 @@ public struct ServerAPI: Sendable {
         public let desktop: Desktop
     }
 
-    private struct ErrorBody: Decodable { let error: String }
+    /// Ours give `error`; better-auth's give `code`.
+    private struct ErrorBody: Decodable { let error: String?; let code: String? }
 
     let server: URL
     let session: URLSession
 
-    public init(server: URL, session: URLSession = .shared) {
+    public init(server: URL, session: URLSession = .duolo) {
         self.server = server
         self.session = session
     }
@@ -76,17 +90,18 @@ public struct ServerAPI: Sendable {
     /// Mails a sign-in code, in `locale`'s language.
     public func sendCode(email: String, locale: String) async throws {
         struct Body: Encodable { let email: String; let type = "sign-in" }
-        let _: Ok = try await answered(else: AppError("invalidEmail")) {
-            try await call("POST", "/v1/auth/email-otp/send-verification-otp", body: JSONEncoder().encode(Body(email: email)), locale: locale)
-        }
+        let _: Ok = try await call(
+            "POST", "/v1/auth/email-otp/send-verification-otp", body: JSONEncoder().encode(Body(email: email)), locale: locale,
+            refusals: ["INVALID_EMAIL": AppError("invalidEmail")])
     }
 
     /// Signs in with a mailed code; the account's token.
     public func signIn(email: String, code: String) async throws -> String {
         struct Body: Encodable { let email: String; let otp: String }
-        let signed: Token = try await answered(else: AppError("invalidSignInCode")) {
-            try await call("POST", "/v1/auth/sign-in/email-otp", body: JSONEncoder().encode(Body(email: email, otp: code)))
-        }
+        let wrong = AppError("invalidSignInCode")
+        let signed: Token = try await call(
+            "POST", "/v1/auth/sign-in/email-otp", body: JSONEncoder().encode(Body(email: email, otp: code)),
+            refusals: ["INVALID_OTP": wrong, "OTP_EXPIRED": wrong, "TOO_MANY_ATTEMPTS": wrong])
         return signed.token
     }
 
@@ -176,7 +191,8 @@ public struct ServerAPI: Sendable {
         let _: Ok = try await call("DELETE", "/v1/devices/\(device)", token: token)
     }
 
-    /// What `body` gives; any refusal from the server (better-auth's, which aren't our codes) becomes `refusal`.
+    /// What `body` gives; any refusal from the server becomes `refusal`. Only for Apple's sign-in: all its refusals (a
+    /// token better-auth can't take, say) come to "couldn't sign in", which a server problem is too.
     private func answered<T>(else refusal: AppError, _ body: () async throws -> T) async throws -> T {
         do {
             return try await body()
@@ -190,12 +206,13 @@ public struct ServerAPI: Sendable {
     /// Error codes the server gives that are shown as they are (`error.<code>`).
     private static let shown: Set<String> = ["invalidPairingCode", "signInRequired", "pairingOtherAccount", "signInFailed", "signInExpired"]
 
-    private func call<T: Decodable>(_ method: String, _ path: String, token: String? = nil, body: Data? = nil, locale: String? = nil) async throws -> T {
+    /// `refusals`: what better-auth's error codes mean for this call, so that only a refusal of what the user typed is
+    /// shown as one.
+    private func call<T: Decodable>(
+        _ method: String, _ path: String, token: String? = nil, body: Data? = nil, locale: String? = nil, refusals: [String: AppError] = [:]
+    ) async throws -> T {
         var request = URLRequest(url: server.appending(path: path), timeoutInterval: 20)
         request.httpMethod = method
-        // The account goes by its bearer token. A session cookie kept from signing in would make the server's sign-in
-        // routes refuse a request without an Origin, as a browser's cross-site one.
-        request.httpShouldHandleCookies = false
         if let locale { request.setValue(locale, forHTTPHeaderField: "accept-language") }
         if let body {
             request.httpBody = body
@@ -211,8 +228,9 @@ public struct ServerAPI: Sendable {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
-            switch (status, code) {
+            let error = try? JSONDecoder().decode(ErrorBody.self, from: data)
+            if let refusal = error?.code.flatMap({ refusals[$0] }) { throw refusal }
+            switch (status, error?.error) {
             case (401, _): throw AppError.unauthorized
             case let (_, code?) where Self.shown.contains(code): throw AppError(code)
             default: throw AppError.server

@@ -175,7 +175,7 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
     const devices = await store.devicesOf(session.user.id);
     await store.deleteUser(session.user.id);
     // Computers sign in anew, anonymously, as they do whenever their device is removed.
-    for (const device of devices) hub.disconnect(device.id);
+    for (const device of devices) hub.disconnect(device.id, device.userId);
     return { ok: true };
   });
 

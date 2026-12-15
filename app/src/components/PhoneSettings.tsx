@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { QrCode, Smartphone, Trash2 } from "lucide-react";
 
-import { errorMessage, useT } from "../i18n";
+import { errorMessage, useI18n } from "../i18n";
 import { api, type OfflineSummary, type PhoneView } from "../lib/api";
 import { usePairing, usePhones } from "../lib/phones";
+import { day } from "../lib/usage";
 import { Confirm, type ConfirmSpec } from "./Confirm";
 
 /** 看一眼连接和手机的间隔：等手机扫码时要快一点。 */
@@ -11,7 +12,7 @@ const POLL_MS = 2000;
 
 /** 设置里的"手机"：连接状态、配对二维码、配好对的手机。 */
 export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
-  const t = useT();
+  const { t, locale } = useI18n();
   const { status, phones: listed, refresh } = usePhones(POLL_MS);
   const phones = listed ?? [];
   const { pairing, making, pair } = usePairing(listed, onError);
@@ -137,7 +138,11 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
               <Smartphone size={15} strokeWidth={1.75} className="phone-icon" />
               <span className="grow">
                 {phone.name}
-                <span className="settings-hint">{phone.online ? t("phone.onlineNow") : t("phone.offlineNow")}</span>
+                <span className="settings-hint">
+                  {phone.online ? t("phone.onlineNow") : t("phone.offlineNow")}
+                  {/* Two phones may have the same name: when each was paired tells an old one apart. */}
+                  {phone.pairedAt > 0 && ` · ${t("phone.pairedOn", { date: day(phone.pairedAt / 1000, locale) })}`}
+                </span>
               </span>
               <button className="icon-btn" title={t("phone.remove")} aria-label={t("phone.remove")} onClick={() => remove(phone)}>
                 <Trash2 size={14} strokeWidth={1.75} />

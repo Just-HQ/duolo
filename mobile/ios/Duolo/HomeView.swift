@@ -25,6 +25,10 @@ struct HomeView: View {
     @State private var newTask: NewTask?
     /// The keyboard is up: the tab bar steps aside so the input sits right on it.
     @State private var keyboard = false
+    /// Scrolling down the task list slides the tab bar away, a little back up brings it back.
+    @State private var barHidden = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The chat with Duolo Bot is the first tab unless the bot is turned off on the computer.
     private var botHome: Bool { model.overview?.dispatchDisabled == false }
@@ -55,10 +59,14 @@ struct HomeView: View {
             // The tab bar floats over the pages: what scrolls goes on under its glass.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !keyboard {
+                    let away = barHidden && !voiceOver
                     VStack(spacing: 0) {
                         if shown != .settings { NotificationReminder() }
                         HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
                     }
+                    .offset(y: away && !reduceMotion ? 160 : 0).opacity(away && reduceMotion ? 0 : 1)
+                    .allowsHitTesting(!away)
+                    .animation(.snappy(duration: 0.25), value: away)
                 }
             }
             .background(Palette.bg)
@@ -72,6 +80,9 @@ struct HomeView: View {
         .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
+        // Another tab, or back from a task: the tab bar is there again.
+        .onChange(of: shown) { barHidden = false }
+        .onChange(of: path) { barHidden = false }
         // Scheduled tasks turned off while their tab was open: on the task list, not back on them if they come back on.
         .onChange(of: model.overview?.automationsDisabled) { _, off in
             if off == true && tab == .automations { tab = .tasks }
@@ -122,7 +133,7 @@ struct HomeView: View {
         case _ where model.overview == nil:
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
         case .tasks:
-            TaskListView(open: open, newTask: { newTask = NewTask() })
+            TaskListView(open: open, newTask: { newTask = NewTask() }, barHidden: $barHidden)
         case .bot:
             if let bot = model.botRow {
                 // "All tasks" under the tasks at work means all of them, whatever project the list picked last.
@@ -181,7 +192,8 @@ private struct HomeTabBar: View {
             .frame(maxWidth: .infinity, minHeight: 58)
             .glass(Capsule())
         }
-        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 6)
+        // A little into the home indicator's space, as the system's own tab bar sits.
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, -20)
     }
 
     private func item(_ tab: HomeView.Tab) -> some View {
@@ -239,6 +251,43 @@ private struct HomeTabBar: View {
             return (t("tokens.title"), 0, nil)
         case .settings:
             return (t("settings.title"), 0, nil)
+        }
+    }
+}
+
+/// Scrolling a list down slides the tab bar away, scrolling a little back up (or reaching the top) brings it back. Reads
+/// the scroll position, which iOS 17 doesn't offer: there the tab bar stays.
+struct HidesTabBarOnScroll: ViewModifier {
+    @Binding var hidden: Bool
+    /// How far it went the same way since it last turned.
+    @State private var run: CGFloat = 0
+
+    private struct Spot: Equatable {
+        var y: CGFloat
+        var end: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: Spot.self) { geometry in
+                Spot(y: geometry.contentOffset.y + geometry.contentInsets.top,
+                     end: geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom - geometry.containerSize.height)
+            } action: { old, new in
+                // Near the top it shows; the bounce past either end isn't the reader turning back.
+                if new.y < 24 {
+                    run = 0
+                    hidden = false
+                    return
+                }
+                guard new.y <= new.end, old.y <= old.end else { return }
+                let step = new.y - old.y
+                if step == 0 { return }
+                if (step > 0) != (run > 0) { run = 0 }
+                run += step
+                if run > 24 { hidden = true } else if run < -24 { hidden = false }
+            }
+        } else {
+            content
         }
     }
 }

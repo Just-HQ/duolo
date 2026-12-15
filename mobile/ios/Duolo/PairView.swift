@@ -25,10 +25,13 @@ struct PairView: View {
             VStack(spacing: 8) {
                 Button(t("mobile.pair.scan")) { scanning = true }.buttonStyle(PrimaryButtonStyle())
                 Button(t("mobile.pair.paste"), action: paste).buttonStyle(SecondaryButtonStyle())
-                Button(t("access.title")) { access = true }.padding(.vertical, 6)
-                PrivacyPolicyLink()
+                HStack(spacing: 24) {
+                    Button(t("access.title")) { access = true }
+                    PrivacyPolicyLink()
+                }
+                .font(.app(14, relativeTo: .subheadline)).frame(maxWidth: .infinity, minHeight: 44).padding(.top, 16)
                 Text(t("mobile.pair.privacy")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.dim)
-                    .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 8)
+                    .multilineTextAlignment(.center).frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal, 24).padding(.bottom, 16)

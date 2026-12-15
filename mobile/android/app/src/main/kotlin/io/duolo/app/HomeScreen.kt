@@ -1,6 +1,21 @@
 package io.duolo.app
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.shadow
@@ -105,16 +120,30 @@ fun HomeScreen(
     val saved = rememberSaveableStateHolder()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    Column(Modifier.fillMaxSize().background(palette.bg)) {
+    // The task list runs on under the tab bar, and scrolling it down slides the bar away (a little back up brings it back);
+    // the other pages stop above it. Not with TalkBack, which needs the bar where it was.
+    val density = LocalDensity.current
+    var barHeight by remember { mutableIntStateOf(0) }
+    var barHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(shown) { barHidden = false }
+    val floats = shown == HomeTab.Tasks && !keyboard
+    val talkBack = LocalContext.current.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+    val slide by animateFloatAsState(if (floats && barHidden && !talkBack) barHeight.toFloat() else 0f, tween(250), label = "tabBar")
+    val threshold = with(density) { 24.dp.toPx() }
+    val hidesBar = remember(threshold) { HidesTabBarOnScroll(threshold) { barHidden = it } }
+    val barInset = with(density) { barHeight.toDp() }
+    Box(Modifier.fillMaxSize().background(palette.bg)) {
         // The tab bar takes the navigation bar's inset, so the page above it doesn't pad for it again.
         Box(
-            Modifier.weight(1f).fillMaxWidth().then(if (keyboard) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))
+            Modifier.fillMaxSize().then(if (keyboard) Modifier else Modifier.consumeWindowInsets(WindowInsets.navigationBars))
+                .padding(bottom = if (floats || keyboard) 0.dp else barInset)
+                .then(if (floats) Modifier.nestedScroll(hidesBar) else Modifier)
                 .swipeDownHidesKeyboard(keyboard) {
                     focusManager.clearFocus()
                     keyboardController?.hide()
                 },
         ) {
-            saved.SaveableStateProvider(shown.name) {
+            CompositionLocalProvider(LocalTabBarInset provides if (floats) barInset else 0.dp) { saved.SaveableStateProvider(shown.name) {
                 val bot = model.botRow
                 when {
                     shown == HomeTab.Settings -> SettingsScreen(addComputer, accounts)
@@ -133,10 +162,32 @@ fun HomeScreen(
                     })
                     else -> BotStartScreen()
                 }
+            } }
+        }
+        if (!keyboard) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { barHeight = it.height }.graphicsLayer { translationY = slide }) {
+                if (shown != HomeTab.Settings) NotificationReminder()
+                HomeTabBar(tabs, shown, choose)
             }
         }
-        if (!keyboard && shown != HomeTab.Settings) NotificationReminder()
-        if (!keyboard) HomeTabBar(tabs, shown, choose)
+    }
+}
+
+/** How much of the page's bottom the tab bar covers: the task list, which runs on under it, pads its end by this much. */
+val LocalTabBarInset = compositionLocalOf { 0.dp }
+
+/** Scrolling down slides the tab bar away, scrolling back up a little (or reaching the top) brings it back. */
+private class HidesTabBarOnScroll(private val threshold: Float, private val hide: (Boolean) -> Unit) : NestedScrollConnection {
+    /** How far it went the same way since it last turned; positive is on down the page. */
+    private var run = 0f
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        val step = -consumed.y
+        if (step == 0f) return Offset.Zero
+        if ((step > 0) != (run > 0)) run = 0f
+        run += step
+        if (run > threshold) hide(true) else if (run < -threshold) hide(false)
+        return Offset.Zero
     }
 }
 
@@ -170,7 +221,9 @@ private fun Modifier.swipeDownHidesKeyboard(keyboard: Boolean, hide: () -> Unit)
 @Composable
 private fun HomeTabBar(tabs: List<HomeTab>, shown: HomeTab, choose: (HomeTab) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(palette.bg).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
+        // A little into the navigation bar's space, as the system's own bottom bars sit.
+        Modifier.fillMaxWidth().background(palette.bg).padding(start = 16.dp, end = 16.dp, top = 6.dp)
+            .padding(bottom = (WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() - 4.dp).coerceAtLeast(0.dp)),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (HomeTab.Bot in tabs) {

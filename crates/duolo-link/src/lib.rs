@@ -1079,6 +1079,7 @@ impl Link {
             return Ok(());
         }
         let (token, _) = self.ready()?;
+        let mut gone = false;
         for (phone, id, body, collapse) in sealed {
             // Recheck for every recipient and auth retry. An HTTP request already in flight can finish.
             let pushed = self.with_token_retry(&token, |api, token| {
@@ -1089,9 +1090,14 @@ impl Link {
                 }
             });
             // One phone gone or one request failing doesn't keep the others' pushes back.
-            if let Err(err) = pushed {
-                eprintln!("link: cannot push to {phone}: {err:#}");
+            match pushed {
+                Err(err) if api_error(&err) == Some(&ApiError::Status(404)) => gone = true,
+                Err(err) => eprintln!("link: cannot push to {phone}: {err:#}"),
+                Ok(()) => {}
             }
+        }
+        if gone {
+            self.forget_gone(&token)?;
         }
         Ok(())
     }
@@ -1155,13 +1161,37 @@ impl Link {
     pub fn unpair(&self, id: &str) -> Result<()> {
         let (token, _) = self.ready()?;
         self.with_token_retry(&token, |api, token| api.remove_device(token, id))?;
+        self.forget(&[id.to_string()])
+    }
+
+    /// Forgets phones gone from the server (removed here, unlinked or signed out on the phone).
+    pub(crate) fn forget(&self, ids: &[String]) -> Result<()> {
         {
             let mut shared = self.shared();
-            shared.saved.phones.retain(|p| p.id != id);
-            shared.forget_phone(id);
+            shared.saved.phones.retain(|p| !ids.contains(&p.id));
+            for id in ids {
+                shared.forget_phone(id);
+            }
         }
-        self.inner.outbox.forget_pushes(id);
+        for id in ids {
+            self.inner.outbox.forget_pushes(id);
+        }
         self.save()
+    }
+
+    /// A push to a phone the server didn't know: asks which phones it still has and forgets the others. Asked rather
+    /// than taken from the 404 alone, which a gateway in the way could answer too.
+    fn forget_gone(&self, token: &str) -> Result<()> {
+        let (_, devices) = self.with_token_retry(token, |api, token| api.devices(token))?;
+        let gone: Vec<String> = {
+            let shared = self.shared();
+            shared.saved.phones.iter().filter(|p| !devices.iter().any(|d| d.id == p.id)).map(|p| p.id.clone()).collect()
+        };
+        if gone.is_empty() {
+            return Ok(());
+        }
+        self.log(&format!("forgot {} phone(s) gone from the server", gone.len()));
+        self.forget(&gone)
     }
 
     /// 确保有令牌、这台电脑登记过，返回令牌和设备编号。
@@ -2268,6 +2298,82 @@ mod tests {
         assert!(request.starts_with("POST /v1/push "));
         socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n{\"sent\":true}").unwrap();
         sender.join().unwrap().unwrap();
+    }
+
+    /// A push the server answers 404 (the phone signed out while this computer was connected): the server is asked
+    /// which phones it still has, and the others are forgotten.
+    #[test]
+    fn a_phone_gone_from_the_server_is_forgotten() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut link = offline_link(dir.path());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Arc::get_mut(&mut link.inner).unwrap().options.server = format!("http://{}", listener.local_addr().unwrap());
+        {
+            let mut shared = link.shared();
+            shared.token = Some("test-token".into());
+            shared.saved.device = "desktop".into();
+            for id in ["gone", "kept"] {
+                shared.saved.phones.push(PhoneRecord { id: id.into(), ..PhoneRecord::default() });
+                shared.channels.insert(id.into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            }
+        }
+        let server = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for _ in 0..3 {
+                let (socket, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body = String::from_utf8(body).unwrap();
+                let (status, reply) = if request.starts_with("GET /v1/devices ") {
+                    (
+                        "200 OK",
+                        r#"{"me":"desktop","devices":[{"id":"desktop","name":"Mac","platform":"mac","publicKey":"","online":true},{"id":"kept","name":"iPhone","platform":"ios","publicKey":"","online":false}]}"#,
+                    )
+                } else if serde_json::from_str::<serde_json::Value>(&body).unwrap()["to"] == "gone" {
+                    ("404 Not Found", r#"{"error":"notFound"}"#)
+                } else {
+                    ("200 OK", r#"{"sent":true}"#)
+                };
+                write!(
+                    &socket,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                )
+                .unwrap();
+                asked.push(request.split(' ').take(2).collect::<Vec<_>>().join(" "));
+            }
+            asked
+        });
+        let notice = Notice {
+            task: duolo_core::TaskId(1),
+            project: "test".into(),
+            title: "Test task".into(),
+            state: duolo_core::wire::TaskState::NeedsYou,
+            text: "Ready".into(),
+            ..Notice::default()
+        };
+        let generation = link.inner.remote_generation.load(Ordering::SeqCst);
+        link.push(vec![notice], generation).unwrap();
+        assert_eq!(server.join().unwrap(), ["POST /v1/push", "POST /v1/push", "GET /v1/devices"]);
+        assert_eq!(link.phones().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["kept"]);
+        assert!(!link.shared().channels.contains_key("gone"));
     }
 
     /// 执行中重发的不再执行；执行中的记录存进 `link.json`，电脑重启后重发的建任务去找回，别的回"不确定"。

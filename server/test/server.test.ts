@@ -402,6 +402,26 @@ describe("Duolo server", () => {
     await mac.closeAndWait();
   });
 
+  it("tells the user's other devices, on any instance, that a device was removed", async () => {
+    const pairing = await call("/v1/pairings", { token: macToken, method: "POST" });
+    const claim = await call("/v1/pairings/claim", {
+      body: { code: pairing.json.code, device: { name: "iPhone 2", platform: "ios", publicKey: key("q") } },
+    });
+    const otherId = claim.json.device.id;
+    const mac = new Client(macToken, wsOther);
+    await mac.waitFor((m) => m.type === "hello", "mac hello");
+    const phone = new Client(phoneToken, wsBase);
+    await phone.waitFor((m) => m.type === "hello", "phone hello");
+
+    // The phone signs out: it removes itself.
+    const res = await call(`/v1/devices/${otherId}`, { token: claim.json.token, method: "DELETE" });
+    expect(res.json).toEqual({ ok: true });
+    expect(await mac.waitFor((m) => m.type === "removed", "removed elsewhere")).toEqual({ type: "removed", device: otherId });
+    expect(await phone.waitFor((m) => m.type === "removed", "removed here")).toEqual({ type: "removed", device: otherId });
+    await phone.closeAndWait();
+    await mac.closeAndWait();
+  });
+
   it("says a device is gone when the instance it was on closes", async () => {
     const mac = new Client(macToken, wsBase);
     await mac.waitFor((m) => m.type === "hello", "mac hello");

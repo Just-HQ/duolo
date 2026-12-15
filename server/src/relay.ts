@@ -16,6 +16,7 @@
 //   { type: "message", id, from, body, at }
 //   { type: "sent", id }              服务器已经收下（对方可能还离线，上线后补发）。
 //   { type: "presence", device, online }
+//   { type: "removed", device }       That device of the account was removed (unlinked, signed out): forget it.
 //   { type: "pong", at } / { type: "error", code, id? }
 //     `at` in a pong: the server's time (Unix ms), for a device to tell how far its own clock is off.
 //
@@ -86,7 +87,8 @@ export type BusEvent =
   | { kind: "presence"; user: string; device: string; online: boolean; instance?: string }
   /** Every `presenceMs` (and answering a rollcall): the devices connected to `instance`, still there. */
   | { kind: "present"; instance: string; devices: { user: string; device: string }[] }
-  | { kind: "disconnect"; device: string; code: number; reason: string }
+  /** `user`: whose device was removed (code 4401), for its peers there to forget it; older servers leave it out. */
+  | { kind: "disconnect"; device: string; code: number; reason: string; user?: string }
   /** 刚开始监听的实例点名：别的实例把自己连着的设备重新报一遍在线。 */
   | { kind: "rollcall" };
 
@@ -381,11 +383,19 @@ export class Hub {
     send(conn.socket, message);
   }
 
-  /** 设备被解除（或退出登录）：断开它的连接，连在别的实例上的也断开。 */
-  disconnect(deviceId: string) {
+  /** A device of `userId` was removed (unlinked, signed out): its connection closes, here or on another instance, and
+   * the user's other devices learn it is gone (a computer would list it until it next connects). */
+  disconnect(deviceId: string, userId: string) {
     this.targets.delete(deviceId);
     this.sockets.get(deviceId)?.socket.close(4401, "unlinked");
-    this.bus?.publish({ kind: "disconnect", device: deviceId, code: 4401, reason: "unlinked" });
+    this.tellRemoved(userId, deviceId);
+    this.bus?.publish({ kind: "disconnect", device: deviceId, code: 4401, reason: "unlinked", user: userId });
+  }
+
+  private tellRemoved(user: string, device: string) {
+    for (const conn of this.sockets.values()) {
+      if (conn.device.userId === user && conn.device.id !== device) send(conn.socket, { type: "removed", device });
+    }
   }
 
   /** The device moved to another user (an anonymous one taken into an account): it connects again, to be known as
@@ -440,6 +450,7 @@ export class Hub {
         return;
       case "disconnect": {
         if (event.code === 4401 || event.code === CLOSE_MOVED) this.targets.delete(event.device);
+        if (event.code === 4401 && event.user) this.tellRemoved(event.user, event.device);
         const conn = this.sockets.get(event.device);
         if (!conn) return;
         // 被别处的新连接顶掉：先摘掉，关闭时不再广播"离线"（它在别处在线）。

@@ -193,7 +193,7 @@ export async function buildApp({
     const ctx = await auth.$context;
     await ctx.internalAdapter.deleteSession(await sessionToken(pool, target.sessionId));
     await store.deleteDevice(target.id);
-    hub.disconnect(target.id);
+    hub.disconnect(target.id, target.userId);
     return { ok: true };
   });
 

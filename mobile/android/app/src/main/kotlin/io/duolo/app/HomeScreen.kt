@@ -1,6 +1,13 @@
 package io.duolo.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,7 +25,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.draw.clip
@@ -60,12 +66,12 @@ import io.duolo.app.core.LocalhostTarget
 import kotlin.math.abs
 
 /** The tabs along the bottom of the home screen. */
-enum class HomeTab { Bot, Tasks, Automations, Settings }
+enum class HomeTab { Bot, Tasks, Automations, Tokens, Settings }
 
 /**
- * The home screen (docs/mobile.md): four tabs along the bottom, the chat with Duolo Bot, the task list, the scheduled tasks
- * and settings. A task opens over them, and back returns to the tab. With the bot turned off on the computer there is no
- * Bot tab, and with scheduled tasks turned off no tab for them.
+ * The home screen (docs/mobile.md): tabs along the bottom, the chat with Duolo Bot, the task list, the scheduled tasks, the
+ * tokens used and settings. A task opens over them, and back returns to the tab. With the bot turned off on the computer
+ * there is no Bot tab, with scheduled tasks turned off no tab for them, and with its token usage plugin off none for tokens.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -78,12 +84,18 @@ fun HomeScreen(
     val botHome = overview?.dispatchDisabled == false
     // Scheduled tasks once the computer says they are on, as the bot's tab.
     val tabs = listOfNotNull(
-        HomeTab.Bot.takeIf { botHome }, HomeTab.Tasks, HomeTab.Automations.takeIf { overview?.automationsDisabled == false }, HomeTab.Settings,
+        HomeTab.Bot.takeIf { botHome }, HomeTab.Tasks, HomeTab.Automations.takeIf { overview?.automationsDisabled == false },
+        HomeTab.Tokens.takeIf { model.tokenUsageOn }, HomeTab.Settings,
     )
     // Scheduled tasks turned off while their tab was open: on the task list, not back on them if they come back on.
     val automationsOff = overview?.automationsDisabled == true
     LaunchedEffect(automationsOff) {
         if (automationsOff && tab == HomeTab.Automations) choose(HomeTab.Tasks)
+    }
+    // The same for the tokens, when the computer's token usage plugin is turned off.
+    val tokensOff = overview != null && !model.tokenUsageOn
+    LaunchedEffect(tokensOff) {
+        if (tokensOff && tab == HomeTab.Tokens) choose(HomeTab.Tasks)
     }
     // Bot's tab is the task list while the bot is off.
     val shown = if (tab in tabs) tab else HomeTab.Tasks
@@ -106,6 +118,7 @@ fun HomeScreen(
                 val bot = model.botRow
                 when {
                     shown == HomeTab.Settings -> SettingsScreen(addComputer, accounts)
+                    shown == HomeTab.Tokens -> TokensScreen()
                     shown == HomeTab.Automations -> AutomationsScreen { id ->
                         // A run of another project's: back on all projects, so the list shows it.
                         model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
@@ -149,63 +162,86 @@ private fun Modifier.swipeDownHidesKeyboard(keyboard: Boolean, hide: () -> Unit)
 }
 
 /**
- * The tabs along the bottom. Only the first carries a number: what waits for you (the "N to confirm" above Duolo Bot's
- * input, or the tasks that need you while the bot is off). Scheduled tasks get a dot when one wants a look.
+ * The tabs along the bottom (docs/design/mobile-tabbar): Duolo Bot on its own on the left, the others joined in one capsule,
+ * icons only, floating over the page with a hairline and a shadow. The one shown is green on a faint capsule. Only the
+ * first carries a number: what waits for you (the "N to confirm" above Duolo Bot's input, or the tasks that need you while
+ * the bot is off). Scheduled tasks get a dot when one wants a look.
  */
 @Composable
 private fun HomeTabBar(tabs: List<HomeTab>, shown: HomeTab, choose: (HomeTab) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(palette.bg).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (HomeTab.Bot in tabs) {
+            Box(Modifier.size(58.dp).glass(CircleShape), Alignment.Center) { TabItem(HomeTab.Bot, tabs, shown, choose, Modifier.fillMaxSize()) }
+        }
+        Row(Modifier.weight(1f).height(58.dp).glass(RoundedCornerShape(29.dp)).padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            tabs.filter { it != HomeTab.Bot }.forEach { TabItem(it, tabs, shown, choose, Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun TabItem(tab: HomeTab, tabs: List<HomeTab>, shown: HomeTab, choose: (HomeTab) -> Unit, modifier: Modifier) {
     val model = LocalModel.current
     val t = model.t
-    Column(Modifier.fillMaxWidth().background(palette.bg)) {
-        HorizontalDivider(thickness = 0.5.dp, color = palette.line)
-        // The whole width in equal parts, as the system's own tab bar (WeChat's) has them.
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 6.dp, bottom = 4.dp)) {
-            tabs.forEach { tab ->
-                val on = tab == shown
-                val color = if (on) palette.greenText else palette.dim
-                val (label, count, note) = when (tab) {
-                    HomeTab.Bot -> model.botPending.size.let { n -> Triple(t("mobile.menu.bot"), n, if (n > 0) t("bot.pendingCount", "n" to n) else null) }
-                    HomeTab.Tasks -> (if (tab == tabs.first()) model.rows.count { it.group == TaskRow.Group.Attention } else 0)
-                        .let { n -> Triple(t("mobile.menu.tasks"), n, if (n > 0) t("mobile.crew.attention", "count" to n) else null) }
-                    HomeTab.Automations -> model.automationsNeedingLook
-                        .let { n -> Triple(t("automation.title"), 0, if (n > 0) t("sidebar.needsYou", "count" to n) else null) }
-                    HomeTab.Settings -> Triple(t("settings.title"), 0, null)
-                }
-                Column(
-                    Modifier.weight(1f).defaultMinSize(minHeight = 48.dp).clickable(role = Role.Tab) { choose(tab) }
-                        .semantics(mergeDescendants = true) {
-                            selected = on
-                            note?.let { stateDescription = it }
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
+    val on = tab == shown
+    val color = if (on) palette.green else palette.tabIcon
+    val (label, count, note) = when (tab) {
+        HomeTab.Bot -> model.botPending.size.let { n -> Triple(t("mobile.menu.bot"), n, if (n > 0) t("bot.pendingCount", "n" to n) else null) }
+        HomeTab.Tasks -> (if (tab == tabs.first()) model.rows.count { it.group == TaskRow.Group.Attention } else 0)
+            .let { n -> Triple(t("mobile.menu.tasks"), n, if (n > 0) t("mobile.crew.attention", "count" to n) else null) }
+        HomeTab.Automations -> model.automationsNeedingLook
+            .let { n -> Triple(t("automation.title"), 0, if (n > 0) t("sidebar.needsYou", "count" to n) else null) }
+        HomeTab.Tokens -> Triple(t("tokens.title"), 0, null)
+        HomeTab.Settings -> Triple(t("settings.title"), 0, null)
+    }
+    Box(
+        modifier.height(48.dp).clip(CircleShape)
+            .then(if (on && tab != HomeTab.Bot) Modifier.background(palette.text.copy(alpha = 0.08f)) else Modifier)
+            .clickable(role = Role.Tab) { choose(tab) }
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                selected = on
+                note?.let { stateDescription = it }
+            },
+        Alignment.Center,
+    ) {
+        Box(Modifier.size(24.dp), Alignment.Center) {
+            when (tab) {
+                HomeTab.Bot -> DuoloGlyph(26.dp, color)
+                HomeTab.Tasks -> Icon(R.drawable.ic_check_circle, size = 22.dp, tint = color)
+                HomeTab.Automations -> Icon(R.drawable.ic_clock, size = 22.dp, tint = color)
+                HomeTab.Tokens -> Icon(R.drawable.ic_chart, size = 24.dp, tint = color)
+                HomeTab.Settings -> Icon(R.drawable.ic_gear, size = 22.dp, tint = color)
+            }
+            if (count > 0) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-8).dp).wrapContentSize(unbounded = true)
+                        .defaultMinSize(18.dp, 18.dp).clip(RoundedCornerShape(9.dp)).background(palette.wait).padding(horizontal = 5.dp),
+                    Alignment.Center,
                 ) {
-                    Box(Modifier.size(24.dp), Alignment.Center) {
-                        when (tab) {
-                            HomeTab.Bot -> DuoloGlyph(22.dp, color)
-                            HomeTab.Tasks -> Icon(R.drawable.ic_check_circle, size = 22.dp, tint = color)
-                            HomeTab.Automations -> Icon(R.drawable.ic_clock, size = 22.dp, tint = color)
-                            HomeTab.Settings -> Icon(R.drawable.ic_gear, size = 22.dp, tint = color)
-                        }
-                        if (count > 0) {
-                            Box(
-                                Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-6).dp).wrapContentSize(unbounded = true)
-                                    .defaultMinSize(18.dp, 18.dp).clip(RoundedCornerShape(9.dp)).background(palette.wait).padding(horizontal = 5.dp),
-                                Alignment.Center,
-                            ) {
-                                Text(
-                                    if (count > 99) "99+" else "$count", color = palette.bg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                                    lineHeight = 13.sp, maxLines = 1,
-                                )
-                            }
-                        } else if (note != null) {
-                            Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-1).dp).size(8.dp).clip(CircleShape).background(palette.wait))
-                        }
-                    }
-                    Label(label, size = 10.sp, weight = FontWeight.Medium, color = color, maxLines = 1)
+                    Text(
+                        if (count > 99) "99+" else "$count", color = palette.bg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        lineHeight = 13.sp, maxLines = 1,
+                    )
                 }
+            } else if (note != null) {
+                Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-1).dp).size(8.dp).clip(CircleShape).background(palette.wait))
             }
         }
     }
+}
+
+/** The tab bar's glass: Compose can't blur what is behind, so a translucent fill, a hairline and a shadow (as designed). */
+@Composable
+private fun Modifier.glass(shape: Shape): Modifier {
+    val dark = palette.bg.luminance() < 0.5f
+    val fill = if (dark) Color(0xFF262A32).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.92f)
+    val line = if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+    return shadow(if (dark) 12.dp else 10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+        .clip(shape).background(fill).border(0.5.dp, line, shape)
 }
 
 /**

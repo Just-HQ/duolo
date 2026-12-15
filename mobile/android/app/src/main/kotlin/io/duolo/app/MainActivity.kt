@@ -178,6 +178,7 @@ private fun MainScreens(debugRoute: String?) {
         when (debugRoute) {
             "list" -> tab = HomeTab.Tasks
             "settings" -> tab = HomeTab.Settings
+            "tokens" -> tab = HomeTab.Tokens
             else -> debugRoute.removePrefix("review/").toLongOrNull()?.let(model::openReview)
                 ?: nav.navigate(debugRoute) { launchSingleTop = true }
         }

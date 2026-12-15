@@ -84,6 +84,8 @@ data class Palette(
     /** 状态色，参照 GitHub（Primer）：浅色主题暗一档、深色主题亮一档；状态图标和状态文字用同一组，和电脑一致。 */
     val wait: Color, val bad: Color, val write: Color, val review: Color, val gray: Color,
     val green: Color = Color(0xFF07C160),
+    /** The tab bar's icons not shown: brighter than [dim] in the dark, over the glass (docs/design/mobile-tabbar). */
+    val tabIcon: Color = gray,
 ) {
     /** This palette with the theme's colors (name → `0xRRGGBB`) in place of the built-in ones. */
     fun with(colors: Map<String, Long>): Palette {
@@ -93,7 +95,7 @@ data class Palette(
             text = pick("text", text), muted = pick("muted", muted), dim = pick("dim", dim), line = pick("line", line),
             onGreen = pick("onGreen", onGreen), greenText = pick("greenText", greenText), greenSoft = pick("greenSoft", greenSoft),
             wait = pick("wait", wait), bad = pick("bad", bad), write = pick("write", write), review = pick("review", review),
-            gray = pick("gray", gray), green = pick("green", green),
+            gray = pick("gray", gray), green = pick("green", green), tabIcon = pick("tabIcon", tabIcon),
         )
     }
 
@@ -108,7 +110,7 @@ data class Palette(
             bg = Color(0xFF161616), raised = Color(0xFF222222), bubble = Color(0xFF262626), button = Color(0xFF2E2E2E), text = Color(0xFFE4E4E4),
             muted = Color(0xFFA3A3A3), dim = Color(0xFF8C8C8C), line = Color(0xFF2A2A2A), onGreen = Color(0xFF04210F), greenText = Color(0xFF07C160),
             greenSoft = Color(0xFF14301F), wait = Color(0xFFD29922), bad = Color(0xFFF85149), write = Color(0xFF4493F8), review = Color(0xFFAB7DF8),
-            gray = Color(0xFF9198A1),
+            gray = Color(0xFF9198A1), tabIcon = Color(0xFFD1D7E0),
         )
     }
 }

@@ -28,6 +28,8 @@ public enum Feature {
     public static let overviewAck = "overview_ack"
     /// Answers a heartbeat's `sync` with only the rev with `DesktopMessage.syncAgain` when it isn't the one last sent.
     public static let syncAgain = "sync_again"
+    /// The tokens the agents used (`PhoneMessage.tokenUsage`); only while the computer's token usage plugin is on.
+    public static let tokenUsage = "token_usage"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

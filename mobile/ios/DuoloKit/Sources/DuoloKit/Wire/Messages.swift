@@ -417,6 +417,9 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     /// The agents' accounts and usage; `force` asks the providers again, `request` names it for its answers
     /// (`AccountsOverview.request`). Needs `Feature.accounts`.
     case accounts(force: Bool = false, request: String? = nil)
+    /// The tokens the agents used in the last `days` days, the days starting `offset` minutes from UTC; `request` names
+    /// it for its answer. Needs `Feature.tokenUsage`.
+    case tokenUsage(days: Int, offset: Int, request: String? = nil)
     /// The files a task changed. Needs `Feature.changes`.
     case changes(task: Int64)
     /// One file's diff; `from` and `to` are the `ChangesOverview`'s. Needs `Feature.changes`.
@@ -436,7 +439,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
 
     private enum Keys: String, CodingKey {
         case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath, rows, project
-        case before, beforeId, limit, older, olderStates, olderIssues
+        case before, beforeId, limit, older, olderStates, olderIssues, days, offset
     }
 
     /// Task states by id, with how many issues each found (`issues`, by id).
@@ -462,6 +465,10 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case "review_round": self = .reviewRound(task: try c.decode(Int64.self, forKey: .task), round: try c.decode(Int.self, forKey: .round))
         case "accounts":
             self = .accounts(force: try c.decodeIfPresent(Bool.self, forKey: .force) ?? false, request: try c.decodeIfPresent(String.self, forKey: .request))
+        case "token_usage":
+            self = .tokenUsage(
+                days: try c.decode(Int.self, forKey: .days), offset: try c.decodeIfPresent(Int.self, forKey: .offset) ?? 0,
+                request: try c.decodeIfPresent(String.self, forKey: .request))
         case "changes": self = .changes(task: try c.decode(Int64.self, forKey: .task))
         case "task_page":
             self = .taskPage(
@@ -531,6 +538,11 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
             try c.encode("accounts", forKey: .type)
             if force { try c.encode(true, forKey: .force) }
             try c.encodeIfPresent(request, forKey: .request)
+        case .tokenUsage(let days, let offset, let request):
+            try c.encode("token_usage", forKey: .type)
+            try c.encode(days, forKey: .days)
+            try c.encode(offset, forKey: .offset)
+            try c.encodeIfPresent(request, forKey: .request)
         case .changes(let task):
             try c.encode("changes", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -569,6 +581,8 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case reviewRound(task: Int64, round: Int, review: ReviewOverview?, output: String, unavailable: Bool)
     /// The agents' accounts and usage; keep the one with the latest `at`.
     case accounts(AccountsOverview)
+    /// The tokens the agents used (`PhoneMessage.tokenUsage`).
+    case tokenUsage(TokenReport)
     /// The files a task changed, or the error code saying why they couldn't be read.
     case changes(task: Int64, changes: ChangesOverview?, error: String?)
     /// One file's diff (`path` and `to` as asked), or the error code saying why it couldn't be read.
@@ -614,6 +628,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
                 review: try c.decodeIfPresent(ReviewOverview.self, forKey: .review), output: try c.decodeIfPresent(String.self, forKey: .output) ?? "",
                 unavailable: try c.decodeIfPresent(Bool.self, forKey: .unavailable) ?? false)
         case "accounts": self = .accounts(try AccountsOverview(from: decoder))
+        case "token_usage": self = .tokenUsage(try TokenReport(from: decoder))
         case "changes":
             self = .changes(
                 task: try c.decode(Int64.self, forKey: .task), changes: try c.decodeIfPresent(ChangesOverview.self, forKey: .changes),

@@ -246,6 +246,9 @@ final class AppModel {
             // Answers may cross: the one put together last wins.
             if next.at >= accounts?.at ?? 0 { accounts = next }
             settleAccountsRefresh(next)
+        case .tokenUsage(let report):
+            if report.at >= tokenReports[report.days]?.at ?? 0 { tokenReports[report.days] = report }
+            tokenLoading.remove(report.days)
         case .forked(let from, let to):
             if opened?.id == from { forkedTask = to }
         case .roundUnavailable(let task, let round):
@@ -801,6 +804,22 @@ final class AppModel {
 
     func diff(_ task: Int64, _ changes: ChangesOverview, _ file: FileChangeOverview) -> Loaded<FileDiffOverview>? {
         diffs[DiffKey(task: task, path: file.path, to: changes.to)]
+    }
+
+    // MARK: Token usage
+
+    /// The tokens the computer's agents used, by the period asked (in days), the latest the computer sent.
+    private(set) var tokenReports: [Int: TokenReport] = [:]
+    /// The periods asked and not answered yet.
+    private(set) var tokenLoading: Set<Int> = []
+    /// The computer can say how many tokens its agents used (its token usage plugin is on): the token tab is there.
+    var tokenUsageOn: Bool { overview?.features.contains(Feature.tokenUsage) == true }
+
+    /// Asks the computer for the tokens used in the last `days` days (1: the last 24 hours, by the hour).
+    func loadTokenUsage(days: Int) async {
+        guard let engine, tokenUsageOn else { return }
+        tokenLoading.insert(days)
+        if await !engine.requestTokenUsage(days: days, request: UUID().uuidString) { tokenLoading.remove(days) }
     }
 
     // MARK: Accounts

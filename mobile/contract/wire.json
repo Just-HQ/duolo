@@ -123,6 +123,7 @@
     { "name": "accounts", "json": { "v": 1, "type": "accounts" } },
     { "name": "accounts checked again", "json": { "v": 1, "type": "accounts", "force": true } },
     { "name": "accounts checked again, named", "json": { "v": 1, "type": "accounts", "force": true, "request": "r-7" } },
+    { "name": "token usage", "json": { "v": 1, "type": "token_usage", "days": 7, "offset": 480, "request": "t-1" } },
     { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4 } },
     { "name": "file diff", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/order.rs" } },
     { "name": "file diff of a renamed file", "json": { "v": 1, "type": "file_diff", "task": 4, "from": "a1b2c3", "to": "d4e5f6", "path": "src/cart.rs", "oldPath": "src/basket.rs" } },
@@ -378,6 +379,32 @@
     },
     { "name": "accounts checked, answering a named request", "json": { "v": 1, "type": "accounts", "at": 1795370000000, "autoSwitch": true, "agents": [], "request": "r-7", "checked": true } },
     { "name": "accounts of a computer that can't read usage", "json": { "v": 1, "type": "accounts", "at": 1795370000000, "autoSwitch": false, "agents": [] } },
+    {
+      "name": "token usage",
+      "json": {
+        "v": 1,
+        "type": "token_usage",
+        "at": 1795370000000,
+        "days": 2,
+        "hourly": false,
+        "total": { "input": 300, "cacheRead": 9000, "cacheWrite": 500, "output": 200 },
+        "sessions": 12,
+        "agents": [
+          { "agent": "claude", "name": "Claude", "color": "#d97757", "tokens": { "input": 200, "cacheRead": 7000, "cacheWrite": 400, "output": 150 }, "sessions": 9 },
+          { "agent": "codex", "name": "Codex", "tokens": { "input": 100, "cacheRead": 2000, "cacheWrite": 100, "output": 50 }, "sessions": 3 }
+        ],
+        "models": [
+          { "model": "claude-opus-5-5", "agent": "claude", "tokens": { "input": 200, "cacheRead": 7000, "cacheWrite": 400, "output": 150 } },
+          { "model": "gpt-5.5", "agent": "codex", "tokens": { "input": 100, "cacheRead": 2000, "cacheWrite": 100, "output": 50 } }
+        ],
+        "buckets": [
+          { "start": 1795248000, "agents": [3000, 0] },
+          { "start": 1795334400, "agents": [4750, 2250] }
+        ],
+        "request": "t-1"
+      }
+    },
+    { "name": "token usage nobody asked by name", "json": { "v": 1, "type": "token_usage", "at": 1795370000000, "days": 1, "hourly": true, "total": { "input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 0 }, "sessions": 0, "agents": [], "models": [], "buckets": [] } },
     { "name": "changes", "json": { "v": 1, "type": "changes", "task": 4, "changes": { "from": "a1b2c3", "to": "d4e5f6", "files": [
       { "path": "src/order.rs", "kind": "modified", "insertions": 12, "deletions": 3 },
       { "path": "src/cart.rs", "oldPath": "src/basket.rs", "kind": "renamed", "insertions": 1, "deletions": 1 },

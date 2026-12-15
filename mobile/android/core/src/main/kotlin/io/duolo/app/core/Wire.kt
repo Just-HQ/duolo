@@ -339,6 +339,57 @@ data class TaskOverview(
     val v: String = "",
 )
 
+/** Tokens by kind (crates/duolo-core/src/tokens.rs `Tokens`): [input] is what wasn't read from the cache. */
+@Serializable
+data class Tokens(
+    val input: Long = 0,
+    val cacheRead: Long = 0,
+    val cacheWrite: Long = 0,
+    val output: Long = 0,
+) {
+    val total: Long get() = input + cacheRead + cacheWrite + output
+}
+
+/** The tokens a computer's agents used in a period (`TokenReport`), as the token tab shows it. */
+@Serializable
+data class TokenReport(
+    /** When the computer put it together (Unix milliseconds). */
+    val at: Long = 0,
+    val days: Int = 0,
+    /** The buckets are hours (the last 24), not days. */
+    val hourly: Boolean = false,
+    val total: Tokens = Tokens(),
+    val sessions: Int = 0,
+    /** The most first. */
+    val agents: List<AgentTokens> = emptyList(),
+    /** The most first. */
+    val models: List<ModelTokens> = emptyList(),
+    /** Oldest first, each with every agent's total in [agents]' order. */
+    val buckets: List<TokenBucket> = emptyList(),
+    /** The request it answers ([PhoneMessage.TokenUsage.request]). */
+    val request: String? = null,
+)
+
+@Serializable
+data class AgentTokens(
+    val agent: String,
+    val name: String = agent,
+    /** Its brand color (`#d97757`), when its plugin says. */
+    val color: String? = null,
+    val tokens: Tokens = Tokens(),
+    val sessions: Int = 0,
+)
+
+@Serializable
+data class ModelTokens(val model: String, val agent: String, val tokens: Tokens = Tokens())
+
+@Serializable
+data class TokenBucket(
+    /** Its start (Unix seconds). */
+    val start: Long,
+    val agents: List<Long> = emptyList(),
+)
+
 /** The accounts of a computer's agents and their usage (crates/duolo-core/src/wire.rs `AccountsOverview`). */
 @Serializable
 data class AccountsOverview(
@@ -999,6 +1050,17 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
     ) : PhoneMessage
 
+    /** The tokens the agents used in the last [days] days, the days starting [offset] minutes from UTC; [request] names
+     *  it for its answer. Needs [Feature.TOKEN_USAGE]. */
+    @Serializable
+    @SerialName("token_usage")
+    @OptIn(ExperimentalSerializationApi::class)
+    data class TokenUsage(
+        val days: Int,
+        val offset: Int = 0,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
+    ) : PhoneMessage
+
     /** The files a task changed. Needs [Feature.CHANGES]. */
     @Serializable
     @SerialName("changes")
@@ -1048,6 +1110,9 @@ sealed interface DesktopMessage {
 
     /** The agents' accounts and usage; keep the one with the latest `at`. */
     data class Accounts(val accounts: AccountsOverview) : DesktopMessage
+
+    /** The tokens the agents used ([PhoneMessage.TokenUsage]). */
+    data class TokenUsage(val report: TokenReport) : DesktopMessage
 
     /** The files a task changed, or the error code saying why they couldn't be read. */
     data class Changes(val task: Long, val changes: ChangesOverview?, val error: String?) : DesktopMessage
@@ -1102,6 +1167,7 @@ sealed interface DesktopMessage {
                     (o["unavailable"] as? JsonPrimitive)?.booleanOrNull ?: false,
                 )
                 "accounts" -> Accounts(WireJson.decodeFromJsonElement(o))
+                "token_usage" -> TokenUsage(WireJson.decodeFromJsonElement(o))
                 "changes" -> Changes(
                     number("task"), o["changes"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<ChangesOverview>(it) },
                     (o["error"] as? JsonPrimitive)?.contentOrNull,

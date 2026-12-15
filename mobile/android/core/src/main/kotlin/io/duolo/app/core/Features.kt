@@ -33,6 +33,9 @@ object Feature {
 
     /** Answers a heartbeat's `sync` with only the rev with [DesktopMessage.SyncAgain] when it isn't the one last sent. */
     const val SYNC_AGAIN = "sync_again"
+
+    /** The tokens the agents used ([PhoneMessage.TokenUsage]); only while the computer's token usage plugin is on. */
+    const val TOKEN_USAGE = "token_usage"
 }
 
 /** What this phone can read beyond the first version, told to the computer with every sync. */

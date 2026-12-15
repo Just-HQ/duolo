@@ -29,6 +29,8 @@ public actor SyncEngine {
         case failure(AppError)
         /// The computer's accounts and usage (`PhoneMessage.accounts`); a newer one may follow once it has checked.
         case accounts(AccountsOverview)
+        /// The tokens the computer's agents used (`PhoneMessage.tokenUsage`).
+        case tokenUsage(TokenReport)
         /// A handoff made task `to` from task `from` (`HandoffMode.fork`).
         case forked(from: Int64, to: Int64)
         /// An earlier review round asked for couldn't be had now: the host the task is on wasn't reachable.
@@ -627,6 +629,8 @@ public actor SyncEngine {
             }
         case .accounts(let accounts):
             emit(.accounts(accounts))
+        case .tokenUsage(let report):
+            emit(.tokenUsage(report))
         case .changes(let task, let changes, let error):
             emit(.changes(task: task, changes: changes, error: error))
         case .fileDiff(let task, let path, let to, let diff, let error):
@@ -755,6 +759,16 @@ public actor SyncEngine {
     public func requestAccounts(force: Bool = false, request named: String? = nil) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
         await request(.accounts(force: force, request: named))
+        return true
+    }
+
+    /// Asks for the tokens the agents used in the last `days` days, the days starting at this phone's midnight (they
+    /// arrive as `.tokenUsage`). False while the computer is away.
+    @discardableResult
+    public func requestTokenUsage(days: Int, request named: String? = nil) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        let offset = TimeZone.current.secondsFromGMT() / 60
+        await request(.tokenUsage(days: days, offset: offset, request: named))
         return true
     }
 

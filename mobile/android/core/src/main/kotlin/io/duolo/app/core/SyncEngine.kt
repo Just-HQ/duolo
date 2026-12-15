@@ -97,6 +97,9 @@ class SyncEngine(
         /** The computer's accounts and usage ([PhoneMessage.Accounts]); a newer one may follow once it has checked. */
         data class Accounts(val accounts: AccountsOverview) : Change
 
+        /** The tokens the computer's agents used ([PhoneMessage.TokenUsage]). */
+        data class TokenUsage(val report: TokenReport) : Change
+
         /** A handoff made task [to] from task [from] ([HandoffMode.FORK]). */
         data class Forked(val from: Long, val to: Long) : Change
         /** An earlier review round asked for couldn't be had now: the host the task is on wasn't reachable. */
@@ -664,6 +667,7 @@ class SyncEngine(
                 }
             }
             is DesktopMessage.Accounts -> emit(Change.Accounts(message.accounts))
+            is DesktopMessage.TokenUsage -> emit(Change.TokenUsage(message.report))
             is DesktopMessage.Changes -> emit(Change.Changes(message.task, message.changes, message.error))
             is DesktopMessage.FileDiff -> emit(Change.FileDiff(message.task, message.path, message.to, message.diff, message.error))
             // The pages start over from the new window's end: there are more to read.
@@ -784,6 +788,15 @@ class SyncEngine(
     suspend fun requestAccounts(force: Boolean = false, request: String? = null): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
         request(PhoneMessage.Accounts(force, request))
+        true
+    }
+
+    /** Asks for the tokens the agents used in the last [days] days, the days starting at this phone's midnight (they
+     *  arrive as [Change.TokenUsage]). False while the computer is away. */
+    suspend fun requestTokenUsage(days: Int, request: String? = null): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        val offset = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+        request(PhoneMessage.TokenUsage(days, offset, request))
         true
     }
 

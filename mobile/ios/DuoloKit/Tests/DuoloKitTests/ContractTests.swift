@@ -119,6 +119,15 @@ extension JSONValue {
                 #expect(claude[2].signedIn == false && claude[2].problem == "signedOut" && claude[2].email.isEmpty && claude[2].checkedAt == nil)
                 let codex = a.agents[1].accounts[0]
                 #expect(codex.extra == .credits(balance: 3.75, unlimited: false) && codex.resetCredits == 2 && codex.windows.isEmpty && codex.problem == "expired")
+            case .tokenUsage(let r) where r.request == nil:
+                kinds.append("tokenUsage")
+                #expect(r.hourly && r.days == 1 && r.total.total == 0 && r.agents.isEmpty && r.buckets.isEmpty)
+            case .tokenUsage(let r):
+                kinds.append("tokenUsage")
+                #expect(r.request == "t-1" && r.days == 2 && !r.hourly && r.sessions == 12 && r.total.total == 10_000)
+                #expect(r.agents.map(\.agent) == ["claude", "codex"] && r.agents[0].color == "#d97757" && r.agents[1].color == nil)
+                #expect(r.models[1].model == "gpt-5.5" && r.models[1].tokens.cacheRead == 2000)
+                #expect(r.buckets.map(\.agents) == [[3000, 0], [4750, 2250]] && r.buckets[1].start == 1_795_334_400)
             case .overview(let o):
                 kinds.append("overview")
                 #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)
@@ -223,7 +232,7 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory", "branches", "syncAgain"])
+        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory", "branches", "syncAgain"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

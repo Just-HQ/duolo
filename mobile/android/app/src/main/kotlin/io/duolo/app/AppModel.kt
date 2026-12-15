@@ -2,6 +2,7 @@ package io.duolo.app
 
 import io.duolo.app.core.AccountOverview
 import io.duolo.app.core.AccountsOverview
+import io.duolo.app.core.TokenReport
 import io.duolo.app.core.AppError
 import io.duolo.app.core.ChangesOverview
 import io.duolo.app.core.FileChangeOverview
@@ -352,6 +353,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 // Answers may cross: the one put together last wins.
                 if (change.accounts.at >= (accounts?.at ?: 0)) accounts = change.accounts
                 settleAccountsRefresh(change.accounts)
+            }
+            is SyncEngine.Change.TokenUsage -> {
+                val report = change.report
+                if (report.at >= (tokenReports[report.days]?.at ?: 0)) tokenReports = tokenReports + (report.days to report)
+                tokenLoading = tokenLoading - report.days
             }
             is SyncEngine.Change.Forked -> if (opened?.id == change.from) forkedTask = change.to
             is SyncEngine.Change.RoundUnavailable ->
@@ -1008,6 +1014,27 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     }
 
     fun diff(task: Long, changes: ChangesOverview, file: FileChangeOverview): Loaded<FileDiffOverview>? = diffs[DiffKey(task, file.path, changes.to)]
+
+    /** The tokens the computer's agents used, by the period asked (in days), the latest the computer sent. */
+    var tokenReports by mutableStateOf<Map<Int, TokenReport>>(emptyMap())
+        private set
+
+    /** The periods asked and not answered yet. */
+    var tokenLoading by mutableStateOf<Set<Int>>(emptySet())
+        private set
+
+    /** The computer can say how many tokens its agents used (its token usage plugin is on): the token tab is there. */
+    val tokenUsageOn: Boolean get() = overview?.features?.contains(Feature.TOKEN_USAGE) == true
+
+    /** Asks the computer for the tokens used in the last [days] days (1: the last 24 hours, by the hour). */
+    fun loadTokenUsage(days: Int) {
+        val engine = engine ?: return
+        if (!tokenUsageOn) return
+        tokenLoading = tokenLoading + days
+        scope.launch {
+            if (!engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())) tokenLoading = tokenLoading - days
+        }
+    }
 
     fun loadAccounts(force: Boolean = false, request: String? = null) {
         val engine = engine ?: return

@@ -181,6 +181,19 @@ class WireContractTest {
                     assertTrue(m.review == null || m.review!!.staleBase == "release")
                     assertEquals(c.at("name").jsonPrimitive.content, "couldn't" in c.at("name").jsonPrimitive.content, m.unavailable)
                 }
+                is DesktopMessage.TokenUsage -> "tokenUsage".also {
+                    val r = m.report
+                    if (r.request == null) {
+                        assertTrue(r.hourly && r.days == 1 && r.total.total == 0L && r.agents.isEmpty() && r.buckets.isEmpty())
+                    } else {
+                        assertTrue(r.request == "t-1" && r.days == 2 && !r.hourly && r.sessions == 12 && r.total.total == 10_000L)
+                        assertEquals(listOf("claude", "codex"), r.agents.map { it.agent })
+                        assertTrue(r.agents[0].color == "#d97757" && r.agents[1].color == null)
+                        assertTrue(r.models[1].model == "gpt-5.5" && r.models[1].tokens.cacheRead == 2000L)
+                        assertEquals(listOf(listOf(3000L, 0L), listOf(4750L, 2250L)), r.buckets.map { it.agents })
+                        assertEquals(1_795_334_400L, r.buckets[1].start)
+                    }
+                }
                 is DesktopMessage.Accounts -> "accounts".also {
                     val a = m.accounts
                     if (a.agents.isEmpty() && a.request != null) {
@@ -268,7 +281,7 @@ class WireContractTest {
         assertEquals(
             listOf(
                 "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
-                "reviewRound", "accounts", "accounts", "accounts", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory",
+                "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory",
                 "branches", "syncAgain",
             ),
             kinds,

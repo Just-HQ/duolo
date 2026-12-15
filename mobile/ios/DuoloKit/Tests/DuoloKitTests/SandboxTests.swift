@@ -37,6 +37,8 @@ private let sandbox = ProcessInfo.processInfo.environment["DUOLO_SANDBOX"].flatM
         await #expect(throws: AppError("invalidSignInCode")) { try await api.signIn(email: "sandbox@example.com", code: "000000") }
         let account = try await api.signIn(email: "sandbox@example.com", code: "123456")
         #expect(try await api.accountEmail(token: account) == "sandbox@example.com")
+        // Signing in again later still works: nothing from the first sign-in is sent back as a cookie.
+        try await api.sendCode(email: "sandbox@example.com", locale: "en")
         let computer = try await pairing.connect(link, deviceName: "Test iPhone", platform: "ios", now: 1, account: account)
         // 配对码只能用一次。
         await #expect(throws: AppError("invalidPairingCode")) {

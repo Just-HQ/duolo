@@ -193,6 +193,9 @@ public struct ServerAPI: Sendable {
     private func call<T: Decodable>(_ method: String, _ path: String, token: String? = nil, body: Data? = nil, locale: String? = nil) async throws -> T {
         var request = URLRequest(url: server.appending(path: path), timeoutInterval: 20)
         request.httpMethod = method
+        // The account goes by its bearer token. A session cookie kept from signing in would make the server's sign-in
+        // routes refuse a request without an Origin, as a browser's cross-site one.
+        request.httpShouldHandleCookies = false
         if let locale { request.setValue(locale, forHTTPHeaderField: "accept-language") }
         if let body {
             request.httpBody = body

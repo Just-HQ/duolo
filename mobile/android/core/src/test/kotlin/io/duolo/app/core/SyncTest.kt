@@ -1056,6 +1056,8 @@ class SyncTest {
             assertEquals(AppError("invalidSignInCode"), errorOf { api.signIn("sandbox@example.com", "000000") })
             val account = api.signIn("sandbox@example.com", "123456")
             assertEquals("sandbox@example.com", api.accountEmail(account))
+            // Signing in again later still works: nothing from the first sign-in is sent back as a cookie.
+            api.sendCode("sandbox@example.com", "en")
             val computer = pairing.connect(link, "Test Android", "android", 1, account)
             assertEquals(AppError("invalidPairingCode"), errorOf { pairing.connect(link, "Again", "android", 2, account) })
 

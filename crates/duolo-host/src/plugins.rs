@@ -29,6 +29,7 @@ pub fn start(state: &Arc<Runtime>, ui: Arc<dyn Ui>, options: HostOptions) {
     // host starts; `refresh_native_plugins` keeps them current afterwards.
     let registry = duolo_plugin_host::Registry::for_mode(&paths, options.safe, &options.builtins);
     let accounts = Arc::new(RwLock::new(registry.native_accounts()));
+    state.phone.set_token_usage(registry.native_accounts().token_usage);
     let bundled = Arc::new(RwLock::new(enabled_builtins(&registry)));
     let tools = Arc::new(RwLock::new(Vec::new()));
     let bot_tools = Arc::new(RwLock::new(duolo_plugin_host::bot_tools::list(&registry)));
@@ -142,11 +143,31 @@ impl AppDesk {
         let next = host.native_accounts();
         let mut active = self.accounts.write().unwrap_or_else(|p| p.into_inner());
         if *active != next {
-            let meter = next.usage_meter;
+            let plugins = AccountPlugins::from(&next);
+            if active.token_usage != next.token_usage {
+                state.phone.set_token_usage(next.token_usage);
+                // Phones see the tab come or go with the next overview.
+                state.changed();
+            }
             *active = next;
             drop(active);
-            self.emit(UiEvent::AccountsChanged(meter));
+            self.emit(UiEvent::AccountsChanged(plugins));
         }
+    }
+}
+
+/// What built-in plugins put in the UI about the agents' accounts and usage (`AccountPlugins` in `lib/api.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct AccountPlugins {
+    /// The usage meter at the bottom of the sidebar.
+    pub meter: bool,
+    /// The token usage button and page.
+    pub tokens: bool,
+}
+
+impl From<&NativeAccounts> for AccountPlugins {
+    fn from(accounts: &NativeAccounts) -> Self {
+        Self { meter: accounts.usage_meter, tokens: accounts.token_usage }
     }
 }
 
@@ -161,7 +182,7 @@ pub struct ActionState {
 
 #[derive(Debug)]
 pub enum UiEvent {
-    AccountsChanged(bool),
+    AccountsChanged(AccountPlugins),
     /// The chosen accounts or the switches changed (`Engine::accounts_rev`).
     AccountsSwitched,
     TerminalOpened(TaskId, u32),

@@ -155,6 +155,12 @@ impl Paths {
         self.root.join("live.lock")
     }
 
+    /// What was read of the agents' session records for counting their tokens (`duolo_agent::tokens`): rebuilt
+    /// from them when it's gone.
+    pub fn token_usage_file(&self) -> PathBuf {
+        self.root.join("token-usage.json")
+    }
+
     /// 每个任务的事件流：`events/<任务编号>.jsonl`，一行一个事件。
     pub fn events(&self) -> PathBuf {
         self.root.join("events")

@@ -107,9 +107,20 @@ impl BranchCache {
 #[derive(Debug, Default)]
 pub struct PhoneView {
     branches: BranchCache,
+    /// The token usage plugin is on: phones may ask for the tokens used ([`feature::TOKEN_USAGE`]).
+    tokens: AtomicBool,
 }
 
 impl PhoneView {
+    /// The token usage plugin was turned on or off.
+    pub fn set_token_usage(&self, on: bool) {
+        self.tokens.store(on, Ordering::Relaxed);
+    }
+
+    pub fn token_usage(&self) -> bool {
+        self.tokens.load(Ordering::Relaxed)
+    }
+
     fn branches_of(&self, root: &str) -> (String, Vec<String>) {
         self.branches.get(root, BRANCHES_TTL, read_branches)
     }
@@ -368,7 +379,11 @@ impl PhoneView {
             theme: None,
             // Reviews are Duolo's own and always there; kept for phones that read it.
             reviews_disabled: false,
-            features: feature::ALL.iter().map(|f| f.to_string()).collect(),
+            features: feature::ALL
+                .iter()
+                .chain(self.token_usage().then_some(&feature::TOKEN_USAGE))
+                .map(|f| f.to_string())
+                .collect(),
         }
     }
 }
@@ -856,6 +871,10 @@ impl duolo_link::Host for AppHost {
 
     fn accounts(&self, force: bool, checked: bool) -> Option<duolo_core::wire::AccountsOverview> {
         Some(crate::accounts::phone_accounts(&self.state, force, checked, &self.known))
+    }
+
+    fn token_usage(&self, days: u32, offset: i32) -> Option<duolo_core::tokens::TokenReport> {
+        self.state.phone.token_usage().then(|| crate::tokens::report(&self.state, days, offset))
     }
 
     fn changes(&self, task: TaskId) -> Result<duolo_core::wire::ChangesOverview, String> {

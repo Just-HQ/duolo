@@ -15,6 +15,8 @@ pub struct HostState {
     pub phone: crate::phone::PhoneView,
     /// The quota its accounts have left: a host's agents use the accounts signed in on it.
     pub usage: duolo_engine::usage::UsageCache,
+    /// The tokens its agents used, as read so far.
+    pub tokens: duolo_engine::tokens::TokenLedger,
     /// The remote hosts this one runs (the desktop's WSL distros), set when they are started; never on a remote
     /// host itself.
     pub hosts: OnceLock<Arc<crate::hosts::Hosts>>,
@@ -31,6 +33,7 @@ impl HostState {
 
     pub fn with_settings(engine: Engine, settings: &duolo_core::Settings) -> Self {
         let changes = engine.changes();
+        let tokens = duolo_engine::tokens::TokenLedger::new(engine.paths().token_usage_file());
         let remote = crate::remote::Remote::default();
         remote.raise_on_change(changes.clone());
         Self {
@@ -40,6 +43,7 @@ impl HostState {
             clone_cancel: AtomicBool::new(false),
             phone: Default::default(),
             usage: Default::default(),
+            tokens,
             hosts: OnceLock::new(),
             remote,
         }

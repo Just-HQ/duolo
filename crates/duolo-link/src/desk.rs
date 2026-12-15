@@ -35,6 +35,11 @@ pub trait Host: Send + Sync + 'static {
     fn accounts(&self, _force: bool, _checked: bool) -> Option<duolo_core::wire::AccountsOverview> {
         None
     }
+    /// The tokens the agents used in the last `days` days, the days starting `offset` minutes from UTC (called on a
+    /// thread of its own: the first read takes a while). None when the token usage plugin is off.
+    fn token_usage(&self, _days: u32, _offset: i32) -> Option<duolo_core::tokens::TokenReport> {
+        None
+    }
     /// The files a task changed (called on a thread of its own: git takes seconds); `Err` is an error code.
     fn changes(&self, _task: TaskId) -> Result<ChangesOverview, String> {
         Err(UserError::ComputerTooOld.code().into())

@@ -1,0 +1,10 @@
+schema = 1
+id = "duolo.token-usage"
+name = "%accountPlugin.tokens%"
+version = "1.0.0"
+execution = "data"
+
+# The tokens the agents used: the sidebar's button and page, and the phone's tab. Reading them is Duolo's own
+# (`duolo_agent::tokens`), as reading the context is.
+[[contributes.sidebar_items]]
+native = "token_usage"

@@ -111,6 +111,8 @@ impl Plugin {
 pub struct NativeAccounts {
     /// The usage meter in the sidebar is on.
     pub usage_meter: bool,
+    /// The token usage button and page (and the phone's tab) are on.
+    pub token_usage: bool,
 }
 
 /// Every plugin the host knows about, plus the saved state.
@@ -265,6 +267,7 @@ impl Registry {
         let mut accounts = NativeAccounts::default();
         for m in self.active().filter(|p| p.origin == Origin::Builtin).filter_map(|p| p.manifest.as_ref()) {
             accounts.usage_meter |= m.contributes.sidebar_items.iter().any(|item| item.native == "account_usage");
+            accounts.token_usage |= m.contributes.sidebar_items.iter().any(|item| item.native == "token_usage");
         }
         accounts
     }

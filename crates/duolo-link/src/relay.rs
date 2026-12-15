@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
+use duolo_core::tokens::TokenReport;
 use duolo_core::wire::{AccountsOverview, DesktopMessage, PhoneMessage};
 use duolo_core::{Command, HandoffMode, TaskId};
 use serde::Deserialize;
@@ -491,6 +492,15 @@ fn on_phone_message(
                         let accounts = AccountsOverview { request: request.clone(), ..accounts };
                         link.send_to(&phone, DesktopMessage::Accounts(Box::new(accounts)));
                     }
+                }
+            });
+        }
+        PhoneMessage::TokenUsage { days, offset, request } => {
+            // The first read of the session records takes a while: off the receiving thread.
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                if let Some(report) = host.token_usage(days, offset) {
+                    link.send_to(&phone, DesktopMessage::TokenUsage(Box::new(TokenReport { request, ..report })));
                 }
             });
         }

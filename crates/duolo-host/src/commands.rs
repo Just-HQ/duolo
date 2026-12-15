@@ -278,6 +278,12 @@ host_commands! {
         }))
     }
 
+    /// The tokens the agents used in the last `days` days, the days starting `offset` minutes from UTC (the token page).
+    /// Reads what the agents wrote since it was last asked: the first time can take a while.
+    fn token_usage(host, days: u32, offset: i32) -> duolo_core::tokens::TokenReport {
+        Ok(crate::tokens::report(host, days, offset))
+    }
+
     /// Every account of an agent with its quota, in the order of `agent_accounts`.
     fn agent_usage(host, agent: String, force: Option<bool>) -> Vec<view::UsageView> {
         let targets = host.engine().usage_targets(&AgentKind(agent));

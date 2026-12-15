@@ -213,10 +213,10 @@ fn plugin_host(state: &AppState) -> Result<&duolo_plugin_host::Host, duolo_core:
     state.plugins.get().ok_or(duolo_core::UserError::PluginUnavailable { plugin: String::new() })
 }
 
-/// Whether an enabled sidebar contribution supplies the account usage meter.
+/// Which of the account features built-in plugins supply are on: the usage meter, the token usage page.
 #[tauri::command]
-pub fn usage_meter_enabled(state: State<'_, AppState>) -> Res<bool> {
-    Ok(plugin_host(&state)?.native_accounts().usage_meter)
+pub fn account_plugins(state: State<'_, AppState>) -> Res<duolo_host::plugins::AccountPlugins> {
+    Ok((&plugin_host(&state)?.native_accounts()).into())
 }
 
 #[tauri::command]
@@ -1582,6 +1582,13 @@ pub fn remove_account(state: State<'_, AppState>, agent: String, id: String) -> 
 #[tauri::command]
 pub async fn account_usage(app: AppHandle, task: u64, force: Option<bool>) -> Res<Option<view::UsageView>> {
     blocking(app, move |state| host::account_usage(&state.host, task, force)).await
+}
+
+/// The tokens the agents used in the last `days` days, the days starting `offset` minutes from UTC. Reads the agents'
+/// session records: off the UI thread.
+#[tauri::command]
+pub async fn token_usage(app: AppHandle, days: u32, offset: i32) -> Res<duolo_core::tokens::TokenReport> {
+    blocking(app, move |state| host::token_usage(&state.host, days, offset)).await
 }
 
 /// Spends one of the account's usage-limit resets: `reset`, `nothingToReset` or `noCredit`. Asks the provider: off the

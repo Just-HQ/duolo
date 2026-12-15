@@ -136,6 +136,14 @@ export class Store {
   }
 
   /** 用掉配对码：有效时返回它属于的用户和电脑端，并删除（只能用一次）。 */
+  /** The pairing a code is for, without using it up. */
+  async pairing(code: string) {
+    const { rows } = await this.pool.query("select desktop_device_id from pairing where code_hash = $1 and expires_at > now()", [
+      sha256(code.trim().toUpperCase()),
+    ]);
+    return rows[0] ? { desktopDeviceId: rows[0].desktop_device_id as string } : null;
+  }
+
   async consumePairing(code: string) {
     const { rows } = await this.pool.query(
       "delete from pairing where code_hash = $1 and expires_at > now() returning user_id, desktop_device_id",
@@ -288,5 +296,102 @@ export class Store {
     await this.pool.query("delete from relay_transient where created_at < now() - interval '5 minutes'");
     // 语音用量只用来算每天的额度，留 90 天（隐私政策里写明的期限）。
     await this.pool.query("delete from voice_usage where day < current_date - 90");
+    await this.pool.query("delete from native_sign_in where expires_at < now()");
+  }
+
+  // ---- Accounts (see account.ts) ----
+
+  /** Whether a user is anonymous; null when there is no such user. */
+  async isAnonymous(userId: string) {
+    const { rows } = await this.pool.query('select "isAnonymous" from "user" where id = $1', [userId]);
+    return rows[0] ? rows[0].isAnonymous === true : null;
+  }
+
+  /** The user a live session token is of. */
+  async userOfToken(token: string) {
+    const { rows } = await this.pool.query('select "userId" from "session" where token = $1 and "expiresAt" > now()', [token]);
+    return (rows[0]?.userId as string | undefined) ?? null;
+  }
+
+  /** Moves everything of anonymous user `from` (its devices and their sessions, pairing codes, images waiting, voice
+   * usage) to `into`, and removes `from`. Tokens stay valid. False when `from` is not anonymous (any more). */
+  async mergeAnonymous(from: string, into: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("begin");
+      const { rowCount } = await client.query('select 1 from "user" where id = $1 and "isAnonymous" = true for update', [from]);
+      if (!rowCount) {
+        await client.query("rollback");
+        return false;
+      }
+      // Sessions first: removing the user would remove them with it.
+      await client.query('update "session" set "userId" = $2 where "userId" = $1', [from, into]);
+      await client.query("update device set user_id = $2 where user_id = $1", [from, into]);
+      await client.query("update pairing set user_id = $2 where user_id = $1", [from, into]);
+      await client.query("update blob set user_id = $2 where user_id = $1", [from, into]);
+      await client.query(
+        `insert into voice_usage (user_id, day, seconds) select $2, day, seconds from voice_usage where user_id = $1
+         on conflict (user_id, day) do update set seconds = voice_usage.seconds + excluded.seconds`,
+        [from, into],
+      );
+      await client.query("delete from voice_usage where user_id = $1", [from]);
+      await client.query('delete from "user" where id = $1', [from]);
+      await client.query("commit");
+      return true;
+    } catch (err) {
+      await client.query("rollback");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Removes a user and all that is theirs: devices (and with them messages, pairing codes, images), sessions, sign-in
+   * methods, voice usage. */
+  async deleteUser(userId: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("begin");
+      await client.query("delete from device where user_id = $1", [userId]);
+      await client.query("delete from blob where user_id = $1", [userId]);
+      await client.query("delete from voice_usage where user_id = $1", [userId]);
+      await client.query('delete from "session" where "userId" = $1', [userId]);
+      await client.query('delete from "account" where "userId" = $1', [userId]);
+      await client.query('delete from "user" where id = $1', [userId]);
+      await client.query("commit");
+    } catch (err) {
+      await client.query("rollback");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  // ---- Signing in from the phone's browser (see account.ts) ----
+
+  async startNativeSignIn(id: string, challenge: string, ttlMs: number) {
+    await this.pool.query("insert into native_sign_in (id, challenge, expires_at) values ($1, $2, $3)", [
+      id,
+      challenge,
+      new Date(Date.now() + ttlMs),
+    ]);
+  }
+
+  /** Records the session the phone gets for a sign-in still waiting; false when there is none (unknown, expired, done). */
+  async finishNativeSignIn(id: string, token: string) {
+    const { rowCount } = await this.pool.query(
+      "update native_sign_in set token = $2 where id = $1 and token is null and expires_at > now()",
+      [id, token],
+    );
+    return rowCount === 1;
+  }
+
+  /** Takes a finished sign-in: its challenge and token, once. */
+  async takeNativeSignIn(id: string) {
+    const { rows } = await this.pool.query(
+      "delete from native_sign_in where id = $1 and token is not null and expires_at > now() returning challenge, token",
+      [id],
+    );
+    return rows[0] ? { challenge: rows[0].challenge as string, token: rows[0].token as string } : null;
   }
 }

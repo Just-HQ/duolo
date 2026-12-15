@@ -69,10 +69,27 @@ struct PairConfirmView: View {
     let link: PairingLink
     @State private var working = false
     @State private var failure: AppError?
+    /// The link's server wants this phone signed in first.
+    @State private var signingIn = false
 
     var body: some View {
+        if signingIn {
+            SignInView(server: link.server, compact: true) {
+                signingIn = false
+                connect()
+            }
+            .padding(24)
+            .background(Palette.bg)
+            .presentationDetents([.large])
+            .interactiveDismissDisabled(working)
+        } else {
+            confirm.presentationDetents([.medium])
+        }
+    }
+
+    private var confirm: some View {
         let t = model.t
-        VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 16) {
             Text(t("mobile.pair.confirm", ["server": link.serverName])).font(.app(20, .semibold, relativeTo: .title3))
             Text(t("mobile.pair.privacy")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
             if let failure {
@@ -96,6 +113,8 @@ struct PairConfirmView: View {
             do {
                 try await model.pair(link)
                 dismiss()
+            } catch let error as AppError where error == .signInRequired {
+                signingIn = true
             } catch {
                 failure = error as? AppError ?? .server
             }
@@ -200,14 +219,8 @@ private struct CameraPreview: UIViewRepresentable {
 struct PrivacyPolicyLink: View {
     @Environment(AppModel.self) private var model
 
-    private static let defaultServer: URL? = {
-        guard let file = Bundle.main.url(forResource: "public-url", withExtension: "txt"),
-              let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
-        return URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))
-    }()
-
     var body: some View {
-        if let server = model.pendingPairing?.server ?? model.current?.server ?? Self.defaultServer,
+        if let server = model.pendingPairing?.server ?? model.homeServer,
            let policy = URL(string: "/privacy", relativeTo: server)?.absoluteURL {
             Link(model.t("site.privacy"), destination: policy.appending(
                 queryItems: [URLQueryItem(name: "lang", value: model.t.locale.identifier)]))

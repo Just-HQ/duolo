@@ -1048,8 +1048,21 @@ class SyncTest {
             val secrets = MemorySecrets()
             val pairing = Pairing(store, secrets, http)
             val link = PairingLink.parse(control("link"))!!
-            val computer = pairing.connect(link, "Test Android", "android", 1)
-            assertEquals(AppError("invalidPairingCode"), errorOf { pairing.connect(link, "Again", "android", 2) })
+            // The sandbox wants phones signed in, with its own address and code.
+            val api = ServerApi(link.server, http)
+            assertEquals(SignInOptions(true, listOf("email")), api.signInOptions())
+            assertEquals(AppError.signInRequired, errorOf { pairing.connect(link, "Test Android", "android", 1) })
+            assertEquals(AppError("invalidEmail"), errorOf { api.sendCode("not-an-address", "en") })
+            api.sendCode("sandbox@example.com", "en")
+            assertEquals(AppError("invalidSignInCode"), errorOf { api.signIn("sandbox@example.com", "000000") })
+            val account = api.signIn("sandbox@example.com", "123456")
+            assertEquals("sandbox@example.com", api.accountEmail(account))
+            // Signing in again later still works: the client keeps no cookies, so nothing from the first sign-in is sent
+            // back (with it and no Origin, the server refuses).
+            assertEquals(okhttp3.CookieJar.NO_COOKIES, http.cookieJar)
+            api.sendCode("sandbox@example.com", "en")
+            val computer = pairing.connect(link, "Test Android", "android", 1, account)
+            assertEquals(AppError("invalidPairingCode"), errorOf { pairing.connect(link, "Again", "android", 2, account) })
 
             val engine = SyncEngine(computer, secrets.load(computer.id)!!, store, OkHttpTransport(http))
             engine.start()

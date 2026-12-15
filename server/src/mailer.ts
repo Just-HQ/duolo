@@ -1,4 +1,7 @@
-// 发邮件。开发时只把内容打到日志里；上线时换成真正的邮件服务（SMTP、Resend 等），实现同一个接口即可。
+// Sending mail: over SMTP when `SMTP_URL` is set (any provider: SES, Resend, Aliyun DirectMail…), otherwise printed to
+// the log, for development.
+
+import nodemailer from "nodemailer";
 
 export interface Mail {
   to: string;
@@ -8,6 +11,27 @@ export interface Mail {
 
 export interface Mailer {
   send(mail: Mail): Promise<void>;
+}
+
+/** Mail through an SMTP server, `smtps://user:pass@host:465`. */
+export class SmtpMailer implements Mailer {
+  private readonly transport: nodemailer.Transporter;
+  constructor(
+    url: string,
+    private readonly from: string,
+  ) {
+    this.transport = nodemailer.createTransport(url);
+  }
+  async send(mail: Mail) {
+    await this.transport.sendMail({ from: this.from, to: mail.to, subject: mail.subject, text: mail.text });
+  }
+}
+
+/** The mailer the configuration asks for. */
+export function createMailer(smtpUrl: string, from: string): Mailer {
+  if (!smtpUrl) return new ConsoleMailer();
+  if (!from) throw new Error("MAIL_FROM must be set with SMTP_URL");
+  return new SmtpMailer(smtpUrl, from);
 }
 
 /** 开发用：打印到日志，验证码直接从日志里看。 */

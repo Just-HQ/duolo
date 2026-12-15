@@ -31,6 +31,28 @@ export interface Config {
   voice: VoiceConfig;
   /** 推送通知的凭据（APNs、FCM），见 push.ts。没配置的不发。 */
   push: PushConfig;
+  /** An HTTP proxy for the outside services this server can't reach directly (Google from mainland China), and the
+   * domains that go through it (see proxy.ts). Empty: none. */
+  outboundProxy: string;
+  outboundProxyDomains: string[];
+  /** Sign-in: whether a phone must be signed in to pair, and the ways to sign in (see auth.ts). */
+  account: AccountConfig;
+}
+
+export interface AccountConfig {
+  /** A phone pairs only while signed in (not anonymously) to an account. */
+  required: boolean;
+  /** OAuth apps; a provider without its id and secret is not offered. */
+  google: { clientId: string; clientSecret: string };
+  github: { clientId: string; clientSecret: string };
+  /** Sign in with Apple from the iPhone app: the id token's audience is the app's bundle id. */
+  apple: { bundleId: string; clientId: string; clientSecret: string };
+  /** How sign-in codes are mailed (`smtp://` or `smtps://`); empty prints them to the log. */
+  smtpUrl: string;
+  mailFrom: string;
+  /** An account for app review: this address always takes this code, and gets no mail. Empty for none. */
+  reviewEmail: string;
+  reviewCode: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -38,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const authSecret = env.BETTER_AUTH_SECRET ?? (production ? "" : "dev-secret-change-me-dev-secret-change-me");
   if (!authSecret) throw new Error("BETTER_AUTH_SECRET must be set in production");
   const port = Number(env.PORT ?? 8787);
+  if (env.REVIEW_EMAIL && !/^\d{6}$/.test(env.REVIEW_CODE ?? "")) throw new Error("REVIEW_CODE must be 6 digits");
   return {
     port,
     host: env.HOST ?? "0.0.0.0",
@@ -65,5 +88,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       },
     },
     push: pushConfigFromEnv(env),
+    outboundProxy: env.OUTBOUND_PROXY ?? "",
+    outboundProxyDomains: (env.OUTBOUND_PROXY_DOMAINS ?? "google.com,googleapis.com,github.com")
+      .split(",")
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean),
+    account: {
+      required: env.AUTH_REQUIRED !== "false",
+      google: { clientId: env.GOOGLE_CLIENT_ID ?? "", clientSecret: env.GOOGLE_CLIENT_SECRET ?? "" },
+      github: { clientId: env.GITHUB_CLIENT_ID ?? "", clientSecret: env.GITHUB_CLIENT_SECRET ?? "" },
+      apple: {
+        bundleId: env.APPLE_APP_BUNDLE_ID ?? "",
+        clientId: env.APPLE_CLIENT_ID ?? env.APPLE_APP_BUNDLE_ID ?? "",
+        clientSecret: env.APPLE_CLIENT_SECRET ?? "",
+      },
+      smtpUrl: env.SMTP_URL ?? "",
+      mailFrom: env.MAIL_FROM ?? "",
+      reviewEmail: (env.REVIEW_EMAIL ?? "").trim().toLowerCase(),
+      reviewCode: env.REVIEW_CODE ?? "",
+    },
   };
 }

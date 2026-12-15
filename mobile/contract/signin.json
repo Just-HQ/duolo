@@ -1,0 +1,32 @@
+{
+  "about": "Signing in on the phone (docs/design/mobile-sign-in.md): the challenge of a verifier, where the browser starts, and what the link back into the app says. iOS and Android test against these.",
+  "challenge": [
+    { "why": "RFC 7636, appendix B", "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM" },
+    { "verifier": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "challenge": "DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo" }
+  ],
+  "verifier": { "length": 43, "alphabet": "A-Z a-z 0-9 - _" },
+  "start": [
+    {
+      "server": "https://relay.example.org",
+      "provider": "github",
+      "challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+      "url": "https://relay.example.org/v1/account/native/start?provider=github&challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    },
+    {
+      "why": "a server under a path",
+      "server": "http://192.168.1.5:8787/duolo",
+      "provider": "google",
+      "challenge": "DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo",
+      "url": "http://192.168.1.5:8787/duolo/v1/account/native/start?provider=google&challenge=DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo"
+    }
+  ],
+  "callback": [
+    { "link": "duolo://signed-in?flow=Zm9vYmFy", "flow": "Zm9vYmFy" },
+    { "link": "duolo://signed-in?flow=Zm9vYmFy&error=signInFailed", "error": "signInFailed" },
+    { "link": "duolo://signed-in?flow=Zm9vYmFy&error=signInExpired", "error": "signInExpired" },
+    { "why": "an error the app doesn't know", "link": "duolo://signed-in?flow=Zm9vYmFy&error=access_denied", "error": "signInFailed" },
+    { "why": "no flow", "link": "duolo://signed-in", "error": "signInFailed" },
+    { "why": "not a sign-in", "link": "duolo://pair?v=1&code=ABCD2345", "ours": false },
+    { "why": "not the app's", "link": "https://example.com/signed-in?flow=Zm9vYmFy", "ours": false }
+  ]
+}

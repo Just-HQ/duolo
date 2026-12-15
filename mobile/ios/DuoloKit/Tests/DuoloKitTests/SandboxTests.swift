@@ -27,10 +27,29 @@ private let sandbox = ProcessInfo.processInfo.environment["DUOLO_SANDBOX"].flatM
         let secrets = MemorySecrets()
         let link = try #require(PairingLink(try await control("link")))
         let pairing = Pairing(store: store, secrets: secrets)
-        let computer = try await pairing.connect(link, deviceName: "Test iPhone", platform: "ios", now: 1)
+        // The sandbox wants phones signed in, with its own address and code.
+        let api = ServerAPI(server: link.server)
+        #expect(try await api.signInOptions() == SignInOptions(required: true, methods: ["email"]))
+        await #expect(throws: AppError("signInRequired")) {
+            try await pairing.connect(link, deviceName: "Test iPhone", platform: "ios", now: 1)
+        }
+        // A session cookie an earlier build kept from signing in isn't sent: with it and no Origin, the server refuses.
+        let cookie = HTTPCookie(properties: [
+            .domain: link.server.host()!, .path: "/", .name: "better-auth.session_token", .value: "left.over",
+        ])!
+        HTTPCookieStorage.shared.setCookie(cookie)
+        defer { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        await #expect(throws: AppError("invalidEmail")) { try await api.sendCode(email: "not-an-address", locale: "en") }
+        try await api.sendCode(email: "sandbox@example.com", locale: "en")
+        await #expect(throws: AppError("invalidSignInCode")) { try await api.signIn(email: "sandbox@example.com", code: "000000") }
+        let account = try await api.signIn(email: "sandbox@example.com", code: "123456")
+        #expect(try await api.accountEmail(token: account) == "sandbox@example.com")
+        // Signing in again later still works: nothing from the first sign-in is sent back as a cookie.
+        try await api.sendCode(email: "sandbox@example.com", locale: "en")
+        let computer = try await pairing.connect(link, deviceName: "Test iPhone", platform: "ios", now: 1, account: account)
         // 配对码只能用一次。
         await #expect(throws: AppError("invalidPairingCode")) {
-            try await pairing.connect(link, deviceName: "Again", platform: "ios", now: 2)
+            try await pairing.connect(link, deviceName: "Again", platform: "ios", now: 2, account: account)
         }
 
         let engine = try SyncEngine(computer: computer, secrets: secrets.load(computer.id)!, store: store)
@@ -78,4 +97,14 @@ private let sandbox = ProcessInfo.processInfo.environment["DUOLO_SANDBOX"].flatM
         try await pairing.disconnect(computer)
         #expect(try store.computers().isEmpty && secrets.load(computer.id) == nil)
     }
+}
+
+/// Secrets kept in memory, for tests.
+final class MemorySecrets: SecretStore, @unchecked Sendable {
+    private var kept: [String: Secrets] = [:]
+    private let lock = NSLock()
+
+    func load(_ computer: String) throws -> Secrets? { lock.withLock { kept[computer] } }
+    func save(_ secrets: Secrets, for computer: String) throws { lock.withLock { kept[computer] = secrets } }
+    func remove(_ computer: String) throws { _ = lock.withLock { kept.removeValue(forKey: computer) } }
 }

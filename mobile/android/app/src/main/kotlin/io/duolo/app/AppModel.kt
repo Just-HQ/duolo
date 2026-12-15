@@ -1,6 +1,12 @@
 package io.duolo.app
 
+import io.duolo.app.core.Account
 import io.duolo.app.core.AccountOverview
+import io.duolo.app.core.BrowserSignIn
+import io.duolo.app.core.SignInOptions
+import io.duolo.app.core.WireJson
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import io.duolo.app.core.AccountsOverview
 import io.duolo.app.core.TokenReport
 import io.duolo.app.core.AppError
@@ -157,6 +163,24 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** 等用户确认的配对链接。 */
     var pendingPairing by mutableStateOf<PairingLink?>(null)
 
+    // Declared before `init`, which reads them (see "Duolo account" below).
+    /** This phone's Duolo accounts, by server (not [accounts], the computer's AI accounts). */
+    var signIns by mutableStateOf<Map<String, Account>>(emptyMap())
+        private set
+
+    /** What each server asks of a phone before it pairs, as last heard (kept across launches). */
+    var signInOptions by mutableStateOf<Map<String, SignInOptions>>(emptyMap())
+        private set
+
+    /** Asking the server whether to sign in, with no answer kept from before: nothing to show yet. */
+    var checkingSignIn by mutableStateOf(false)
+        private set
+
+    /** A sign-in in the browser on its way back, and why the last one failed. */
+    var browserSigningIn by mutableStateOf(false)
+        private set
+    var browserSignInFailure by mutableStateOf<AppError?>(null)
+
     // ---- 设置 ----
 
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -183,6 +207,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = LocalStore(AndroidDb.open(app))
     private val secrets = KeystoreSecrets(app)
+    private val accountStore = KeystoreAccounts(app)
     private val http = defaultHttp()
 
     /** A voice connection made before the user speaks; see [warmVoice]. */
@@ -257,6 +282,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     init {
         computers = store.computers()
         select(computers.firstOrNull { it.id == prefs.getString("computer", null) } ?: computers.firstOrNull())
+        loadAccounts()
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
         // 网络恢复时马上要最新的；换了网络时旧连接多半不通了，断开重连。
         app.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -464,9 +490,18 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** A project's branches: as read, else as the overview has them (a whole one does). */
     fun branches(of: ProjectOverview): List<String> = branchLists[of.id] ?: of.branches
 
+    /** Throws `signInRequired` when the link's server wants this phone signed in first. */
     suspend fun pair(link: PairingLink) {
         val name = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
-        val computer = withContext(Dispatchers.IO) { pairing.connect(link, name, "android", System.currentTimeMillis()) }
+        val account = accountToPair(link.server)
+        val computer = try {
+            withContext(Dispatchers.IO) { pairing.connect(link, name, "android", System.currentTimeMillis(), account?.token) }
+        } catch (e: AppError) {
+            // The sign-in ended (signed out elsewhere, or too long unused).
+            if (e == AppError.signInRequired) forgetAccount(link.server)
+            throw e
+        }
+        if (account != null) adopted = adopted + computer.id
         computers = store.computers()
         // 重新配对同一台时也要换上新的密钥。
         engine?.stop()
@@ -562,6 +597,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
         foreground = true
         warmVoice()
+        scope.launch { refreshAccount() }
         background?.cancel()
         refreshNotificationStatus()
         // Notifications are withdrawn once the computer's overview comes (`reloadOverview(fresh = true)`).
@@ -1207,6 +1243,178 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     ): io.duolo.app.core.LocalhostResponse {
         val engine = engine ?: throw AppError.computerOffline
         return engine.load(target, method, headers, followRedirects = followRedirects)
+    }
+
+    // ---- Duolo account (docs/design/mobile-sign-in.md) ----
+    //
+    // A server may want phones signed in before they pair. The phone keeps one account a server; each computer still has
+    // its own token, as before.
+
+    /** The server of the computer shown, or with none the app's own. */
+    val homeServer: String get() = current?.server ?: BuildConfig.PUBLIC_URL
+
+    /** The server this phone must sign in to before going on: the home server, when it wants phones signed in and this
+     *  one isn't. */
+    val signInServer: String? get() = homeServer.takeIf { signIns[it] == null && signInOptions[it]?.required == true }
+
+    /** The account on the home server, for Settings. */
+    val homeAccount: Account? get() = signIns[homeServer]
+
+    /** The ways to sign in to [server], as it last said (email until it has). Apple signs in on iPhones only. */
+    fun signInMethods(server: String): List<String> = (signInOptions[server]?.methods ?: listOf("email")) - "apple"
+
+    /** Computers already in this phone's account on their server: paired while signed in, or taken in since. */
+    private var adopted: Set<String>
+        get() = prefs.getStringSet("adoptedComputers", emptySet()).orEmpty()
+        set(value) = prefs.edit { putStringSet("adoptedComputers", value) }
+
+    private fun loadAccounts() {
+        signInOptions = runCatching {
+            WireJson.decodeFromString<Map<String, SignInOptions>>(prefs.getString("signInOptions", null) ?: "{}")
+        }.getOrDefault(emptyMap())
+        signIns = (computers.map { it.server } + BuildConfig.PUBLIC_URL).toSet()
+            .mapNotNull { server -> accountStore.load(server)?.let { server to it } }.toMap()
+        // Nothing to go by until the server answers (`refreshAccount`, when the app comes to the front).
+        checkingSignIn = signInOptions[homeServer] == null
+    }
+
+    /** Asks the home server what it wants of phones, and whether this phone's sign-in there still holds; takes computers
+     *  paired before signing in into the account. Each time the app comes to the front. */
+    private suspend fun refreshAccount() {
+        val server = homeServer
+        val api = ServerApi(server, http)
+        try {
+            runCatching { api.signInOptions() }.getOrNull()?.let { remember(it, server) }
+            val account = signIns[server] ?: return
+            try {
+                keep(account.copy(email = api.accountEmail(account.token)))
+                adoptComputers(signIns[server] ?: return)
+            } catch (e: AppError) {
+                if (e == AppError.unauthorized) forgetAccount(server)
+                // Offline: asked again next time.
+            }
+        } finally {
+            checkingSignIn = false
+        }
+    }
+
+    private fun remember(options: SignInOptions, server: String) {
+        if (signInOptions[server] == options) return
+        signInOptions = signInOptions + (server to options)
+        prefs.edit { putString("signInOptions", WireJson.encodeToString(signInOptions)) }
+    }
+
+    /** The account to pair on [server] with; null where the server doesn't want one. Throws `signInRequired` when it does
+     *  and this phone isn't signed in there. */
+    private suspend fun accountToPair(server: String): Account? {
+        (signIns[server] ?: withContext(Dispatchers.IO) { accountStore.load(server) })?.let {
+            signIns = signIns + (server to it)
+            return it
+        }
+        val options = ServerApi(server, http).signInOptions()
+        remember(options, server)
+        if (options.required) throw AppError.signInRequired
+        return null
+    }
+
+    suspend fun sendCode(email: String, server: String) = ServerApi(server, http).sendCode(email, t.code)
+
+    suspend fun signIn(email: String, code: String, server: String) {
+        val token = ServerApi(server, http).signIn(email, code)
+        signedIn(Account(server, token, email))
+    }
+
+    /** Where the browser starts signing in with [provider]; the verifier waits for the link back ([browserSignedIn]),
+     *  kept in case the app is closed meanwhile. */
+    fun startBrowserSignIn(provider: String, server: String): String {
+        val verifier = BrowserSignIn.verifier()
+        prefs.edit {
+            putString("signIn.server", server)
+            putString("signIn.verifier", verifier)
+        }
+        browserSignInFailure = null
+        return BrowserSignIn.start(server, provider, BrowserSignIn.challenge(verifier))
+    }
+
+    /** The browser came back (`duolo://signed-in…`). */
+    fun browserSignedIn(link: String) {
+        val callback = BrowserSignIn.callback(link) ?: return
+        val server = prefs.getString("signIn.server", null)
+        val verifier = prefs.getString("signIn.verifier", null)
+        prefs.edit {
+            remove("signIn.server")
+            remove("signIn.verifier")
+        }
+        if (server == null || verifier == null) return
+        scope.launch {
+            browserSigningIn = true
+            try {
+                when (callback) {
+                    is BrowserSignIn.Callback.Failed -> throw AppError(callback.code)
+                    is BrowserSignIn.Callback.SignedIn -> {
+                        val api = ServerApi(server, http)
+                        val token = api.exchange(callback.flow, verifier)
+                        signedIn(Account(server, token, api.accountEmail(token)))
+                    }
+                }
+            } catch (e: AppError) {
+                browserSignInFailure = e
+            }
+            browserSigningIn = false
+        }
+    }
+
+    private suspend fun signedIn(account: Account) {
+        keep(account)
+        adoptComputers(account)
+    }
+
+    private fun keep(account: Account) {
+        if (signIns[account.server] == account) return
+        signIns = signIns + (account.server to account)
+        try {
+            accountStore.save(account)
+        } catch (_: Exception) {
+            // Signed in for now; next launch asks again.
+            problem = AppError.storage
+        }
+    }
+
+    private fun forgetAccount(server: String) {
+        signIns = signIns - server
+        accountStore.remove(server)
+    }
+
+    /** Computers paired before signing in join the account, once each. */
+    private suspend fun adoptComputers(account: Account) {
+        val api = ServerApi(account.server, http)
+        for (computer in computers.filter { it.server == account.server && it.id !in adopted }) {
+            val token = secrets.load(computer.id)?.token ?: continue
+            try {
+                api.adopt(token, account.token)
+                adopted = adopted + computer.id
+            } catch (e: AppError) {
+                // In another account, it goes on working as it is; offline or busy, tried again next time.
+                if (e.code == "pairingOtherAccount") adopted = adopted + computer.id
+            }
+        }
+    }
+
+    /** Signs out of the home server's account. The computers on that server are the account's: this phone disconnects
+     *  from them too. */
+    suspend fun signOut() {
+        val account = homeAccount ?: return
+        computers.filter { it.server == account.server }.forEach { disconnect(it) }
+        runCatching { ServerApi(account.server, http).signOut(account.token) }
+        forgetAccount(account.server)
+    }
+
+    /** Deletes the home server's account, and with it every phone's and computer's place in it. */
+    suspend fun deleteAccount() {
+        val account = homeAccount ?: return
+        ServerApi(account.server, http).deleteAccount(account.token)
+        computers.filter { it.server == account.server }.forEach { disconnect(it) }
+        forgetAccount(account.server)
     }
 
     /** 错误给用户看的说明。 */

@@ -62,20 +62,22 @@ extension Font {
     static func code(_ size: CGFloat) -> Font { .system(size: size, design: .monospaced) }
 }
 
-/// GitHub Octicons。
+/// GitHub Octicons, in the color of the text around them; `original` keeps a logo's own colors (Google's "G").
 struct Icon: View {
     let name: String
     var size: CGFloat = 18
+    var original = false
 
-    init(_ name: String, size: CGFloat = 18) {
+    init(_ name: String, size: CGFloat = 18, original: Bool = false) {
         self.name = name
         self.size = size
+        self.original = original
     }
 
     @ScaledMetric(relativeTo: .body) private var scale = 1.0
 
     var body: some View {
-        Image(name).renderingMode(.template).resizable().scaledToFit().frame(width: size * scale, height: size * scale).accessibilityHidden(true)
+        Image(name).renderingMode(original ? .original : .template).resizable().scaledToFit().frame(width: size * scale, height: size * scale).accessibilityHidden(true)
     }
 }
 
@@ -93,31 +95,35 @@ struct IconButton: View {
 }
 
 struct PrimaryButtonStyle: ButtonStyle {
+    /// A size down, where several are stacked (signing in).
+    var small = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.app(16, .medium))
+            .font(.app(small ? 15 : 16, .medium))
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .padding(.horizontal, 16).padding(.vertical, small ? 10 : 12)
+            .frame(maxWidth: .infinity, minHeight: small ? 44 : 50)
             .foregroundStyle(Palette.onGreen)
-            .background(Palette.green, in: .rect(cornerRadius: 25))
+            .background(Palette.green, in: .rect(cornerRadius: small ? 22 : 25))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
     }
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
+    /// A size down, where several are stacked (signing in).
+    var small = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.app(16, .medium))
+            .font(.app(small ? 15 : 16, .medium))
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .padding(.horizontal, 16).padding(.vertical, small ? 10 : 12)
+            .frame(maxWidth: .infinity, minHeight: small ? 44 : 50)
             .foregroundStyle(Palette.text)
-            .background(Palette.button, in: .rect(cornerRadius: 25))
+            .background(Palette.button, in: .rect(cornerRadius: small ? 22 : 25))
             .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
     }
 }

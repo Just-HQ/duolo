@@ -6,14 +6,14 @@ One service shared by all users: accounts, device pairing, and relaying messages
 
 - Node 22 + TypeScript, Fastify (HTTP) + `ws` (WebSocket)
 - PostgreSQL
-- Sign-in uses the open-source [better-auth](https://www.better-auth.com): one-time codes by email, and native clients send `Authorization: Bearer <token>`
+- Sign-in uses the open-source [better-auth](https://www.better-auth.com): one-time codes by email, Google, GitHub and Apple; native clients send `Authorization: Bearer <token>`. Phones must sign in before they pair (see [docs/design/mobile-sign-in.md](../docs/design/mobile-sign-in.md)); computers stay anonymous until a signed-in phone pairs with them
 
 ## Status
 
 In development, not ready for production:
 
 - The mobile apps connect to it with end-to-end encryption (see [docs/mobile.md](../docs/mobile.md)). The desktop app does not connect yet; until it does, `true mobile-sandbox` runs the server with a simulated desktop.
-- No email service is wired up. Sign-in codes are only printed to the log, in every environment. To send real email, implement the `Mailer` interface from `src/mailer.ts` and use it in `src/main.ts`.
+- Sign-in codes are mailed over SMTP when `SMTP_URL` is set; without it they are only printed to the log.
 - Push notifications: when a task needs you or finishes, the computer asks the server to notify paired phones that are not open. The content is encrypted by the computer; the server only hands it to APNs / FCM (`src/push.ts`). Without credentials, nothing is sent.
 
 ## Run locally
@@ -51,21 +51,36 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `VOICE_ORGANIZE_TIMEOUT_MS` | How long to wait for the clean-up before using what was said | `4000` |
 | `APNS_KEY_P8` / `APNS_KEY_ID` / `APNS_TEAM_ID` / `APNS_TOPIC` | iPhone push notifications: the APNs key (.p8 contents; newlines may be written as `\n`), its key ID, your Apple team ID, and the app's bundle ID (`io.duolo.app`). If any is empty, nothing is sent to iPhones | empty |
 | `FCM_SERVICE_ACCOUNT_JSON` | Android push notifications: the Firebase service account key (the whole JSON on one line). Empty sends nothing to Android | empty |
+| `AUTH_REQUIRED` | Phones must sign in (not anonymously) to pair. `false` lets them pair without, as before accounts | `true` |
+| `SMTP_URL` / `MAIL_FROM` | Where sign-in codes are mailed (`smtps://user:pass@host:465`) and who they are from. Empty `SMTP_URL` prints codes to the log | empty |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Sign in with Google: an OAuth client with the redirect URI `$PUBLIC_URL/v1/auth/callback/google`. The server must be able to reach Google (see `OUTBOUND_PROXY`). Empty: not offered | empty |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | Sign in with GitHub: an OAuth app with the callback URL `$PUBLIC_URL/v1/auth/callback/github`. Empty: not offered | empty |
+| `OUTBOUND_PROXY` | An HTTP proxy (`http://host:port`) for the outside services the server can't reach directly, such as Google from mainland China. Only `OUTBOUND_PROXY_DOMAINS` and their subdomains go through it | empty |
+| `OUTBOUND_PROXY_DOMAINS` | Comma-separated domains sent through `OUTBOUND_PROXY` | `google.com,googleapis.com,github.com` |
+| `APPLE_APP_BUNDLE_ID` | Sign in with Apple from the iPhone app (`io.duolo.app`): the audience of Apple's id tokens. Empty: not offered | empty |
+| `REVIEW_EMAIL` / `REVIEW_CODE` | An account for app review: this address signs in with this 6-digit code, and no mail is sent | empty |
 
 ## API
 
 | Endpoint | Description |
 |---|---|
-| `POST /v1/auth/email-otp/send-verification-otp` | Send a sign-in code: `{ email, type: "sign-in" }`. The email language follows `Accept-Language` |
+| `POST /v1/auth/email-otp/send-verification-otp` | Send a sign-in code: `{ email, type: "sign-in" }`. The email language follows `Accept-Language`. An address gets at most 5 codes an hour (`tooManyCodes`) |
 | `POST /v1/auth/sign-in/email-otp` | Sign in with the code: `{ email, otp }` → `{ token, user }`. The first sign-in creates the account |
-| `POST /v1/auth/sign-in/anonymous` | Get an anonymous session without signing up → `{ token, user }`. Desktops use it for voice input; signing in with email later merges it into a real account |
+| `POST /v1/auth/sign-in/anonymous` | Get an anonymous session without signing up → `{ token, user }`. Desktops use it for voice input and pairing; a signed-in phone that pairs takes it into its account |
+| `POST /v1/auth/sign-in/social` | Sign in with Apple's id token from the iPhone: `{ provider: "apple", idToken: { token, nonce } }` → `{ token, user }` |
+| `GET /v1/account/options` | `{ required, methods }`: whether phones must sign in to pair, and the ways they can (`apple`, `google`, `github`, `email`) |
+| `GET /v1/account/native/start?provider&challenge` | The phone's browser starts signing in with Google or GitHub; `challenge` is the base64url SHA-256 of a verifier the phone keeps. Comes back to `duolo://signed-in?flow=…` (or `&error=signInFailed`) |
+| `POST /v1/account/native/exchange` | The phone takes the session the browser left: `{ flow, verifier }` → `{ token }`, once |
+| `GET /v1/account`, `DELETE /v1/account` | Who is signed in; deleting the account removes its devices (computers sign in anew, anonymously), sessions and data |
+| `POST /v1/account/adopt` | Takes a computer the phone paired before signing in into the account: `{ token }`, the phone's token for that computer. `pairingOtherAccount` when it is in another one |
+| `POST /v1/account/sign-out` | Ends the account session (not a device's) |
 | `POST /v1/devices` | Register the current device: `{ name, platform: "mac" \| "windows" \| "linux" \| "ios" \| "android", publicKey }` |
 | `GET /v1/devices` | My devices, their public keys, and whether they are online |
 | `DELETE /v1/devices/:id` | Remove a device: its session is revoked and its connection closed |
 | `PUT /v1/devices/me/push` | Report a push token: `{ kind: "apns" \| "fcm", token, sandbox?, locale? }`. `sandbox` is for development iPhone builds; `locale` picks the language of the fallback text. `DELETE` stops notifications |
 | `POST /v1/push` | Computers only: notify a paired phone, `{ to, id, body, collapse? }` → `{ sent }`. `body` is encrypted like a relayed message (at most 2 KB). `collapse` (optional, at most 64 of `A-Z a-z 0-9 _ -`) goes to APNs as `apns-collapse-id`, so a phone shows only the newest push of a task; the computer derives it from a key the server doesn't have. Phones that are online are skipped, dead tokens are forgotten, and each computer may ask 30 times per 10 minutes (`rateLimited`) |
 | `POST /v1/pairings` | Desktop creates a one-time pairing code (valid for 10 minutes) to show as a QR code. Phones get `desktopOnly` |
-| `POST /v1/pairings/claim` | A phone signs in to the same account with the pairing code: `{ code, device }` → `{ token, device, desktop }` (includes the desktop's public key) |
+| `POST /v1/pairings/claim` | A phone pairs with the pairing code: `{ code, device }` → `{ token, device, desktop }` (includes the desktop's public key; `token` is the phone's own for this computer). Signed in (`Authorization`), the computer joins the phone's account; `signInRequired` without, where `AUTH_REQUIRED`; `pairingOtherAccount` when the computer is in another account |
 | `PUT /v1/blobs/:id` | Keep an image sealed by the sending device (the body, `application/octet-stream`) for the device in the `Duolo-To` header, one of the user's. The key to open it goes only inside an end-to-end encrypted command (see `docs/design/attachments.md`). `id` is 16 to 64 of `A-Z a-z 0-9 _ -`; sending the same image again is fine, another one with a taken id gets `exists`. At most `BLOB_MAX_MB` each, `BLOB_QUOTA_MB` of a user's waiting (`blobQuotaExceeded`), 60 a minute per device. Kept as long as messages (`MAILBOX_TTL_DAYS`) |
 | `GET /v1/blobs/:id`, `DELETE /v1/blobs/:id` | The recipient (or the sender) takes a sealed image, and deletes it once it has it |
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |

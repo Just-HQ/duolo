@@ -37,6 +37,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:host="pair" android:scheme="duolo" />
             </intent-filter>
+            <!-- Back from signing in with Google or GitHub in the browser (see SignIn.kt). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:host="signed-in" android:scheme="duolo" />
+            </intent-filter>
         </activity>
 
         <!-- 收推送：内容是加密的，由应用解开后自己显示（见 Push.kt）。 -->

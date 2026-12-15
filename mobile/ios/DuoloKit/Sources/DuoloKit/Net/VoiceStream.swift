@@ -37,7 +37,7 @@ public final class VoiceStream: Sendable {
 
     /// Connects, waits for the server's go-ahead and starts recognition. Throws `voiceUnavailable`, `voiceQuotaExceeded`,
     /// `voiceOffline` or `unauthorized` when the server can't be used.
-    public static func open(server: URL, token: String, hints: VoiceHints, session: URLSession = .shared) async throws -> VoiceStream {
+    public static func open(server: URL, token: String, hints: VoiceHints, session: URLSession = .duolo) async throws -> VoiceStream {
         let stream = try await connect(server: server, token: token, session: session)
         stream.begin(hints)
         return stream
@@ -45,7 +45,7 @@ public final class VoiceStream: Sendable {
 
     /// Connects and waits for the server's go-ahead without starting recognition, so the connection can be made
     /// before the user speaks (`VoiceWarmer`); `begin` starts it. Throws like `open`.
-    public static func connect(server: URL, token: String, session: URLSession = .shared) async throws -> VoiceStream {
+    public static func connect(server: URL, token: String, session: URLSession = .duolo) async throws -> VoiceStream {
         guard let url = voiceURL(server) else { throw AppError("voiceOffline") }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")

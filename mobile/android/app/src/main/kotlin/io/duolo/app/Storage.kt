@@ -1,5 +1,7 @@
 package io.duolo.app
 
+import io.duolo.app.core.Account
+import io.duolo.app.core.AccountStore
 import io.duolo.app.core.Db
 import io.duolo.app.core.SecretStore
 import io.duolo.app.core.Secrets
@@ -11,6 +13,7 @@ import android.security.keystore.KeyProperties
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -70,9 +73,37 @@ class AndroidDb private constructor(private val db: SQLiteDatabase) : Db {
 
 /** 机密用系统密钥库里的密钥加密后存成文件。密钥出不了这台手机；文件不进备份。 */
 class KeystoreSecrets(context: Context) : SecretStore {
-    private val dir = File(context.noBackupFilesDir, "secrets").apply { mkdirs() }
+    private val files = SealedFiles(context, "secrets")
 
-    private fun file(computer: String) = File(dir, computer.filter { it.isLetterOrDigit() || it == '-' })
+    private fun name(computer: String) = computer.filter { it.isLetterOrDigit() || it == '-' }
+
+    // One that can't be opened (another phone, a cleared keystore) is as good as none: pair again.
+    override fun load(computer: String): Secrets? =
+        files.read(name(computer))?.let { runCatching { WireJson.decodeFromString<Secrets>(it) }.getOrNull() }
+
+    override fun save(secrets: Secrets, computer: String) = files.write(name(computer), WireJson.encodeToString(secrets))
+
+    override fun remove(computer: String) = files.delete(name(computer))
+}
+
+/** The phone's accounts, one a server, sealed the same way. */
+class KeystoreAccounts(context: Context) : AccountStore {
+    private val files = SealedFiles(context, "accounts")
+
+    private fun name(server: String) = MessageDigest.getInstance("SHA-256").digest(server.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    override fun load(server: String): Account? =
+        files.read(name(server))?.let { runCatching { WireJson.decodeFromString<Account>(it) }.getOrNull() }
+
+    override fun save(account: Account) = files.write(name(account.server), WireJson.encodeToString(account))
+
+    override fun remove(server: String) = files.delete(name(server))
+}
+
+/** Files in a folder of their own, sealed with a key in the system keystore. The key never leaves this phone; the
+ *  files aren't backed up. */
+private class SealedFiles(context: Context, folder: String) {
+    private val dir = File(context.noBackupFilesDir, folder).apply { mkdirs() }
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -85,31 +116,31 @@ class KeystoreSecrets(context: Context) : SecretStore {
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
 
-    override fun load(computer: String): Secrets? {
-        val file = file(computer)
+    /** The text kept under [name]; null when there is none, or it can't be opened (another phone, a cleared keystore). */
+    fun read(name: String): String? {
+        val file = File(dir, name)
         if (!file.exists()) return null
-        // 解不开（换了手机、密钥库被清空）等于没有：重新配对。
         return runCatching {
             val data = file.readBytes()
             val cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12)) }
-            WireJson.decodeFromString<Secrets>(cipher.doFinal(data, 12, data.size - 12).decodeToString())
+            cipher.doFinal(data, 12, data.size - 12).decodeToString()
         }.getOrNull()
     }
 
-    override fun save(secrets: Secrets, computer: String) {
+    fun write(name: String, text: String) {
         val cipher = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val sealed = cipher.iv + cipher.doFinal(WireJson.encodeToString(secrets).toByteArray())
-        // 先写临时文件再改名，写到一半断电也不会留下半个。
-        val temp = File(dir, "${file(computer).name}.tmp")
+        val sealed = cipher.iv + cipher.doFinal(text.toByteArray())
+        // Written aside and then renamed: power lost halfway leaves no half a file.
+        val temp = File(dir, "$name.tmp")
         temp.outputStream().use {
             it.write(sealed)
             it.fd.sync()
         }
-        if (!temp.renameTo(file(computer))) throw java.io.IOException("cannot save secrets")
+        if (!temp.renameTo(File(dir, name))) throw java.io.IOException("cannot save secrets")
     }
 
-    override fun remove(computer: String) {
-        file(computer).delete()
+    fun delete(name: String) {
+        File(dir, name).delete()
     }
 
     private companion object {

@@ -33,6 +33,16 @@ final class AppModel {
     /// 等用户确认的配对链接。
     var pendingPairing: PairingLink?
 
+    // MARK: Account (AppModel+Account.swift)
+
+    /// This phone's Duolo accounts, by server (not `accounts`, the computer's AI accounts).
+    var signIns: [URL: Account] = [:]
+    /// What each server (by its address) asks of a phone before it pairs, as last heard (kept across launches).
+    var signInOptions: [String: SignInOptions] = [:]
+    /// Asking the server whether to sign in, with no answer kept from before: nothing to show yet.
+    var checkingSignIn = false
+    @ObservationIgnored let accountStore: any AccountStore = AccountKeychain()
+
     struct OpenedTask {
         let id: Int64
         /// Its timeline, read from the store a little at a time.
@@ -95,7 +105,7 @@ final class AppModel {
     private(set) var images = AppModel.imageStore(for: nil)
     /// Photos picked and still being made ready to send: the message waits for them.
     var preparingImages = 0
-    private let secrets: any SecretStore = Keychain()
+    let secrets: any SecretStore = Keychain()
     /// 和通知扩展共用的钥匙串：扩展用它解开推送。
     private let pushKeys = PushKeychain(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
     /// What waits on each computer, for the app icon, shared with the extension the same way.
@@ -116,6 +126,7 @@ final class AppModel {
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         reloadComputers()
         select(computers.first { $0.id == defaults.string(forKey: "computer") } ?? computers.first)
+        loadAccounts()
         Self.watch(network, self)
     }
 
@@ -345,9 +356,19 @@ final class AppModel {
         branchLists[project.id] ?? project.branches
     }
 
+    /// Throws `signInRequired` when the link's server wants this phone signed in first.
     func pair(_ link: PairingLink) async throws {
-        let computer = try await Pairing(store: store, secrets: secrets)
-            .connect(link, deviceName: UIDevice.current.name, platform: "ios", now: Int64(Date().timeIntervalSince1970 * 1000))
+        let account = try await accountToPair(link.server)
+        let computer: Computer
+        do {
+            computer = try await Pairing(store: store, secrets: secrets).connect(
+                link, deviceName: UIDevice.current.name, platform: "ios", now: Int64(Date().timeIntervalSince1970 * 1000), account: account?.token)
+        } catch let error as AppError where error == .signInRequired {
+            // The sign-in ended (signed out elsewhere, or too long unused).
+            forgetAccount(link.server)
+            throw error
+        }
+        if account != nil { markAdopted(computer) }
         reloadComputers()
         // 重新配对同一台时也要换上新的密钥。
         if let engine { Task { await engine.stop() } }
@@ -392,6 +413,7 @@ final class AppModel {
     func becameActive() {
         foreground = true
         warmVoice()
+        Task { await refreshAccount() }
         Task {
             await engine?.start()
             await engine?.refresh()

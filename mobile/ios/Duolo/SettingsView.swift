@@ -10,6 +10,8 @@ struct SettingsView: View {
     @State private var showLicenses = false
     @State private var showPair = false
     @State private var showAccounts = false
+    @State private var confirmSignOut = false
+    @State private var confirmDelete = false
 
     var body: some View {
         @Bindable var model = model
@@ -23,6 +25,16 @@ struct SettingsView: View {
                 Section(t("mobile.menu.computers")) {
                     ForEach(model.computers) { computerRow($0) }
                     row("plus", t("mobile.menu.add")) {} action: { showPair = true }
+                }
+                if let account = model.homeAccount {
+                    Section(t("mobile.duoloAccount.title")) {
+                        HStack(spacing: 12) {
+                            Icon("mail").foregroundStyle(Palette.muted)
+                            Text(account.email).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
+                        }
+                        Button(t("mobile.duoloAccount.signOut")) { confirmSignOut = true }.foregroundStyle(Palette.text)
+                        Button(t("mobile.duoloAccount.delete"), role: .destructive) { confirmDelete = true }.foregroundStyle(Palette.bad)
+                    }
                 }
                 Section {
                     // The computer's AI accounts; greyed out with why on a computer that can't tell.
@@ -76,6 +88,26 @@ struct SettingsView: View {
             Button(t("common.cancel"), role: .cancel) {}
         } message: { _ in
             Text(t("mobile.settings.disconnectBody"))
+        }
+        .alert(t("mobile.duoloAccount.signOutTitle"), isPresented: $confirmSignOut) {
+            Button(t("mobile.duoloAccount.signOut"), role: .destructive) { Task { await model.signOut() } }
+            Button(t("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(t("mobile.duoloAccount.signOutBody", ["server": model.homeServer?.host ?? ""]))
+        }
+        .alert(t("mobile.duoloAccount.deleteTitle"), isPresented: $confirmDelete) {
+            Button(t("mobile.duoloAccount.deleteAction"), role: .destructive) {
+                Task {
+                    do {
+                        try await model.deleteAccount()
+                    } catch {
+                        model.problem = error as? AppError ?? .server
+                    }
+                }
+            }
+            Button(t("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(t("mobile.duoloAccount.deleteBody"))
         }
         .sheet(isPresented: $showLicenses) {
             ScrollView { Text(Self.licenses).font(.code(12)).padding(20).frame(maxWidth: .infinity, alignment: .leading) }

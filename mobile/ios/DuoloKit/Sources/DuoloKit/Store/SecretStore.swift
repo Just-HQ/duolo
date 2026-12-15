@@ -30,46 +30,59 @@ public struct Keychain: SecretStore {
         self.service = service
     }
 
-    private func query(_ computer: String) -> [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: computer]
+    private func query(_ name: String) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: name]
     }
 
-    public func load(_ computer: String) throws -> Secrets? {
-        var q = query(computer)
+    public func load(_ computer: String) throws -> Secrets? { try value(computer) }
+
+    public func save(_ secrets: Secrets, for computer: String) throws { try put(secrets, computer) }
+
+    public func remove(_ computer: String) throws { try delete(computer) }
+
+    func value<T: Decodable>(_ name: String) throws -> T? {
+        var q = query(name)
         q[kSecReturnData] = true
         var out: CFTypeRef?
         switch SecItemCopyMatching(q as CFDictionary, &out) {
-        case errSecSuccess: return try (out as? Data).map { try JSONDecoder().decode(Secrets.self, from: $0) }
+        case errSecSuccess: return try (out as? Data).map { try JSONDecoder().decode(T.self, from: $0) }
         case errSecItemNotFound: return nil
         case let status: throw Failure(status: status)
         }
     }
 
-    public func save(_ secrets: Secrets, for computer: String) throws {
-        let data = try JSONEncoder().encode(secrets)
+    func put<T: Encodable>(_ value: T, _ name: String) throws {
+        let data = try JSONEncoder().encode(value)
         let attributes: [CFString: Any] = [
             kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        var status = SecItemUpdate(query(computer) as CFDictionary, attributes as CFDictionary)
+        var status = SecItemUpdate(query(name) as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
-            status = SecItemAdd(query(computer).merging(attributes) { $1 } as CFDictionary, nil)
+            status = SecItemAdd(query(name).merging(attributes) { $1 } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Failure(status: status) }
     }
 
-    public func remove(_ computer: String) throws {
-        let status = SecItemDelete(query(computer) as CFDictionary)
+    func delete(_ name: String) throws {
+        let status = SecItemDelete(query(name) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
     }
 }
 
-/// 测试用。
-public final class MemorySecrets: SecretStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [String: Secrets] = [:]
+/// Where the phone keeps its accounts, one a server.
+public protocol AccountStore: Sendable {
+    func load(server: URL) throws -> Account?
+    func save(_ account: Account) throws
+    func remove(server: URL) throws
+}
+
+/// Accounts in the keychain, as computers' secrets are.
+public struct AccountKeychain: AccountStore {
+    private let keychain = Keychain(service: "io.duolo.app.account")
 
     public init() {}
-    public func load(_ computer: String) -> Secrets? { lock.withLock { items[computer] } }
-    public func save(_ secrets: Secrets, for computer: String) { lock.withLock { items[computer] = secrets } }
-    public func remove(_ computer: String) { lock.withLock { items[computer] = nil } }
+
+    public func load(server: URL) throws -> Account? { try keychain.value(server.absoluteString) }
+    public func save(_ account: Account) throws { try keychain.put(account, account.server.absoluteString) }
+    public func remove(server: URL) throws { try keychain.delete(server.absoluteString) }
 }

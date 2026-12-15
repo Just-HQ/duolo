@@ -1092,11 +1092,11 @@ class SyncEngine(
 
 /** 配对和解除。 */
 class Pairing(private val store: LocalStore, private val secrets: SecretStore, private val http: okhttp3.OkHttpClient) {
-    /** 用二维码里的内容连接电脑。 */
-    suspend fun connect(link: PairingLink, deviceName: String, platform: String, now: Long): Computer {
+    /** Connects to the computer of a QR code. [account]: the token this phone signed in to its server with. */
+    suspend fun connect(link: PairingLink, deviceName: String, platform: String, now: Long, account: String? = null): Computer {
         val key = DeviceKey()
         val api = ServerApi(link.server, http)
-        val claim = api.claim(link.code, deviceName, platform, key.publicKey)
+        val claim = api.claim(link.code, deviceName, platform, key.publicKey, account)
         val base64 = Base64.getEncoder()
         // 公钥以二维码里的为准：服务器给的不一样，说明它换了一把。
         if (claim.desktop.publicKey != base64.encodeToString(link.desktopKey)) {

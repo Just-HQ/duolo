@@ -1,13 +1,14 @@
-// 登录：用开源的 better-auth。
+// Sign-in, with the open-source better-auth.
 //
-// - 邮箱验证码登录（email-otp 插件）：输入邮箱 → 收到 6 位验证码 → 登录，第一次登录自动注册。
-// - 令牌登录（bearer 插件）：电脑端和手机 App 不用 Cookie，请求时带 `Authorization: Bearer <令牌>`。
-// - 匿名登录（anonymous 插件）：电脑端不用注册也能用语音识别等服务，后台自动领一个匿名身份，
-//   服务器按它限额；以后用邮箱登录时合并成正式账号。
-// - 每台设备一个会话；手机扫码配对时由服务器直接给同一个用户建会话（见 pairing.ts）。
-// - 以后加 Apple / Google / GitHub 登录，只需要在这里加 socialProviders。
+// - Email codes (email-otp plugin): enter an address, get a 6-digit code, sign in; the first sign-in signs up.
+// - Google, GitHub (in the system browser, see account.ts) and Apple (the iPhone's own button, an id token); each is
+//   offered only when configured. The same verified email is the same account, whichever way it signs in.
+// - Tokens (bearer plugin): desktops and phones send `Authorization: Bearer <token>` instead of cookies.
+// - Anonymous (anonymous plugin): a desktop uses voice input and pairs without signing up; a signed-in phone that
+//   pairs with it takes it into its account (see account.ts).
+// - One session per device; pairing gives the phone a session of its own (see app.ts).
 //
-// 用户、会话、验证码这几张表由 better-auth 管理，迁移见 db.ts。
+// The user, session, account and verification tables are better-auth's, migrated in db.ts.
 
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { anonymous, bearer, emailOTP } from "better-auth/plugins";
@@ -20,7 +21,29 @@ import type { Mailer } from "./mailer.js";
 /** 验证码有效期（秒）。 */
 const OTP_TTL_SECONDS = 10 * 60;
 
+/** The ways to sign in this server offers, as phones show them (`GET /v1/account/options`). */
+export function signInMethods(config: Config) {
+  const { google, github, apple } = config.account;
+  return [
+    ...(apple.bundleId ? ["apple"] : []),
+    ...(google.clientId && google.clientSecret ? ["google"] : []),
+    ...(github.clientId && github.clientSecret ? ["github"] : []),
+    "email",
+  ];
+}
+
+function socialProviders(config: Config): BetterAuthOptions["socialProviders"] {
+  const { google, github, apple } = config.account;
+  return {
+    ...(google.clientId && google.clientSecret ? { google: { ...google, prompt: "select_account" as const } } : {}),
+    ...(github.clientId && github.clientSecret ? { github } : {}),
+    ...(apple.bundleId ? { apple: { clientId: apple.clientId, clientSecret: apple.clientSecret, appBundleIdentifier: apple.bundleId } } : {}),
+  };
+}
+
 export function authOptions(config: Config, pool: Pool, mailer: Mailer): BetterAuthOptions {
+  const { reviewEmail, reviewCode } = config.account;
+  const isReview = (email: string) => reviewEmail !== "" && email.trim().toLowerCase() === reviewEmail;
   return {
     database: pool,
     secret: config.authSecret,
@@ -28,13 +51,33 @@ export function authOptions(config: Config, pool: Pool, mailer: Mailer): BetterA
     basePath: "/v1/auth",
     // 设备会话长期有效，用一次就顺延；在别的设备上可以单独解除。
     session: { expiresIn: 60 * 60 * 24 * 90, updateAge: 60 * 60 * 24 },
+    socialProviders: socialProviders(config),
+    // Signing in with Google, GitHub or Apple to an address that has an account already (from an email code, say)
+    // joins that account, but only when the provider says it has verified the address: GitHub, for one, gives
+    // addresses its user hasn't confirmed, and anyone can add someone else's. The providers' own tokens aren't used
+    // after signing in; they are kept encrypted.
+    account: { accountLinking: { enabled: true }, encryptOAuthTokens: true },
+    // Nor does such an address make a new account, which its owner would sign in to later with a code, the other
+    // account still in it. Email codes make verified users; anonymous ones (computers) have no real address.
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => {
+            if (!user.emailVerified && !(user as { isAnonymous?: boolean | null }).isAnonymous) return false;
+          },
+        },
+      },
+    },
     plugins: [
       emailOTP({
         otpLength: 6,
         expiresIn: OTP_TTL_SECONDS,
         allowedAttempts: 5,
         storeOTP: "hashed",
+        // App review signs in with a code it was given beforehand.
+        generateOTP: ({ email }) => (isReview(email) ? reviewCode : undefined),
         async sendVerificationOTP({ email, otp }, ctx) {
+          if (isReview(email)) return;
           // 邮件按请求里的 Accept-Language 选语言。
           const locale = matchLocale(ctx?.headers?.get("accept-language") ?? ctx?.request?.headers.get("accept-language"));
           const minutes = OTP_TTL_SECONDS / 60;

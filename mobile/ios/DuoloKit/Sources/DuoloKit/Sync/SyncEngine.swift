@@ -166,7 +166,7 @@ public actor SyncEngine {
 
     public init(
         computer: Computer, secrets: Secrets, store: LocalStore, transport: any RelayTransport = URLSessionTransport(), timing: Timing = Timing(),
-        images: ImageStore? = nil, session: URLSession = .shared,
+        images: ImageStore? = nil, session: URLSession = .duolo,
         now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) throws {
         self.computer = computer

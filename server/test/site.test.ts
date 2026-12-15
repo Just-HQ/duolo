@@ -91,6 +91,15 @@ describe("site", () => {
     expect(fr).toContain("anglais et en chinois simplifié");
   });
 
+  it("keeps the stores' account deletion link usable in both privacy policies", async () => {
+    for (const lang of ["en", "zh-CN"]) {
+      const doc = (await get(`/privacy?lang=${lang}`)).body;
+      expect(doc).toContain('href="#deletion"');
+      expect(doc).toContain('<h2 id="deletion">');
+      expect(doc).toContain('href="https://github.com/OtterMind/duolo/issues/new"');
+    }
+  });
+
   it("serves the support page and icons", async () => {
     expect((await get("/support")).body).toContain("https://github.com/OtterMind/duolo/issues");
     const icon = await get("/icon.png");

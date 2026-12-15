@@ -1,47 +1,52 @@
 <h1>Privacy Policy</h1>
-<p class="meta">Effective December 1, 2026</p>
+<p class="meta">Effective December 15, 2026</p>
 <p>This policy explains what information the Duolo desktop app, the Duolo mobile apps and the Duolo service at {{siteHost}} (together, "Duolo") handle, and why. Duolo is operated by Aita Technology (Hangzhou) Co., Ltd. ("we").</p>
 
 <h2>The short version</h2>
 <ul>
-<li>Duolo runs coding agents on your own computer. Your code, your agent sessions and your task history stay on your computer.</li>
+<li>Duolo runs coding agents on your computer. It stores project files, agent sessions and task history there. The sections below explain what leaves your device when you use connected features.</li>
 <li>The agents (such as Claude Code or Codex) talk to their own providers using your own accounts with those providers. That traffic does not go through us and is covered by those providers' privacy policies.</li>
-<li>We only receive data when you use a feature that needs the Duolo service: voice input, signing in, connecting your phone to your computer, or opening a demo workspace.</li>
+<li>We process data when you sign in, pair devices, use voice input or notifications, try a demo workspace or visit this site. <a href="#deletion">How to delete your account or data</a>.</li>
 <li>We don't sell your data, show ads, or use your data to train models.</li>
 </ul>
 
 <h2>What we collect and why</h2>
 <h3>Account</h3>
-<p>The mobile app asks you to sign in before it connects to a computer. If you sign in with an email code, we store your email address and use it to send you one-time sign-in codes. If you sign in with Apple, Google or GitHub, that provider gives us your email address and, if you allow it, your name and profile picture; we store them with your account and don't receive your password. The computers a signed-in phone connects to become part of your account. If you use features that need the service without signing in, the app creates an anonymous identity so we can apply usage limits. We keep sign-in sessions for your devices, including the IP address and user agent recorded when a session is created, to keep your account secure.</p>
+<p>The mobile app asks you to sign in when the selected server requires it. We assign a user ID, store your email address and associate your paired computers with that account. A desktop can also use an anonymous ID for pairing and voice limits.</p>
+<ul>
+<li>For email sign-in, our email provider delivers a one-time code to your address. The code expires in 10 minutes. We store a hash to check it.</li>
+<li>For Apple, Google or GitHub sign-in, we receive a provider account ID, a verified email address and, when provided, a name and profile photo URL. We use these to identify your account. We store OAuth access and refresh tokens in encrypted form. We do not receive your provider password.</li>
+</ul>
+<p>We store sign-in sessions with the IP address and client information available when the session starts. This lets you stay signed in and helps secure your account. Signing out ends the phone’s session and disconnects its paired computers on that server. Your account remains available.</p>
 <h3>Devices</h3>
-<p>For each device connected to your account we store its name, its platform (for example Mac or iOS), the public key used for end-to-end encryption and, if you allow notifications, a push token.</p>
+<p>We store each paired device’s ID, name, platform and public encryption key. For notifications, we also store a push token and language preference. Apple Push Notification service or Firebase Cloud Messaging receives the token and encrypted task notification for delivery. Your phone decrypts the task details.</p>
 <h3>Messages between your phone and your computer</h3>
-<p>When your phone and your computer are paired, messages between them (task lists, conversations, commands) are end-to-end encrypted on the device before they reach us. We can't read them. We relay them, and if the receiving device is offline we hold the encrypted message for up to 7 days, then delete it.</p>
+<p>Your devices encrypt task lists, conversations, commands and image attachments end to end. Our relay sees device IDs, message IDs, delivery times and encrypted data. It cannot read the contents. We remove delivered messages after acknowledgment and clean up undelivered messages and images after seven days.</p>
 <h3>Voice input</h3>
-<p>When you use voice input, the audio you record is streamed through our server to our speech recognition provider, Volcengine (ByteDance), together with hint words from the open task (such as file and function names) and recent lines of the conversation, so that technical terms are recognized correctly. If you ask Duolo to tidy up what you said, the transcript and hints are also sent to a language model provider. We don't store the audio or the transcript; we only record how many seconds of voice input each account used per day, to apply daily limits.</p>
+<p>When you use voice input, the audio you record is streamed through our server to our speech recognition provider, Volcengine (ByteDance), together with hint words from the open task (such as file and function names) and recent lines of the conversation, so that technical terms are recognized correctly. If you ask Duolo to tidy up what you said, the transcript and hints are also sent to a language model provider. The voice service does not store audio or transcripts. It records the seconds used per account each day to apply usage limits.</p>
 <h3>Update checks</h3>
 <p>The desktop app checks GitHub for new releases of Duolo and of the agents you installed. Those requests go directly to GitHub and are covered by GitHub's privacy statement.</p>
 <h3>Demo workspace</h3>
 <p>If you pair with a demo workspace, our server acts as the simulated computer. It processes your sample tasks and messages in memory. The session expires after 90 minutes. Unlinking the phone deletes the server-side session immediately. Use sample text only.</p>
 <h3>This website</h3>
-<p>{{siteHost}} doesn't use cookies, analytics or trackers. Our web server keeps standard access logs (IP address, time, requested page) for security and troubleshooting.</p>
+<p>When you choose a language, {{siteHost}} remembers it in a cookie for up to one year. Browser sign-in uses cookies to verify that the response comes back to the browser that started sign-in. We do not use advertising or analytics cookies. Our servers log IP addresses, times and requested pages for security and troubleshooting.</p>
 
 <h2>Where data is stored</h2>
-<p>The Duolo service runs on Alibaba Cloud servers in the United States. Voice audio is processed by Volcengine. These providers process data only on our behalf to run the service.</p>
+<p>The server you connect to determines where we store account and relay data. Duolo uses separate deployments in mainland China (duolo.ottermind.cn and duo.ottermind.cn) and the United States (duolo.io, hosted on Alibaba Cloud). If you connect to a self-hosted server, ask its operator about storage and retention. Sign-in, email, push and voice providers may process the data described above in other regions.</p>
 
 <h2>How long we keep it</h2>
 <ul>
-<li>Account and device information: until you delete your account or remove the device.</li>
-<li>Encrypted relay messages: until delivered, at most 7 days.</li>
+<li>Account details and linked sign-in methods remain until account deletion. Device registrations remain until you unlink the device or delete the account.</li>
+<li>Encrypted relay messages and images wait for delivery for up to seven days.</li>
 <li>Voice usage counts: up to 90 days.</li>
 <li>Server access logs: up to 60 days.</li>
 </ul>
 
 <h2 id="deletion">Request deletion of Duolo data</h2>
-<p>To delete your Duolo account yourself, open Settings in the mobile app and choose Delete Account; it is deleted right away. To delete specific device data, or if you can't use the app, <a href="https://github.com/OtterMind/duolo/issues/new">open a support request</a> and say which deletion you want. Leave personal details out of the public issue. We will contact you privately to verify the request and respond within 30 days.</p>
-<p>Account deletion covers your account, sign-in sessions, device registrations, push tokens, pending relay messages and associated voice usage records. Standard website access logs expire within 60 days. Files and task history on your own devices stay under your control. To remove one device yourself, disconnect it in Settings.</p>
+<p>In the Duolo mobile app, open Settings, choose Delete Account and confirm. This deletes the account on the selected server and disconnects all its devices. If you cannot open the app or want to delete specific device data, <a href="https://github.com/OtterMind/duolo/issues/new">open a support request</a>. Keep personal information out of the public issue. We will contact you privately to verify the request and respond within 30 days.</p>
+<p>We delete your account details, linked sign-in methods, sessions, device registrations, push tokens, pending messages, encrypted attachments and voice usage records. Standard website access logs expire within 60 days. Files and task history on your own devices stay under your control. To remove one device yourself, disconnect it in Settings.</p>
 <h2>Your choices and rights</h2>
-<p>You can use the desktop app without signing in and without voice input; then no personal data reaches us. You can remove a device from your account at any time. To get a copy of your data or to delete your account and all associated data, contact us as described below; we will respond within 30 days. Depending on where you live, you may have additional rights under laws such as the GDPR or CCPA, and you may complain to your local data protection authority.</p>
+<p>You can work locally on your desktop without signing in, pairing a phone or using voice input. You can remove a device from your account at any time. To get a copy of your data or to delete your account and all associated data, contact us as described below; we will respond within 30 days. Depending on where you live, you may have additional rights under laws such as the GDPR or CCPA, and you may complain to your local data protection authority.</p>
 
 <h2>Children</h2>
 <p>Duolo is a developer tool and is not directed at children under 13 (or the minimum age in your country). We don't knowingly collect their data.</p>

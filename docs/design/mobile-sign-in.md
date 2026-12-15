@@ -62,7 +62,7 @@ T3 Code 没有用 better-auth：云端身份用 Clerk（T3 Connect），本地/�
 
 1. 先部署这一版服务端，设 `AUTH_REQUIRED=false`：新接口都能用，但手机还不必登录，旧版应用照常配对。
    同时配好 `SMTP_URL`、`MAIL_FROM`，以及要提供的 Google / GitHub OAuth 应用（回调 `$PUBLIC_URL/v1/auth/callback/google|github`；
-   国内集群的 `PUBLIC_URL` 用 `https://duo.ottermind.cn`，登录时浏览器里看到的就是它；配 Google 要同时配 `OUTBOUND_PROXY`）、
+   国内集群的 `PUBLIC_URL` 是 `https://duolo.ottermind.cn`，登录时浏览器里看到的就是它；配 Google 要同时配 `OUTBOUND_PROXY`）、
    `APPLE_APP_BUNDLE_ID=io.duolo.app`、`REVIEW_EMAIL` / `REVIEW_CODE`。
    Apple Developer 里给 `io.duolo.app` 打开 Sign in with Apple。
 2. 发新版应用。提交审核时在备注里写上审核账号的邮箱和验证码。

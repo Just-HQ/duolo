@@ -9,6 +9,7 @@
 // POST http://localhost:8788/bot  The simulated computer makes Duolo Bot and it says hello (no open_bot from the phone needed)
 // POST http://localhost:8788/bot/new  Duolo Bot starts over in a new conversation, as if new_bot_conversation came in
 // GET http://localhost:8788/images  the images phones sent, as the simulated computer received them (id, bytes, sha256)
+// POST http://localhost:8788/tokens/silent、/tokens/answer  The simulated computer stops (or goes back to) answering token_usage
 // POST http://localhost:8788/fresh  第一个任务的账号额度用完、上下文太大，换账号后开了新会话（fresh_session）
 //
 // 模拟电脑按 docs/mobile.md 的约定收发，Rust 的实现接上之前由它当参照。
@@ -714,6 +715,8 @@ function overview() {
 
 let socket: WebSocket | null = null;
 let wanted = true;
+/** token_usage goes unanswered, as when the computer's token usage plugin was just turned off (`/tokens/silent`). */
+let tokensSilent = false;
 const received: unknown[] = [];
 const done = new Map<string, unknown>();
 /** Commands still running (receiving their images), by id: one sent again meanwhile gets the same result. */
@@ -1020,6 +1023,7 @@ function onPhoneMessage(phone: Phone, text: string) {
       later(message.force ? 2500 : 1200, () => sendTo(phone, accountsOverview(true)));
       return;
     case "token_usage":
+      if (tokensSilent) return;
       // The first read of the records takes a moment on the computer.
       later(600, () => sendTo(phone, tokenReport(Number(message.days), Number(message.offset ?? 0), message.request as string | undefined)));
       return;
@@ -1126,6 +1130,10 @@ createServer(async (req, res) => {
       wanted = true;
       connect();
       return reply("online");
+    case "/tokens/silent":
+    case "/tokens/answer":
+      tokensSilent = req.url === "/tokens/silent";
+      return reply(req.url);
     case "/fresh": {
       const t = tasks.find((x) => x !== bot);
       if (t) update(t, () => record(t, "fresh_session", { from: 0, to: 1, tokens: 107_601, window: 200_000 }));

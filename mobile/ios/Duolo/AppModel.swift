@@ -817,7 +817,7 @@ final class AppModel {
     private(set) var tokenReports: [Int: TokenReport] = [:]
     /// The periods asked and not answered yet.
     private(set) var tokenLoading: Set<Int> = []
-    /// The periods last asked without an answer, and why (an error code: `computerOffline`, `noReply`).
+    /// The periods last asked without an answer, and why (an error code: `computerOffline`, `noAnswer`).
     private(set) var tokenFailed: [Int: String] = [:]
     /// The computer can say how many tokens its agents used (its token usage plugin is on): the token tab is there.
     var tokenUsageOn: Bool { overview?.features.contains(Feature.tokenUsage) == true }
@@ -838,7 +838,7 @@ final class AppModel {
         while tokenLoading.contains(days), ContinuousClock.now < until, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(200))
         }
-        if tokenLoading.remove(days) != nil && !Task.isCancelled { tokenFailed[days] = "noReply" }
+        if tokenLoading.remove(days) != nil && !Task.isCancelled { tokenFailed[days] = "noAnswer" }
     }
 
     // MARK: Accounts

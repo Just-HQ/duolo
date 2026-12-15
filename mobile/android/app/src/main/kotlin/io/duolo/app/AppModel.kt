@@ -228,7 +228,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     var tokenLoading by mutableStateOf<Set<Int>>(emptySet())
         private set
 
-    /** The periods last asked without an answer, and why (an error code: `computerOffline`, `noReply`). */
+    /** The periods last asked without an answer, and why (an error code: `computerOffline`, `noAnswer`). */
     var tokenFailed by mutableStateOf<Map<Int, String>>(emptyMap())
         private set
 
@@ -1055,7 +1055,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             val sent = engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())
             if (sent) delay(ANSWER_WITHIN)
             tokenLoading = tokenLoading - days
-            tokenFailed = tokenFailed + (days to if (sent) "noReply" else "computerOffline")
+            tokenFailed = tokenFailed + (days to if (sent) "noAnswer" else "computerOffline")
         }
     }
 

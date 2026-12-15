@@ -12,3 +12,8 @@ workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# Its own main: the test program also stands in for the app the launcher runs (see the test).
+[[test]]
+name = "launcher"
+harness = false

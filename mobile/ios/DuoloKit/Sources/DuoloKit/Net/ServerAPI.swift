@@ -12,6 +12,8 @@ public struct AppError: Error, Hashable, Sendable {
     public static let computerOffline = AppError("computerOffline")
     public static let storage = AppError("storage")
     public static let badPairingLink = AppError("badPairingLink")
+    /// The server wants this phone signed in before it pairs.
+    public static let signInRequired = AppError("signInRequired")
     /// A decision went to the computer but no result came back in time: it may or may not have been done.
     public static let noReply = AppError("noReply")
 }
@@ -48,12 +50,89 @@ public struct ServerAPI: Sendable {
         self.session = session
     }
 
-    /// 用配对码登录，登记这台手机。
-    public func claim(code: String, name: String, platform: String, publicKey: Data) async throws -> Claim {
+    /// Registers this phone with a pairing code. `account`: the token this phone signed in to the server with; the
+    /// computer joins that account. Throws `signInRequired` without one where the server requires it.
+    public func claim(code: String, name: String, platform: String, publicKey: Data, account: String? = nil) async throws -> Claim {
         struct Device: Encodable { let name, platform, publicKey: String }
         struct Body: Encodable { let code: String; let device: Device }
         let body = Body(code: code, device: Device(name: String(name.prefix(80)), platform: platform, publicKey: publicKey.base64EncodedString()))
-        return try await call("POST", "/v1/pairings/claim", body: JSONEncoder().encode(body))
+        return try await call("POST", "/v1/pairings/claim", token: account, body: JSONEncoder().encode(body))
+    }
+
+    // MARK: Account (docs/design/mobile-sign-in.md)
+
+    private struct Ok: Decodable {}
+    private struct Token: Decodable { let token: String }
+
+    /// Whether this server wants phones signed in, and how they can sign in. A server from before accounts: `.none`.
+    public func signInOptions() async throws -> SignInOptions {
+        do {
+            return try await call("GET", "/v1/account/options")
+        } catch let error as AppError where error != .network {
+            return .none
+        }
+    }
+
+    /// Mails a sign-in code, in `locale`'s language.
+    public func sendCode(email: String, locale: String) async throws {
+        struct Body: Encodable { let email: String; let type = "sign-in" }
+        let _: Ok = try await answered(else: AppError("invalidEmail")) {
+            try await call("POST", "/v1/auth/email-otp/send-verification-otp", body: JSONEncoder().encode(Body(email: email)), locale: locale)
+        }
+    }
+
+    /// Signs in with a mailed code; the account's token.
+    public func signIn(email: String, code: String) async throws -> String {
+        struct Body: Encodable { let email: String; let otp: String }
+        let signed: Token = try await answered(else: AppError("invalidSignInCode")) {
+            try await call("POST", "/v1/auth/sign-in/email-otp", body: JSONEncoder().encode(Body(email: email, otp: code)))
+        }
+        return signed.token
+    }
+
+    /// Signs in with Apple's id token (and the nonce it was asked for); the account's token. `name` comes only the first
+    /// time someone signs in.
+    public func signInWithApple(idToken: String, nonce: String, givenName: String?, familyName: String?) async throws -> String {
+        struct Name: Encodable { let firstName: String?; let lastName: String? }
+        struct User: Encodable { let name: Name }
+        struct IdToken: Encodable { let token: String; let nonce: String; let user: User? }
+        struct Body: Encodable { let provider = "apple"; let idToken: IdToken }
+        let user = givenName == nil && familyName == nil ? nil : User(name: Name(firstName: givenName, lastName: familyName))
+        let signed: Token = try await answered(else: AppError("signInFailed")) {
+            try await call("POST", "/v1/auth/sign-in/social", body: JSONEncoder().encode(Body(idToken: IdToken(token: idToken, nonce: nonce, user: user))))
+        }
+        return signed.token
+    }
+
+    /// Takes the session a sign-in in the browser left for this phone (`BrowserSignIn`).
+    public func exchange(flow: String, verifier: String) async throws -> String {
+        struct Body: Encodable { let flow, verifier: String }
+        let signed: Token = try await call("POST", "/v1/account/native/exchange", body: JSONEncoder().encode(Body(flow: flow, verifier: verifier)))
+        return signed.token
+    }
+
+    /// The email of the account; `unauthorized` when the sign-in ended.
+    public func accountEmail(token: String) async throws -> String {
+        struct User: Decodable { let email: String }
+        struct Body: Decodable { let user: User }
+        let body: Body = try await call("GET", "/v1/account", token: token)
+        return body.user.email
+    }
+
+    /// Takes a computer paired before signing in into the account, by this phone's token for it. Throws
+    /// `pairingOtherAccount` when it is in another account.
+    public func adopt(computerToken: String, token: String) async throws {
+        struct Body: Encodable { let token: String }
+        let _: Ok = try await call("POST", "/v1/account/adopt", token: token, body: JSONEncoder().encode(Body(token: computerToken)))
+    }
+
+    public func signOut(token: String) async throws {
+        let _: Ok = try await call("POST", "/v1/account/sign-out", token: token)
+    }
+
+    /// Deletes the account: every phone and computer in it is disconnected.
+    public func deleteAccount(token: String) async throws {
+        let _: Ok = try await call("DELETE", "/v1/account", token: token)
     }
 
     /// 上报推送令牌。`sandbox` 是开发版（发到苹果的测试环境），`locale` 用来选解不开时的通用文案。
@@ -97,9 +176,24 @@ public struct ServerAPI: Sendable {
         let _: Ok = try await call("DELETE", "/v1/devices/\(device)", token: token)
     }
 
-    private func call<T: Decodable>(_ method: String, _ path: String, token: String? = nil, body: Data? = nil) async throws -> T {
+    /// What `body` gives; any refusal from the server (better-auth's, which aren't our codes) becomes `refusal`.
+    private func answered<T>(else refusal: AppError, _ body: () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch let failure as AppError where failure == .network {
+            throw failure
+        } catch {
+            throw refusal
+        }
+    }
+
+    /// Error codes the server gives that are shown as they are (`error.<code>`).
+    private static let shown: Set<String> = ["invalidPairingCode", "signInRequired", "pairingOtherAccount", "signInFailed", "signInExpired"]
+
+    private func call<T: Decodable>(_ method: String, _ path: String, token: String? = nil, body: Data? = nil, locale: String? = nil) async throws -> T {
         var request = URLRequest(url: server.appending(path: path), timeoutInterval: 20)
         request.httpMethod = method
+        if let locale { request.setValue(locale, forHTTPHeaderField: "accept-language") }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -117,7 +211,7 @@ public struct ServerAPI: Sendable {
             let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
             switch (status, code) {
             case (401, _): throw AppError.unauthorized
-            case (_, "invalidPairingCode"): throw AppError("invalidPairingCode")
+            case let (_, code?) where Self.shown.contains(code): throw AppError(code)
             default: throw AppError.server
             }
         }

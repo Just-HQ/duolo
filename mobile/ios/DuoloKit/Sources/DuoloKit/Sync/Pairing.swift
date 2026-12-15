@@ -12,11 +12,11 @@ public struct Pairing: Sendable {
         self.session = session
     }
 
-    /// 用二维码里的内容连接电脑。
-    public func connect(_ link: PairingLink, deviceName: String, platform: String, now: Int64) async throws -> Computer {
+    /// Connects to the computer of a QR code. `account`: the token this phone signed in to its server with.
+    public func connect(_ link: PairingLink, deviceName: String, platform: String, now: Int64, account: String? = nil) async throws -> Computer {
         let key = DeviceKey()
         let api = ServerAPI(server: link.server, session: session)
-        let claim = try await api.claim(code: link.code, name: deviceName, platform: platform, publicKey: key.publicKey)
+        let claim = try await api.claim(code: link.code, name: deviceName, platform: platform, publicKey: key.publicKey, account: account)
         // 公钥以二维码里的为准：服务器给的不一样，说明它换了一把。
         guard Data(base64Encoded: claim.desktop.publicKey) == link.desktopKey else {
             try? await api.unlink(device: claim.device.id, token: claim.token)

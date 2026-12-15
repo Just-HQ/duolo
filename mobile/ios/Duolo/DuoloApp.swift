@@ -70,7 +70,11 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            if model.computers.isEmpty {
+            if let server = model.signInServer {
+                SignInView(server: server).background(Palette.bg)
+            } else if model.checkingSignIn {
+                Palette.bg.ignoresSafeArea()
+            } else if model.computers.isEmpty {
                 PairView()
             } else {
                 HomeView()
@@ -83,6 +87,10 @@ struct RootView: View {
         .onChange(of: model.pendingPairing?.code, initial: true) { _, _ in
             showSheet = nextSheet != .none
         }
+        // The guide comes once signed in.
+        .onChange(of: signedIn) { _, _ in
+            showSheet = nextSheet != .none
+        }
         // A link can arrive while the guide is visible. Use one sheet so the
         // pairing confirmation never competes with another presentation.
         .sheet(isPresented: $showSheet, onDismiss: {
@@ -93,7 +101,7 @@ struct RootView: View {
             }
         }) {
             if let link = model.pendingPairing {
-                PairConfirmView(link: link).id(link.code).presentationDetents([.medium]).showsProblems().environment(model)
+                PairConfirmView(link: link).id(link.code).showsProblems().environment(model)
             } else {
                 AccessGuide().environment(model)
             }
@@ -103,7 +111,10 @@ struct RootView: View {
         #endif
     }
 
+    private var signedIn: Bool { model.signInServer == nil && !model.checkingSignIn }
+
     private var nextSheet: AccessFlow {
+        if model.pendingPairing == nil && !signedIn { return .none }
         #if DEBUG
         if model.pendingPairing == nil && (DebugLaunch.value("duoloScreen") != nil || DebugLaunch.value("duoloPair") != nil) {
             return .none

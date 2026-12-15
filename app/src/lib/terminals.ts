@@ -475,8 +475,15 @@ export function mount(ref: AgentRef, container: HTMLElement, remote = false): ()
   };
   document.addEventListener("visibilitychange", syncVisibility);
   syncVisibility();
+  // xterm may give the screen its new height after the resize, and while the screen is out of sight (as when
+  // `alignBottom` pushed it down in a pane that just got shorter) it doesn't render at all. Measured in between, the
+  // rows came out too tall and the content stayed out of sight: align again when the screen's size changes.
+  const screen = entry.el.querySelector<HTMLElement>(".xterm-screen");
+  const screenSize = new ResizeObserver(() => schedulePaint(entry));
+  if (screen) screenSize.observe(screen);
   if (entry.follow) term.scrollToBottom();
   return () => {
+    screenSize.disconnect();
     // 这时元素可能已经不在页面上了（React 先拿下元素再清理），所以看 xterm 自己的数据。
     entry.follow = atBottom(term);
     document.removeEventListener("visibilitychange", syncVisibility);

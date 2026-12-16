@@ -20,7 +20,7 @@ describe("new task draft", () => {
   });
 
   it("keeps the issue the text was filled from", () => {
-    const issue = { issue: { number: 42 }, prompt: "Fix #42", branchLabel: "fix-42" } as unknown as IssueDraft;
+    const issue: IssueDraft = { issue: { number: 42, url: "https://github.com/o/r/issues/42", title: "Fix" }, prompt: "Fix #42", branchLabel: "fix-42" };
     saveNewTaskDraft("a", { text: "Fix #42", issue: { repo: "/r", draft: issue, filled: "Fix #42" } });
     expect(readNewTaskDraft("a")?.issue).toEqual({ repo: "/r", draft: issue, filled: "Fix #42" });
   });
@@ -42,6 +42,12 @@ describe("new task draft", () => {
     saveNewTaskDraft("a", { text: "Add a dark theme" });
     restore();
     expect(text("a")).toBe("Add a dark theme");
+  });
+
+  it("keeps a project called __proto__", () => {
+    saveNewTaskDraft("__proto__", { text: "Fix the login page" });
+    expect(text("__proto__")).toBe("Fix the login page");
+    expect(readNewTaskDraft("a")).toBeNull();
   });
 
   it("ignores what it can't read", () => {

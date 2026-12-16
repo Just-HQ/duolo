@@ -10,50 +10,70 @@ export interface NewTaskDraft {
 }
 
 const KEY = "duolo.newTaskDrafts";
-const listeners = new Set<(project: string, draft: NewTaskDraft) => void>();
+const listeners = new Set<(key: string, draft: NewTaskDraft) => void>();
 
-function readAll(): Record<string, NewTaskDraft> {
+/**
+ * Whose draft it is: a project's id is its folder's name (with its host's), free again once it's removed, so its
+ * folder too.
+ */
+export function newTaskDraftKey(project: { id: string; root: string }): string {
+  return `${project.id}\n${project.root}`;
+}
+
+function readAll(): Map<string, unknown> {
   try {
     const all = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return all && typeof all === "object" ? all : {};
+    // A map: a key like `__proto__` is a key like any other.
+    return new Map(all && typeof all === "object" ? Object.entries(all) : []);
   } catch {
     // Storage unavailable or unreadable: no drafts.
-    return {};
+    return new Map();
   }
 }
 
-export function readNewTaskDraft(project: string): NewTaskDraft | null {
-  const draft = readAll()[project];
-  return typeof draft?.text === "string" && draft.text.trim() ? draft : null;
+/** What was kept for `key`, as far as it still reads: an issue that doesn't is left off, the text kept. */
+export function readNewTaskDraft(key: string): NewTaskDraft | null {
+  const draft = readAll().get(key) as Partial<NewTaskDraft> | undefined;
+  if (typeof draft?.text !== "string" || !draft.text.trim()) return null;
+  const issue = draft.issue;
+  const ref = issue?.draft?.issue;
+  const linked =
+    typeof issue?.repo === "string" &&
+    typeof issue.filled === "string" &&
+    typeof issue.draft?.prompt === "string" &&
+    typeof ref?.number === "number" &&
+    typeof ref.url === "string" &&
+    typeof ref.title === "string";
+  return { text: draft.text, issue: linked ? issue : null };
 }
 
-/** Keeps `draft` as `project`'s; a blank one (or null) is no draft. */
-export function saveNewTaskDraft(project: string, draft: NewTaskDraft | null) {
+/** Keeps `draft` as `key`'s; a blank one (or null) is no draft. */
+export function saveNewTaskDraft(key: string, draft: NewTaskDraft | null) {
   const all = readAll();
-  if (draft?.text.trim()) all[project] = draft;
-  else delete all[project];
+  if (draft?.text.trim()) all.set(key, draft);
+  else all.delete(key);
   try {
-    localStorage.setItem(KEY, JSON.stringify(all));
+    localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(all)));
   } catch {
     // Not kept this time; the panel still works.
   }
 }
 
 /**
- * Takes `project`'s draft away while the task is created from it; the returned function puts it back when that
- * failed, unless a newer one was written in the meantime, and hands it to a panel opened meanwhile.
+ * Takes `key`'s draft away while the task is created from it; the returned function puts it back when that failed,
+ * unless a newer one was written in the meantime, and hands it to a panel opened meanwhile.
  */
-export function takeNewTaskDraft(project: string, draft: NewTaskDraft): () => void {
-  saveNewTaskDraft(project, null);
+export function takeNewTaskDraft(key: string, draft: NewTaskDraft): () => void {
+  saveNewTaskDraft(key, null);
   return () => {
-    if (readNewTaskDraft(project)) return;
-    saveNewTaskDraft(project, draft);
-    for (const listener of listeners) listener(project, draft);
+    if (readNewTaskDraft(key)) return;
+    saveNewTaskDraft(key, draft);
+    for (const listener of listeners) listener(key, draft);
   };
 }
 
 /** Calls `listener` when a draft comes back from a failed create; returns the unsubscribe. */
-export function onNewTaskDraftBack(listener: (project: string, draft: NewTaskDraft) => void): () => void {
+export function onNewTaskDraftBack(listener: (key: string, draft: NewTaskDraft) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

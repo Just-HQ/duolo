@@ -254,9 +254,9 @@ impl Hosts {
                 Err(error) => Status::Failed { error },
             };
             let mut status = attempt(true);
-            // Right after its distro starts, WSL 1 now and then ends a host before it answers, saying nothing: a
-            // first connection that went away like that is started once more before the failure is shown (a
-            // reconnection has its own attempts).
+            // Starting a WSL 1 distro, the WSL service now and then answers "not found" (`wsl::TRANSIENT`) and
+            // `wsl.exe` ends at once: a first connection that went away before answering is started once more
+            // before the failure is shown (a reconnection has its own attempts).
             let went_away = |s: &Status| matches!(s, Status::Failed { error } if error.code() == "hostDisconnected");
             if !reconnecting && went_away(&status) {
                 hosts.end_process(&id, generation);
@@ -349,13 +349,25 @@ impl Hosts {
                 }
             }
         }
-        let hello = remote.hello_within(*lock(&self.hello_timeout)).map_err(|err| match remote.is_closed() {
-            true => {
-                self.note_exit(entry, generation);
-                UserError::HostDisconnected { host: entry.name.clone() }.into()
+        let hello = remote.hello_within(*lock(&self.hello_timeout)).map_err(|err| {
+            // A host that ended before the request went out fails the write ("Broken pipe"); its output ends a
+            // moment later.
+            let deadline = std::time::Instant::now() + Duration::from_millis(500);
+            while err.code() != crate::error::TIMED_OUT && !remote.is_closed() && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
             }
-            false => err,
+            match remote.is_closed() {
+                true => {
+                    self.note_exit(entry, generation, &remote.stray_output());
+                    UserError::HostDisconnected { host: entry.name.clone() }.into()
+                }
+                false => err,
+            }
         })?;
+        let printed = remote.stray_output();
+        if !printed.is_empty() {
+            eprintln!("hosts: {} printed before serving: {printed:?}", entry.name);
+        }
         if !hello.compatible() {
             let (theirs, ours) = (hello.build, crate::rpc::build().to_string());
             return Err(UserError::HostOtherBuild { host: entry.name.clone(), theirs, ours }.into());
@@ -380,9 +392,9 @@ impl Hosts {
         options.open(&path).map(Stdio::from).unwrap_or_else(|_| Stdio::null())
     }
 
-    /// How a host that closed its output before answering ended, for the desktop's log: often it says nothing
-    /// itself (`wsl.exe` under WSL 1 right after the distro started).
-    fn note_exit(&self, entry: &HostEntry, generation: u64) {
+    /// How a host that closed its output before answering ended, and what it printed on its output meanwhile
+    /// (`wsl.exe` prints its own errors there), for the desktop's log.
+    fn note_exit(&self, entry: &HostEntry, generation: u64, printed: &str) {
         let deadline = std::time::Instant::now() + Duration::from_secs(1);
         let exited = loop {
             let exited = match lock(&self.conns).get_mut(&entry.id).filter(|c| c.generation == generation) {
@@ -394,10 +406,11 @@ impl Hosts {
             }
             thread::sleep(Duration::from_millis(20));
         };
-        match exited {
-            Some(status) => eprintln!("hosts: {} ended before answering ({status})", entry.name),
-            None => eprintln!("hosts: {} closed its output before answering and is still running", entry.name),
-        }
+        let how = match exited {
+            Some(status) => format!("ended before answering ({status})"),
+            None => "closed its output before answering and is still running".to_string(),
+        };
+        eprintln!("hosts: {} {how}; it printed: {printed:?}", entry.name);
     }
 
     /// Connects the host again after the next wait, unless it was connected, stopped or removed meanwhile, or its

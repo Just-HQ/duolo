@@ -240,19 +240,12 @@ impl Shared {
             Err(_) if self.jar()?.1.is_empty() => return Ok(Value::Null),
             Err(err) => return Err(err),
         };
-        let user = boot.get("user").filter(|u| u.is_object());
-        let Some(user) = user else {
+        let user = signed_in(&boot).map_err(failed)?;
+        if user.is_null() {
             // Only the session it was asked with: someone may have signed in since.
             self.store(Some(generation), Jar::default())?;
-            return Ok(Value::Null);
-        };
-        // `id` tells accounts apart: a username is freed when its account is renamed or deleted.
-        Ok(json!({
-            "id": user.get("id"),
-            "username": user.get("username"),
-            "displayName": user.get("displayName"),
-            "avatarUrl": user.get("avatarUrl"),
-        }))
+        }
+        Ok(user)
     }
 
     /// ReadmeX mails a sign-in code to `email`, when it has an account with it (it answers the same either way).
@@ -289,7 +282,7 @@ impl Shared {
             jar.set(cookie);
         }
         if jar.is_empty() {
-            return Err(failed(Failure::Network("no session in the answer".into())));
+            return Err(failed(Failure::Unexpected));
         }
         let generation = self.store(None, jar)?;
         self.status().inspect_err(|_| {
@@ -336,7 +329,7 @@ impl Shared {
         let opened = self.call(Method::Post, "/api/chat/rooms", Some(&json!({ "kind": "community", "ref": slug })))?;
         let room = opened.get("room").cloned().unwrap_or_default();
         if room.get("id").and_then(Value::as_str).is_none() {
-            return Err(failed(Failure::Network("no room in the answer".into())));
+            return Err(failed(Failure::Unexpected));
         }
         Ok(json!({
             "room": { "id": room.get("id"), "title": room.get("title") },
@@ -437,6 +430,22 @@ impl Shared {
 fn valid_slug(slug: &str) -> bool {
     (2..=40).contains(&slug.len())
         && slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// Who ReadmeX's bootstrap says is signed in, as the window shows them; `null` for no one. Only ReadmeX's own
+/// `user: null` says so: an answer without it (a proxy's page that isn't JSON) is a failure, and the session stays.
+fn signed_in(boot: &Value) -> Result<Value, Failure> {
+    let user = boot.get("user").ok_or(Failure::Unexpected)?;
+    if !user.is_object() {
+        return Ok(Value::Null);
+    }
+    // `id` tells accounts apart: a username is freed when its account is renamed or deleted.
+    Ok(json!({
+        "id": user.get("id"),
+        "username": user.get("username"),
+        "displayName": user.get("displayName"),
+        "avatarUrl": user.get("avatarUrl"),
+    }))
 }
 
 /// Looks like an email address: ReadmeX checks it properly.
@@ -594,6 +603,20 @@ pub(crate) mod tests {
         let shared = Arc::new(Shared::default());
         let _ = shared.host.set(Arc::new(FakeHost::default()));
         shared
+    }
+
+    #[test]
+    fn only_readmex_saying_so_signs_out() {
+        let boot =
+            json!({ "user": { "id": "u1", "username": "ada", "displayName": "Ada", "avatarUrl": null, "role": "x" } });
+        assert_eq!(
+            signed_in(&boot),
+            Ok(json!({ "id": "u1", "username": "ada", "displayName": "Ada", "avatarUrl": null }))
+        );
+        assert_eq!(signed_in(&json!({ "apiVersion": 1, "user": null })), Ok(Value::Null));
+        // A proxy's page reads as no JSON at all: not a sign-out.
+        assert_eq!(signed_in(&Value::Null), Err(Failure::Unexpected));
+        assert_eq!(signed_in(&json!({ "apiVersion": 1 })), Err(Failure::Unexpected));
     }
 
     #[test]

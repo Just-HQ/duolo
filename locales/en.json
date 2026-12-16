@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "Too many tries. Wait a moment and try again.",
   "community.error.failed": "ReadmeX couldn't do that: {detail}",
   "community.error.network": "Couldn't reach ReadmeX. Check your connection and try again. ({detail})",
+  "community.error.unexpected": "ReadmeX sent an answer Duolo didn't expect. Try again later.",
   "community.error.badName": "A community's name has 2 to 40 lowercase letters, digits, _ or -.",
   "accountPlugin.tokens": "Token usage",
   "tokens.title": "Token usage",

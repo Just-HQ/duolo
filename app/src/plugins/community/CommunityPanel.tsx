@@ -152,7 +152,13 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
     const flow = ++browserFlow.current;
     setSignIn({ ...NO_SIGN_IN, browser: true });
     api.browserSignIn(provider)
-      .then(({ url }) => api.open(url))
+      .then(({ url }) =>
+        api.open(url).catch((e) => {
+          // No browser opened: nothing will come back to the port.
+          api.cancelSignIn().catch(() => {});
+          throw e;
+        }),
+      )
       .then(
         () => alive.current && flow === browserFlow.current && waitForBrowser(),
         (e) => alive.current && flow === browserFlow.current && setSignIn({ ...NO_SIGN_IN, error: errorMessage(t, e) }),
@@ -292,7 +298,7 @@ function CommunitySettings({ status, api, track, onDone, onSignIn }: {
             autoCapitalize="off"
             onChange={(e) => setSlug(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && changed) run(() => api.setCommunity(slug));
+              if (e.key === "Enter" && !e.nativeEvent.isComposing && changed && !busy) run(() => api.setCommunity(slug));
             }}
           />
           <button className="btn small" disabled={busy || !changed} onClick={() => run(() => api.setCommunity(slug))}>

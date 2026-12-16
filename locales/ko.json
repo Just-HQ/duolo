@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "시도가 너무 많습니다. 잠시 후 다시 시도하세요.",
   "community.error.failed": "ReadmeX에서 처리하지 못했습니다: {detail}",
   "community.error.network": "ReadmeX에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요. ({detail})",
+  "community.error.unexpected": "ReadmeX에서 예상하지 못한 응답이 왔습니다. 잠시 후 다시 시도하세요.",
   "community.error.badName": "커뮤니티 이름은 2~40자의 영문 소문자, 숫자, _ 또는 -입니다.",
   "accountPlugin.tokens": "토큰 사용량",
   "tokens.title": "토큰 사용량",

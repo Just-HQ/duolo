@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.",
   "community.error.failed": "ReadmeX tidak bisa melakukannya: {detail}",
   "community.error.network": "Tidak bisa terhubung ke ReadmeX. Periksa koneksi Anda lalu coba lagi. ({detail})",
+  "community.error.unexpected": "ReadmeX mengirim jawaban yang tidak terduga. Coba lagi nanti.",
   "community.error.badName": "Nama komunitas terdiri dari 2 sampai 40 huruf kecil, angka, _ atau -.",
   "accountPlugin.tokens": "Penggunaan token",
   "tokens.title": "Penggunaan token",

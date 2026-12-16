@@ -47,10 +47,10 @@ export function communityApi(ctx: PanelContext) {
     /** ReadmeX mails a code when it has an account with that email; it answers the same either way. */
     sendCode: (email: string) => ctx.command<void>("sendCode", { email }),
     signInWithCode: (email: string, code: string) => ctx.command<Status>("signInWithCode", { email, code }),
-    /** Starts a sign-in in the browser; `url` is ReadmeX's page to open. The plugin keeps the session once the
-     *  browser comes back: `browserState` says when. */
     /** The browser sign-ins ReadmeX has set up. */
     providers: () => ctx.command<{ providers: Provider[] }>("providers").then((r) => r.providers),
+    /** Starts a sign-in in the browser; `url` is ReadmeX's page to open. The plugin keeps the session once the
+     *  browser comes back: `browserState` says when. */
     browserSignIn: (provider: Provider) => ctx.command<{ url: string }>("browserSignIn", { provider }),
     browserState: () => ctx.command<BrowserState>("browserState"),
     cancelSignIn: () => ctx.command<void>("cancelSignIn"),

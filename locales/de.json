@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "Zu viele Versuche. Warte kurz und versuche es erneut.",
   "community.error.failed": "ReadmeX konnte das nicht ausführen: {detail}",
   "community.error.network": "ReadmeX ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut. ({detail})",
+  "community.error.unexpected": "ReadmeX hat unerwartet geantwortet. Versuche es später erneut.",
   "community.error.badName": "Ein Community-Name hat 2 bis 40 Kleinbuchstaben, Ziffern, _ oder -.",
   "accountPlugin.tokens": "Token-Verbrauch",
   "tokens.title": "Token-Verbrauch",

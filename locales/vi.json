@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "Thử quá nhiều lần. Đợi một chút rồi thử lại.",
   "community.error.failed": "ReadmeX không thực hiện được: {detail}",
   "community.error.network": "Không kết nối được ReadmeX. Kiểm tra kết nối rồi thử lại. ({detail})",
+  "community.error.unexpected": "ReadmeX trả về phản hồi không mong đợi. Hãy thử lại sau.",
   "community.error.badName": "Tên cộng đồng gồm 2 đến 40 chữ thường, chữ số, _ hoặc -.",
   "accountPlugin.tokens": "Mức dùng token",
   "tokens.title": "Mức dùng token",

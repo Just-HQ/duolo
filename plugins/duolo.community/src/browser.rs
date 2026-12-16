@@ -164,15 +164,12 @@ impl Shared {
             respond(&mut stream, "400 Bad Request", "");
             return None;
         }
-        let outcome = if self.is_flow(id) {
-            let body = json!({ "code": code, "verifier": verifier });
-            readmex::request(Method::Post, "/api/auth/native/exchange", Some(&body), &Jar::default())
-                .map_err(failed)
-                .and_then(|answer| self.begin(&answer.set_cookies))
-                .map(drop)
-                .map_err(|e| e.message)
-        } else {
-            Err(duolo_core::t("community.error.browserExpired"))
+        let body = json!({ "code": code, "verifier": verifier });
+        let outcome = match readmex::request(Method::Post, "/api/auth/native/exchange", Some(&body), &Jar::default()) {
+            // Cancelled or replaced while ReadmeX answered: the session isn't kept.
+            _ if !self.is_flow(id) => Err(duolo_core::t("community.error.browserExpired")),
+            Ok(answer) => self.begin(&answer.set_cookies).map(drop).map_err(|e| e.message),
+            Err(failure) => Err(failure.message()),
         };
         let text = match &outcome {
             Ok(()) => duolo_core::t("community.browserDone"),

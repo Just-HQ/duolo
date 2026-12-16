@@ -560,7 +560,8 @@ function MessageRow({ m, grouped, when, replied, origin, api, canReply, confirmi
   );
 }
 
-/** ReadmeX's avatars are on its own site; anything else shows the initial. */
+/** An avatar: ReadmeX's own (a path on its site), or one it links (its image host, GitHub's or Google's), over
+ *  `https:` only; anything else, or one that doesn't load, shows the initial. */
 function Avatar({ name, url, origin, ai }: { name: string; url: string | null; origin: string; ai: boolean }) {
   const [broken, setBroken] = useState(false);
   const src = url?.startsWith("/") && !url.startsWith("//") ? `${origin}${url}` : url;

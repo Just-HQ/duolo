@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "Çok fazla deneme. Biraz bekleyip tekrar deneyin.",
   "community.error.failed": "ReadmeX bunu yapamadı: {detail}",
   "community.error.network": "ReadmeX'e ulaşılamıyor. Bağlantınızı kontrol edip tekrar deneyin. ({detail})",
+  "community.error.unexpected": "ReadmeX beklenmeyen bir yanıt gönderdi. Daha sonra tekrar deneyin.",
   "community.error.badName": "Topluluk adı 2 ile 40 arası küçük harf, rakam, _ veya - içerir.",
   "accountPlugin.tokens": "Token kullanımı",
   "tokens.title": "Token kullanımı",

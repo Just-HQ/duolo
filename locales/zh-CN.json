@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "试得太频繁了，稍等一会儿再试。",
   "community.error.failed": "ReadmeX 没能完成：{detail}",
   "community.error.network": "连不上 ReadmeX。检查网络后重试。（{detail}）",
+  "community.error.unexpected": "ReadmeX 返回的内容不对，稍后再试。",
   "community.error.badName": "社区的名字是 2 到 40 个小写字母、数字、_ 或 -。",
   "accountPlugin.tokens": "Token 用量",
   "tokens.title": "Token 用量",

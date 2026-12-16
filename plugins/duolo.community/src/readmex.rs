@@ -47,8 +47,10 @@ pub enum Failure {
     /// ReadmeX's own code (`error.joinTheCommunityToChat`, `INVALID_OTP`) and its sentence, in
     /// [`lang`].
     Refused { status: u16, code: String, text: String },
-    /// ReadmeX couldn't be reached, or answered with something else than it should.
+    /// ReadmeX couldn't be reached.
     Network(String),
+    /// ReadmeX answered, but not with what it should (a proxy's page, a change on its side).
+    Unexpected,
     /// Duolo couldn't read or keep the session (the credential store), as Duolo told it.
     Local(String),
 }
@@ -70,6 +72,7 @@ impl Failure {
                 _ => duolo_core::tf("community.error.failed", &[("detail", text)]),
             },
             Self::Network(detail) => duolo_core::tf("community.error.network", &[("detail", detail)]),
+            Self::Unexpected => duolo_core::t("community.error.unexpected"),
             Self::Local(message) => message.clone(),
         }
     }
@@ -208,7 +211,7 @@ pub fn image(path: &str, jar: &Jar) -> Result<(String, Vec<u8>), Failure> {
         .to_ascii_lowercase();
     // Only pictures are shown, and never as a page: SVG can carry scripts.
     if !mime.starts_with("image/") || mime.contains("svg") {
-        return Err(Failure::Network(format!("not an image ({mime})")));
+        return Err(Failure::Unexpected);
     }
     let bytes =
         res.body_mut().with_config().limit(MAX_IMAGE).read_to_vec().map_err(|e| Failure::Network(e.to_string()))?;

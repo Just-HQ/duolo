@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "試行回数が多すぎます。少し待ってからやり直してください。",
   "community.error.failed": "ReadmeX で処理できませんでした: {detail}",
   "community.error.network": "ReadmeX に接続できません。接続を確認して再試行してください。（{detail}）",
+  "community.error.unexpected": "ReadmeX から予期しない応答がありました。しばらくしてからお試しください。",
   "community.error.badName": "コミュニティ名は 2〜40 文字の英小文字、数字、_、- です。",
   "accountPlugin.tokens": "トークン使用量",
   "tokens.title": "トークン使用量",

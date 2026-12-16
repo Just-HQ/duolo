@@ -2364,6 +2364,7 @@
   "community.error.tooMany": "Слишком много попыток. Подождите немного и попробуйте снова.",
   "community.error.failed": "ReadmeX не смог это выполнить: {detail}",
   "community.error.network": "Не удаётся связаться с ReadmeX. Проверьте подключение и попробуйте снова. ({detail})",
+  "community.error.unexpected": "ReadmeX прислал неожиданный ответ. Попробуйте позже.",
   "community.error.badName": "Имя сообщества — от 2 до 40 строчных латинских букв, цифр, _ или -.",
   "accountPlugin.tokens": "Расход токенов",
   "tokens.title": "Расход токенов",

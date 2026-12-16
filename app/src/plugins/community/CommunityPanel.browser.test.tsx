@@ -802,3 +802,20 @@ it("offers only the browser sign-ins ReadmeX has set up", async () => {
   expect($(".community-or")).toBeNull();
   expect($("input[type=email]")).not.toBeNull();
 });
+
+it("cancels the browser sign-in when the browser can't be opened", async () => {
+  const fake = plugin(null);
+  fake.ctx.call = (async (method: string) => {
+    if (method === "url/open") throw { code: "plain", message: "No browser to open the page in" };
+    return undefined;
+  }) as PanelContext["call"];
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  await settle();
+  await userEvent.click(buttons(".community-providers button").find((b) => b.title === "Sign in with GitHub")!);
+  await settle();
+  expect($(".community-error")?.textContent).toBe("No browser to open the page in");
+  expect(fake.state.browser).toEqual({ state: "idle" });
+  expect($(".community-providers")).not.toBeNull();
+});

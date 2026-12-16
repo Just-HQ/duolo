@@ -61,6 +61,7 @@ import { useTalkKey } from "../lib/voiceSwitch";
 import { userProjects } from "../lib/format";
 import { projectOn } from "../lib/hosts";
 import { AccountPicker } from "./AccountPicker";
+import { readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft } from "../lib/newTaskDraft";
 
 interface Props {
   snap: Snapshot;
@@ -74,7 +75,8 @@ interface Props {
   defaults: AgentChoice | null;
   /** 重新检查环境（用户可能刚装好 Agent）。 */
   onRefreshEnv(): void;
-  onCreate(project: string, prompt: string, opts: NewTaskOptions): Promise<void>;
+  /** Resolves to whether the task was created (a failure is reported by the caller). */
+  onCreate(project: string, prompt: string, opts: NewTaskOptions): Promise<boolean>;
   /** 打开"添加项目"弹窗。 */
   onAddProject(): void;
   onError(err: unknown): void;
@@ -99,7 +101,9 @@ export function NewTaskPanel(props: Props) {
   const t = useT();
   const talkKey = useTalkKey();
   const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
-  const [prompt, setPrompt] = useState("");
+  // What was being written when the panel last closed comes back.
+  const [prompt, setPrompt] = useState(readNewTaskDraft);
+  useEffect(() => saveNewTaskDraft(prompt), [prompt]);
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<Menu>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -192,6 +196,11 @@ export function NewTaskPanel(props: Props) {
   const launchSettings = useLaunchSettings();
 
   useModalFocus(input);
+  // A restored draft is written on from its end.
+  useLayoutEffect(() => {
+    const el = input.current;
+    el?.setSelectionRange(el.value.length, el.value.length);
+  }, []);
   const refocus = () => {
     setOpen(null);
     input.current?.focus();
@@ -238,7 +247,8 @@ export function NewTaskPanel(props: Props) {
       rememberChoice(choice);
       // 没动过就交给后端按上次的定；动过的记下来，下次照着用。
       const chosen = pickedSurface.current && chatCapable ? surface : undefined;
-      await onCreate(project, prompt.trim(), {
+      const restore = takeNewTaskDraft(prompt);
+      const created = await onCreate(project, prompt.trim(), {
         repo,
         base,
         branch: branch.value,
@@ -251,6 +261,7 @@ export function NewTaskPanel(props: Props) {
         // Taken off the draft: the panel closing doesn't delete them.
         images: shell ? [] : pics.take(),
       });
+      if (!created) restore();
     } finally {
       setCreating(false);
     }

@@ -455,7 +455,12 @@ impl Engine {
         }
         // Duolo Bot starts a new conversation its own way, from its notes rather than a handoff of this one.
         if self.state.bot == Some(task) {
+            // Sent while it tried to pick the session up: they go to the new conversation.
+            let waiting = self.live.pending.remove(&key);
             self.new_bot_conversation()?;
+            if let Some(waiting) = waiting {
+                self.live.pending.insert(key, waiting);
+            }
             return self.start_agent(key);
         }
         let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
@@ -463,7 +468,7 @@ impl Engine {
         let agent = t.agent(key.agent).ok_or(UserError::AgentNotRunning)?;
         let request = agent.resume_note.as_deref().and_then(crate::handoff::passed_request).unwrap_or_default();
         let intro = format!(
-            "{FRESH_INTRO}. An earlier session worked on it in this git worktree; it could not be picked up, so you \
+            "{FRESH_INTRO}. An earlier session worked on it in this folder; it could not be picked up, so you \
 get this handoff instead."
         );
         let handoff = self.handoff_text(t, &intro).map(|text| self.deliver_handoff(task, text));
@@ -1103,7 +1108,10 @@ submit_delay_ms = 400
             engine.poll_events();
             std::thread::sleep(Duration::from_millis(50));
         }
+        // Sent while it tried to pick the session up: for the new conversation.
+        engine.live.pending.insert(key, vec!["kept".into()]);
         engine.chat_new_session(bot).unwrap();
+        assert_eq!(engine.live.pending.get(&key).map(Vec::len), Some(1), "the message waiting is kept");
         let agent = engine.state().task(bot).unwrap().agent(key.agent).unwrap();
         assert!(agent.prompt.is_none(), "no handoff: {:?}", agent.prompt);
         let events = engine.live.log.since(bot, 0).unwrap();

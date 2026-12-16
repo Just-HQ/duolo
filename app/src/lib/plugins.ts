@@ -50,8 +50,7 @@ export async function loadHostAgents(host: string) {
   api.agentChecks(host).then(
     (found) => {
       if (checking.get(host) !== asked) return;
-      // Setting an agent up in one click (installing, signing in) runs on this computer: there the command is shown.
-      const checks = found.map((c) => ({ ...c, canInstall: false, canUpdate: false, canSignIn: false }));
+      const checks = found.map(offHere);
       onHosts.set(host, { plugins: onHosts.get(host)?.plugins ?? new Map(), checks });
       changed();
     },
@@ -75,9 +74,19 @@ export function followHostAgents(): () => void {
 export const pluginsOn = (host?: string) =>
   host ? [...(onHosts.get(host)?.plugins.values() ?? [])] : [...plugins.values()];
 
+/** Setting an agent up in one click (installing, signing in) runs on this computer: for a host, the command is shown. */
+const offHere = (c: Check): Check => ({ ...c, canInstall: false, canUpdate: false, canSignIn: false });
+/** This computer's checks as offered for a host that couldn't list its own, kept while they are the same. */
+const forUnlisted = new WeakMap<Check[], Check[]>();
+
 /** The agent checks on `host` (null until known), or `local` (this computer's) without one. */
-export const checksOn = (host: string | undefined, local: Check[] | null) =>
-  host && !unlisted.has(host) ? (onHosts.get(host)?.checks ?? null) : local;
+export function checksOn(host: string | undefined, local: Check[] | null): Check[] | null {
+  if (!host) return local;
+  if (!unlisted.has(host)) return onHosts.get(host)?.checks ?? null;
+  if (!local) return null;
+  if (!forUnlisted.has(local)) forUnlisted.set(local, local.map(offHere));
+  return forUnlisted.get(local)!;
+}
 
 /** Changes whenever the list was loaded again: a dependency for what is computed from it. */
 export function usePluginsRevision() {

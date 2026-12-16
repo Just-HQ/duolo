@@ -136,7 +136,7 @@ impl Engine {
         let task = self.state.task(key.task).ok_or(UserError::TaskNotFound)?;
         let current = task.agent(key.agent).ok_or(UserError::AgentNotRunning)?;
         let intro = format!(
-            "{FRESH_INTRO}. An earlier session worked on it in this git worktree; its conversation got too long to \
+            "{FRESH_INTRO}. An earlier session worked on it in this folder; its conversation got too long to \
 carry over, so you get this handoff instead."
         );
         let handoff = self.handoff_text(task, &intro).map(|text| self.deliver_handoff(key.task, text));
@@ -685,6 +685,14 @@ mod tests {
         assert!(!text.contains("Step 0"), "the oldest is left out: {text}");
         assert!(text.contains(&format!("duolo log {id} --before ")), "{text}");
         assert!(text.len() <= 8_000 * 4 + 2_000, "{}", text.len());
+        assert!(text.contains("git merge-base HEAD main"), "{text}");
+        // Run in the project folder, not a git repository: nothing to run git on.
+        let in_place = Task { in_place: true, base: String::new(), ..task.clone() };
+        let plain = engine.handoff_text(&in_place, TAKEOVER_INTRO).unwrap();
+        assert!(
+            !plain.contains("git merge-base") && !plain.contains("git diff") && plain.contains("not a git"),
+            "{plain}"
+        );
 
         let pointer = engine.deliver_within(id, text.clone(), 12_000);
         let file = pointer.lines().next().unwrap().rsplit(": ").next().unwrap().to_string();

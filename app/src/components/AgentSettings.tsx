@@ -103,7 +103,7 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
               pluginsOn(host.id)
                 .filter((p) => p.custom)
                 .map((p) => (
-                  <div key={p.id} className="settings-row">
+                  <div key={`${host.id}\n${p.id}`} className="settings-row">
                     <AgentIcon kind={p.id} size={14} />
                     <span className="grow">
                       {p.name}

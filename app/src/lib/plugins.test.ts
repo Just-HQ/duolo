@@ -37,7 +37,9 @@ it("loads a host's agents once it connects, and its checks offer no one-click se
 it("offers a host too old to list its agents this computer's, as before", async () => {
   const local = [{ kind: "agent", agent: "near", ok: true } as Check];
   await expect(loadHostAgents("ssh:old")).rejects.toThrow();
-  expect(checksOn("ssh:old", local)).toBe(local);
+  // Without one-click setup, which would act on this computer; the same list each time it is asked.
+  expect(checksOn("ssh:old", local)).toEqual([expect.objectContaining({ agent: "near", canInstall: false, canSignIn: false })]);
+  expect(checksOn("ssh:old", local)).toBe(checksOn("ssh:old", local));
 });
 
 it("keeps a host's latest checks when an older one comes back later", async () => {

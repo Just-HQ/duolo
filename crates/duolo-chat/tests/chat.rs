@@ -647,6 +647,25 @@ fn a_message_waits_for_a_sign_in_that_works() {
     c.stop();
 }
 
+/// Signing in on the process fails without a word, and the user signs in a terminal instead: the failure is still
+/// said (with the ways to sign in shown by it), and the message waiting goes on at once.
+#[test]
+fn a_message_waiting_goes_on_once_signed_in_a_terminal() {
+    let mut c = chat("login-fails-then-terminal.txt", Spec::default());
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("one");
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && !c.logins().is_empty());
+    assert!(c.sign_in(Some("device-pairing")));
+    c.send("two");
+    until(&mut c, "the failed sign-in", |c, _| c.error().is_some() && !c.logins().is_empty());
+    assert_eq!(c.error(), Some(duolo_core::t("error.signInFailed")));
+    assert!(c.sign_in(None));
+    until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.contains(&Update::Entry(Entry::Agent("Hello.".into())))
+    });
+    c.stop();
+}
+
 /// The ways to sign in go with the turn that was refused for that: a later turn, and its other errors, don't offer
 /// them.
 #[test]

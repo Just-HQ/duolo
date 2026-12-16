@@ -29,6 +29,11 @@ import Testing
         #expect(box("0 0 4 4") == nil)
         #expect(box("M0 0L4") == nil)
         #expect(box("M0 0 X 4 4") == nil)
+        #expect(box("M0 0L1e999 1") == nil, "too large for a number")
+        // Numbers that overflow in the arc's working out: drawn some way, never a crash.
+        _ = PathData.path("M0 0A1 1 1e308 0 0 1 1")
+        _ = PathData.path("M0 0A1e200 1e200 0 0 0 1e300 1")
+        _ = PathData.path("M0 0A1e308 1e308 0 1 1 -1e308 1e308")
         let icon = AgentIcon(kind: "toy", icon: "h", width: 16, height: 16, paths: [IconPath(d: "M0 0h4"), IconPath(d: "L")])
         #expect(IconDrawing(icon) == nil)
     }

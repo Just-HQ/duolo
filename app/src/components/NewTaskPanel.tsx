@@ -190,9 +190,12 @@ export function NewTaskPanel(props: Props) {
   // 环境检查晚于面板打开时，按检查结果重新挑一次默认值（之前挑的可能没装）。
   const pickedAgents = useRef(false);
   const writerEnabled = agentEnabled(choice.writer);
+  // Another host's project may not have the agent picked: then the default there.
+  const writerHere =
+    env === null || choice.writer === "shell" || agentOptions(env).some((a) => a.id === choice.writer);
   useEffect(() => {
-    if (!pickedAgents.current || !writerEnabled) setChoice(defaultChoice(env, defaults));
-  }, [env, defaults, writerEnabled]);
+    if (!pickedAgents.current || !writerEnabled || !writerHere) setChoice(defaultChoice(env, defaults));
+  }, [env, defaults, writerEnabled, writerHere]);
   useEffect(() => props.onRefreshEnv(), []);
   const agents = agentOptions(env);
   const noAgent = noAgentInstalled(env);

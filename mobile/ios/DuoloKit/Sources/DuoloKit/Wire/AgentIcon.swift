@@ -185,6 +185,11 @@ public enum PathData {
         var delta = angle((x1 - cx1) / rx, (y1 - cy1) / ry, (-x1 - cx1) / rx, (-y1 - cy1) / ry)
         if !sweep && delta > 0 { delta -= 2 * .pi }
         if sweep && delta < 0 { delta += 2 * .pi }
+        // Numbers too large to work with (an overflow makes NaN): a straight line, never a crash.
+        guard delta.isFinite, cx.isFinite, cy.isFinite, rx.isFinite, ry.isFinite, cosPhi.isFinite, sinPhi.isFinite else {
+            path.addLine(to: p2)
+            return
+        }
         let segments = max(1, Int((abs(delta) / (.pi / 2)).rounded(.up)))
         let step = delta / Double(segments)
         let k = 4 / 3 * tan(step / 4)
@@ -261,7 +266,8 @@ public enum PathData {
                 i = begin
                 return nil
             }
-            return Double(String(decoding: bytes[begin..<i], as: UTF8.self))
+            // One too large for a Double (1e999) reads as none, and the icon isn't drawn.
+            return Double(String(decoding: bytes[begin..<i], as: UTF8.self)).flatMap { $0.isFinite ? $0 : nil }
         }
     }
 }

@@ -571,6 +571,8 @@ impl Chat {
             inner.signing_in = method.is_some();
             std::mem::take(&mut inner.logins)
         };
+        // Messages waiting for the sign-in go on.
+        self.link.shared.wake.notify_all();
         self.link.changed();
         if let Some(method) = method {
             let (link, driver, method) = (self.link.clone(), self.driver.clone(), method.to_string());
@@ -580,12 +582,14 @@ impl Chat {
                 // Not signed in: the ways to are offered again, and messages keep waiting for one that works.
                 let failed = match result {
                     Ok(()) => false,
+                    // Shown with the ways to sign in again, so never empty.
                     Err(Failure::Rejected(err)) => {
-                        inner.error = Some(err.message);
+                        let said = (!err.message.trim().is_empty()).then_some(err.message);
+                        inner.error = Some(said.unwrap_or_else(|| duolo_core::t("error.signInFailed")));
                         true
                     }
                     Err(Failure::TimedOut) => {
-                        inner.error = Some("timed out".into());
+                        inner.error = Some(duolo_core::t("error.signInExpired"));
                         true
                     }
                     // Gone: it says so as it exits.

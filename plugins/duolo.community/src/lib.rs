@@ -142,10 +142,8 @@ impl Shared {
             }
             "browserSignIn" => browser::start(self, &text("provider")),
             "browserState" => Ok(self.browser.lock().unwrap_or_else(|p| p.into_inner()).state()),
-            "cancelSignIn" => {
-                self.browser.lock().unwrap_or_else(|p| p.into_inner()).cancel();
-                Ok(Value::Null)
-            }
+            // What the sign-in's state was: `done`, it had signed in already.
+            "cancelSignIn" => Ok(self.browser.lock().unwrap_or_else(|p| p.into_inner()).cancel_only(seq("flow"))),
             "signOut" => self.sign_out(),
             "setCommunity" => self.set_community(&text("community")),
             "room" => self.room(),
@@ -617,11 +615,13 @@ pub(crate) mod tests {
     use duolo_plugin_api::protocol::MAX_MESSAGE_BYTES;
     use std::collections::HashMap;
 
-    /// Storage and the credential store, in memory.
+    /// Storage and the credential store, in memory. `on_secret`: runs as the credential store is changed, as
+    /// the user might act while it answers.
     #[derive(Default)]
-    struct FakeHost {
+    pub(crate) struct FakeHost {
         storage: Mutex<HashMap<String, Value>>,
         secrets: Mutex<HashMap<String, String>>,
+        pub(crate) on_secret: Mutex<Option<Box<dyn Fn() + Send>>>,
     }
 
     impl HostApi for FakeHost {
@@ -635,10 +635,16 @@ pub(crate) mod tests {
                 }
                 method::SECRETS_GET => json!({ "value": self.secrets.lock().unwrap().get(&key).cloned() }),
                 method::SECRETS_SET => {
+                    if let Some(hook) = self.on_secret.lock().unwrap().as_ref() {
+                        hook();
+                    }
                     self.secrets.lock().unwrap().insert(key, params["value"].as_str().unwrap().into());
                     Value::Null
                 }
                 method::SECRETS_DELETE => {
+                    if let Some(hook) = self.on_secret.lock().unwrap().as_ref() {
+                        hook();
+                    }
                     self.secrets.lock().unwrap().remove(&key);
                     Value::Null
                 }
@@ -648,8 +654,12 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn plugin() -> Arc<Shared> {
+        plugin_with(Arc::new(FakeHost::default()))
+    }
+
+    pub(crate) fn plugin_with(host: Arc<FakeHost>) -> Arc<Shared> {
         let shared = Arc::new(Shared::default());
-        let _ = shared.host.set(Arc::new(FakeHost::default()));
+        let _ = shared.host.set(host);
         shared
     }
 

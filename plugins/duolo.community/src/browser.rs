@@ -54,9 +54,20 @@ impl Flow {
         }
     }
 
-    pub fn cancel(&mut self) {
+    /// Ends the sign-in and returns what its state was: `done` means it had signed in (the session is kept).
+    pub fn cancel(&mut self) -> Value {
+        let was = self.state();
         self.id += 1;
         self.state = State::Idle;
+        was
+    }
+
+    /// Cancels sign-in `id` only, when given and it isn't the current one.
+    pub fn cancel_only(&mut self, id: Option<u64>) -> Value {
+        match id {
+            Some(id) if id != self.id => json!({ "state": "idle" }),
+            _ => self.cancel(),
+        }
     }
 }
 
@@ -66,12 +77,29 @@ pub fn providers(config: &Value) -> Value {
     json!({ "providers": PROVIDERS.iter().filter(on).collect::<Vec<_>>() })
 }
 
-/// Starts a sign-in with `provider` in place of any other, and returns `{ url }`: ReadmeX's page for the window to
-/// open in the browser. The session is kept when the browser comes back; the window asks `browserState` meanwhile.
+/// Starts a sign-in with `provider` in place of any other, and returns `{ url, flow }`: ReadmeX's page for the
+/// window to open in the browser, and the sign-in's id (`cancelSignIn` takes it). The session is kept when the
+/// browser comes back; the window asks `browserState` meanwhile.
 pub fn start(shared: &Arc<Shared>, provider: &str) -> Result<Value, PluginError> {
     if !PROVIDERS.contains(&provider) {
         return Err(invalid(format!("no sign-in with {provider:?}")));
     }
+    // Registered before anything slow: a cancel from now on ends it.
+    let id = {
+        let mut flow = shared.browser.lock().unwrap_or_else(|p| p.into_inner());
+        flow.cancel();
+        flow.state = State::Waiting;
+        flow.id
+    };
+    prepare(shared, provider, id).inspect_err(|_| {
+        let mut flow = shared.browser.lock().unwrap_or_else(|p| p.into_inner());
+        if flow.id == id {
+            flow.state = State::Idle;
+        }
+    })
+}
+
+fn prepare(shared: &Arc<Shared>, provider: &str, id: u64) -> Result<Value, PluginError> {
     let local = |e: std::io::Error| failed(Failure::Local(e.to_string()));
     // This computer only; a port the system picks (above 1024, which ReadmeX requires).
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(local)?;
@@ -85,21 +113,23 @@ pub fn start(shared: &Arc<Shared>, provider: &str) -> Result<Value, PluginError>
         readmex::ORIGIN,
         readmex::lang()
     );
-    // A sign-in of its own: one begun before it that answers later doesn't replace it.
+    // A sign-in of its own: one begun before it that answers later doesn't replace it. (The credential store may
+    // take a while: it asks the user.)
     let generation = shared.store(None, Jar::default())?;
-    let id = {
-        let mut flow = shared.browser.lock().unwrap_or_else(|p| p.into_inner());
-        flow.cancel();
-        flow.state = State::Waiting;
-        flow.id
-    };
+    // Cancelled meanwhile: nothing waits on the port, and there is nothing to open.
+    if !shared.is_flow(id) {
+        return Err(PluginError::new(
+            duolo_plugin_api::protocol::ErrorCode::CommandFailed,
+            duolo_core::t("community.error.browserExpired"),
+        ));
+    }
     let sign_in = SignIn { id, generation, state, verifier };
     let waiting = shared.clone();
     std::thread::Builder::new()
         .name("community-sign-in".into())
         .spawn(move || waiting.wait_for_browser(listener, &sign_in))
         .map_err(local)?;
-    Ok(json!({ "url": url }))
+    Ok(json!({ "url": url, "flow": id }))
 }
 
 /// One sign-in in the browser: its [`Flow`] id, the session generation it began ([`Shared::store`]), and its
@@ -251,7 +281,7 @@ fn page(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::plugin;
+    use crate::tests::{plugin, plugin_with, FakeHost};
 
     fn get(port: u16, target: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -321,6 +351,42 @@ mod tests {
         assert_eq!(shared.jar().unwrap().1.header(), "account=browser");
         assert_eq!(shared.run("browserState", &json!({})).unwrap(), json!({ "state": "done" }));
         shared.run("cancelSignIn", &json!({})).unwrap();
+    }
+
+    #[test]
+    fn cancelling_a_sign_in_that_finished_says_so() {
+        let shared = plugin();
+        let started = shared.run("browserSignIn", &json!({ "provider": "github" })).unwrap();
+        let id = started["flow"].as_u64().unwrap();
+        let generation = shared.jar().unwrap().0;
+        // The browser came back and the session is kept; the window hasn't asked yet when the user cancels.
+        assert!(shared.commit(generation, Jar::parse("account=browser"), || shared.done(id)).unwrap());
+        assert_eq!(shared.run("cancelSignIn", &json!({})).unwrap(), json!({ "state": "done" }));
+        assert_eq!(shared.jar().unwrap().1.header(), "account=browser");
+    }
+
+    #[test]
+    fn a_sign_in_cancelled_while_it_starts_never_waits() {
+        let host = Arc::new(FakeHost::default());
+        let shared = plugin_with(host.clone());
+        // The user cancels while the credential store answers.
+        let weak = Arc::downgrade(&shared);
+        *host.on_secret.lock().unwrap() = Some(Box::new(move || {
+            if let Some(shared) = weak.upgrade() {
+                shared.browser.lock().unwrap().cancel();
+            }
+        }));
+        assert!(shared.run("browserSignIn", &json!({ "provider": "github" })).is_err());
+        assert_eq!(shared.run("browserState", &json!({})).unwrap(), json!({ "state": "idle" }));
+        *host.on_secret.lock().unwrap() = None;
+        // Cancelling an older sign-in by its id leaves the current one alone.
+        let first = shared.run("browserSignIn", &json!({ "provider": "github" })).unwrap()["flow"].as_u64().unwrap();
+        let second = shared.run("browserSignIn", &json!({ "provider": "google" })).unwrap()["flow"].as_u64().unwrap();
+        assert_ne!(first, second);
+        shared.run("cancelSignIn", &json!({ "flow": first })).unwrap();
+        assert_eq!(shared.run("browserState", &json!({})).unwrap()["state"], "waiting");
+        shared.run("cancelSignIn", &json!({ "flow": second })).unwrap();
+        assert_eq!(shared.run("browserState", &json!({})).unwrap()["state"], "idle");
     }
 
     #[test]

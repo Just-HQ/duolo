@@ -49,11 +49,13 @@ export function communityApi(ctx: PanelContext) {
     signInWithCode: (email: string, code: string) => ctx.command<Status>("signInWithCode", { email, code }),
     /** The browser sign-ins ReadmeX has set up. */
     providers: () => ctx.command<{ providers: Provider[] }>("providers").then((r) => r.providers),
-    /** Starts a sign-in in the browser; `url` is ReadmeX's page to open. The plugin keeps the session once the
-     *  browser comes back: `browserState` says when. */
-    browserSignIn: (provider: Provider) => ctx.command<{ url: string }>("browserSignIn", { provider }),
+    /** Starts a sign-in in the browser; `url` is ReadmeX's page to open, `flow` the sign-in's id. The plugin keeps
+     *  the session once the browser comes back: `browserState` says when. */
+    browserSignIn: (provider: Provider) => ctx.command<{ url: string; flow: number }>("browserSignIn", { provider }),
     browserState: () => ctx.command<BrowserState>("browserState"),
-    cancelSignIn: () => ctx.command<void>("cancelSignIn"),
+    /** Ends the sign-in in the browser (only `flow`, when given) and says what its state was: `done`, it had signed
+     *  in already. */
+    cancelSignIn: (flow?: number) => ctx.command<BrowserState>("cancelSignIn", flow === undefined ? {} : { flow }),
     signOut: () => ctx.command<Status>("signOut"),
     setCommunity: (community: string) => ctx.command<Status>("setCommunity", { community }),
     room: () => ctx.command<Room>("room"),

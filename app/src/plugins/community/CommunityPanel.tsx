@@ -152,25 +152,40 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
   const startBrowser = (provider: Provider) => {
     const flow = ++browserFlow.current;
     setSignIn({ ...NO_SIGN_IN, browser: true });
+    const wanted = () => alive.current && flow === browserFlow.current;
     api.browserSignIn(provider)
-      .then(({ url }) =>
-        api.open(url).catch((e) => {
-          // No browser opened: nothing will come back to the port.
-          api.cancelSignIn().catch(() => {});
-          throw e;
-        }),
-      )
+      .then(({ url, flow: started }) => {
+        // Cancelled or replaced while it started: nothing is opened, and the plugin stops waiting for it.
+        if (!wanted()) {
+          api.cancelSignIn(started).catch(() => {});
+          return false;
+        }
+        return api.open(url).then(
+          () => true,
+          (e) => {
+            // No browser opened: nothing will come back to the port.
+            api.cancelSignIn(started).catch(() => {});
+            throw e;
+          },
+        );
+      })
       .then(
-        () => alive.current && flow === browserFlow.current && waitForBrowser(),
-        (e) => alive.current && flow === browserFlow.current && setSignIn({ ...NO_SIGN_IN, error: errorMessage(t, e) }),
+        (opened) => opened && wanted() && waitForBrowser(),
+        (e) => wanted() && setSignIn({ ...NO_SIGN_IN, error: errorMessage(t, e) }),
       );
   };
   const cancelSignIn = () => {
     if (signIn.browser) {
       browserFlow.current++;
       clearTimeout(browserTimer.current);
-      api.cancelSignIn().catch(() => {});
       setSignIn(NO_SIGN_IN);
+      api.cancelSignIn().then(
+        // It had signed in before the panel asked: that stays, and the panel shows who.
+        (was) => {
+          if (was.state === "done") track(api.status(), true).catch(() => {});
+        },
+        () => {},
+      );
       return;
     }
     setSigningIn(false);

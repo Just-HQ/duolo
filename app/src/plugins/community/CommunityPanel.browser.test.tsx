@@ -44,6 +44,7 @@ function plugin(user: Status["user"], on: Record<string, (args: Record<string, u
     user, community: "duolo", email: null as string | null, incoming: [] as Message[], latest: [] as Message[],
     browser: { state: "idle" } as { state: string; error?: string },
     providers: ["github", "google"],
+    flow: 0,
   };
   state.latest = [
     message(1, "Welcome to Duolo's community 👋"),
@@ -64,14 +65,17 @@ function plugin(user: Status["user"], on: Record<string, (args: Record<string, u
         return status();
       case "browserSignIn":
         state.browser = { state: "waiting" };
-        return { url: `https://readmex.ai/native-auth?platform=duolo&provider=${a.provider}` };
+        return { url: `https://readmex.ai/native-auth?platform=duolo&provider=${a.provider}`, flow: ++state.flow };
       case "browserState":
         return state.browser;
       case "providers":
         return { providers: state.providers };
-      case "cancelSignIn":
+      case "cancelSignIn": {
+        if (a.flow !== undefined && a.flow !== state.flow) return { state: "idle" };
+        const was = state.browser;
         state.browser = { state: "idle" };
-        return null;
+        return was;
+      }
       case "signOut":
         state.user = null;
         return status();
@@ -883,4 +887,38 @@ it("keeps the code sent while a new one is asked for, and when that fails", asyn
   await userEvent.type($("input[autocomplete=one-time-code]")!, "123456");
   await settle();
   expect($("textarea")).not.toBeNull();
+});
+
+it("shows who signed in when the browser sign-in is cancelled after it finished", async () => {
+  const fake = plugin(null);
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  await settle();
+  await userEvent.click(buttons(".community-providers button").find((b) => b.title === "Sign in with GitHub")!);
+  await settle();
+  // The browser came back before the panel asked; the user clicks Cancel.
+  fake.state.user = person("noor", "Noor");
+  fake.state.browser = { state: "done" };
+  await userEvent.click(buttons(".community-signin .btn").find((b) => b.textContent === "Cancel")!);
+  await settle();
+  expect($(".community-signin")).toBeNull();
+  expect($("textarea")).not.toBeNull();
+});
+
+it("opens nothing for a browser sign-in cancelled while it starts", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  const fake = plugin(null, { browserSignIn: () => answered.then(() => undefined) });
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  await settle();
+  await userEvent.click(buttons(".community-providers button").find((b) => b.title === "Sign in with GitHub")!);
+  await userEvent.click(buttons(".community-signin .btn").find((b) => b.textContent === "Cancel")!);
+  await act(async () => release());
+  await settle();
+  expect(fake.opened).toEqual([]);
+  expect(fake.state.browser).toEqual({ state: "idle" });
+  expect($(".community-providers")).not.toBeNull();
 });

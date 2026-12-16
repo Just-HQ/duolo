@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use duolo_plugin_api::protocol::{
-    method, CommandRunParams, ErrorCode, InitializeResult, SecretSetParams, SecretValue, StorageKey,
-    StorageSetParams, StorageValue,
+    method, CommandRunParams, ErrorCode, InitializeResult, SecretSetParams, SecretValue, StorageKey, StorageSetParams,
+    StorageValue,
 };
 use duolo_plugin_api::{HostApi, HostApiExt, Job, NativeEntry, NativePlugin, PluginError};
 use readmex::{Failure, Jar, Method};
@@ -66,7 +66,11 @@ impl std::fmt::Debug for Shared {
 impl NativePlugin for Community {
     fn activate(&mut self, host: Arc<dyn HostApi>) -> Result<InitializeResult, PluginError> {
         let _ = self.shared.host.set(host);
-        Ok(InitializeResult { commands: COMMANDS.iter().map(|c| c.to_string()).collect(), hooks: vec![], events: vec![] })
+        Ok(InitializeResult {
+            commands: COMMANDS.iter().map(|c| c.to_string()).collect(),
+            hooks: vec![],
+            events: vec![],
+        })
     }
 
     fn command_job(&mut self, params: &CommandRunParams) -> Option<Job> {
@@ -104,7 +108,11 @@ impl Shared {
             "room" => self.room(),
             "join" => {
                 let slug = self.community()?;
-                self.call(Method::Post, &format!("/api/communities/{slug}/membership"), Some(&json!({ "active": true })))?;
+                self.call(
+                    Method::Post,
+                    &format!("/api/communities/{slug}/membership"),
+                    Some(&json!({ "active": true })),
+                )?;
                 Ok(Value::Null)
             }
             "messages" => {
@@ -123,7 +131,8 @@ impl Shared {
                 if body.is_empty() || body.chars().count() > MAX_BODY_CHARS {
                     return Err(invalid("the message is empty or too long"));
                 }
-                let mut message = json!({ "body": body, "clientId": uuid(&text("clientId"))?, "lang": readmex::lang() });
+                let mut message =
+                    json!({ "body": body, "clientId": uuid(&text("clientId"))?, "lang": readmex::lang() });
                 if let Some(reply) = args.get("replyTo").and_then(Value::as_str) {
                     message["replyTo"] = json!(uuid(reply)?);
                 }
@@ -196,8 +205,8 @@ impl Shared {
         // A fresh session: whatever was kept before is dropped.
         self.forget()?;
         let body = json!({ "email": email, "password": password, "rememberMe": true });
-        let answer = readmex::request(Method::Post, "/api/auth/sign-in/email", Some(&body), &Jar::default())
-            .map_err(failed)?;
+        let answer =
+            readmex::request(Method::Post, "/api/auth/sign-in/email", Some(&body), &Jar::default()).map_err(failed)?;
         let mut jar = Jar::default();
         for cookie in &answer.set_cookies {
             jar.set(cookie);
@@ -230,14 +239,19 @@ impl Shared {
 
     /// The community shown: the user's choice, or Duolo's own.
     fn community(&self) -> Result<String, PluginError> {
-        let saved: StorageValue = self.host()?.call_as(method::STORAGE_GET, StorageKey { key: COMMUNITY_KEY.into() })?;
+        let saved: StorageValue =
+            self.host()?.call_as(method::STORAGE_GET, StorageKey { key: COMMUNITY_KEY.into() })?;
         Ok(saved.value.as_str().filter(|s| valid_slug(s)).unwrap_or(DEFAULT_COMMUNITY).to_string())
     }
 
     /// The community's group: `{ room: {id, title}, community: {slug, name, iconUrl, members, joined} }`.
     fn room(&self) -> Result<Value, PluginError> {
         let slug = self.community()?;
-        let detail = self.call(Method::Get, &format!("/api/mobile/v1/communities/{slug}"), None)?;
+        // Its page is "not found" for a community that isn't there, or isn't public.
+        let detail = match self.fetch(Method::Get, &format!("/api/mobile/v1/communities/{slug}"), None) {
+            Err(Failure::Refused { status: 404, .. }) => return Err(failed(Failure::NoCommunity)),
+            other => other.map_err(failed)?,
+        };
         let community = detail.get("community").cloned().unwrap_or_default();
         let opened = self.call(Method::Post, "/api/chat/rooms", Some(&json!({ "kind": "community", "ref": slug })))?;
         let room = opened.get("room").cloned().unwrap_or_default();
@@ -259,7 +273,11 @@ impl Shared {
     /// A request with the session, which follows the cookies ReadmeX sets; one ReadmeX no longer knows is
     /// forgotten.
     fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value, PluginError> {
-        let jar = self.jar()?;
+        self.fetch(method, path, body).map_err(failed)
+    }
+
+    fn fetch(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value, Failure> {
+        let jar = self.jar().map_err(|e| Failure::Local(e.message))?;
         match readmex::request(method, path, body, &jar) {
             Ok(answer) => {
                 if !answer.set_cookies.is_empty() {
@@ -270,16 +288,16 @@ impl Shared {
                     }
                     // Only a session refreshed; signed out, nothing new is kept.
                     if changed && !jar.is_empty() {
-                        self.keep(next)?;
+                        self.keep(next).map_err(|e| Failure::Local(e.message))?;
                     }
                 }
                 Ok(answer.json)
             }
             Err(Failure::SignedOut) if !jar.is_empty() => {
-                self.forget()?;
-                Err(failed(Failure::SignedOut))
+                self.forget().map_err(|e| Failure::Local(e.message))?;
+                Err(Failure::SignedOut)
             }
-            Err(failure) => Err(failed(failure)),
+            Err(failure) => Err(failure),
         }
     }
 
@@ -317,7 +335,9 @@ fn valid_slug(slug: &str) -> bool {
 /// ReadmeX's ids, which go into paths: checked to be just that.
 fn uuid(text: &str) -> Result<String, PluginError> {
     let ok = text.len() == 36
-        && text.char_indices().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() });
+        && text
+            .char_indices()
+            .all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() });
     ok.then(|| text.to_ascii_lowercase()).ok_or_else(|| invalid(format!("{text:?} is not an id")))
 }
 
@@ -340,7 +360,8 @@ fn headlines(feed: &Value) -> Value {
     let items: Vec<Value> = list
         .iter()
         .filter_map(|h| {
-            let slug = h.get("slug").and_then(Value::as_str).filter(|s| !s.is_empty() && !s.contains(['/', '?', '#']))?;
+            let slug =
+                h.get("slug").and_then(Value::as_str).filter(|s| !s.is_empty() && !s.contains(['/', '?', '#']))?;
             Some(json!({
                 "id": h.get("id"),
                 "title": h.get("title"),
@@ -355,6 +376,80 @@ fn headlines(feed: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+
+    /// Storage and the credential store, in memory.
+    #[derive(Default)]
+    struct FakeHost {
+        storage: Mutex<HashMap<String, Value>>,
+        secrets: Mutex<HashMap<String, String>>,
+    }
+
+    impl HostApi for FakeHost {
+        fn call(&self, name: &str, params: Value) -> Result<Value, PluginError> {
+            let key = params["key"].as_str().unwrap_or_default().to_string();
+            Ok(match name {
+                method::STORAGE_GET => json!({ "value": self.storage.lock().unwrap().get(&key).cloned() }),
+                method::STORAGE_SET => {
+                    self.storage.lock().unwrap().insert(key, params["value"].clone());
+                    Value::Null
+                }
+                method::SECRETS_GET => json!({ "value": self.secrets.lock().unwrap().get(&key).cloned() }),
+                method::SECRETS_SET => {
+                    self.secrets.lock().unwrap().insert(key, params["value"].as_str().unwrap().into());
+                    Value::Null
+                }
+                method::SECRETS_DELETE => {
+                    self.secrets.lock().unwrap().remove(&key);
+                    Value::Null
+                }
+                other => return Err(PluginError::new(ErrorCode::UnknownMethod, other)),
+            })
+        }
+    }
+
+    fn plugin() -> Shared {
+        let shared = Shared::default();
+        let _ = shared.host.set(Arc::new(FakeHost::default()));
+        shared
+    }
+
+    #[test]
+    fn the_community_is_a_setting() {
+        let shared = plugin();
+        assert_eq!(shared.run("status", &json!({})).unwrap()["community"], "duolo");
+        let changed = shared.run("setCommunity", &json!({ "community": " AI_Products " })).unwrap();
+        assert_eq!(changed["community"], "ai_products");
+        assert!(changed["user"].is_null());
+        assert!(shared.run("setCommunity", &json!({ "community": "../x" })).is_err());
+        assert_eq!(shared.run("status", &json!({})).unwrap()["community"], "ai_products");
+    }
+
+    /// Against readmex.ai as a guest: `cargo test -p duolo-community -- --ignored`.
+    #[test]
+    #[ignore = "reaches readmex.ai"]
+    fn reads_a_community_on_readmex() {
+        let shared = plugin();
+        shared.run("setCommunity", &json!({ "community": "ai_products" })).unwrap();
+        let room = shared.run("room", &json!({})).unwrap();
+        assert_eq!(room["community"]["joined"], false);
+        let id = room["room"]["id"].as_str().unwrap().to_string();
+        let page = shared.run("messages", &json!({ "room": id })).unwrap();
+        assert_eq!(page["canPost"], false);
+        let cursor = page["cursor"].as_u64().unwrap();
+        let newer = shared.run("messages", &json!({ "room": id, "after": cursor })).unwrap();
+        assert_eq!(newer["messages"], json!([]));
+        let news = shared.run("headlines", &json!({})).unwrap();
+        assert!(!news["headlines"].as_array().unwrap().is_empty());
+        let send = shared
+            .run("send", &json!({ "room": id, "body": "hi", "clientId": "6a2277c9-5d28-46bd-b114-f5c71f0667d8" }));
+        assert!(send.is_err(), "a guest can't write");
+        shared.run("setCommunity", &json!({ "community": "no_such_community_xyz" })).unwrap();
+        let missing = shared.run("room", &json!({})).unwrap_err();
+        assert_eq!(missing.message, duolo_core::t("community.error.noCommunity"));
+        let wrong = shared.run("signIn", &json!({ "email": "nobody@example.invalid", "password": "not-the-password" }));
+        assert_eq!(wrong.unwrap_err().message, duolo_core::t("community.error.wrongPassword"));
+    }
 
     #[test]
     fn names_and_ids_are_checked() {

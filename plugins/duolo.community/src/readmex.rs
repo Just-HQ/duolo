@@ -49,6 +49,8 @@ pub enum Failure {
     Refused { status: u16, code: String, text: String },
     /// ReadmeX couldn't be reached, or answered with something else than it should.
     Network(String),
+    /// Duolo couldn't read or keep the session (the credential store), as Duolo told it.
+    Local(String),
 }
 
 impl Failure {
@@ -69,6 +71,7 @@ impl Failure {
                 _ => duolo_core::tf("community.error.failed", &[("detail", text)]),
             },
             Self::Network(detail) => duolo_core::tf("community.error.network", &[("detail", detail)]),
+            Self::Local(message) => message.clone(),
         }
     }
 }
@@ -172,13 +175,10 @@ pub fn request(method: Method, path: &str, body: Option<&Value>, jar: &Jar) -> R
     let status = res.status().as_u16();
     let set_cookies =
         res.headers().get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()).map(str::to_string).collect();
-    let text = res
-        .body_mut()
-        .with_config()
-        .limit(MAX_JSON)
-        .read_to_string()
-        .map_err(|e| Failure::Network(e.to_string()))?;
-    let json: Value = if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
+    let text =
+        res.body_mut().with_config().limit(MAX_JSON).read_to_string().map_err(|e| Failure::Network(e.to_string()))?;
+    let json: Value =
+        if text.trim().is_empty() { Value::Null } else { serde_json::from_str(&text).unwrap_or(Value::Null) };
     if (200..300).contains(&status) {
         return Ok(Answer { json, set_cookies });
     }

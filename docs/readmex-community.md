@@ -1,6 +1,6 @@
 # 在 Duolo 里接入 ReadmeX 社区
 
-状态：**第一版开发中**（2026-12-15 定稿）。设计稿：[docs/design/community/](design/community/README.md)。
+状态：**第一版已做完**（2026-12-15），实际做成的样子见文末。设计稿：[docs/design/community/](design/community/README.md)。
 
 ## 目标
 
@@ -126,3 +126,20 @@ action = "panel:community"
 - 聊天界面在 Duolo 里重新做一遍，ReadmeX 以后加的聊天功能 Duolo 要跟进；不认识的消息（贴纸、卡片）显示"在 ReadmeX 里查看"。
 - ReadmeX 的接口是几个客户端共用的协议，Duolo 只用约定里写了的接口和字段。
 - 公开群的内容审核、举报由 ReadmeX 负责，Duolo 不另做。
+
+## 第一版实际做成的样子
+
+- **内核**：入口位置 `app.dock`（`duolo_plugin_api::manifest::slot::APP_DOCK`），清单检查和 `sidebar.footer` 一样（只开原生窗口、
+  要图标）。界面：`app/src/lib/dock.ts`（开着哪个、宽度，存 `localStorage`）、`app/src/components/Dock.tsx`（主窗口右侧的栏，
+  拖左边缘调宽，双击恢复默认宽度）、侧边栏底部的开关按钮。宿主不用改：`Host::entries()` 本来就按位置原样给界面。
+- **插件**：`plugins/duolo.community/`（`readmex.rs` 是 ReadmeX 的接口和 Cookie，`lib.rs` 是命令）和
+  `app/src/plugins/community/`。能力 `net:readmex.ai`、`secrets:own`、`storage:own`、`url:open`。
+- **和设计不同的地方**：
+  - 社区不存在时，ReadmeX 的社区详情接口返回的是通用的 `error.notFound`（不是 `error.communityNotFound`），插件把这个接口的
+    404 一律当成"没有这个社区"。
+  - 消息里的 Markdown 先按纯文本显示（网址可点）：Duolo 的 Markdown 组件不在插件能用的公共 UI 里，放进去要先想清楚里面的
+    链接和本地文件怎么走插件上下文，留到 P1。
+  - 删除自己的消息是"点两下"确认，不弹窗。
+- **测试**：`cargo test -p duolo-community`（Cookie、报错、命令；`-- --ignored` 连 readmex.ai 以游客身份走一遍读群、头条、
+  社区不存在、密码错误）、`app/src/plugins/community/api.test.ts`、`CommunityPanel.browser.test.tsx`（游客看消息和登录入口、
+  发一条消息只发一次、头条在浏览器打开）。

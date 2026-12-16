@@ -38,6 +38,8 @@ const SESSION_KEY: &str = "session";
 const COMMUNITY_KEY: &str = "community";
 /// ReadmeX's chat messages are at most this long.
 const MAX_BODY_CHARS: usize = 4000;
+/// How many of ReadmeX's top stories the headlines show.
+const HEADLINES: usize = 20;
 /// A picture goes to the window in parts of this many bytes: an answer is at most the host's `MAX_MESSAGE_BYTES`, and
 /// base64 makes it a third larger. A multiple of 3, so the parts' base64 put together is the whole picture's.
 const PICTURE_PART: usize = 3 * 160 * 1024;
@@ -184,9 +186,10 @@ impl Shared {
                 Ok(json!({ "mime": mime, "parts": parts, "data": data }))
             }
             "headlines" => {
-                let body = json!({ "scope": "all", "includeHeadlines": true });
-                let feed = self.call(Method::Post, "/api/home-feed", Some(&body))?;
-                Ok(headlines(&feed))
+                // ReadmeX's hot list, as its phone apps show it: its first page is the top twenty, in the order of
+                // the home page's headlines.
+                let page = self.call(Method::Get, "/api/news?sort=popular", None)?;
+                Ok(headlines(&page))
             }
             other => Err(PluginError::new(ErrorCode::UnknownMethod, other)),
         }
@@ -477,9 +480,9 @@ fn messages(page: &Value, after: Option<u64>) -> Value {
     })
 }
 
-/// ReadmeX's top stories of the day, each with its page on ReadmeX.
-fn headlines(feed: &Value) -> Value {
-    let list = feed.get("headlines").and_then(Value::as_array).cloned().unwrap_or_default();
+/// ReadmeX's top stories of the day (at most [`HEADLINES`]), each with its page on ReadmeX.
+fn headlines(page: &Value) -> Value {
+    let list = page.get("stories").and_then(Value::as_array).cloned().unwrap_or_default();
     let items: Vec<Value> = list
         .iter()
         .filter_map(|h| {
@@ -492,6 +495,7 @@ fn headlines(feed: &Value) -> Value {
                 "url": format!("{}/story/{slug}", readmex::ORIGIN),
             }))
         })
+        .take(HEADLINES)
         .collect();
     json!({ "headlines": items })
 }
@@ -679,9 +683,9 @@ mod tests {
                 "attachments": [{ "id": "c", "name": "x.png", "kind": "image" }] }],
                 "hasMore": true, "cursor": 9, "canPost": false, "ai": true })
         );
-        let feed = json!({ "items": [], "headlines": [
-            { "id": "1", "slug": "a-story-1", "title": "A", "rank": 1, "source_name": "TechRadar" },
-            { "id": "2", "slug": "../bad", "title": "B", "rank": 2, "source_name": null },
+        let feed = json!({ "hasMore": true, "page": 1, "stories": [
+            { "id": "1", "slug": "a-story-1", "title": "A", "heat": 9, "summary": "...", "source_name": "TechRadar" },
+            { "id": "2", "slug": "../bad", "title": "B", "heat": 8, "source_name": null },
         ]});
         assert_eq!(
             headlines(&feed),
@@ -689,5 +693,9 @@ mod tests {
                 "url": "https://readmex.ai/story/a-story-1" }] })
         );
         assert_eq!(headlines(&json!({})), json!({ "headlines": [] }));
+        // A longer page is cut at the top twenty.
+        let many: Vec<Value> =
+            (0..30).map(|i| json!({ "id": i.to_string(), "slug": format!("s-{i}"), "title": "T" })).collect();
+        assert_eq!(headlines(&json!({ "stories": many }))["headlines"].as_array().unwrap().len(), HEADLINES);
     }
 }

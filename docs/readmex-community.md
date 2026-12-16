@@ -36,7 +36,8 @@ ReadmeX 已全站开放（`access.required=false`，不要邀请码），匿名�
 
 - 侧边栏底部一个"社区"按钮，点开主窗口右侧的面板，再点收起。面板宽度可拖，记住开关和宽度。
 - 面板顶部两个标签：**聊天**、**AI Trending**（ReadmeX 的 AI 头条，各语言都用这个英文名）；右上角有"在 ReadmeX 打开"、设置（社区 slug、退出登录）、收起。
-- **AI 头条**：ReadmeX 的前五条热门头条（标题、来源），点一条在浏览器里打开 `https://readmex.ai/story/<slug>`。不登录也能看。
+- **AI 头条**：ReadmeX 热门列表的前 20 条（标题、来源；取自 `GET /api/news?sort=popular` 的第一页，和 ReadmeX 首页头条同一个顺序，
+  手机 App 的"热门"也用它），前三条的序号是深浅不同的红色。点一条在浏览器里打开 `https://readmex.ai/story/<slug>`。不登录也能看。
 - **聊天**：
   - 不登录也能看社区群的消息；要发言时显示登录卡片（邮箱 + 密码），没有账号或用 GitHub / Google 注册的，
     链接到 ReadmeX 网站注册或设置密码。
@@ -94,7 +95,7 @@ ReadmeX 已全站开放（`access.required=false`，不要邀请码），匿名�
 | `messages` | 最新一页、`after`（新消息和删除）、`before`（更早的历史） |
 | `send` / `delete` / `read` | 发消息（`clientId`、`replyTo`）、删自己的消息、标记已读到显示过的位置 |
 | `attachment` | 下载一张图片附件，给 `data:` 地址 |
-| `headlines` | AI 头条前五条 |
+| `headlines` | AI 头条前 20 条 |
 
 ### 内核加的通用扩展点
 

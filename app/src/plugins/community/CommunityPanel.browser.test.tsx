@@ -88,6 +88,8 @@ function plugin(user: Status["user"], on: Record<string, (args: Record<string, u
         return { headlines: [
           { id: "1", title: "A new open model tops the coding charts", source: "TechRadar", url: "https://readmex.ai/story/a-new-open-model" },
           { id: "2", title: "Agents get a shared tool protocol", source: null, url: "https://readmex.ai/story/agents-protocol" },
+          { id: "3", title: "A chip maker raises its forecast", source: "Bloomberg", url: "https://readmex.ai/story/chip-forecast" },
+          { id: "4", title: "A browser ships an AI side panel", source: null, url: "https://readmex.ai/story/browser-panel" },
         ] };
       default:
         return undefined;
@@ -181,7 +183,13 @@ it("lists the AI headlines and opens one on ReadmeX", async () => {
   await userEvent.click(document.querySelectorAll<HTMLButtonElement>(".community-tabs button")[1]);
   await settle();
   const items = document.querySelectorAll<HTMLButtonElement>(".community-news-item");
-  expect(items).toHaveLength(2);
+  expect(items).toHaveLength(4);
+  // The top three's numbers are red, each lighter than the one before; the rest aren't.
+  const red = getComputedStyle(document.documentElement).getPropertyValue("--danger-rgb").trim();
+  const ranks = [...document.querySelectorAll(".community-news-rank")].map((r) => getComputedStyle(r).color);
+  expect(ranks[0]).toBe(`rgb(${red})`);
+  expect(new Set(ranks.slice(0, 3)).size).toBe(3);
+  expect(ranks[3]).not.toContain(red);
   await userEvent.click(items[0]);
   expect(opened).toEqual(["https://readmex.ai/story/a-new-open-model"]);
 });

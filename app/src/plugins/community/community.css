@@ -400,6 +400,19 @@
   font: 600 12px/20px var(--mono);
   text-align: right;
 }
+/* The top three in red, deepest first. */
+.community-news li:nth-child(-n + 3) .community-news-rank {
+  font-weight: 700;
+}
+.community-news li:nth-child(1) .community-news-rank {
+  color: rgb(var(--danger-rgb));
+}
+.community-news li:nth-child(2) .community-news-rank {
+  color: rgba(var(--danger-rgb), 0.75);
+}
+.community-news li:nth-child(3) .community-news-rank {
+  color: rgba(var(--danger-rgb), 0.55);
+}
 .community-news-text {
   flex: 1;
   min-width: 0;

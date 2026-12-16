@@ -24,7 +24,11 @@ pub struct Remote {
     pending: Arc<Pending>,
     next: AtomicU64,
     closed: Arc<AtomicBool>,
+    stray: Arc<Mutex<Vec<u8>>>,
 }
+
+/// How much of what a host printed besides messages is kept ([`Remote::stray_output`]).
+const STRAY_KEPT: usize = 4096;
 
 impl Remote {
     /// Starts reading `input` on a thread of its own. `on_notify` gets each notification's method and parameters,
@@ -38,12 +42,27 @@ impl Remote {
     ) -> Arc<Self> {
         let pending: Arc<Pending> = Arc::default();
         let closed = Arc::new(AtomicBool::new(false));
-        let (p, c) = (pending.clone(), closed.clone());
+        let stray: Arc<Mutex<Vec<u8>>> = Arc::default();
+        let (p, c, kept) = (pending.clone(), closed.clone(), stray.clone());
         thread::spawn(move || {
-            for line in input.lines() {
-                let Ok(line) = line else { break };
-                let Ok(message) = serde_json::from_str::<Incoming>(&line) else {
-                    // A remote program may print something of its own before it starts serving.
+            let mut input = input;
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match input.read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                // Past a UTF-16 line from `wsl.exe`, the next one starts with its newline's second byte.
+                let start = line.iter().position(|&b| b != 0).unwrap_or(line.len());
+                let Some(message) =
+                    std::str::from_utf8(&line[start..]).ok().and_then(|l| serde_json::from_str::<Incoming>(l).ok())
+                else {
+                    // A remote program may print something of its own before it starts serving, and `wsl.exe` its
+                    // errors, in UTF-16 on older Windows: kept from the start, so that decodes whole.
+                    let mut kept = lock(&kept);
+                    let room = STRAY_KEPT.saturating_sub(kept.len());
+                    kept.extend_from_slice(&line[..line.len().min(room)]);
                     continue;
                 };
                 match (message.id, message.method) {
@@ -67,7 +86,13 @@ impl Remote {
             }
             on_close();
         });
-        Arc::new(Self { out: Out::new(output), pending, next: AtomicU64::new(1), closed })
+        Arc::new(Self { out: Out::new(output), pending, next: AtomicU64::new(1), closed, stray })
+    }
+
+    /// What the host printed besides messages (the start of it), as text: why it ended, when it did before
+    /// answering.
+    pub fn stray_output(&self) -> String {
+        crate::wsl::decode(&lock(&self.stray)).trim().to_string()
     }
 
     /// Sends a request and waits for its answer, as long as the host takes.
@@ -209,6 +234,41 @@ mod tests {
         assert_eq!(c.remote.call("no_such", json!({})).unwrap_err().code(), "internal");
         c.remote.shutdown(Duration::from_secs(10)).unwrap();
         c.served.join().unwrap();
+    }
+
+    /// What a host printed besides messages is kept, as `wsl.exe`'s UTF-16 errors on older Windows too: before,
+    /// those ended the reading at their first byte that isn't UTF-8, and a host that ended so said nothing.
+    #[test]
+    fn keeps_what_the_host_printed_besides_messages() {
+        let said = "Element not found.\r\nError code: Wsl/Service/CreateInstance/0xd0000225\r\n";
+        let mut printed: Vec<u8> = vec![0xff, 0xfe];
+        printed.extend(said.encode_utf16().flat_map(u16::to_le_bytes));
+        let (read, mut write) = std::io::pipe().unwrap();
+        let (closed_tx, closed) = mpsc::channel();
+        let remote = Remote::start(
+            BufReader::new(read),
+            std::io::sink(),
+            |_, _| {},
+            move || {
+                let _ = closed_tx.send(());
+            },
+        );
+        use std::io::Write as _;
+        write.write_all(&printed).unwrap();
+        // Messages after it still come through.
+        write.write_all(b"{\"id\":7,\"result\":1}\n").unwrap();
+        drop(write);
+        closed.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(remote.stray_output(), said.trim());
+        // And a UTF-8 line of its own, as a login profile may print.
+        let (read, mut write) = std::io::pipe().unwrap();
+        let remote = Remote::start(BufReader::new(read), std::io::sink(), |_, _| {}, || {});
+        write.write_all("bienvenue, 世界\n".as_bytes()).unwrap();
+        drop(write);
+        while !remote.is_closed() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(remote.stray_output(), "bienvenue, 世界");
     }
 
     /// The performance baseline of a remote host (`scripts/perf-baseline.sh`): calls over the protocol, small and

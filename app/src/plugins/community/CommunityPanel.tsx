@@ -232,6 +232,7 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
         <Headlines api={api} />
       ) : signingIn ? (
         <SignIn
+          api={api}
           state={signIn}
           email={status.email}
           onBrowser={startBrowser}

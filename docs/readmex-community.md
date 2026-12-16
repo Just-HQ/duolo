@@ -101,6 +101,7 @@ ReadmeX 已全站开放（`access.required=false`，不要邀请码），匿名�
 |---|---|
 | `status` | 登录的用户（没登录为 null）、社区 slug、ReadmeX 的语言 |
 | `sendCode` / `signInWithCode` | 发登录验证码（并记住邮箱）；用验证码登录 |
+| `providers` | ReadmeX 开了哪些浏览器登录（读 `/api/auth/native/config`），界面只显示开了的按钮 |
 | `browserSignIn` / `browserState` / `cancelSignIn` | 开始浏览器登录（返回要打开的地址）；等到哪一步了；取消 |
 | `signOut` | 退出 |
 | `setCommunity` | 改社区 slug（只许 ReadmeX 的 slug 字符） |

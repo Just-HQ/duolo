@@ -60,6 +60,12 @@ impl Flow {
     }
 }
 
+/// `{ providers: [...] }`: those of [`PROVIDERS`] that ReadmeX's native config (`providers.<name>: true`) offers.
+pub fn providers(config: &Value) -> Value {
+    let on = |name: &&&str| config.get("providers").and_then(|p| p.get(**name)).and_then(Value::as_bool) == Some(true);
+    json!({ "providers": PROVIDERS.iter().filter(on).collect::<Vec<_>>() })
+}
+
 /// Starts a sign-in with `provider` in place of any other, and returns `{ url }`: ReadmeX's page for the window to
 /// open in the browser. The session is kept when the browser comes back; the window asks `browserState` meanwhile.
 pub fn start(shared: &Arc<Shared>, provider: &str) -> Result<Value, PluginError> {
@@ -258,6 +264,13 @@ mod tests {
             assert!(Instant::now() < closed, "still listening");
             std::thread::sleep(LOOK);
         }
+    }
+
+    #[test]
+    fn only_the_providers_readmex_offers() {
+        let config = json!({ "providers": { "google": true, "github": false, "watcha": true } });
+        assert_eq!(providers(&config), json!({ "providers": ["google"] }));
+        assert_eq!(providers(&json!({})), json!({ "providers": [] }));
     }
 
     #[test]

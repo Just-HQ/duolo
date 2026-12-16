@@ -43,6 +43,7 @@ function plugin(user: Status["user"], on: Record<string, (args: Record<string, u
   const state = {
     user, community: "duolo", email: null as string | null, incoming: [] as Message[], latest: [] as Message[],
     browser: { state: "idle" } as { state: string; error?: string },
+    providers: ["github", "google"],
   };
   state.latest = [
     message(1, "Welcome to Duolo's community 👋"),
@@ -66,6 +67,8 @@ function plugin(user: Status["user"], on: Record<string, (args: Record<string, u
         return { url: `https://readmex.ai/native-auth?platform=duolo&provider=${a.provider}` };
       case "browserState":
         return state.browser;
+      case "providers":
+        return { providers: state.providers };
       case "cancelSignIn":
         state.browser = { state: "idle" };
         return null;
@@ -780,4 +783,22 @@ it("keeps waiting on the browser after the panel closed and opened again", async
   fake.state.browser = { state: "done" };
   await browserLook();
   expect($("textarea")).not.toBeNull();
+});
+
+it("offers only the browser sign-ins ReadmeX has set up", async () => {
+  const fake = plugin(null);
+  fake.state.providers = ["google"];
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  await settle();
+  expect(buttons(".community-providers .btn").map((b) => b.textContent)).toEqual(["Google"]);
+  // None at all: only the code.
+  await userEvent.click(buttons(".community-signin .btn").find((b) => b.textContent === "Cancel")!);
+  fake.state.providers = [];
+  await openSignIn();
+  await settle();
+  expect($(".community-providers")).toBeNull();
+  expect($(".community-or")).toBeNull();
+  expect($("input[type=email]")).not.toBeNull();
 });

@@ -26,6 +26,7 @@ const COMMANDS: &[&str] = &[
     "status",
     "sendCode",
     "signInWithCode",
+    "providers",
     "browserSignIn",
     "browserState",
     "cancelSignIn",
@@ -134,6 +135,11 @@ impl Shared {
             "status" => self.status(),
             "sendCode" => self.send_code(&text("email")),
             "signInWithCode" => self.sign_in_with_code(&text("email"), &text("code")),
+            "providers" => {
+                // What ReadmeX has set up: a provider it hasn't can't sign anyone in.
+                let config = self.call(Method::Get, "/api/auth/native/config", None)?;
+                Ok(browser::providers(&config))
+            }
             "browserSignIn" => browser::start(self, &text("provider")),
             "browserState" => Ok(self.browser.lock().unwrap_or_else(|p| p.into_inner()).state()),
             "cancelSignIn" => {

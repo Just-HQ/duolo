@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Github } from "lucide-react";
 import { useT } from "../../i18n";
-import type { Provider } from "./api";
+import type { CommunityApi, Provider } from "./api";
 
 /** What the panel keeps of a sign-in (the form goes while the headlines show): a request being answered (`busy`),
  *  a sign-in waiting on the browser, the email a code went to, and why the last try failed. */
 export interface SignInState { busy: boolean; browser: boolean; sentTo: string | null; error: string | null }
 export const NO_SIGN_IN: SignInState = { busy: false, browser: false, sentTo: null, error: null };
 
-/** Signing in to ReadmeX: in the browser with GitHub or Google, or with a code ReadmeX mails. `email`: the one to
- *  fill in, the last one used. */
-export function SignIn({ state, email: remembered, onBrowser, onSendCode, onCode, onCancel }: {
+/** Signing in to ReadmeX: in the browser with GitHub or Google (those ReadmeX has set up), or with a code ReadmeX
+ *  mails. `email`: the one to fill in, the last one used. */
+export function SignIn({ api, state, email: remembered, onBrowser, onSendCode, onCode, onCancel }: {
+  api: CommunityApi;
   state: SignInState;
   email: string | null;
   onBrowser(provider: Provider): void;
@@ -24,6 +25,15 @@ export function SignIn({ state, email: remembered, onBrowser, onSendCode, onCode
   const emailInput = useRef<HTMLInputElement>(null);
   const codeInput = useRef<HTMLInputElement>(null);
   const { busy, browser, sentTo, error } = state;
+  /** None until ReadmeX says which it offers; the code works either way. */
+  const [providers, setProviders] = useState<Provider[]>([]);
+  useEffect(() => {
+    let alive = true;
+    api.providers().then((list) => alive && setProviders(list), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [api]);
   /** The code goes with the email it was sent to; typing another one asks for a new code. */
   const sent = sentTo !== null && sentTo === email.trim();
   useEffect(() => {
@@ -61,14 +71,19 @@ export function SignIn({ state, email: remembered, onBrowser, onSendCode, onCode
   return (
     <div className="community-signin">
       <h3>{t("community.byReadmex")}</h3>
-      <div className="community-providers">
-        <button type="button" className="btn" disabled={busy} onClick={() => onBrowser("github")}>
-          <Github size={14} strokeWidth={1.75} />
-          GitHub
-        </button>
-        <button type="button" className="btn" disabled={busy} onClick={() => onBrowser("google")}>Google</button>
-      </div>
-      <div className="community-or dim">{t("community.or")}</div>
+      {providers.length > 0 && (
+        <>
+          <div className="community-providers">
+            {providers.map((p) => (
+              <button key={p} type="button" className="btn" disabled={busy} onClick={() => onBrowser(p)}>
+                {p === "github" && <Github size={14} strokeWidth={1.75} />}
+                {p === "github" ? "GitHub" : "Google"}
+              </button>
+            ))}
+          </div>
+          <div className="community-or dim">{t("community.or")}</div>
+        </>
+      )}
       <form
         className="community-row"
         onSubmit={(e) => {

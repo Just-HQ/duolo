@@ -1,0 +1,128 @@
+# 在 Duolo 里接入 ReadmeX 社区
+
+状态：**第一版开发中**（2026-12-15 定稿）。设计稿：[docs/design/community/](design/community/README.md)。
+
+## 目标
+
+用户用 Duolo 干活时，随时能在社区里交流：
+
+- 不离开当前任务：聊天在主窗口右侧，和任务并排，终端照常能用；侧边栏底部一个按钮打开、再按一下收起。
+- 和 Duolo 是一个东西：Duolo 的样式、主题、14 种语言，不像嵌了一个网页。
+- 和 ReadmeX 网站、ReadmeX 手机 App 是同一个群、同一个账号。
+
+不做：Duolo 自己的账号体系（身份就是 ReadmeX 账号）；在 Duolo 里做社区管理、发帖这些 ReadmeX 的其他功能。
+
+## 方案：Duolo 做 ReadmeX 的一个原生客户端
+
+Duolo 自己画聊天界面，调 ReadmeX 给原生 App 开放的接口（ReadmeX 仓库的
+`mobile-app/native/shared/api-contract.md`）。比较过的另两种接法（iframe 嵌入、WebView 打开网页）样式、语言、登录都做不好，
+不用。
+
+ReadmeX 已全站开放（`access.required=false`，不要邀请码），匿名能读，登录后能发言。
+
+## 已定的
+
+| 问题 | 决定 |
+|---|---|
+| 方案 | 原生客户端，按下面的分步做 |
+| 官方社区 | 先不定：社区的 slug 是设置项，默认 `duolo`，在聊天面板的设置里改；找不到这个社区时面板说清楚并让用户改 |
+| 准入 | ReadmeX 已全部开放，不需要 |
+| 第一版范围 | 官方社区群，加"AI 头条"：ReadmeX 当天的热门头条，点开在浏览器里看。项目社区、私信先不做 |
+| 登录 | 先单独登录 ReadmeX：邮箱 + 密码在 Duolo 里填，不改 ReadmeX。GitHub / Google 登录以后再做（要 ReadmeX 支持桌面回调） |
+
+## 第一版（P0）
+
+### 用户看到的
+
+- 侧边栏底部一个"社区"按钮，点开主窗口右侧的面板，再点收起。面板宽度可拖，记住开关和宽度。
+- 面板顶部两个标签：**聊天**、**AI 头条**；右上角有"在 ReadmeX 打开"、设置（社区 slug、退出登录）、收起。
+- **AI 头条**：ReadmeX 的前五条热门头条（标题、来源），点一条在浏览器里打开 `https://readmex.ai/story/<slug>`。不登录也能看。
+- **聊天**：
+  - 不登录也能看社区群的消息；要发言时显示登录卡片（邮箱 + 密码），没有账号或用 GitHub / Google 注册的，
+    链接到 ReadmeX 网站注册或设置密码。
+  - 登录了但没加入社区：输入框换成"加入社区"按钮（ReadmeX 只许社区成员在群里发言）。
+  - 消息：作者、时间、文字（网址可点，在浏览器里打开）、回复引用、图片附件；自己的消息可以删除。
+  - 发消息：Enter 发送、Shift+Enter 换行；点一条消息的"回复"引用它；写 `@Readmex` 问 AI（ReadmeX 回答）。
+  - 往上滚到顶自动加载更早的消息；新消息实时到；发送失败可以重试，不会重复（每条带固定的 `clientId`）。
+  - 草稿在面板关掉再开时还在（Duolo 不重启的话）。
+- 社区不存在（slug 写错或还没建）、断网、ReadmeX 报错：面板里一行说明和"重试"，不弹窗。
+
+### 实时和代价
+
+照 ReadmeX 手机端的做法：**面板开着、窗口在前台时**每 3 秒拉一次新消息（`?after=<seq>`，只返回变化），失败后 8 秒一次直到成功；
+连续 20 次没有新消息放慢到 10 秒，有新消息或用户发了消息回到 3 秒。面板收起、窗口看不见时完全不拉。每次是一个很小的 HTTPS
+请求，不起进程。头条打开标签时拉一次，之后 10 分钟内不重拉。
+
+### 登录和安全
+
+- 登录调 `POST /api/auth/sign-in/email`（`rememberMe: true`），ReadmeX 在 `Set-Cookie` 里给登录 Cookie。插件把 Cookie
+  存进系统钥匙串（`secrets:own`），只在发往 `https://readmex.ai` 的请求里带上，不写日志、不给界面。
+- 所有写操作带 `Origin: https://readmex.ai`（ReadmeX 的同源检查）。
+- 退出登录：调 ReadmeX 的退出，删掉钥匙串里的 Cookie 和面板里的缓存。只退 Duolo 这一处。
+- Cookie 失效（401）：清掉登录状态，面板回到"看消息 + 登录才能发言"。
+- 附件图片要带登录状态下载（ReadmeX 没有公开的附件地址）：插件下载后以 `data:` 地址交给界面，只下载图片，限 10 MiB。
+
+### 语言
+
+- Duolo 的界面文字走 `locales/*.json`，14 种语言。
+- 请求 ReadmeX 时 `lang` 用 Duolo 的语言里最接近的：中文（简繁）用 `zh`，其他用 `en`；头条、ReadmeX 报错的句子按这个语言返回。
+- ReadmeX 的报错：已知的几种（邮箱或密码不对、邮箱没验证、请求太频繁、要先加入社区、社区不存在）在 Duolo 这边按 `code`
+  翻译；其他的显示通用报错，后面附上 ReadmeX 自己的那句话（中文或英文）。
+- 用户发的消息原样显示。
+
+## Duolo 这边怎么做
+
+社区是内置插件 `duolo.community`，按"内核不认识内置插件"的规则：
+
+- Rust（`plugins/duolo.community/`）：只依赖 `duolo-plugin-api`、`duolo-core`，用工作区已有的 `ureq` 发 HTTPS 请求。
+  负责 ReadmeX 的接口、登录、Cookie 存钥匙串、社区 slug 存插件存储、把 ReadmeX 的报错换成 Duolo 的报错。
+  能力：`net:readmex.ai`、`secrets:own`、`url:open`。命令都作为 job 跑（要联网），每个请求 15 秒超时。
+- 界面（`app/src/plugins/community/`）：只用插件上下文（`ctx.command`、`ctx.call("url/open")`）和公共 UI 模块。
+
+| 命令 | 做什么 |
+|---|---|
+| `status` | 登录的用户（没登录为 null）、社区 slug、ReadmeX 的语言 |
+| `signIn` / `signOut` | 邮箱 + 密码登录；退出 |
+| `setCommunity` | 改社区 slug（只许 ReadmeX 的 slug 字符） |
+| `room` | 打开社区群：房间、社区名字、是否已加入 |
+| `join` | 加入社区 |
+| `messages` | 最新一页、`after`（新消息和删除）、`before`（更早的历史） |
+| `send` / `delete` / `read` | 发消息（`clientId`、`replyTo`）、删自己的消息、标记已读到显示过的位置 |
+| `attachment` | 下载一张图片附件，给 `data:` 地址 |
+| `headlines` | AI 头条前五条 |
+
+### 内核加的通用扩展点
+
+只加一个：**右侧停靠面板**，入口位置 `app.dock`。
+
+```toml
+[[contributes.entries]]
+id = "community"
+slot = "app.dock"            # 侧边栏底部的按钮；点了在主窗口右侧打开这个窗口，再点收起
+icon = "message-square"
+title = "%community.title%"
+action = "panel:community"
+```
+
+- 和 `sidebar.footer` 一样只开内置插件的原生窗口（`panel:<native>`），要图标；窗口拿到的是整个应用的上下文（没有项目）。
+- 界面：侧边栏底部的按钮是开关，开着时高亮；主窗口右侧一个可拖宽度的栏，同时只开一个。开关和宽度存在本机（`localStorage`）。
+  窗口的 `onDone` 收起面板。插件停用时按钮和面板一起消失。
+- 原来草案里的"插件向界面推送事件""插件后台长连接""系统浏览器登录助手""侧边栏角标"第一版都用不上（轮询、邮箱登录），
+  等做到需要它们的功能时再加。
+
+## 分步
+
+| 步 | 内容 | 仓库 |
+|---|---|---|
+| 1 | 本文档定稿 | Duolo |
+| 2 | 内核：`app.dock` 位置和右侧面板 | Duolo |
+| 3 | `duolo.community` P0：邮箱登录、社区群（历史、实时、发送、回复、@Readmex、图片、删除）、AI 头条、社区 slug 设置、14 种语言 | Duolo |
+| 4（P1） | 未读角标（插件后台轮询或 `/api/stream`）、Agent 叫你时面板自动收起、快捷键、Markdown 和代码块、粘贴图片发送、@某人补全 | Duolo |
+| 5（P1） | GitHub / Google 登录：ReadmeX 的 `/native-auth` 支持 `platform=desktop` 和本机回环回调（`http://127.0.0.1:<端口>/callback`） | 两边 |
+| 6（P2） | 项目社区（按项目的 GitHub 地址找）、私信、@我的系统通知、14 种语言的 `lang`、Duolo 手机端进社区 | 两边 |
+
+## 风险
+
+- 聊天界面在 Duolo 里重新做一遍，ReadmeX 以后加的聊天功能 Duolo 要跟进；不认识的消息（贴纸、卡片）显示"在 ReadmeX 里查看"。
+- ReadmeX 的接口是几个客户端共用的协议，Duolo 只用约定里写了的接口和字段。
+- 公开群的内容审核、举报由 ReadmeX 负责，Duolo 不另做。

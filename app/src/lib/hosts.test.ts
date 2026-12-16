@@ -125,6 +125,15 @@ it("sends a new task in a remote project to its host and numbers the result", as
   );
 });
 
+it("numbers a remote task's earlier events the desktop's way, as the ones pushed later", async () => {
+  hostIndex("wsl:Ubuntu");
+  const id = remoteTask("wsl:Ubuntu", 1);
+  vi.mocked(invoke).mockReset().mockResolvedValue([{ seq: 4, task: 1, type: "message", role: "user", text: "hi" }]);
+  const events = (await route("task_events", { task: id, after: 0 })) as { task: number; seq: number }[];
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith("host_call", { host: "wsl:Ubuntu", method: "task_events", args: { task: 1, after: 0 } });
+  expect(events).toEqual([expect.objectContaining({ seq: 4, task: id })]);
+});
+
 it("creates a task with images on its host: the images first, the task numbered the desktop's way", async () => {
   vi.mocked(invoke).mockReset().mockResolvedValue(4);
   hostIndex("wsl:Ubuntu");

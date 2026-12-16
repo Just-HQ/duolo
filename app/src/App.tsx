@@ -14,7 +14,7 @@ import {
   type Snapshot,
   type Task,
 } from "./lib/api";
-import { followHosts, merge as mergeHosts } from "./lib/hosts";
+import { followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
@@ -328,6 +328,9 @@ export function App() {
       try {
         const id = await api.createTask(project, prompt, opts);
         if (prompt || opts.images?.length) void remindForTask(setAccess);
+        // A task made on a host is in its next snapshot only: without it, the view would find no such task.
+        const on = taskOn(id);
+        if (on) await syncHost(on.host).catch(() => {});
         await refresh();
         setView({ kind: "task", task: id });
       } catch (err) {

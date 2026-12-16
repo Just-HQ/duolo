@@ -115,9 +115,10 @@ impl Remote {
         self.hello_within(HELLO_TIMEOUT)
     }
 
-    /// The same, waiting at most `timeout` for the answer.
+    /// The same, waiting at most `timeout` for the answer. It tells the host the desktop's language, which what the
+    /// host says for the user follows from then on (later changes go as `set_locale`).
     pub fn hello_within(&self, timeout: Duration) -> Res<Hello> {
-        let answer = self.call_timeout("hello", Value::Null, timeout)?;
+        let answer = self.call_timeout("hello", crate::hosts::locale_args(), timeout)?;
         serde_json::from_value(answer).map_err(|err| Error::internal(format!("hello: {err}")))
     }
 

@@ -360,10 +360,6 @@ impl Hosts {
             let (theirs, ours) = (hello.build, crate::rpc::build().to_string());
             return Err(UserError::HostOtherBuild { host: entry.name.clone(), theirs, ours }.into());
         }
-        // In the desktop's language from the start (`set_locale` when the user changes it).
-        if let Err(err) = remote.call_timeout("set_locale", locale_args(), LOCALE_TIMEOUT) {
-            eprintln!("hosts: {}: setting the language: {err}", entry.id);
-        }
         Ok(Status::Connected { os: hello.os, arch: hello.arch })
     }
 
@@ -621,7 +617,8 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long a host gets to take the desktop's language.
 const LOCALE_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn locale_args() -> Value {
+/// The desktop's language, as `hello` and `set_locale` pass it.
+pub(crate) fn locale_args() -> Value {
     serde_json::json!({ "locale": duolo_core::i18n::locale() })
 }
 

@@ -61,7 +61,13 @@ import { useTalkKey } from "../lib/voiceSwitch";
 import { userProjects } from "../lib/format";
 import { projectOn } from "../lib/hosts";
 import { AccountPicker } from "./AccountPicker";
-import { readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft } from "../lib/newTaskDraft";
+import {
+  onNewTaskDraftBack,
+  readNewTaskDraft,
+  saveNewTaskDraft,
+  takeNewTaskDraft,
+  type NewTaskDraft,
+} from "../lib/newTaskDraft";
 
 interface Props {
   snap: Snapshot;
@@ -101,9 +107,9 @@ export function NewTaskPanel(props: Props) {
   const t = useT();
   const talkKey = useTalkKey();
   const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
-  // What was being written when the panel last closed comes back.
-  const [prompt, setPrompt] = useState(readNewTaskDraft);
-  useEffect(() => saveNewTaskDraft(prompt), [prompt]);
+  // What was being written for this project when the panel last closed comes back.
+  const [saved] = useState(() => (project ? readNewTaskDraft(project) : null));
+  const [prompt, setPrompt] = useState(saved?.text ?? "");
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<Menu>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -122,9 +128,17 @@ export function NewTaskPanel(props: Props) {
   const issueRequest = useRef(0);
   const [issue, setIssue] = useState<IssueDraft | null>(null);
   const filled = useRef<string | null>(null);
+  // The issue a restored draft was filled from: linked again once its repo is the one picked.
+  const savedIssue = useRef(saved?.issue ?? null);
   useEffect(() => {
     setIssue(null);
     setLoadingIssue(false);
+    const back = savedIssue.current;
+    if (repo !== null) savedIssue.current = null;
+    if (back && back.repo === repo && issuesEnabled) {
+      filled.current = back.filled;
+      setIssue(back.draft);
+    }
     return () => { issueRequest.current++; };
   }, [repo, issuesEnabled]);
   const applyIssue = (draft: IssueDraft) => {
@@ -156,6 +170,26 @@ export function NewTaskPanel(props: Props) {
     }
   };
   const branch = useBranchName(prompt, issue !== null || !namingEnabled);
+
+  const draft = (): NewTaskDraft => ({
+    text: promptRef.current,
+    issue: issue && repo && filled.current ? { repo, draft: issue, filled: filled.current } : savedIssue.current,
+  });
+  // Kept as it's written, under the project picked: switching projects takes it along.
+  const draftProject = useRef(project);
+  useEffect(() => {
+    if (draftProject.current && draftProject.current !== project) saveNewTaskDraft(draftProject.current, null);
+    draftProject.current = project;
+    if (project) saveNewTaskDraft(project, draft());
+  }, [prompt, issue, repo, project]);
+  // Back from a create that failed after this panel opened: shown here unless something new was written.
+  useEffect(
+    () =>
+      onNewTaskDraftBack((p, back) => {
+        if (p === draftProject.current && !promptRef.current.trim()) setPrompt(back.text);
+      }),
+    [],
+  );
 
   const [choice, setChoice] = useState<AgentChoice>(() => defaultChoice(env, defaults));
   // 环境检查晚于面板打开时，按检查结果重新挑一次默认值（之前挑的可能没装）。
@@ -196,10 +230,12 @@ export function NewTaskPanel(props: Props) {
   const launchSettings = useLaunchSettings();
 
   useModalFocus(input);
-  // A restored draft is written on from its end.
-  useLayoutEffect(() => {
+  // A restored draft is written on from its end, in view (after the focus above and the height below).
+  useEffect(() => {
     const el = input.current;
-    el?.setSelectionRange(el.value.length, el.value.length);
+    if (!el) return;
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.scrollTop = el.scrollHeight;
   }, []);
   const refocus = () => {
     setOpen(null);
@@ -243,12 +279,15 @@ export function NewTaskPanel(props: Props) {
   const submit = async () => {
     if (!canStart || !project || !pics.ready) return;
     setCreating(true);
+    let restore: (() => void) | undefined;
+    let created = false;
     try {
       rememberChoice(choice);
       // 没动过就交给后端按上次的定；动过的记下来，下次照着用。
       const chosen = pickedSurface.current && chatCapable ? surface : undefined;
-      const restore = takeNewTaskDraft(prompt);
-      const created = await onCreate(project, prompt.trim(), {
+      // Back unless the task was made, whatever went wrong.
+      restore = takeNewTaskDraft(project, draft());
+      created = await onCreate(project, prompt.trim(), {
         repo,
         base,
         branch: branch.value,
@@ -261,8 +300,8 @@ export function NewTaskPanel(props: Props) {
         // Taken off the draft: the panel closing doesn't delete them.
         images: shell ? [] : pics.take(),
       });
-      if (!created) restore();
     } finally {
+      if (!created) restore?.();
       setCreating(false);
     }
   };

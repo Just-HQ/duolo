@@ -292,7 +292,38 @@ final class AppModel {
             historyStates = states
         case .branches(let project, _, let list):
             branchLists[project] = list
+        case .agentIcon(let hash):
+            askedIcons.remove(hash)
+            iconsCame += 1
         }
+    }
+
+    // MARK: Icons of agents added in the computer's Settings
+
+    /// Their drawings by hash, read from the store once each (nil for one that can't be drawn).
+    @ObservationIgnored private var drawings: [String: IconDrawing?] = [:]
+    /// Asked of the computer and not come yet.
+    @ObservationIgnored private var askedIcons: Set<String> = []
+    /// Counts the icons that came: the marks waiting for one draw again.
+    private var iconsCame = 0
+
+    /// An agent's icon, when the app has none built in but the computer has one (`AgentOption.icon`): as kept, else asked
+    /// for (nil meanwhile, and when it can't be drawn).
+    func drawing(for agent: AgentOption) -> IconDrawing? {
+        guard let hash = agent.icon else { return nil }
+        _ = iconsCame
+        if let drawing = drawings[hash] { return drawing }
+        if let icon = try? store.agentIcon(hash) {
+            let drawing = IconDrawing(icon)
+            drawings[hash] = drawing
+            return drawing
+        }
+        if let engine, askedIcons.insert(hash).inserted {
+            Task { [weak self] in
+                if await !engine.requestAgentIcon(kind: agent.kind) { self?.askedIcons.remove(hash) }
+            }
+        }
+        return nil
     }
 
     // MARK: Older tasks, plans and branches (left out of the overview's window)

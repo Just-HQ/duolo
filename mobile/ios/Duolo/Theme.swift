@@ -136,16 +136,30 @@ extension Color {
     }
 }
 
-/// 写代码的 Agent 的图标：插件自带的（mobile/scripts/gen-agent-icons.mjs 生成），颜色由电脑发来；没有图标的显示首字母。
+/// An agent's icon: the plugin's own (built in by mobile/scripts/gen-agent-icons.mjs), in the color the computer sends;
+/// for an agent added in the computer's Settings, the icon it sends (`AgentIcon`); without either, the initial.
 struct AgentMark: View {
+    @Environment(AppModel.self) private var model: AppModel?
     let agent: AgentOption
     var size: CGFloat = 14
 
     var body: some View {
+        let color = agent.color.flatMap(Color.init(hex:)) ?? Palette.muted
         Group {
             if UIImage(named: "agent-\(agent.kind)") != nil {
-                Image("agent-\(agent.kind)").renderingMode(.template).resizable().scaledToFit()
-                    .foregroundStyle(agent.color.flatMap(Color.init(hex:)) ?? Palette.muted)
+                Image("agent-\(agent.kind)").renderingMode(.template).resizable().scaledToFit().foregroundStyle(color)
+            } else if let drawing = model?.drawing(for: agent) {
+                Canvas { context, size in
+                    let (transform, scale) = drawing.transform(into: size)
+                    for shape in drawing.shapes {
+                        let path = Path(shape.path).applying(transform)
+                        if let width = shape.stroke {
+                            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width * scale, lineCap: shape.cap))
+                        } else {
+                            context.fill(path, with: .color(color), style: FillStyle(eoFill: shape.evenOdd))
+                        }
+                    }
+                }
             } else {
                 Text(agent.kind.prefix(1).uppercased()).font(.system(size: size * 0.72, weight: .semibold)).foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.button, in: .rect(cornerRadius: 3))

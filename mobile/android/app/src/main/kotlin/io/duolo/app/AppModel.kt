@@ -2,6 +2,7 @@ package io.duolo.app
 
 import io.duolo.app.core.Account
 import io.duolo.app.core.AccountOverview
+import io.duolo.app.core.AgentOption
 import io.duolo.app.core.BrowserSignIn
 import io.duolo.app.core.SignInOptions
 import io.duolo.app.core.WireJson
@@ -437,7 +438,32 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             }
             is SyncEngine.Change.PlanStates -> historyStates = change.states
             is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
+            is SyncEngine.Change.AgentIconCame -> {
+                askedIcons.remove(change.icon)
+                iconsCame += 1
+            }
         }
+    }
+
+    // ---- Icons of agents added in the computer's Settings ----
+
+    /** Their drawings by hash, read from the store once each (null for one that can't be drawn). */
+    private val drawings = HashMap<String, IconDrawing?>()
+    /** Asked of the computer and not come yet. */
+    private val askedIcons = HashSet<String>()
+    /** Counts the icons that came: the marks waiting for one draw again. */
+    private var iconsCame by mutableStateOf(0)
+
+    /** An agent's icon, when the app has none built in but the computer has one ([AgentOption.icon]): as kept, else asked
+     *  for (null meanwhile, and when it can't be drawn). */
+    fun drawing(agent: AgentOption): IconDrawing? {
+        val hash = agent.icon ?: return null
+        @Suppress("UNUSED_VARIABLE") val came = iconsCame
+        if (hash in drawings) return drawings[hash]
+        store.agentIcon(hash)?.let { icon -> return IconDrawing.of(icon).also { drawings[hash] = it } }
+        val engine = engine ?: return null
+        if (askedIcons.add(hash)) scope.launch { if (!engine.requestAgentIcon(agent.kind)) askedIcons.remove(hash) }
+        return null
     }
 
     /** The list can go further back: the computer left tasks of the project picked (or of all) out of the window. */

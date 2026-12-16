@@ -121,6 +121,10 @@ public final class LocalStore: @unchecked Sendable {
                   task integer not null, v text not null, json text not null, primary key (computer, task))
                 """,
             ],
+            [
+                // Icons of agents added in a computer's Settings, by their hash: the same drawing whichever sent it.
+                "create table agent_icon (icon text primary key, json text not null)"
+            ],
         ]
         for (i, statements) in steps.enumerated() where db.version <= Int64(i) {
             try db.transaction {
@@ -277,6 +281,20 @@ public final class LocalStore: @unchecked Sendable {
                     (try? decoder.decode(ReviewOverview.self, from: Data(json.utf8))).map { (task, ReadFindings(round: $0.round, v: v)) }
                 },
                 uniquingKeysWith: { a, _ in a })
+        }
+    }
+
+    /// Keeps an agent's icon (`DesktopMessage.agentIcon`) under its hash.
+    public func saveAgentIcon(_ icon: AgentIcon) throws {
+        let json = try Self.encode(icon)
+        try sync { try db.run("insert or replace into agent_icon (icon, json) values (?, ?)", .text(icon.icon), .text(json)) }
+    }
+
+    /// The icon kept under `hash` (`AgentOption.icon`), if any.
+    public func agentIcon(_ hash: String) throws -> AgentIcon? {
+        try read { db in
+            try db.query("select json from agent_icon where icon = ?", .text(hash)) { $0.text(0) }.first
+                .flatMap { try? JSONDecoder().decode(AgentIcon.self, from: Data($0.utf8)) }
         }
     }
 

@@ -269,6 +269,11 @@ host_commands! {
         Ok(checks.into_iter().filter(|c| c.kind == duolo_engine::CheckKind::Agent).map(Into::into).collect())
     }
 
+    /// An agent's icon for phones (`Plugin::phone_icon`): asked of the host the agent was added on.
+    fn agent_icon(host, kind: String) -> Option<duolo_core::wire::AgentIconOverview> {
+        Ok(host.engine().agents().get(&AgentKind(kind)).ok().and_then(|p| p.phone_icon().cloned()))
+    }
+
     /// Settings → Agents: adds an agent of the user's own on this host; returns its id.
     fn add_agent(host, agent: duolo_engine::CustomAgent) -> String {
         Ok(host.engine().add_agent(&agent)?.0)
@@ -887,6 +892,27 @@ mod tests {
         dispatch(&host, "remove_agent", json!({ "agent": "toy" })).unwrap().unwrap();
         let plugins = dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap();
         assert!(!plugins.as_array().unwrap().iter().any(|p| p["id"] == "toy"));
+    }
+
+    /// An agent added with an icon (from the ACP Registry) has it sent to phones: its hash in the overview, the shapes
+    /// when asked. A built-in agent's icon is in the phone apps already.
+    #[test]
+    fn phones_get_the_icon_of_an_agent_added_in_settings() {
+        let (_dir, host) = host();
+        let svg = r#"<svg viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
+        let agent = duolo_engine::NewAgent {
+            name: "Toy".into(),
+            acp: Some(vec!["toy-acp".into()]),
+            icon: Some(svg.into()),
+            ..Default::default()
+        };
+        let kind = host.engine().add_new_agent(&agent, None).unwrap();
+        let hash = crate::phone::agent_option(&host.engine(), &kind).icon.expect("a hash");
+        let icon = dispatch(&host, "agent_icon", json!({ "kind": kind.0 })).unwrap().unwrap();
+        assert_eq!((icon["icon"].as_str(), icon["kind"].as_str()), (Some(hash.as_str()), Some("toy")));
+        assert_eq!(icon["paths"], json!([{ "d": "M0 0h16v16z" }]));
+        assert_eq!(crate::phone::agent_option(&host.engine(), &AgentKind("claude".into())).icon, None);
+        assert_eq!(dispatch(&host, "agent_icon", json!({ "kind": "claude" })).unwrap().unwrap(), json!(null));
     }
 
     #[test]

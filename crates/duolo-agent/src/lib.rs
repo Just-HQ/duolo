@@ -7,6 +7,7 @@
 mod accounts;
 pub mod custom;
 mod hooks;
+pub mod icon;
 mod manifest;
 mod plugin;
 mod registry;

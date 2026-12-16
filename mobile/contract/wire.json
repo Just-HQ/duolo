@@ -16,6 +16,7 @@
     { "name": "task page", "json": {"v": 1, "type": "task_page", "project": "shop", "before": {"at": 1795300000000, "id": 12}, "limit": 40, "request": "p7"} },
     {"name": "plan history", "json": {"v": 1, "type": "plan_history", "before": 1795300000000, "limit": 40, "beforeId": 3, "request": "p8"}},
     { "name": "branches", "json": {"v": 1, "type": "branches", "project": "shop"} },
+    { "name": "agent icon", "json": {"v": 1, "type": "agent_icon", "kind": "my-agent"} },
     { "name": "overview ack", "json": {"v": 1, "type": "overview_ack", "rev": 20} },
     { "name": "fetch", "json": { "v": 1, "type": "fetch", "task": 3, "after": 41 } },
     { "name": "earlier review round", "json": { "v": 1, "type": "review_round", "task": 4, "round": 1 } },
@@ -203,7 +204,7 @@
           },
           {"id": 737561848840199, "project": "wsl:Ubuntu\u001fshop", "host": "Ubuntu", "title": "Fix the cart", "untitled": false, "branch": "duolo/1-fix-the-cart", "status": "running", "state": "writing", "repo": "", "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369000000, "last": "Working", "seq": 2}
         ],
-        "agents": [{ "kind": "claude", "name": "Claude" }, { "kind": "codex", "name": "Codex" }],
+        "agents": [{ "kind": "claude", "name": "Claude" }, { "kind": "codex", "name": "Codex" }, { "kind": "my-agent", "name": "My Agent", "icon": "3f2a9c0b1d4e5f60" }],
         "writer": "claude",
         "reviewer": "codex",
         "voice": { "disabled": true, "organize": true, "words": ["Tauri", "Claude Code"] },
@@ -423,6 +424,7 @@
     { "name": "task page", "json": {"v": 1, "type": "task_page", "project": "shop", "tasks": [{"id": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "branch": "feat/order-csv-export", "status": "needs_input", "state": "needs_you", "repo": "", "writer": {"kind": "claude", "name": "Claude", "color": "#d97757"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369990000, "last": "Export is done. I'd like to run the tests.", "prompt": {"seq": 42, "question": "Do you want to proceed?", "detail": "pnpm test", "options": ["Yes", "No"]}, "diff": {"files": 3, "insertions": 96, "deletions": 4}, "seq": 42, "v": "Kx8b2m0aZq1L"}], "more": true, "rev": 1795370000000, "request": "p7"} },
     {"name": "plan history", "json": {"v": 1, "type": "plan_history", "plans": [{"id": 3, "title": "Login with tokens", "createdAt": 1795369500000, "items": [{"title": "Login with tokens", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": [], "created": 3, "prompt": null, "reviewNote": null}, {"title": "Refresh tokens", "project": "shop", "task": null, "writer": {"kind": "claude", "name": "Claude"}, "reviewer": {"kind": "codex", "name": "Codex"}, "review": true, "files": [], "created": 5, "prompt": null, "reviewNote": null}], "auto": true, "agreement": null, "conflicts": [], "status": "approved"}], "more": false, "states": {"5": "issues"}, "issues": {"5": 3}, "rev": 1795370000000, "request": "p8", "tasks": [{"id": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "branch": "feat/order-csv-export", "status": "needs_input", "state": "needs_you", "repo": "", "writer": {"kind": "claude", "name": "Claude", "color": "#d97757"}, "reviewer": {"kind": "codex", "name": "Codex"}, "updatedAt": 1795370000000, "since": 1795369990000, "last": "Export is done. I'd like to run the tests.", "prompt": {"seq": 42, "question": "Do you want to proceed?", "detail": "pnpm test", "options": ["Yes", "No"]}, "diff": {"files": 3, "insertions": 96, "deletions": 4}, "seq": 42, "v": "Kx8b2m0aZq1L"}]}},
     { "name": "branches", "json": {"v": 1, "type": "branches", "project": "shop", "branch": "main", "branches": ["main", "develop", "release/1.2"]} },
+    { "name": "agent icon", "json": {"v": 1, "type": "agent_icon", "kind": "my-agent", "icon": "3f2a9c0b1d4e5f60", "width": 24.5, "height": 16.5, "paths": [{"d": "M0 0h4v4z", "evenOdd": true}, {"d": "M1 2L3 4", "stroke": 1.5, "cap": "round"}]} },
     { "name": "sync again", "json": {"v": 1, "type": "sync_again"} }
   ],
   "tolerated": [

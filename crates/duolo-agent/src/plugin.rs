@@ -23,6 +23,8 @@ pub struct Plugin {
     package: Option<&'static str>,
     /// config.toml 里整条换掉的审阅命令。
     review_command: Option<Vec<String>>,
+    /// An agent added in Settings: its icon as phones draw it (they have only the built-in ones).
+    phone_icon: Option<duolo_core::wire::AgentIconOverview>,
 }
 
 /// 在终端里启动它要知道的事。
@@ -70,7 +72,11 @@ pub struct ChatLaunch {
 
 impl Plugin {
     pub(crate) fn new(manifest: Manifest, icon: Option<String>) -> Self {
-        Self { manifest, icon, package: None, review_command: None }
+        let phone_icon = icon
+            .as_deref()
+            .filter(|_| manifest.added_in_settings)
+            .and_then(|svg| crate::icon::shapes(&manifest.id, svg));
+        Self { manifest, icon, package: None, review_command: None, phone_icon }
     }
 
     /// 套用 config.toml 里 `[agents.<id>]` 的修改，没写的沿用原来的。
@@ -566,6 +572,12 @@ impl Plugin {
     /// Added in Settings → Agents (or from the ACP Registry there), so it can be removed there.
     pub fn is_custom(&self) -> bool {
         self.manifest.added_in_settings
+    }
+
+    /// The icon of an agent added in Settings, for phones; none for a built-in one (they have it) or one they
+    /// couldn't draw alike.
+    pub fn phone_icon(&self) -> Option<&duolo_core::wire::AgentIconOverview> {
+        self.phone_icon.as_ref()
     }
 
     /// Duolo comes to know the session of a conversation in the terminal: it picks the id, or finds it in the

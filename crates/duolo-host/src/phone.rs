@@ -592,6 +592,7 @@ pub fn agent_option(engine: &Engine, kind: &AgentKind) -> AgentOption {
         color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
         reviews: Some(engine.reviews_in_background(kind)),
         elsewhere: false,
+        icon: engine.agents().get(kind).ok().and_then(|p| p.phone_icon()).map(|icon| icon.icon.clone()),
     }
 }
 
@@ -873,6 +874,18 @@ impl duolo_link::Host for AppHost {
         Some(crate::accounts::phone_accounts(&self.state, force, checked, &self.known))
     }
 
+    fn agent_icon(&self, kind: &str) -> Option<duolo_core::wire::AgentIconOverview> {
+        let here = self.state.engine().agents().get(&AgentKind(kind.into())).ok().and_then(|p| p.phone_icon().cloned());
+        here.or_else(|| {
+            // An agent added only on a remote host.
+            let hosts = self.state.hosts.get()?;
+            hosts.connected().iter().find_map(|h| {
+                ask::<Option<duolo_core::wire::AgentIconOverview>>(hosts, &h.id, "agent_icon", json!({ "kind": kind }))
+                    .flatten()
+            })
+        })
+    }
+
     fn token_usage(&self, days: u32, offset: i32) -> Option<duolo_core::tokens::TokenReport> {
         self.state.phone.token_usage().then(|| crate::tokens::report(&self.state, days, offset))
     }
@@ -1060,6 +1073,7 @@ mod tests {
             color: None,
             reviews: None,
             elsewhere: false,
+            icon: None,
         };
         let mut list = vec![option("a")];
         add_agents(&mut list, vec![option("a"), option("b")]);

@@ -240,7 +240,11 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - **弹出来的表单里也能看到报错**：报错条在主界面上会被表单盖住，所以每个表单自己也带一条（iOS 的 `showsProblems()`，Android 的 `DuoloSheet`）。
   任务改的是项目里的某个仓库时，两边都显示仓库标签（`repo`）。
 - **Agent 图标**：来自插件自带的 `icon.svg`，颜色是插件的 `icon_color`（随数据发给手机）。插件有增减时运行
-  `node mobile/scripts/gen-agent-icons.mjs`；没有图标的 Agent 两边都显示首字母。代码里不写死任何 Agent。
+  `node mobile/scripts/gen-agent-icons.mjs`，它用 `duolo_agent::icon` 把 SVG 转成路径，打包进两个应用。
+  电脑设置里添加的 Agent 应用里没有：总览里它的 `AgentOption.icon` 是图标的短哈希，手机没存过这个哈希时发
+  `agent_icon {kind}` 去要，电脑（或添加它的那台主机）回 `agent_icon`，是同一套规则转出来的路径；手机按哈希存进数据库
+  （`agent_icon` 表），用自己的 path 解析画（iOS 是 DuoloKit 的 `PathData`，Android 是 Compose 的 `PathParser`）。
+  转不了的图标（文字、渐变、别的变换）不带哈希；没有图标的 Agent 两边都显示首字母。代码里不写死任何 Agent。
 
 ## 登录
 

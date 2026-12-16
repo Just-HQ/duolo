@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -199,13 +201,28 @@ fun BigButton(
 fun hexColor(hex: String?): Color? =
     hex?.takeIf { it.length == 7 && it.startsWith("#") }?.substring(1)?.toLongOrNull(16)?.let { Color(0xFF000000 or it) }
 
-/** 写代码的 Agent 的图标：插件自带的（mobile/scripts/gen-agent-icons.mjs 生成），颜色由电脑发来；没有图标的显示首字母。 */
+/** An agent's icon: the plugin's own (built in by mobile/scripts/gen-agent-icons.mjs), in the color the computer sends; for an
+ *  agent added in the computer's Settings, the icon it sends ([io.duolo.app.core.AgentIcon]); without either, the initial. */
 @Composable
 fun AgentMark(agent: AgentOption, size: Dp = 14.dp) {
     val icon = agentIcons[agent.kind]
     val described = Modifier.semantics { contentDescription = agent.name }
+    val color = hexColor(agent.color) ?: palette.muted
+    val drawing = if (icon == null) LocalModel.current.drawing(agent) else null
     if (icon != null) {
-        Icon(icon, described, size, hexColor(agent.color) ?: palette.muted)
+        Icon(icon, described, size, color)
+    } else if (drawing != null) {
+        Canvas(described.size(size)) {
+            val scale = minOf(this.size.width / drawing.width, this.size.height / drawing.height)
+            translate((this.size.width - drawing.width * scale) / 2, (this.size.height - drawing.height * scale) / 2) {
+                scale(scale, pivot = Offset.Zero) {
+                    for (shape in drawing.shapes) {
+                        val stroke = shape.stroke
+                        if (stroke != null) drawPath(shape.path, color, style = Stroke(stroke, cap = shape.cap)) else drawPath(shape.path, color)
+                    }
+                }
+            }
+        }
     } else {
         Box(described.size(size).clip(RoundedCornerShape(3.dp)).background(palette.button), Alignment.Center) {
             Text(agent.kind.take(1).uppercase(), color = palette.muted, fontSize = (size.value * 0.7f).sp, fontWeight = FontWeight.SemiBold)

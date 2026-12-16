@@ -433,13 +433,16 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     case planHistory(before: Int64? = nil, beforeId: Int64? = nil, limit: Int = 0, request: String? = nil)
     /// A project's branches, for a new task's base.
     case branches(project: String)
+    /// The icon of an agent added in the computer's Settings (`AgentOption.icon`), answered with
+    /// `DesktopMessage.agentIcon`.
+    case agentIcon(kind: String)
     /// This phone has the overview at `rev`: the computer sends the next one only then (docs/design/push-pacing.md, P2).
     /// Only to computers with `Feature.overviewAck`.
     case overviewAck(rev: Int64)
 
     private enum Keys: String, CodingKey {
         case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath, rows, project
-        case before, beforeId, limit, older, olderStates, olderIssues, days, offset
+        case before, beforeId, limit, older, olderStates, olderIssues, days, offset, kind
     }
 
     /// Task states by id, with how many issues each found (`issues`, by id).
@@ -479,6 +482,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
                 before: try c.decodeIfPresent(Int64.self, forKey: .before), beforeId: try c.decodeIfPresent(Int64.self, forKey: .beforeId),
                 limit: try c.decodeIfPresent(Int.self, forKey: .limit) ?? 0, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "branches": self = .branches(project: try c.decode(String.self, forKey: .project))
+        case "agent_icon": self = .agentIcon(kind: try c.decode(String.self, forKey: .kind))
         case "overview_ack": self = .overviewAck(rev: try c.decode(Int64.self, forKey: .rev))
         case "file_diff":
             self = .fileDiff(
@@ -527,6 +531,9 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case .branches(let project):
             try c.encode("branches", forKey: .type)
             try c.encode(project, forKey: .project)
+        case .agentIcon(let kind):
+            try c.encode("agent_icon", forKey: .type)
+            try c.encode(kind, forKey: .kind)
         case .overviewAck(let rev):
             try c.encode("overview_ack", forKey: .type)
             try c.encode(rev, forKey: .rev)
@@ -597,6 +604,8 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
     case planHistory(plans: [PlanOverview], tasks: [TaskOverview], states: [Int64: PlanTaskState], more: Bool, rev: Int64, request: String?)
     /// A project's branches (`PhoneMessage.branches`).
     case branches(project: String, branch: String, branches: [String])
+    /// An agent's icon (`PhoneMessage.agentIcon`).
+    case agentIcon(AgentIcon)
     /// The rev the heartbeat's `sync` said isn't the one last sent: sync again, with the rows (`Feature.syncAgain`).
     case syncAgain
     /// 这个版本还不认识的消息，忽略。
@@ -659,6 +668,7 @@ public enum DesktopMessage: Decodable, Hashable, Sendable {
             self = .branches(
                 project: try c.decode(String.self, forKey: .project), branch: try c.decodeIfPresent(String.self, forKey: .branch) ?? "",
                 branches: try c.decodeIfPresent([String].self, forKey: .branches) ?? [])
+        case "agent_icon": self = .agentIcon(try AgentIcon(from: decoder))
         case "sync_again": self = .syncAgain
         default: self = .unknown
         }

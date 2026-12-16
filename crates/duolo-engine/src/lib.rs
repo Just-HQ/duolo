@@ -46,7 +46,7 @@ pub mod usage;
 pub use accounts::{account_status, account_token, AccountStatus};
 pub use automation::AutomationDraft;
 pub use changes::LineComment;
-pub use duolo_agent::custom::CustomAgent;
+pub use duolo_agent::custom::{CustomAgent, NewAgent};
 pub use duolo_agent::{tokens, Account, AccountSource, Extra, Plugin, Registry, UsageWindow};
 pub use duolo_chat::{Draft, Login, LoginCommand};
 pub use duolo_git::DiffStat;

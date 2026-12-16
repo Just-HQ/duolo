@@ -565,22 +565,36 @@ impl Chat {
         if self.status() != Status::Idle || (method.is_none() && self.driver.picks_up()) {
             return false;
         }
-        {
+        let offered = {
             let mut inner = self.link.inner();
-            inner.logins.clear();
             inner.error = None;
             inner.signing_in = method.is_some();
-        }
+            std::mem::take(&mut inner.logins)
+        };
         self.link.changed();
         if let Some(method) = method {
             let (link, driver, method) = (self.link.clone(), self.driver.clone(), method.to_string());
             thread::spawn(move || {
                 let result = driver.authenticate(&link, &method);
                 let mut inner = link.inner();
-                inner.signing_in = false;
-                if let Err(Failure::Rejected(err)) = result {
-                    inner.error = Some(err.message);
+                // Not signed in: the ways to are offered again, and messages keep waiting for one that works.
+                let failed = match result {
+                    Ok(()) => false,
+                    Err(Failure::Rejected(err)) => {
+                        inner.error = Some(err.message);
+                        true
+                    }
+                    Err(Failure::TimedOut) => {
+                        inner.error = Some("timed out".into());
+                        true
+                    }
+                    // Gone: it says so as it exits.
+                    Err(Failure::Closed | Failure::SessionLost) => false,
+                };
+                if failed && inner.logins.is_empty() {
+                    inner.logins = offered;
                 }
+                inner.signing_in = failed && !inner.logins.is_empty();
                 drop(inner);
                 link.shared.wake.notify_all();
                 link.changed();
@@ -609,7 +623,8 @@ impl Chat {
             Status::Asking
         } else if !inner.ready {
             Status::Starting
-        } else if inner.working || !inner.queue.is_empty() {
+        } else if inner.working || (!inner.queue.is_empty() && !inner.signing_in) {
+            // Messages waiting for a sign-in are not being worked on.
             Status::Working
         } else {
             Status::Idle

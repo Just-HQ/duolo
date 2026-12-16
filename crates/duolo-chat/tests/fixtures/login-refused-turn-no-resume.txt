@@ -1,5 +1,5 @@
 >> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
-<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"toy","version":"1.0"},"agentCapabilities":{"loadSession":false},"authMethods":[{"id":"device-pairing","name":"Login","description":"Authenticate with a device pairing code in your browser."},{"id":"toy-login","name":"Log in with its CLI","type":"terminal","args":["--login"]}]}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"toy","version":"1.0"},"agentCapabilities":{"loadSession":false,"sessionCapabilities":{"resume":null,"list":null}},"authMethods":[{"id":"device-pairing","name":"Login","description":"Authenticate with a device pairing code in your browser."},{"id":"toy-login","name":"Log in with its CLI","type":"terminal","args":["--login"]}]}}
 >> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/demo","mcpServers":[]}}
 << {"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}
 >> {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"one"}]}}

@@ -54,6 +54,12 @@ pub(crate) fn user_words(text: &str) -> Option<&str> {
     Some(text[at + REQUEST_INTRO.len()..].trim()).filter(|words| !words.is_empty())
 }
 
+/// The request the user passed on with what Duolo said (after [`REQUEST_INTRO`]); None for words that are the
+/// user's own, or for what Duolo said alone.
+pub(crate) fn passed_request(text: &str) -> Option<&str> {
+    said_by_duolo(text).then(|| user_words(text)).flatten()
+}
+
 /// One message of the task: its event number, who said it and what.
 struct Line {
     seq: u64,

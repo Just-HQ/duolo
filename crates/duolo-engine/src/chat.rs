@@ -99,7 +99,8 @@ impl Engine {
         }
         // Its session is found a moment after the start (goose's session list): until then chat mode could not
         // pick the conversation up and would start over, so it stays in the terminal. An agent whose session is
-        // never known in the terminal is still handed over (chat mode takes the latest one of the folder).
+        // never known in the terminal is still handed over (chat mode takes the latest one of the folder) when its
+        // terminal can take the latest one back too.
         // As launched this time: a version that refused the session id option was started without one, and
         // then only its records or session list can tell.
         let learns = self.agents.get(&kind).is_ok_and(|p| {
@@ -115,6 +116,11 @@ impl Engine {
             if learns {
                 let running = self.sessions.get_mut(&key).is_some_and(|s| s.poll_exit().is_none());
                 return Err(if running { UserError::SessionNotKnownYet } else { UserError::SessionUnknown }.into());
+            }
+            // Chat mode would take the latest session of the folder; when that isn't it, the terminal could not
+            // take the conversation back either (it resumes only by id), so it stays there.
+            if !self.agents.get(&kind).is_ok_and(|p| p.can_resume(None)) {
+                return Err(UserError::ChatCannotContinue.into());
             }
         }
         Ok(kind)
@@ -447,12 +453,21 @@ impl Engine {
         if !self.chat_session_lost(key) {
             return Err(UserError::TaskChanged.into());
         }
+        // Duolo Bot starts a new conversation its own way, from its notes rather than a handoff of this one.
+        if self.state.bot == Some(task) {
+            self.new_bot_conversation()?;
+            return self.start_agent(key);
+        }
         let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
+        // What the user asked for when switching back to this agent, not said yet: it goes with the new session.
+        let agent = t.agent(key.agent).ok_or(UserError::AgentNotRunning)?;
+        let request = agent.resume_note.as_deref().and_then(crate::handoff::passed_request).unwrap_or_default();
         let intro = format!(
             "{FRESH_INTRO}. An earlier session worked on it in this git worktree; it could not be picked up, so you \
 get this handoff instead."
         );
         let handoff = self.handoff_text(t, &intro).map(|text| self.deliver_handoff(task, text));
+        let handoff = crate::switch::with_request(handoff, request);
         self.update(|state| {
             let agent = state.task_mut(task).and_then(|t| t.agent_mut(key.agent)).ok_or(UserError::AgentNotRunning)?;
             agent.launched = false;
@@ -865,7 +880,7 @@ submit_delay_ms = 400
 
     /// Duolo picks the session id, but this version refused the option and runs without one, and the agent has
     /// no records or session list: the id will never be known, so the switch is not held back waiting for it
-    /// (chat mode takes the latest session of the folder, as for agents that never tell).
+    /// (chat mode takes the latest session of the folder, as for agents that never tell, the terminal too).
     #[test]
     fn a_session_that_will_never_be_known_does_not_hold_the_switch() {
         let (dir, engine, project) = engine("permission.txt");
@@ -874,6 +889,7 @@ submit_delay_ms = 400
         std::fs::create_dir_all(&plugin).unwrap();
         let manifest = "schema = 1\nid = \"named\"\nname = \"Named\"\ncommand = \"sh\"\n\
                         [start]\nargs = [\"-c\", \"cat\"]\nsession_id_args = [\"--session-id\", \"{session}\"]\n\
+                        resume_args = [\"--continue\"]\n\
                         [chat]\nprotocol = \"acp\"\nargs = []\n";
         std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
         let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
@@ -931,6 +947,44 @@ submit_delay_ms = 400
         set_reviewer(&mut engine, false);
         engine.set_surface(task, Surface::Chat).unwrap();
         assert_eq!(engine.surface_of(key), Surface::Chat);
+        engine.shutdown();
+    }
+
+    /// An agent whose terminal session is never known and whose terminal resumes only by id (Cursor CLI): chat mode
+    /// would have to guess the latest session of the folder, and when that failed the terminal could not take the
+    /// conversation back. A conversation begun there stays there, refused before the terminal stops.
+    #[test]
+    fn a_terminal_that_resumes_only_by_id_keeps_a_conversation_it_never_named() {
+        let (dir, engine, project) = engine("permission.txt");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/byid");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"byid\"\nname = \"By id\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"cat\"]\nresume_session_args = [\"--resume\", \"{session}\"]\n\
+                        [chat]\nprotocol = \"acp\"\nargs = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let opts = crate::TaskOptions { writer: Some(AgentKind("byid".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agent_mut(key.agent).unwrap().launched = true;
+                Ok(())
+            })
+            .unwrap();
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::ChatCannotContinue));
+        assert_eq!(engine.surface_of(key), Surface::Terminal);
+        // Its id known (from chat mode before), the terminal can take it back: it moves.
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agent_mut(key.agent).unwrap().session = Some("s-1".into());
+                Ok(())
+            })
+            .unwrap();
+        assert!(engine.check_surface(task, Surface::Chat).is_ok());
         engine.shutdown();
     }
 
@@ -1009,12 +1063,52 @@ submit_delay_ms = 400
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(engine.chat_error(key), Some(duolo_core::t("chat.sessionNotPickedUpChatOnly")));
+        // Switched back to it with a request that it was to hear on picking its session up.
+        let note = format!("You are back on this task.{}add a header", crate::handoff::REQUEST_INTRO);
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agent_mut(key.agent).unwrap().resume_note = Some(note);
+                Ok(())
+            })
+            .unwrap();
         engine.chat_new_session(task).unwrap();
         let agent = engine.state().task(task).unwrap().agent(key.agent).unwrap();
         assert!(!agent.launched && agent.session.is_none());
         let prompt = agent.prompt.clone().unwrap_or_default();
         assert!(prompt.starts_with(crate::handoff::FRESH_INTRO) && prompt.contains("Export orders"), "{prompt}");
+        assert!(prompt.ends_with(&format!("{}add a header", crate::handoff::REQUEST_INTRO)), "{prompt}");
         assert!(engine.chats.contains_key(&key) && !engine.chat_session_lost(key), "started again, on a new session");
+        engine.shutdown();
+    }
+
+    /// Duolo Bot whose session can't be picked up: a new conversation starts its own way (its notes, the end of
+    /// this conversation in a file), not with a handoff of everything it was ever told.
+    #[test]
+    fn duolo_bot_that_lost_its_session_starts_a_new_conversation() {
+        let (dir, mut engine, _project) = engine_with_protocol("load-fails-no-resume.txt", "acp", "only = true\n");
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        let key = engine.writer_key(bot).unwrap();
+        engine
+            .update(|state| {
+                let agent = state.task_mut(bot).unwrap().agent_mut(key.agent).unwrap();
+                agent.kind = AgentKind("fake".into());
+                (agent.launched, agent.session) = (true, Some("s-1".into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !engine.chat_session_lost(key) {
+            assert!(Instant::now() < deadline, "the chat did not stop");
+            engine.poll_events();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        engine.chat_new_session(bot).unwrap();
+        let agent = engine.state().task(bot).unwrap().agent(key.agent).unwrap();
+        assert!(agent.prompt.is_none(), "no handoff: {:?}", agent.prompt);
+        let events = engine.live.log.since(bot, 0).unwrap();
+        assert!(events.iter().any(|e| e.kind == EventKind::ConversationStarted));
+        assert!(engine.chats.contains_key(&key), "started again");
         engine.shutdown();
     }
 

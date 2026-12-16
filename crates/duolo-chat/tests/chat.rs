@@ -626,6 +626,27 @@ fn a_refused_turn_signs_in_on_the_same_session() {
     c.stop();
 }
 
+/// Signing in on the process fails: the ways to sign in are offered again, and a message written meanwhile waits
+/// for a sign-in that works instead of going to an agent still signed out.
+#[test]
+fn a_message_waits_for_a_sign_in_that_works() {
+    let mut c = chat("login-fails-then-works.txt", Spec::default());
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("one");
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && !c.logins().is_empty());
+    assert!(c.sign_in(Some("device-pairing")));
+    c.send("two");
+    let updates = until(&mut c, "the failed sign-in", |c, _| c.error().is_some() && !c.logins().is_empty());
+    assert_eq!(c.error().as_deref(), Some("Pairing expired"));
+    assert!(updates.iter().all(|u| !matches!(u, Update::Sent { .. })), "nothing sent: {updates:#?}");
+    assert!(c.sign_in(Some("device-pairing")));
+    until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.contains(&Update::Entry(Entry::Agent("Hello.".into())))
+    });
+    assert!(c.error().is_none() && c.logins().is_empty());
+    c.stop();
+}
+
 /// The ways to sign in go with the turn that was refused for that: a later turn, and its other errors, don't offer
 /// them.
 #[test]

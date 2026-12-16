@@ -178,13 +178,13 @@ impl Acp {
         let mcp = servers(spec);
         let earlier = match &spec.session {
             Some(id) => Some(id.clone()),
-            None if spec.resume_latest && caps["sessionCapabilities"].get("list").is_some() => {
+            None if spec.resume_latest && caps["sessionCapabilities"]["list"].is_object() => {
                 latest_session(link, &spec.cwd)?
             }
             None => None,
         };
         let loads = caps["loadSession"].as_bool() == Some(true);
-        let resumes = caps["sessionCapabilities"].get("resume").is_some();
+        let resumes = caps["sessionCapabilities"]["resume"].is_object();
         self.picks_up.store(loads || resumes, Ordering::Relaxed);
         if let Some(id) = earlier.as_deref().filter(|_| loads) {
             link.begin_history();

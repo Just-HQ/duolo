@@ -310,7 +310,7 @@ const FORK_NOTE: &str = "This worktree is a separate copy on its own branch, mad
 working on the original task, so do not wait for it or coordinate with it.";
 
 /// 交接说明后面带上用户要它做的事。没有交接说明时，就是这句话本身。
-fn with_request(text: Option<String>, request: &str) -> Option<String> {
+pub(crate) fn with_request(text: Option<String>, request: &str) -> Option<String> {
     let request = request.trim();
     match (text, request.is_empty()) {
         (text, true) => text,

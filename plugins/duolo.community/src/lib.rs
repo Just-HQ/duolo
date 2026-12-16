@@ -215,7 +215,9 @@ impl Shared {
             self.store(Some(generation), Jar::default())?;
             return Ok(Value::Null);
         };
+        // `id` tells accounts apart: a username is freed when its account is renamed or deleted.
         Ok(json!({
+            "id": user.get("id"),
             "username": user.get("username"),
             "displayName": user.get("displayName"),
             "avatarUrl": user.get("avatarUrl"),

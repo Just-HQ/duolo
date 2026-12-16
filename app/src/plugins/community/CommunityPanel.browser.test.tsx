@@ -28,6 +28,11 @@ function message(seq: number, body: string, extra: Partial<Message> = {}): Messa
   };
 }
 
+/** An account on ReadmeX; its id is the name's unless given. */
+function person(username: string, displayName: string | null = null, id = `id-${username}`): NonNullable<Status["user"]> {
+  return { id, username, displayName, avatarUrl: null };
+}
+
 /** The plugin's side: a community with a few messages, signed in as `user` (joined) or as a guest. Records what
  *  was sent, read and opened; a sent message comes back on the next look for new ones. `on` changes how a command
  *  answers, for a test. */
@@ -48,7 +53,7 @@ function plugin(user: Status["user"], on: Record<string, (args: Record<string, u
       case "status":
         return status();
       case "signIn":
-        state.user = { username: String(a.email).split("@")[0], displayName: null, avatarUrl: null };
+        state.user = person(String(a.email).split("@")[0]);
         return status();
       case "signOut":
         state.user = null;
@@ -154,7 +159,7 @@ it("lets a guest read the group and asks them to sign in to write", async () => 
 });
 
 it("sends a message once and shows it when ReadmeX has it", async () => {
-  const { ctx, sent } = plugin({ username: "me", displayName: "Me", avatarUrl: null });
+  const { ctx, sent } = plugin(person("me", "Me"));
   await show(ctx);
   await settle();
   const input = document.querySelector("textarea")!;
@@ -182,7 +187,7 @@ it("lists the AI headlines and opens one on ReadmeX", async () => {
 });
 
 it("keeps a draft and an unsent message to their account", async () => {
-  const fake = plugin({ username: "alice", displayName: "Alice", avatarUrl: null }, {
+  const fake = plugin(person("alice", "Alice"), {
     send: () => Promise.reject({ code: "plain", message: "ReadmeX couldn't do that" }),
   });
   await show(fake.ctx);
@@ -211,7 +216,7 @@ it("keeps a draft and an unsent message to their account", async () => {
 });
 
 it("shows the sign-in again when the session ends while looking for messages", async () => {
-  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null });
+  const fake = plugin(person("bob", "Bob"));
   await show(fake.ctx);
   await settle();
   expect($("textarea")).not.toBeNull();
@@ -232,7 +237,7 @@ it("shows the sign-in again when the session ends while looking for messages", a
 });
 
 it("reads new messages only once the list is back at the bottom", async () => {
-  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null });
+  const fake = plugin(person("bob", "Bob"));
   fake.state.latest = Array.from({ length: 40 }, (_, i) => message(i + 1, `Message ${i + 1}`, { author: `u${i}` }));
   await show(fake.ctx);
   await settle();
@@ -271,7 +276,7 @@ it("names the community shown, not one it moved away from", async () => {
 });
 
 it("shows the sign-in again when marking read finds the session ended", async () => {
-  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null }, {
+  const fake = plugin(person("bob", "Bob"), {
     read: () => {
       fake.state.user = null;
       throw signedOut;
@@ -303,7 +308,7 @@ it("keeps a sign-in being answered while the headlines show", async () => {
 });
 
 it("drops a message sent once ReadmeX has it, even off the latest page", async () => {
-  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null }, {
+  const fake = plugin(person("bob", "Bob"), {
     // ReadmeX has it at 5; it isn't looked for before the panel moves away.
     send: (a) => {
       fake.sent.push(a as Record<string, string>);
@@ -347,26 +352,36 @@ it("stops loading pictures nobody can see", async () => {
 it("ignores who was signed in by the time a closed panel hears", async () => {
   let release = () => {};
   const late = new Promise<void>((resolve) => (release = resolve));
-  const first = plugin({ username: "bob", displayName: "Bob", avatarUrl: null }, { status: () => late.then(() => undefined) });
+  const first = plugin(person("bob", "Bob"), { status: () => late.then(() => undefined) });
   await show(first.ctx);
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = "";
-  const second = plugin({ username: "alice", displayName: "Alice", avatarUrl: null });
+  const downloaded: string[] = [];
+  const second = plugin(person("alice", "Alice"), {
+    attachment: (a) => {
+      downloaded.push(String(a.id));
+      return { mime: "image/png", parts: 1, data: "" };
+    },
+  });
+  const id = "00000000-0000-4000-9000-000000000101";
+  second.state.latest = [message(1, "", { attachments: [{ id, name: "a.png", mime: "image/png", kind: "image", size: 9 }] })];
   await show(second.ctx);
   await settle();
-  await userEvent.type($("textarea")!, "Alice's draft");
+  expect(downloaded).toEqual([id]);
   await act(async () => release());
   await settle();
+  // Still Alice's: her picture isn't downloaded again.
   await userEvent.click(buttons(".community-tabs button")[1]);
   await settle();
   await userEvent.click(buttons(".community-tabs button")[0]);
   await settle();
-  expect($<HTMLTextAreaElement>("textarea")!.value).toBe("Alice's draft");
+  expect($(".community-picture")).not.toBeNull();
+  expect(downloaded).toEqual([id]);
 });
 
 it("reads what came while the window was behind once it is in front", async () => {
-  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null });
+  const fake = plugin(person("bob", "Bob"));
   let hidden = false;
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   try {
@@ -391,7 +406,7 @@ it("reads what came while the window was behind once it is in front", async () =
 });
 
 it("keeps a message that failed when the session ended, for the same account", async () => {
-  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null }, {
+  const fake = plugin(person("bob", "Bob"), {
     send: () => {
       fake.state.user = null;
       throw signedOut;
@@ -404,4 +419,146 @@ it("keeps a message that failed when the session ended, for the same account", a
   expect($(".community-gate")).not.toBeNull();
   await signIn("bob@example.com");
   expect($(".community-msg.is-failed")?.textContent).toContain("Still mine");
+});
+
+it("drops a message sent once ReadmeX says where it is, when that is in the list already", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  const fake = plugin(person("dana", "Dana"), {
+    send: async (a) => {
+      fake.sent.push(a as Record<string, string>);
+      await answered;
+      return { id: message(5, "").id, seq: 5 };
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Hello{Enter}");
+  await settle();
+  // The panel opens again on a latest page that starts after it, and then ReadmeX answers.
+  await userEvent.click(buttons(".community-tabs button")[1]);
+  await settle();
+  fake.state.latest = Array.from({ length: 5 }, (_, i) => message(i + 6, `Later ${i + 6}`));
+  await userEvent.click(buttons(".community-tabs button")[0]);
+  await settle();
+  expect($(".community-msg.is-pending")).not.toBeNull();
+  await act(async () => release());
+  await settle();
+  expect($(".community-msg.is-pending")).toBeNull();
+});
+
+it("shows a sign-in that ends after the panel closed and opened again", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  const fake = plugin(null, { signIn: () => answered.then(() => undefined) });
+  await show(fake.ctx);
+  await settle();
+  await signIn("bob@example.com");
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  await show(fake.ctx);
+  await settle();
+  expect($("textarea")).toBeNull();
+  await act(async () => release());
+  await settle();
+  expect($("textarea")).not.toBeNull();
+});
+
+it("shows a sign-in that ends after the community changed", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  const fake = plugin(null, { signIn: () => answered.then(() => undefined) });
+  await show(fake.ctx);
+  await settle();
+  await signIn("bob@example.com");
+  await openSettings();
+  const input = $<HTMLInputElement>(".community-settings input")!;
+  await userEvent.clear(input);
+  await userEvent.type(input, "agents{Enter}");
+  await settle();
+  await act(async () => release());
+  await settle();
+  expect($(".community-tab-name")?.textContent).toBe("Agents");
+  expect($("textarea")).not.toBeNull();
+});
+
+it("forgets only what the account that signed out wrote", async () => {
+  const fake = plugin(person("carol", "Carol"), {
+    send: () => {
+      if (fake.state.user?.username !== "carol") return undefined;
+      fake.state.user = null;
+      throw signedOut;
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Carol unsent{Enter}");
+  await settle();
+  expect($(".community-gate")).not.toBeNull();
+  // Alice signs in and out meanwhile.
+  await signIn("alice@example.com");
+  await openSettings();
+  await userEvent.click(buttons(".community-settings .btn").find((b) => b.textContent === "Sign out")!);
+  await settle();
+  await signIn("carol@example.com");
+  expect($(".community-msg.is-failed")?.textContent).toContain("Carol unsent");
+});
+
+it("reads who is signed in again when ReadmeX answers the session as a guest's", async () => {
+  const fake = plugin(person("bob", "Bob"));
+  await show(fake.ctx);
+  await settle();
+  expect($("textarea")).not.toBeNull();
+  // The session ended; the group is public, so ReadmeX still answers, as to someone who can't write.
+  fake.state.user = null;
+  await lookNow();
+  await settle();
+  expect($("textarea")).toBeNull();
+  expect($(".community-gate")?.textContent).toContain("Sign in");
+});
+
+it("keeps what one account wrote from another with the same name", async () => {
+  const fake = plugin(person("bob", "Bob", "first"), {
+    send: () => {
+      fake.state.user = null;
+      throw signedOut;
+    },
+    // That account was deleted, and someone else took the name.
+    signIn: () => {
+      fake.state.user = person("bob", "New user", "second");
+      return { user: fake.state.user, community: "duolo", origin: "https://readmex.ai" };
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Private failed text{Enter}");
+  await settle();
+  expect($(".community-gate")).not.toBeNull();
+  await signIn("bob@example.com");
+  expect($("textarea")).not.toBeNull();
+  expect($(".community-msg.is-failed")).toBeNull();
+});
+
+it("shows no one signed in once a sign-out ends, after the panel closed and opened again", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  const fake = plugin(person("bob", "Bob"), { signOut: () => answered.then(() => undefined) });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Bob confidential draft");
+  await openSettings();
+  await userEvent.click(buttons(".community-settings .btn").find((b) => b.textContent === "Sign out")!);
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  await show(fake.ctx);
+  await settle();
+  await act(async () => release());
+  await settle();
+  expect($("textarea")).toBeNull();
+  expect($(".community-gate")?.textContent).toContain("Sign in");
+  // Bob signs in again: his draft went with the sign-out.
+  await signIn("bob@example.com");
+  expect($<HTMLTextAreaElement>("textarea")!.value).toBe("");
 });

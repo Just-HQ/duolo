@@ -43,19 +43,21 @@ function useUnsent(key: string): Pending[] {
   );
 }
 
-/** Sent ones that are in the list now: back from ReadmeX by their `clientId`, or older than the newest message
- *  shown, so in its history (back while the panel was closed, then pushed off the latest page). */
+/** Sent ones that are in the list shown: back from ReadmeX by their `clientId`, or older than its newest message,
+ *  so in its history (back while the panel was closed, or before ReadmeX said where it put them). */
 function settle(key: string, shown: Message[]) {
   const arrived = new Set(shown.map((m) => m.clientId).filter(Boolean));
   const newest = shown.length ? shown[shown.length - 1].seq : 0;
-  changeUnsent(key, (list) => list.filter((p) => !arrived.has(p.clientId) && !(p.seq !== undefined && p.seq <= newest)));
+  const gone = (p: Pending) => arrived.has(p.clientId) || (p.seq !== undefined && p.seq <= newest);
+  if ((unsent.get(key) ?? NOTHING).some(gone)) changeUnsent(key, (list) => list.filter((p) => !gone(p)));
 }
 
-/** The user signed out: nothing they wrote is left to show. (A session ReadmeX ended keeps it, for when the same
- *  account signs in again; another account never sees it, as it is kept per account.) */
-export function forgetAccount() {
-  drafts.clear();
-  unsent.clear();
+/** The user `id` signed out: nothing they wrote is left to show. (A session ReadmeX ended keeps it, for when the
+ *  same account signs in again; another account never sees it, as it is kept per account.) */
+export function forgetAccount(id: string) {
+  for (const store of [drafts, unsent]) {
+    for (const key of [...store.keys()]) if (key.startsWith(`${id}:`)) store.delete(key);
+  }
   forgetPictures();
   unsentListeners.forEach((notify) => notify());
 }
@@ -79,7 +81,7 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
   const [messages, setMessages] = useState<Message[]>([]);
   const [hasOlder, setHasOlder] = useState(false);
   const [canPost, setCanPost] = useState(false);
-  const key = `${status.user?.username ?? ""}:${status.community}`;
+  const key = `${status.user?.id ?? ""}:${status.community}`;
   const pending = useUnsent(key);
   const setPending = (change: (list: Pending[]) => Pending[]) => changeUnsent(key, change);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -145,8 +147,6 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
         cursor.current = page.cursor;
         stick.current = true;
         setMessages(merge([], page.messages));
-        // Sent while the panel was closed, and back already.
-        settle(key, page.messages);
         setHasOlder(page.hasMore);
         setCanPost(page.canPost);
         setRoom(opened);
@@ -155,8 +155,7 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
       .catch((e) => {
         if (alive.current && !ended.current(e)) setError(errorMessage(t, e));
       });
-    // `t` changes with the language, which doesn't need the room opened again; `key` is fixed (the panel keys
-    // the chat by it).
+    // `t` changes with the language, which doesn't need the room opened again.
   }, [api]);
   useEffect(open, [open]);
 
@@ -188,7 +187,6 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
           }
           quiet = 0;
           setMessages((list) => merge(list, page.messages));
-          settle(key, page.messages);
           if (!page.hasMore) break;
         }
         failing = false;
@@ -220,6 +218,17 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
       wake.current = () => {};
     };
   }, [api, roomId]);
+
+  // What was sent is shown once, as ReadmeX has it, whichever came first: the message or where ReadmeX put it.
+  useEffect(() => settle(key, messages), [messages, pending]);
+
+  // A public group answers a session ReadmeX ended as a guest's, which can't write: who is signed in is read again
+  // when someone who could write no longer can.
+  const couldPost = useRef(false);
+  useEffect(() => {
+    if (couldPost.current && !canPost && status.user) onSignedOut();
+    couldPost.current = canPost;
+  }, [canPost]);
 
   // Read up to the last message, for someone signed in, once it can be seen: the list is at the bottom and the
   // window in front. Scrolled up, the newer ones stay unread until the list comes back down.

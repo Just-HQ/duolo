@@ -11,8 +11,11 @@ import "./community.css";
 type Tab = "chat" | "news";
 /** The tab shown, kept while Duolo runs. */
 let lastTab: Tab = "chat";
-/** Who was signed in when the panel last heard (`null` for no one): the pictures downloaded are theirs. */
+/** Who was signed in when the panel last heard (an id, `null` for no one): the pictures downloaded are theirs. */
 let account: string | null | undefined;
+/** The panels showing, each reading who is signed in again: told when a sign-in, sign-out or community change ends
+ *  too late for the panel that asked to show it (it closed, or asked something newer meanwhile). */
+const panels = new Set<{ current: () => void }>();
 
 /** ReadmeX's community, docked at the right of the main window (docs/readmex-community.md): one community's group
  *  chat, and ReadmeX's AI headlines. */
@@ -42,13 +45,17 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
     lastTab = next;
     setTabState(next);
   };
-  /** The answer, once shown; `null` when it was dropped. */
-  const track = (answer: Promise<Status>): Promise<Status | null> => {
+  /** The answer, once shown; `null` when it was dropped. `change`: it answers a change, which still happened
+   *  when it is dropped, so the panels showing read who is signed in again. */
+  const track = (answer: Promise<Status>, change = false): Promise<Status | null> => {
     const n = ++asked.current;
     return answer.then((next) => {
-      if (!alive.current || n !== asked.current) return null;
-      if (account !== undefined && account !== (next.user?.username ?? null)) forgetPictures();
-      account = next.user?.username ?? null;
+      if (!alive.current || n !== asked.current) {
+        if (change) panels.forEach((reload) => reload.current());
+        return null;
+      }
+      if (account !== undefined && account !== (next.user?.id ?? null)) forgetPictures();
+      account = next.user?.id ?? null;
       setStatusState(next);
       return next;
     });
@@ -59,15 +66,24 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
     track(api.status()).catch((e) => alive.current && setError(errorMessage(t, e)));
   };
   useEffect(load, [api]);
+  const reload = useRef(load);
+  reload.current = load;
+  useEffect(() => {
+    panels.add(reload);
+    return () => void panels.delete(reload);
+  }, []);
 
   const submitSignIn = (email: string, password: string) => {
     setSignIn({ busy: true, error: null });
-    track(api.signIn(email, password)).then(
+    const answer = api.signIn(email, password);
+    track(answer, true).catch(() => {});
+    // The form goes once signed in, also when the panel shows who is a little later (it asked something newer).
+    answer.then(
       (next) => {
         if (!alive.current) return;
-        if (next && !next.user) return setSignIn({ busy: false, error: t("community.error.signedOut") });
+        if (!next.user) return setSignIn({ busy: false, error: t("community.error.signedOut") });
         setSignIn({ busy: false, error: null });
-        if (next) setSigningIn(false);
+        setSigningIn(false);
       },
       (e) => alive.current && setSignIn({ busy: false, error: errorMessage(t, e) }),
     );
@@ -147,7 +163,7 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
         />
       ) : (
         <Chat
-          key={`${status.community}:${status.user?.username ?? ""}`}
+          key={`${status.community}:${status.user?.id ?? ""}`}
           api={api}
           status={status}
           onTitle={setTitle}
@@ -162,25 +178,26 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
 function CommunitySettings({ status, api, track, onDone, onSignIn }: {
   status: Status;
   api: ReturnType<typeof communityApi>;
-  track(answer: Promise<Status>): Promise<Status | null>;
+  track(answer: Promise<Status>, change?: boolean): Promise<Status | null>;
   onDone(): void;
   onSignIn(): void;
 }) {
   const t = useT();
+  const user = status.user;
   const [slug, setSlug] = useState(status.community);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  // Signing out leaves nothing of what was written.
-  const signOut = () =>
+  // Signing out leaves nothing of what this account wrote.
+  const signOut = (id: string) =>
     api.signOut().then((next) => {
-      forgetAccount();
+      forgetAccount(id);
       return next;
     });
   const run = (action: () => Promise<Status>) => {
     setBusy(true);
     setError(null);
-    track(action()).then((next) => next && onDone(), (e) => setError(errorMessage(t, e))).finally(() => setBusy(false));
+    track(action(), true).then((next) => next && onDone(), (e) => setError(errorMessage(t, e))).finally(() => setBusy(false));
   };
   const changed = slug.trim() && slug.trim() !== status.community;
   return (
@@ -206,10 +223,10 @@ function CommunitySettings({ status, api, track, onDone, onSignIn }: {
         <small className="dim">{t("community.nameHint")}</small>
       </label>
       <div className="community-row community-account">
-        {status.user ? (
+        {user ? (
           <>
-            <span className="community-signed">{t("community.signedInAs", { name: status.user.displayName || status.user.username })}</span>
-            <button className="btn small" disabled={busy} onClick={() => run(signOut)}>{t("community.signOut")}</button>
+            <span className="community-signed">{t("community.signedInAs", { name: user.displayName || user.username })}</span>
+            <button className="btn small" disabled={busy} onClick={() => run(() => signOut(user.id))}>{t("community.signOut")}</button>
           </>
         ) : (
           <>

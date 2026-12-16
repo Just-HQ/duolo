@@ -2,7 +2,8 @@
 // which keeps the sign-in; the window only gets what it shows.
 import type { PanelContext } from "../../ui";
 
-export interface User { username: string; displayName: string | null; avatarUrl: string | null }
+/** `id` tells accounts apart; a `username` is freed when its account is renamed or deleted. */
+export interface User { id: string; username: string; displayName: string | null; avatarUrl: string | null }
 /** `community`: the slug of the community shown. `origin`: ReadmeX's site. */
 export interface Status { user: User | null; community: string; origin: string }
 export interface Room {

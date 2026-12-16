@@ -551,6 +551,15 @@ impl Hosts {
         }
     }
 
+    /// The desktop's language changed: the connected hosts follow it.
+    pub fn set_locale(&self) {
+        for entry in self.connected() {
+            if let Err(err) = self.call_within(&entry.id, "set_locale", locale_args(), LOCALE_TIMEOUT) {
+                eprintln!("hosts: {}: setting the language: {err}", entry.id);
+            }
+        }
+    }
+
     /// Asks the host to stop its agents and exit, then ends its process; its status becomes `Stopped`, and it isn't
     /// connected again by itself.
     pub fn disconnect(&self, id: &str, timeout: Duration) {
@@ -617,6 +626,14 @@ impl Hosts {
 
 /// How long a UI command may take on a host before it is given up on: merges and pull requests can take minutes.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// How long a host gets to take the desktop's language.
+const LOCALE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The desktop's language, as `hello` and `set_locale` pass it.
+pub(crate) fn locale_args() -> Value {
+    serde_json::json!({ "locale": duolo_core::i18n::locale() })
+}
 
 /// Where remote hosts' task numbers start for clients that know one computer (the UI, phones): a remote task is
 /// `host_index(host) × REMOTE_BASE + its number on the host`, out of reach of this computer's own. The same as

@@ -142,6 +142,10 @@ fn main() {
         Err(err) => return cannot_start(&err),
     };
     duolo_cli::host_actions::register(&mut engine);
+    // The language chosen, already for what starts before the window says it (`apply_locale`): the remote hosts
+    // connected at startup take it with their `hello`.
+    let chosen = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default().language;
+    duolo_core::i18n::apply_preference(&chosen);
     if let Ok(exe) = std::env::current_exe() {
         let bin = engine.paths().root().join("bin");
         match platform::install_cli(&bin, &platform::cli_program(exe.clone())) {
@@ -321,6 +325,12 @@ fn main() {
             commands::save_image_file,
             commands::discard_image,
             commands::agent_plugins,
+            commands::add_agent,
+            commands::acp_registry,
+            commands::add_acp_agent,
+            commands::chat_sign_in,
+            commands::chat_new_session,
+            commands::remove_agent,
             commands::appearance,
             commands::set_appearance,
             commands::plugins,
@@ -774,6 +784,10 @@ pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     state.engine().set_reply_language(duolo_core::i18n::language_name(locale));
     if let Some(host) = state.plugins.get() {
         host.locale_changed(locale);
+    }
+    // Off this thread: a host that hangs mustn't hold the window up.
+    if let Some(hosts) = state.hosts.get().cloned() {
+        std::thread::spawn(move || hosts.set_locale());
     }
     Ok(())
 }

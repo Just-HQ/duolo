@@ -57,6 +57,8 @@ choosing = []
 # 聊天模式：`agy acp` 用 ACP 对话。
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "antigravity-acp"
 args = ["acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }

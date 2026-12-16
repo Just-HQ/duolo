@@ -1,5 +1,5 @@
 import { useBundledPlugins } from "./lib/bundledPlugins";
-import { agentPackages } from "./lib/plugins";
+import { agentPackages, allPlugins, checksOn, pluginOf, usePluginsRevision } from "./lib/plugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -14,7 +14,7 @@ import {
   type Snapshot,
   type Task,
 } from "./lib/api";
-import { followHosts, merge as mergeHosts } from "./lib/hosts";
+import { followHosts, merge as mergeHosts, syncHost, taskOn } from "./lib/hosts";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
@@ -23,7 +23,7 @@ import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
 import { AddProjectDialog } from "./components/AddProject";
-import { agentOptions, type AgentChoice } from "./lib/agents";
+import { agentOptions, type AgentChoice, type AgentOption } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
@@ -124,6 +124,9 @@ export function App() {
   const [notices, setNotices] = useState<unknown[]>([]);
   const clearNotices = useCallback(() => setNotices([]), []);
   const enabledBuiltins = useBundledPlugins();
+  usePluginsRevision();
+  // Agents of the user's own added or removed here in Settings: check which are installed again.
+  const localAgents = allPlugins().map((p) => p.id).join(",");
   const adapterPackages = agentPackages().filter((id) => enabledBuiltins.has(id)).sort().join(",");
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
@@ -332,6 +335,9 @@ export function App() {
         const id = await api.createTask(project, prompt, opts);
         created = true;
         if (prompt || opts.images?.length) void remindForTask(setAccess);
+        // A task made on a host is in its next snapshot only: without it, the view would find no such task.
+        const on = taskOn(id);
+        if (on) await syncHost(on.host).catch(() => {});
         await refresh();
         setView({ kind: "task", task: id });
       } catch (err) {
@@ -416,7 +422,7 @@ export function App() {
     refreshEnv();
     void api.agentDefaults().then((defaults) => { if (current) setAgentDefaults(defaults); }, () => {});
     return () => { current = false; };
-  }, [adapterPackages, refreshEnv]);
+  }, [adapterPackages, localAgents, refreshEnv]);
 
   /** 正在一键安装或登录的 Agent（和账号）。 */
   const [setup, setSetup] = useState<SetupRequest | null>(null);
@@ -520,7 +526,9 @@ export function App() {
     const unlisten = listen("window-shown", offerUpdate);
     return () => void unlisten.then((f) => f());
   }, [offerUpdate]);
-  const setupOption = setup ? agentOptions(env).find((a) => a.id === setup.agent) : undefined;
+  const setupOption = setup
+    ? (agentOptions(env).find((a) => a.id === setup.agent) ?? (setup.chat ? chatLoginOption(setup.agent) : undefined))
+    : undefined;
 
   // 打开应用直接进入命令行：有任务就打开最近的那个，没有就新建一个。
   const booted = useRef(false);
@@ -1047,7 +1055,7 @@ export function App() {
                   voice={voice}
                   setVoiceTarget={active ? setChatTarget : noVoiceTarget}
                   reviewOpen={reviewOpen === task.id}
-                  agents={agentOptions(env)}
+                  agents={agentOptions(checksOn(task.host, env))}
                   envStatus={envStatus}
                   compact={panes.length >= 3}
                   pane={
@@ -1129,6 +1137,7 @@ export function App() {
           agent={setupOption}
           account={setup?.account}
           step={setup?.step}
+          chat={setup?.chat}
           checkEnv={checkEnv}
           onClose={() => {
             setSetup(null);
@@ -1168,7 +1177,7 @@ export function App() {
       {handoffTask && (
         <HandoffDialog
           task={handoffTask}
-          agents={agentOptions(env)}
+          agents={agentOptions(checksOn(handoffTask.host, env))}
           onRun={(h) => runHandoff(handoffTask.id, h)}
           onDone={() => setHandoff(null)}
           onError={fail}
@@ -1197,4 +1206,22 @@ export function App() {
       )}
     </div>
   );
+}
+
+/** Signing in the way a chat-mode agent offered, for one the environment check doesn't list (added in Settings). */
+function chatLoginOption(id: string): AgentOption {
+  const name = pluginOf(id)?.name ?? id;
+  return {
+    id,
+    name,
+    installed: true,
+    reviews: false,
+    install: "",
+    tooOld: null,
+    app: "",
+    signedIn: null,
+    canInstall: false,
+    canUpdate: false,
+    canSignIn: false,
+  };
 }

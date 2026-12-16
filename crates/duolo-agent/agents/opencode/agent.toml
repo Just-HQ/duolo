@@ -74,5 +74,7 @@ created = "created"
 # 和终端里是同一套会话，编号一样，两种模式可以来回切换。
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = ["opencode", "opencode-v2"]
 args = ["acp"]
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }

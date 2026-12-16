@@ -120,6 +120,9 @@ class SyncEngine(
         data class PlanStates(val states: Map<Long, PlanTaskState>) : Change
         /** A project's branches ([requestBranches]). */
         data class Branches(val project: String, val branch: String, val branches: List<String>) : Change
+
+        /** An agent's icon came and is kept under its hash [icon] ([requestAgentIcon]). */
+        data class AgentIconCame(val icon: String) : Change
     }
 
     /** `ping`、`silence`：心跳间隔，和多久没收到任何消息就算断了。网络悄悄断掉时（换网络、进电梯）半分钟左右发现，不让列表停在旧状态。 */
@@ -700,6 +703,10 @@ class SyncEngine(
                 if (message.tasks.isNotEmpty() || newer.isNotEmpty()) emit(Change.Overview)
             }
             is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches))
+            is DesktopMessage.AgentIconCame -> {
+                store.saveAgentIcon(message.icon)
+                emit(Change.AgentIconCame(message.icon.icon))
+            }
             // The heartbeat said a rev other than the one last sent: the rows it has, for what it missed.
             DesktopMessage.SyncAgain -> sync()
             // 通知只走推送；连接上收到的忽略（开着应用时界面已经显示了）。
@@ -765,6 +772,14 @@ class SyncEngine(
     suspend fun requestPlanHistory(before: PlanOverview?): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
         request(PhoneMessage.PlanHistory(before?.createdAt, before?.id, request = askPages()))
+        true
+    }
+
+    /** Asks for an agent's icon ([AgentOption.icon]; it arrives as [Change.AgentIconCame] and is kept). False while the computer is
+     *  away. */
+    suspend fun requestAgentIcon(kind: String, icon: String? = null): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.AgentIcon(kind, icon))
         true
     }
 

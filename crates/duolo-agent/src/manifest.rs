@@ -67,6 +67,9 @@ pub struct Manifest {
     /// 账号：查有没有登录、怎么登录，以及用同一个账号的桌面客户端。
     #[serde(default)]
     pub account: Option<AccountSpec>,
+    /// Written by Settings → Agents (or its ACP Registry list), so it can be removed there.
+    #[serde(default)]
+    pub added_in_settings: bool,
 }
 
 /// 账号。装了用同一个账号的桌面客户端、却没装这个 CLI 时，界面提示可以一键装上，用同一个账号登录。
@@ -456,6 +459,17 @@ pub const CHAT_PROTOCOLS: &[&str] = &["acp", "claude", "codex"];
 pub struct ChatSpec {
     /// 协议：`acp`（Agent Client Protocol）、`claude`（Claude Code 的 stream-json）、`codex`（Codex 的 app-server）。
     pub protocol: String,
+    /// The program for chat mode when it is not the terminal's `command` (Mistral Vibe's `vibe-acp`).
+    #[serde(default)]
+    pub command: Option<String>,
+    /// It runs only in chat mode: an ACP agent without a terminal interface. Its tasks start in chat mode and
+    /// can't move to the terminal; `command` is then the chat program.
+    #[serde(default)]
+    pub only: bool,
+    /// Its id in the ACP Registry (cdn.agentclientprotocol.com), so the registry's entry is not offered again; a
+    /// list when the registry has it under more than one (OpenCode's legacy id).
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub registry: Vec<String>,
     /// 跟在命令后面的参数，例如 `["acp"]`。
     #[serde(default)]
     pub args: Vec<String>,
@@ -484,6 +498,20 @@ pub struct ChatSpec {
 pub struct EnvSpec {
     /// 启动任何 Agent 时都不传下去的环境变量（它给自己的子进程设置的标记）。
     pub remove: Vec<String>,
+}
+
+/// A string, or a list of them.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(one) => vec![one],
+        OneOrMany::Many(many) => many,
+    })
 }
 
 fn yes() -> bool {
@@ -515,6 +543,7 @@ impl Manifest {
             minimum_version: None,
             install: Install::default(),
             account: None,
+            added_in_settings: false,
             start: StartSpec::default(),
             permissions: PermissionsSpec::default(),
             review: None,

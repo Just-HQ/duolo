@@ -23,6 +23,8 @@ pub struct Plugin {
     package: Option<&'static str>,
     /// config.toml 里整条换掉的审阅命令。
     review_command: Option<Vec<String>>,
+    /// An agent added in Settings: its icon as phones draw it (they have only the built-in ones).
+    phone_icon: Option<duolo_core::wire::AgentIconOverview>,
 }
 
 /// 在终端里启动它要知道的事。
@@ -70,7 +72,11 @@ pub struct ChatLaunch {
 
 impl Plugin {
     pub(crate) fn new(manifest: Manifest, icon: Option<String>) -> Self {
-        Self { manifest, icon, package: None, review_command: None }
+        let phone_icon = icon
+            .as_deref()
+            .filter(|_| manifest.added_in_settings)
+            .and_then(|svg| crate::icon::shapes(&manifest.id, svg));
+        Self { manifest, icon, package: None, review_command: None, phone_icon }
     }
 
     /// 套用 config.toml 里 `[agents.<id>]` 的修改，没写的沿用原来的。
@@ -545,12 +551,33 @@ impl Plugin {
         let spec = self.manifest.chat.as_ref()?;
         Some(ChatLaunch {
             protocol: spec.protocol.clone(),
-            program: self.command().to_string(),
+            program: spec.command.clone().unwrap_or_else(|| self.command().to_string()),
             args: spec.args.clone(),
             resume_session_args: spec.resume_session_args.clone(),
             resume_args: spec.resume_args.clone(),
             env: spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         })
+    }
+
+    /// It runs only in chat mode (`[chat].only`): it has no terminal interface.
+    pub fn chat_only(&self) -> bool {
+        self.manifest.chat.as_ref().is_some_and(|c| c.only)
+    }
+
+    /// It stands for the ACP Registry's agent `id` (`[chat].registry`).
+    pub fn stands_for(&self, id: &str) -> bool {
+        self.manifest.chat.as_ref().is_some_and(|c| c.registry.iter().any(|r| r == id))
+    }
+
+    /// Added in Settings → Agents (or from the ACP Registry there), so it can be removed there.
+    pub fn is_custom(&self) -> bool {
+        self.manifest.added_in_settings
+    }
+
+    /// The icon of an agent added in Settings, for phones; none for a built-in one (they have it) or one they
+    /// couldn't draw alike.
+    pub fn phone_icon(&self) -> Option<&duolo_core::wire::AgentIconOverview> {
+        self.phone_icon.as_ref()
     }
 
     /// Duolo comes to know the session of a conversation in the terminal: it picks the id, or finds it in the
@@ -1031,6 +1058,21 @@ mod tests {
         assert_eq!(chat(""), ["--system", "hi"]);
         assert!(chat("instructions_args = []").is_empty());
         assert_eq!(chat("instructions_args = [\"--append\", \"{instructions}\"]"), ["--append", "hi"]);
+    }
+
+    /// Its ACP Registry entry: one id, or several.
+    #[test]
+    fn it_stands_for_its_registry_ids() {
+        let plugin = |registry: &str| {
+            let text = format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[chat]\nprotocol = \"acp\"\n{registry}"
+            );
+            Plugin::new(Manifest::parse(&text).unwrap(), None)
+        };
+        assert!(!plugin("").stands_for("x"));
+        assert!(plugin("registry = \"x\"").stands_for("x"));
+        let both = plugin("registry = [\"x\", \"x-v2\"]");
+        assert!(both.stands_for("x") && both.stands_for("x-v2") && !both.stands_for("y"));
     }
 
     /// An agent that reads its permission mode from the environment (DeepSeek Harness).

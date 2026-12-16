@@ -248,6 +248,11 @@ final class AppModel {
         switch change {
         case .link(let next):
             if next != link { log.notice("link \(String(describing: next), privacy: .public)") }
+            // Back with the computer: the icons that didn't come are asked for again.
+            if next != link, next == .connected(computerOnline: true), !missingIcons.isEmpty {
+                missingIcons.removeAll()
+                iconsCame += 1
+            }
             link = next
             reloadComputers()
         case .dropped(let why): log.notice("link dropped: \(why, privacy: .public)")
@@ -292,7 +297,36 @@ final class AppModel {
             historyStates = states
         case .branches(let project, _, let list):
             branchLists[project] = list
+        case .agentIcon(let hash):
+            missingIcons.remove(hash)
+            iconsCame += 1
         }
+    }
+
+    // MARK: Icons of agents added in the computer's Settings
+
+    /// Their drawings by hash, read from the store once each (nil for one that can't be drawn).
+    @ObservationIgnored private var drawings: [String: IconDrawing?] = [:]
+    /// Not kept: asked of the computer (or it was away), not asked again until it is back.
+    @ObservationIgnored private var missingIcons: Set<String> = []
+    /// Counts the icons that came: the marks waiting for one draw again.
+    private var iconsCame = 0
+
+    /// An agent's icon, when the app has none built in but the computer has one (`AgentOption.icon`): as kept, else asked
+    /// for (nil meanwhile, and when it can't be drawn).
+    func drawing(for agent: AgentOption) -> IconDrawing? {
+        guard let hash = agent.icon else { return nil }
+        _ = iconsCame
+        if let drawing = drawings[hash] { return drawing }
+        if missingIcons.contains(hash) { return nil }
+        if let icon = try? store.agentIcon(hash) {
+            let drawing = IconDrawing(icon)
+            drawings[hash] = drawing
+            return drawing
+        }
+        missingIcons.insert(hash)
+        if let engine { Task { await engine.requestAgentIcon(kind: agent.kind, icon: hash) } }
+        return nil
     }
 
     // MARK: Older tasks, plans and branches (left out of the overview's window)

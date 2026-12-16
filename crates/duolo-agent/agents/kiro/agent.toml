@@ -1,0 +1,41 @@
+# Kiro's CLI (`kiro-cli chat`, in its terminal UI).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# Checked against 3.8.2 (`kiro-cli chat --help`, `kiro-cli whoami`, signed out).
+schema = 1
+id = "kiro"
+name = "Kiro CLI"
+command = "kiro-cli"
+icon_color = "#9046ff"
+
+[install]
+default = "curl -fsSL https://cli.kiro.dev/install | bash"
+bin_dirs = ["~/.local/bin"]
+update_args = ["update"]
+
+[account]
+status_args = ["whoami"]
+login_args = ["login"]
+
+[start]
+# Its trust flags belong to `chat`, not to the top-level command.
+args = ["chat", "--tui"]
+# Skips "Trust this workspace?" for this launch, without saving it.
+always_args = ["--trust-workspace"]
+prompt = "paste"
+# "The most recent conversation from this directory": each task has its own.
+resume_args = ["--resume"]
+resume_session_args = ["--resume-id", "{session}"]
+
+[permissions]
+# No tool is trusted: it asks before each.
+ask = ["--trust-tools="]
+full = ["--trust-all-tools"]
+flags = ["-a", "--trust-tools"]
+
+[chat]
+# Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
+protocol = "acp"
+args = ["acp"]
+registry = "kiro"

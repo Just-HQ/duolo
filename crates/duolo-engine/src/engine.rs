@@ -256,6 +256,8 @@ pub struct Engine {
     pub(crate) sessions: HashMap<AgentKey, Session>,
     /// 在聊天模式下运行的 Agent（见 `chat.rs`）。一个 Agent 只会在 `sessions`、`chats` 之一里。
     pub(crate) chats: HashMap<AgentKey, Chat>,
+    /// The sign-in method chat mode carries out at its next start (`Engine::chat_sign_in`).
+    pub(crate) authenticate: HashMap<AgentKey, String>,
     /// 每次启动进程都分配一个新编号，界面据此判断要不要重新订阅输出。
     pub(crate) session_ids: HashMap<AgentKey, u64>,
     next_session_id: u64,
@@ -387,6 +389,7 @@ impl Engine {
             notices,
             sessions: HashMap::new(),
             chats: HashMap::new(),
+            authenticate: HashMap::new(),
             session_ids: HashMap::new(),
             next_session_id: 1,
             resuming: HashSet::new(),
@@ -479,6 +482,41 @@ impl Engine {
     /// 可用的 Agent 插件。
     pub fn agents(&self) -> &Registry {
         &self.agents
+    }
+
+    /// Adds an agent of the user's own (Settings → Agents) as a plugin in `~/.duolo/agents` and loads it, with an
+    /// id no other agent has. Returns that id.
+    pub fn add_agent(&mut self, agent: &duolo_agent::custom::CustomAgent) -> Result<AgentKind> {
+        let agent = agent.to_new()?;
+        self.add_new_agent(&agent, None)
+    }
+
+    /// Writes an agent to add (typed in, or from the ACP Registry) and loads it.
+    pub fn add_new_agent(&mut self, agent: &duolo_agent::custom::NewAgent, id_hint: Option<&str>) -> Result<AgentKind> {
+        let agents = &self.agents;
+        let taken = |id: &str| id == AgentKind::SHELL || agents.get(&AgentKind(id.into())).is_ok();
+        let id = duolo_agent::custom::add(&self.paths.agents(), agent, id_hint, taken)?;
+        self.reload_agents();
+        Ok(AgentKind(id))
+    }
+
+    /// Removes an agent added in Settings → Agents (its folder is kept aside, see `duolo_agent::custom::remove`).
+    /// Running sessions of it go on; new ones can't start.
+    pub fn remove_agent(&mut self, kind: &AgentKind) -> Result<()> {
+        if !self.agents.get(kind).is_ok_and(|p| p.is_custom()) {
+            return Err(UserError::AgentNotRemovable { kind: kind.0.clone() }.into());
+        }
+        duolo_agent::custom::remove(&self.paths.agents(), &kind.0)?;
+        self.reload_agents();
+        Ok(())
+    }
+
+    /// Reads the agent plugins again: the built-in ones, `~/.duolo/agents` and config.toml. Mistakes in them were
+    /// reported at startup, and what Settings writes is checked before; they are not reported again.
+    fn reload_agents(&mut self) {
+        self.agents = Registry::load(&self.config, &self.paths.agents()).0;
+        // Phones are offered the agents in the overview.
+        self.changes.raise();
     }
 
     pub fn available_agents(&self) -> Registry {
@@ -3222,7 +3260,7 @@ fi"#;
         let review = engine.state().task(id).unwrap().review.clone().unwrap();
         assert_eq!(review.summary(), "reviewed by claude");
 
-        let unknown = TaskOptions { writer: Some(AgentKind("aider".into())), ..TaskOptions::default() };
+        let unknown = TaskOptions { writer: Some(AgentKind("no-such-agent".into())), ..TaskOptions::default() };
         assert!(engine.create_task_with(&project, "x", &unknown).is_err());
     }
 

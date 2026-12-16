@@ -52,7 +52,18 @@ data class AgentOption(
     val reviews: Boolean? = null,
     /** In [Overview.agents]: installed only on a remote host, not on the computer; never offered for the computer's tasks. */
     val elsewhere: Boolean = false,
+    /** For an agent added in the computer's Settings: the hash of its icon ([AgentIcon]), which the app hasn't built in. */
+    val icon: String? = null,
 )
+
+/** An agent's icon from the computer, for an agent added in its Settings (the app has only the built-in agents' icons): plain
+ *  shapes in a [width] × [height] box, drawn in the agent's color. [icon] is the hash [AgentOption.icon] gives. */
+@Serializable
+data class AgentIcon(val kind: String, val icon: String, val width: Double, val height: Double, val paths: List<IconPath>)
+
+/** One shape of an [AgentIcon]: SVG path data, stroked [stroke] wide with [cap] ends, else filled. */
+@Serializable
+data class IconPath(val d: String, val stroke: Double? = null, val cap: String? = null, val evenOdd: Boolean = false)
 
 @Serializable
 data class ProjectOverview(
@@ -1025,6 +1036,12 @@ sealed interface PhoneMessage {
     @SerialName("branches")
     data class Branches(val project: String) : PhoneMessage
 
+    /** The icon of an agent added in the computer's Settings, answered with [DesktopMessage.AgentIconCame]. [icon] is the
+     *  hash wanted ([AgentOption.icon]): the same agent may have another icon on a remote host. */
+    @Serializable
+    @SerialName("agent_icon")
+    data class AgentIcon(val kind: String, val icon: String? = null) : PhoneMessage
+
     /** This phone has the overview at [rev]: the computer sends the next one only then (docs/design/push-pacing.md, P2).
      *  Only to computers with [Feature.OVERVIEW_ACK]. */
     @Serializable
@@ -1142,6 +1159,9 @@ sealed interface DesktopMessage {
     /** A project's branches ([PhoneMessage.Branches]). */
     data class Branches(val project: String, val branch: String, val branches: List<String>) : DesktopMessage
 
+    /** An agent's icon ([PhoneMessage.AgentIcon]). */
+    data class AgentIconCame(val icon: io.duolo.app.core.AgentIcon) : DesktopMessage
+
     /** The rev the heartbeat's `sync` said isn't the one last sent: sync again, with the rows ([Feature.SYNC_AGAIN]). */
     data object SyncAgain : DesktopMessage
 
@@ -1201,6 +1221,7 @@ sealed interface DesktopMessage {
                     text("project"), (o["branch"] as? JsonPrimitive)?.contentOrNull ?: "",
                     (o["branches"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                 )
+                "agent_icon" -> AgentIconCame(WireJson.decodeFromJsonElement(o))
                 "sync_again" -> SyncAgain
                 else -> Unknown
             }

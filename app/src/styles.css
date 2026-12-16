@@ -1690,7 +1690,9 @@ body.is-resizing * {
 }
 .settings-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   margin: 8px 0 14px;
 }
 .host-log {
@@ -1814,6 +1816,21 @@ body.is-resizing * {
 .settings-fold-body .settings-row {
   min-height: 0;
   padding: 0;
+}
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.settings-form .settings-row {
+  min-height: 0;
+  padding: 0;
+}
+.settings-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .settings-field {
   display: flex;
@@ -4232,6 +4249,14 @@ body.is-dragging-pane * {
 }
 .chat-error-detail {
   margin-top: 2px;
+}
+.chat-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  white-space: normal;
+  font: 12px/1.4 var(--sans, inherit);
 }
 .chat-composer {
   flex: none;

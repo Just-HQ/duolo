@@ -1,0 +1,24 @@
+# Command Code (`command-code`, also installed as `cmd`).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "command-code"
+name = "Command Code"
+command = "command-code"
+
+[install]
+default = "npm install -g command-code"
+npm = "command-code"
+
+[start]
+# Skips its first-run trust question, which would take the first message.
+always_args = ["--trust"]
+prompt = "argument"
+# A first message starting with one of its own options would be read as that option.
+separator = "--"
+
+[permissions]
+full = ["--yolo"]

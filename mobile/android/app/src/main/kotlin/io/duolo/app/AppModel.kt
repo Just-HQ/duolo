@@ -2,6 +2,7 @@ package io.duolo.app
 
 import io.duolo.app.core.Account
 import io.duolo.app.core.AccountOverview
+import io.duolo.app.core.AgentOption
 import io.duolo.app.core.BrowserSignIn
 import io.duolo.app.core.SignInOptions
 import io.duolo.app.core.WireJson
@@ -379,6 +380,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             launch {
                 next.link.collect {
                     if (it != link) Log.i(LOG, "link $it" + if (it == SyncEngine.Link.Waiting) ": ${next.lastDrop}" else "")
+                    // Back with the computer: the icons that didn't come are asked for again.
+                    if (it != link && it == SyncEngine.Link.Connected(true) && missingIcons.isNotEmpty()) {
+                        missingIcons.clear()
+                        iconsCame += 1
+                    }
                     link = it
                     computers = store.computers()
                     current = computers.firstOrNull { c -> c.id == computer.id } ?: current
@@ -437,7 +443,33 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             }
             is SyncEngine.Change.PlanStates -> historyStates = change.states
             is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
+            is SyncEngine.Change.AgentIconCame -> {
+                missingIcons.remove(change.icon)
+                iconsCame += 1
+            }
         }
+    }
+
+    // ---- Icons of agents added in the computer's Settings ----
+
+    /** Their drawings by hash, read from the store once each (null for one that can't be drawn). */
+    private val drawings = HashMap<String, IconDrawing?>()
+    /** Not kept: asked of the computer (or it was away), not asked again until it is back. */
+    private val missingIcons = HashSet<String>()
+    /** Counts the icons that came: the marks waiting for one draw again. */
+    private var iconsCame by mutableStateOf(0)
+
+    /** An agent's icon, when the app has none built in but the computer has one ([AgentOption.icon]): as kept, else asked
+     *  for (null meanwhile, and when it can't be drawn). */
+    fun drawing(agent: AgentOption): IconDrawing? {
+        val hash = agent.icon ?: return null
+        @Suppress("UNUSED_VARIABLE") val came = iconsCame
+        if (hash in drawings) return drawings[hash]
+        if (hash in missingIcons) return null
+        store.agentIcon(hash)?.let { icon -> return IconDrawing.of(icon).also { drawings[hash] = it } }
+        missingIcons.add(hash)
+        engine?.let { scope.launch { it.requestAgentIcon(agent.kind, hash) } }
+        return null
     }
 
     /** The list can go further back: the computer left tasks of the project picked (or of all) out of the window. */

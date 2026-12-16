@@ -15,8 +15,8 @@ describe("system permissions", () => {
     expect(hasSeenAccess("intro")).toBe(true);
     expect(hasSeenAccess("notifications")).toBe(false);
   });
-  it("leads with full disk access only on macOS", () => {
-    expect(accessPanes(true, "intro")).toEqual(["disk", "files", "notifications", "microphone"]);
+  it("leads with full disk access and ends with accessibility only on macOS", () => {
+    expect(accessPanes(true, "intro")).toEqual(["disk", "files", "notifications", "microphone", "accessibility"]);
     expect(accessPanes(false, "intro")).toEqual(["notifications", "microphone"]);
     expect(accessPanes(true, { folderError: "Denied" })).toEqual(["disk", "files"]);
     expect(accessPanes(true, "microphone")).toEqual(["microphone"]);
@@ -36,7 +36,7 @@ describe("system permissions", () => {
     expect(receivedFirstPrompt(6, undefined)).toBe(false);
   });
   it("respects disabled task alerts and unknown OS status", () => {
-    const prefs = { done: false, needsYou: true, microphone: "unknown", permission: "denied" } as const;
+    const prefs = { done: false, needsYou: true, microphone: "unknown", accessibility: "unknown", permission: "denied" } as const;
     expect(needsNotificationReminder(prefs)).toBe(true);
     expect(needsNotificationReminder({ ...prefs, permission: "notDetermined" })).toBe(true);
     expect(needsNotificationReminder({ ...prefs, needsYou: false })).toBe(false);

@@ -60,5 +60,7 @@ created = "startedAt"
 # ChatGPT sign-in (`cline auth`); a provider's API key is used by the terminal UI, not here.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "cline"
 args = ["--acp"]
 env = { CLINE_NO_AUTO_UPDATE = "1" }

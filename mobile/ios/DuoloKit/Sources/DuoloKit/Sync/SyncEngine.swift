@@ -50,6 +50,8 @@ public actor SyncEngine {
         case planStates([Int64: PlanTaskState])
         /// A project's branches (`requestBranches`).
         case branches(project: String, branch: String, branches: [String])
+        /// An agent's icon came and is kept under its hash (`requestAgentIcon`).
+        case agentIcon(String)
     }
 
     public struct Timing: Sendable {
@@ -666,6 +668,9 @@ public actor SyncEngine {
             if !tasks.isEmpty || !newer.isEmpty { emit(.overview) }
         case .branches(let project, let branch, let branches):
             emit(.branches(project: project, branch: branch, branches: branches))
+        case .agentIcon(let icon):
+            try store.saveAgentIcon(icon)
+            emit(.agentIcon(icon.icon))
         case .syncAgain:
             // The heartbeat said a rev other than the one last sent: the rows it has, for what it missed.
             await sync()
@@ -743,6 +748,15 @@ public actor SyncEngine {
     public func requestBranches(project: String) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
         await request(.branches(project: project))
+        return true
+    }
+
+    /// Asks for an agent's icon (`AgentOption.icon`; it arrives as `.agentIcon` and is kept). False while the computer
+    /// is away.
+    @discardableResult
+    public func requestAgentIcon(kind: String, icon: String? = nil) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.agentIcon(kind: kind, icon: icon))
         return true
     }
 

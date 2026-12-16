@@ -1,0 +1,11 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"toy","version":"1.0"},"agentCapabilities":{"loadSession":false},"authMethods":[{"id":"device-pairing","name":"Login","description":"Authenticate with a device pairing code in your browser."}]}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/demo","mcpServers":[]}}
+<< {"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}
+>> {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"one"}]}}
+<< {"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Authentication required"}}
+>> {"jsonrpc":"2.0","id":4,"method":"authenticate","params":{"methodId":"device-pairing"}}
+<< {"jsonrpc":"2.0","id":4,"error":{"code":-32000,"message":""}}
+>> {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"two"}]}}
+<< {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello."}}}}
+<< {"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}

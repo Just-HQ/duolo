@@ -138,4 +138,6 @@ scope = "repo"
 # 聊天模式：app-server（VS Code 插件用的同一套）。会话（thread）编号和 `codex resume` 用的一样。
 [chat]
 protocol = "codex"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "codex-acp"
 args = ["app-server", "-c", "check_for_update_on_startup=false"]

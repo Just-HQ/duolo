@@ -10,8 +10,12 @@ use anyhow::{Context, Result};
 use duolo_core::proctree::{Members, ProcessTree};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
-use crate::detect::{classify, shows_dialog, AgentState, Rules};
+use crate::detect::{classify, classify_spinning, shows_dialog, AgentState, Rules};
 use crate::status::{Message, Reported, Scanner, QUERY_REPLY};
+use crate::title::Title;
+
+/// The terminal parser, keeping the title the program set (see [`Title`]).
+type Terminal = vt100::Parser<Title>;
 
 /// 保留的回滚行数。
 const SCROLLBACK_LINES: usize = 5_000;
@@ -140,7 +144,7 @@ impl Activity {
 
 /// 一个运行中的 Agent CLI。
 pub struct Session {
-    terminal: Arc<Mutex<vt100::Parser>>,
+    terminal: Arc<Mutex<Terminal>>,
     /// 程序自己报告的状态（OSC 7501）；还没报告过时为 None。
     reported: Arc<Mutex<Option<Reported>>>,
     /// How many times it has reported working.
@@ -411,6 +415,11 @@ impl Session {
             return state;
         }
         let tail = self.with_screen(|screen| tail_text(screen, DETECT_TAIL_LINES));
+        // A spinner turning in the title is work even when nothing else is written.
+        let spinning = self.lock().callbacks().spinning();
+        if spinning {
+            return classify_spinning(&self.rules, &tail);
+        }
         classify(&self.rules, &tail, self.activity.quiet_for())
     }
 
@@ -456,7 +465,7 @@ impl Session {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, vt100::Parser> {
+    fn lock(&self) -> MutexGuard<'_, Terminal> {
         // 解析器只在读线程和这里被访问，中毒时继续使用里面的状态即可。
         self.terminal.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -557,7 +566,7 @@ fn spawn_writer(mut writer: Box<dyn Write + Send>, stopping: Arc<AtomicBool>) ->
 }
 
 /// 让 `self.screen().xxx()` 可以直接调用可变的屏幕方法。
-struct ScreenGuard<'a>(MutexGuard<'a, vt100::Parser>);
+struct ScreenGuard<'a>(MutexGuard<'a, Terminal>);
 
 impl std::ops::Deref for ScreenGuard<'_> {
     type Target = vt100::Screen;
@@ -575,7 +584,7 @@ impl std::ops::DerefMut for ScreenGuard<'_> {
 fn spawn_reader(
     mut reader: Box<dyn Read + Send>,
     writer: Input,
-    terminal: Arc<Mutex<vt100::Parser>>,
+    terminal: Arc<Mutex<Terminal>>,
     tap: Arc<Mutex<Tap>>,
     activity: Arc<Activity>,
     (reported, working_reports): (Arc<Mutex<Option<Reported>>>, Arc<AtomicU64>),
@@ -644,20 +653,20 @@ fn without_cursor_query(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// 新的 VT 解析器。
-fn new_parser(size: Size) -> vt100::Parser {
+fn new_parser(size: Size) -> Terminal {
     let (rows, cols) = size.dims();
-    vt100::Parser::new(rows, cols, SCROLLBACK_LINES)
+    vt100::Parser::new_with_callbacks(rows, cols, SCROLLBACK_LINES, Title::default())
 }
 
 /// 把一段输出交给解析器。解析器 panic 时换一个同样大小的空白解析器接着用：
 /// 读线程不能死，它一死就没人读 Agent 的输出，Agent 写满缓冲区后会一直卡住。
 /// 这一段输出和之前的画面会丢掉，Agent 下次重绘时画面就回来了。
-fn process_or_reset(parser: &mut vt100::Parser, bytes: &[u8]) {
+fn process_or_reset(parser: &mut Terminal, bytes: &[u8]) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parser.process(bytes)));
     if result.is_err() {
         let (rows, cols) = parser.screen().size();
         eprintln!("duolo-pty: terminal parser panicked at {rows}x{cols}; screen reset");
-        *parser = vt100::Parser::new(rows, cols, SCROLLBACK_LINES);
+        *parser = new_parser(Size::new(rows.get(), cols.get()));
     }
 }
 
@@ -722,6 +731,21 @@ mod tests {
         wait_until(|| session.state() == AgentState::NeedsInput);
         wait_until(|| session.state() == AgentState::Idle);
         assert!(session.is_ready_for_input());
+        session.stop();
+    }
+
+    /// A program that animates a spinner in its title is working while it does, though it writes nothing else;
+    /// once the spinner stops, recent output decides again.
+    #[cfg(unix)]
+    #[test]
+    fn a_spinning_title_means_work() {
+        let script = "printf '\\033]0;\\342\\240\\202 fix\\007> '; sleep 2; \
+                      printf '\\033]0;\\342\\234\\263 fix\\007'; sleep 5";
+        let mut session = Session::spawn(spec("sh", &["-c", script])).unwrap();
+        wait_until(|| session.lock().callbacks().spinning());
+        std::thread::sleep(Duration::from_millis(1_600));
+        assert_eq!(session.state(), AgentState::Running, "no output for a while, the title still spins");
+        wait_until(|| session.state() == AgentState::Idle);
         session.stop();
     }
 

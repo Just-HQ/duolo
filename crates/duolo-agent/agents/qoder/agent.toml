@@ -1,0 +1,36 @@
+# Qoder CLI (`qodercli`).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# Checked against 1.1.106 (`qodercli --help`).
+schema = 1
+id = "qoder"
+name = "Qoder CLI"
+command = "qodercli"
+icon_color = "#2adb5c"
+
+[install]
+default = "curl -fsSL https://qoder.com/install | bash"
+update_args = ["update"]
+
+[start]
+prompt = "argument"
+separator = "--"
+# Sessions are kept per folder, and each task has its own.
+resume_args = ["--continue"]
+resume_session_args = ["--resume", "{session}"]
+session_id_args = ["--session-id", "{session}"]
+instructions_args = ["--append-system-prompt", "{instructions}"]
+
+[permissions]
+ask = ["--permission-mode", "default"]
+edits = ["--permission-mode", "accept_edits"]
+auto = ["--permission-mode", "auto"]
+full = ["--dangerously-skip-permissions"]
+flags = ["--permission-mode"]
+
+[chat]
+# Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
+protocol = "acp"
+args = ["--acp"]
+registry = "qoder"

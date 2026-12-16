@@ -153,6 +153,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 export const useI18n = () => useContext(Context);
 export const useT = () => useContext(Context).t;
 
+/** A backend command's error code (`UserError`), or null when it has none. */
+export function errorCode(err: unknown): string | null {
+  return err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : null;
+}
+
 /** 后端命令的错误：有错误码时按当前语言显示，否则显示通用文案和英文详情。 */
 export function errorMessage(t: Translate, err: unknown): string {
   if (err && typeof err === "object" && "code" in err) {

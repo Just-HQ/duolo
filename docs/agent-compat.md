@@ -51,7 +51,8 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 |---|---|---|
 | OSC 7501 | `duolo-pty/src/status.rs` | 回答 Agent 的询问 `ESC ] 7501 ; ?`，之后它报告 idle / working / done / blocked / error。收到过报告就只看报告，只有一个例外（见下） |
 | 钩子 | `duolo-core/src/hook.rs`、`duolo-agent/src/hooks.rs` | 请求授权时的工具和命令、准确的会话编号（见下面第 5 节） |
-| 画面上的字 | 插件的 `[screen]` | 只在它不报告、或者还没开始报告时用（启动时的对话框期间两个 Agent 都还不报告） |
+| 终端标题 | `duolo-pty/src/title.rs` | 不报告 OSC 7501、但在标题里转圈（盲文点 U+2800–28FF、四分之一圆 U+25D0–25D3，和 Orca 认的一样）的程序：标题在转就是在工作，停了就是空闲，代替"最近 1.5 秒有没有输出"（停在输入框上还在重绘的 TUI 以前会一直算在工作）。转圈 3 秒没变算停了（程序退出后留下的旧标题）。没转过圈的（普通 shell）照旧按输出判断 |
+| 画面上的字 | 插件的 `[screen]` | 只在它不报告、或者还没开始报告时用（启动时的对话框期间两个 Agent 都还不报告）；确认框的字比标题优先 |
 
 例外：报告 working，画面底部却停着确认框（有 `[screen].approval` 的字样，没有 `[screen].busy` 的转圈）超过 2 秒，算在等用户；
 这时也不替用户发消息（`Session::state`、`Engine::accepts_message`）。Claude Code 2.1.311 的 auto 模式拿不准、弹框问用户时
@@ -221,7 +222,8 @@ Grok 1.0.92 要注意的（实测）：
   在终端里开始的对话不能切到聊天模式（`[chat].continues_terminal = false`，切换时说明原因，对话留在终端里），不会新开会话重发任务。
   goose 改为用它的会话列表认出真正的编号，终端、聊天模式都按编号接回。
   编号要启动几秒后才认得出来，在那之前不切到聊天模式（说明原因，对话留在终端里），免得新开会话重发任务；
-  终端里永远认不出编号的（Antigravity）照旧由聊天模式接回这个目录里最近的一次（同一个非 Git 项目里同时开多个任务时可能接错，不处理）。
+  终端里永远认不出编号的（Antigravity）照旧由聊天模式接回这个目录里最近的一次（同一个非 Git 项目里同时开多个任务时可能接错，不处理）；
+  但终端也只能按编号接回的（Cursor CLI）不切：聊天模式接不上时终端也接不回来，在关掉终端之前就说明原因，对话留在终端里。
 - Hermes 的确认框即使 `--yolo` 也会问（危险命令、改 AGENTS.md 这类说明文件）。
 - goose 加载扩展要 20 秒左右，第一句话等它报告空闲后再粘贴（`prompt = "paste"`）。
 - Copilot 的账号和 `gh` 共用；ACP 的问能不能做有"允许一次 / 总是允许 / 拒绝"三项。
@@ -248,8 +250,10 @@ Grok 1.0.92 要注意的（实测）：
   没登录时启动停在登录页（设了 `CODEBUDDY_API_KEY` 的除外）。
 - Cline 聊天模式里没登录 Cline 账号时，这一轮会被拒（JSON-RPC 错误），聊天界面回到空闲并显示它说的原因。
 
-还没接的（要用户先登录，CLI 已经装在测试机上，ACP 握手都通了）：Cursor（`cursor-agent login`）、Droid（`droid` 里登录，
-或 `FACTORY_API_KEY`）、Kiro（`kiro-cli login` 或 `KIRO_API_KEY`）、Auggie（`auggie auth login`）、Qoder（`qodercli login`）。
+Cursor（`cursor-agent acp`）、Droid（`droid exec --output-format acp`）、Kiro（`kiro-cli acp`）、Auggie（`auggie --acp`）、
+Qoder（`qodercli --acp`）的聊天模式按 ACP Registry 给的命令接上了，`real_chat_commands` 的 ACP 握手都通过；还没登录，没跑过真实的对话
+（要用户先登录：`cursor-agent login`、`droid` 里登录或 `FACTORY_API_KEY`、`kiro-cli login` 或 `KIRO_API_KEY`、`auggie auth login`、
+`qodercli login`）。Devin、Autohand、Muse、Mistral Vibe 的终端接不回会话，切换会丢对话，没接聊天模式，要用聊天就从 ACP Registry 加。
 Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清。
 
 ### 和 Orca 比

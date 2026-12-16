@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use duolo_core::{AgentKind, UserError};
-use duolo_engine::{start_setup, Account, AccountSource, Session, SetupStep, Size};
+use duolo_engine::{start_login_command, start_setup, Account, AccountSource, Session, SetupStep, Size};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, State};
 
@@ -35,8 +35,9 @@ pub struct SetupRun {
     account: Option<String>,
 }
 
-/// 开始安装（`step` 为 `install`）、升级（`update`）或登录（`login`）`agent`。上一次没结束的先结束。
-/// 登录时 `account` 是要登录的账号（见 `Account::id`），`new` 是新添加一个账号，没有时登录默认账号。
+/// Starts installing (`step` is `install`), updating (`update`) or signing in (`login`) `agent`, or signing in the
+/// way task `task`'s chat-mode writer offered (`chatLogin`, its method `method`). One still running is ended first.
+/// Signing in, `account` is the account (see `Account::id`), `new` a new one; none: the default account.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn setup_start(
@@ -45,6 +46,8 @@ pub fn setup_start(
     agent: String,
     step: String,
     account: Option<String>,
+    task: Option<u64>,
+    method: Option<String>,
     rows: u16,
     cols: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -52,6 +55,7 @@ pub fn setup_start(
     let step = match step.as_str() {
         "install" => SetupStep::Install,
         "update" => SetupStep::Update,
+        "chatLogin" => SetupStep::ChatLogin,
         _ => SetupStep::Login,
     };
     let sink = Box::new(move |bytes: &[u8]| {
@@ -75,7 +79,14 @@ pub fn setup_start(
             }
         }
     };
-    let session = start_setup(state.engine().agents(), &kind, step, account.as_ref(), size, sink)?;
+    let session = match (step, task, method) {
+        (SetupStep::ChatLogin, Some(task), Some(method)) => {
+            let engine = state.engine();
+            let command = engine.chat_login_command(duolo_core::TaskId(task), &method)?;
+            start_login_command(engine.agents(), command, size, sink)?
+        }
+        _ => start_setup(state.engine().agents(), &kind, step, account.as_ref(), size, sink)?,
+    };
     let setup = &state.setup;
     let id = setup.next.fetch_add(1, Ordering::Relaxed);
     if let Some((_, mut old)) = lock(&setup.running).replace((id, session)) {
@@ -94,7 +105,7 @@ pub fn setup_start(
         drop(guard);
         // 装好后重新读一遍登录 shell 的 PATH：安装脚本可能把自己的目录加进了 shell 配置。
         #[cfg(unix)]
-        if step != SetupStep::Login && exit.success {
+        if matches!(step, SetupStep::Install | SetupStep::Update) && exit.success {
             crate::shell_env::refresh_path();
         }
         let _ = app.emit(EXIT_EVENT, serde_json::json!({ "run": id, "success": exit.success }));

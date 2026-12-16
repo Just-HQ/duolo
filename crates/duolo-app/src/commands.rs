@@ -364,10 +364,34 @@ pub async fn task_actions(app: AppHandle) -> Res<Vec<view::TaskActionView>> {
     blocking(app, |state| Ok(state.plugins.get().map(|host| host.task_actions()).unwrap_or_default())).await
 }
 
-/// 可用的 Agent 插件：名字和图标。
+/// The agents on this computer: names and icons.
 #[tauri::command]
-pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
-    state.engine().agents().iter().map(Into::into).collect()
+pub fn agent_plugins(state: State<'_, AppState>) -> Res<Vec<PluginView>> {
+    Ok(host::agent_plugins(&state.host)?)
+}
+
+/// Settings → Agents: adds an agent of the user's own; returns its id.
+#[tauri::command]
+pub fn add_agent(state: State<'_, AppState>, agent: duolo_engine::CustomAgent) -> Res<String> {
+    Ok(host::add_agent(&state.host, agent)?)
+}
+
+/// Settings → Agents: the agents in the ACP Registry. Reads the network, so not under the engine lock.
+#[tauri::command]
+pub async fn acp_registry(app: AppHandle) -> Res<Vec<duolo_engine::acp_registry::Listing>> {
+    blocking(app, |state| host::acp_registry(&state.host)).await
+}
+
+/// Settings → Agents: adds an agent from the ACP Registry, downloading its build; returns its id.
+#[tauri::command]
+pub async fn add_acp_agent(app: AppHandle, id: String) -> Res<String> {
+    blocking(app, move |state| host::add_acp_agent(&state.host, id)).await
+}
+
+/// Settings → Agents: removes an agent added there.
+#[tauri::command]
+pub fn remove_agent(state: State<'_, AppState>, agent: String) -> Res<()> {
+    Ok(host::remove_agent(&state.host, agent)?)
 }
 
 /// Settings → Appearance: themes and the current choice. Reads plugin files, so not under the engine lock.
@@ -741,6 +765,16 @@ pub fn resume_earlier_session(state: State<'_, AppState>, task: u64) -> Res<u32>
 #[tauri::command]
 pub fn restart_agent(state: State<'_, AppState>, task: u64) -> Res<()> {
     Ok(host::restart_agent(&state.host, task)?)
+}
+
+#[tauri::command]
+pub fn chat_sign_in(state: State<'_, AppState>, task: u64, method: String) -> Res<()> {
+    Ok(host::chat_sign_in(&state.host, task, method)?)
+}
+
+#[tauri::command]
+pub fn chat_new_session(state: State<'_, AppState>, task: u64) -> Res<()> {
+    Ok(host::chat_new_session(&state.host, task)?)
 }
 
 #[tauri::command]
@@ -1238,6 +1272,7 @@ pub async fn request_system_permission(pane: String) -> Res<&'static str> {
     let permission = tauri::async_runtime::spawn_blocking(move || match pane.as_str() {
         "microphone" => crate::platform::microphone_permission(true),
         "notifications" => crate::platform::request_notification_permission(),
+        "accessibility" => crate::platform::accessibility_permission(true),
         _ => crate::platform::SystemPermission::Unknown,
     })
     .await
@@ -1635,6 +1670,7 @@ pub struct NotificationSettings {
     /// `granted`、`denied`、`notDetermined` 或 `unknown`（这个系统上查不到）。
     permission: &'static str,
     microphone: &'static str,
+    accessibility: &'static str,
 }
 
 #[tauri::command]
@@ -1648,6 +1684,7 @@ pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> 
         prefs,
         permission: permission.code(),
         microphone: crate::platform::microphone_permission(false).code(),
+        accessibility: crate::platform::accessibility_permission(false).code(),
     })
 }
 

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, Download, LogIn } from "lucide-react";
+import { Check, ChevronRight, Copy, Download, LogIn } from "lucide-react";
 
 import { useT } from "../i18n";
 import { canSetUp, type AgentOption } from "../lib/agents";
 import { requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 
-/** 列出所有 Agent，没装的不能选，给出安装命令。 */
+/** Fewer agents than this not installed are listed right away; more are folded behind one row. */
+const FOLD_MISSING = 4;
+
+/** Lists every agent: those not installed can't be picked and show how to install them (folded when many). */
 export function AgentList({
   title,
   agents,
@@ -19,11 +22,17 @@ export function AgentList({
   onPick(id: string): void;
 }) {
   const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  // Folded behind one row: those not installed, except the one picked (it stays in view).
+  const folded = agents.filter((a) => !a.installed && a.id !== selected).length;
+  // With none installed, every one is shown: picking one to install is the only thing to do here.
+  const showMissing = expanded || folded < FOLD_MISSING || agents.every((a) => !a.installed);
+  const shown = showMissing ? agents : agents.filter((a) => a.installed || a.id === selected);
   return (
     <>
       <div className="menu-title">{title}</div>
       <div className="menu-list">
-        {agents.map((a) =>
+        {shown.map((a) =>
           a.installed ? (
             <button key={a.id} className="menu-item" onClick={() => onPick(a.id)}>
               <AgentIcon kind={a.id} size={14} />
@@ -43,6 +52,12 @@ export function AgentList({
               {canSetUp(a) && <SetupButton agent={a} />}
             </div>
           ),
+        )}
+        {!showMissing && (
+          <button className="menu-item" onClick={() => setExpanded(true)}>
+            <ChevronRight size={14} strokeWidth={1.75} className="dim" />
+            <span>{t("newTask.moreAgents", { count: folded })}</span>
+          </button>
         )}
       </div>
     </>

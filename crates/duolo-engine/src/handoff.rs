@@ -54,6 +54,12 @@ pub(crate) fn user_words(text: &str) -> Option<&str> {
     Some(text[at + REQUEST_INTRO.len()..].trim()).filter(|words| !words.is_empty())
 }
 
+/// The request the user passed on with what Duolo said (after [`REQUEST_INTRO`]); None for words that are the
+/// user's own, or for what Duolo said alone.
+pub(crate) fn passed_request(text: &str) -> Option<&str> {
+    said_by_duolo(text).then(|| user_words(text)).flatten()
+}
+
 /// One message of the task: its event number, who said it and what.
 struct Line {
     seq: u64,
@@ -93,12 +99,20 @@ impl Engine {
             );
             text.push_str(&self.history(task.id, &lines, budget.saturating_sub(tokens(&prompt))));
         }
-        text.push_str(&format!(
-            "\nRun `git merge-base HEAD {base}` to find where the task branched off {base}, then `git status` and \
-`git diff <that commit>` to see everything changed since. Continue from where the work is; do not start over. If it \
-already looks finished, summarize the current state briefly and ask the user what to do next.",
-            base = task.base
-        ));
+        // Run in the project folder itself (not a git repository): no branch to compare with.
+        if task.in_place {
+            text.push_str("\nThis folder is not a git repository: look at its files to see how far the work got.");
+        } else {
+            text.push_str(&format!(
+                "\nRun `git merge-base HEAD {base}` to find where the task branched off {base}, then `git status` and \
+`git diff <that commit>` to see everything changed since.",
+                base = task.base
+            ));
+        }
+        text.push_str(
+            " Continue from where the work is; do not start over. If it already looks finished, summarize the current \
+state briefly and ask the user what to do next.",
+        );
         Some(text)
     }
 

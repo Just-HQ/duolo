@@ -9,6 +9,11 @@ function onHostOf<T>(task: number | undefined, cmd: string, args: Record<string,
   return on ? hostCall<T>(on.host, cmd, args) : invokeLocal<T>(cmd, args);
 }
 
+/** A host command on `host`, or on this computer without one. */
+function onHost<T>(host: string | undefined, cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  return host ? hostCall<T>(host, cmd, args) : invokeLocal<T>(cmd, args);
+}
+
 /** Every command goes through here: one for a remote task or project goes to its host (`hosts.ts`). */
 function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return (route(cmd, args) as Promise<T> | null) ?? invokeLocal<T>(cmd, args);
@@ -41,7 +46,7 @@ export interface Agent {
   session: number | null;
   /** 在哪里运行：它自己的命令行，或者 Duolo 画的对话。 */
   surface: Surface;
-  /** 能不能在聊天模式下运行。 */
+  /** It can switch between its terminal and chat mode (an agent that runs only in chat mode can't). */
   chat: boolean;
   /** 聊天模式下正在写的话、在想、在用的工具（还没记成事件）。 */
   draft: Draft | null;
@@ -53,6 +58,19 @@ export interface Agent {
   earlyExit: number | null;
   /** 聊天模式下出错的原因（Agent 自己说的）。 */
   error: string | null;
+  /** Chat mode was refused until the user signs in: the ways the agent offers. Left out when none (or from an older host). */
+  logins?: AgentLogin[];
+  /** Chat mode stopped because it could not pick its earlier session up (`chatNewSession` starts another). */
+  sessionLost?: boolean;
+}
+
+/** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */
+export interface AgentLogin {
+  id: string;
+  name: string;
+  description: string;
+  /** Run in a terminal (`setupStart` with `chatLogin`); else the agent does it (`chatSignIn`). */
+  terminal: boolean;
 }
 
 export type Surface = "terminal" | "chat";
@@ -593,7 +611,7 @@ export interface AppUpdate {
 }
 
 /** 一键安装、升级 Agent，或者登录它的账号。 */
-export type SetupStep = "install" | "update" | "login";
+export type SetupStep = "install" | "update" | "login" | "chatLogin";
 
 /** 一种 Agent 的一个账号。 */
 export interface AgentAccount {
@@ -942,6 +960,40 @@ export interface AgentPlugin {
   permissions: Permission[];
   /** 聊天模式下能选的权限。 */
   chatPermissions: Permission[];
+  /** Added in Settings → Agents, so it can be removed there. */
+  custom: boolean;
+  /** Runs only in chat mode: an ACP agent without a terminal interface. */
+  chatOnly: boolean;
+}
+
+/** An agent of the user's own, as filled in under Settings → Agents. */
+export interface CustomAgent {
+  name: string;
+  /** The command line that starts it: the program, then arguments. */
+  command: string;
+  /** How the first message is handed to it. */
+  prompt: "argument" | "flag" | "paste";
+  /** For `flag`: the option joined to the first message, e.g. `--prompt=`. */
+  promptFlag: string;
+  /** The arguments that make it ask for nothing; empty when it has none. */
+  fullAccess: string;
+  /** The command line of its ACP server, for chat mode; alone, the agent runs only in chat mode. */
+  acp: string;
+}
+
+/** An agent in the ACP Registry, as Settings → Agents lists it. */
+export interface AcpListing {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  website: string | null;
+  license: string | null;
+  icon: string | null;
+  /** How it would run here; null when it has nothing for this system. */
+  via: "binary" | "npx" | "uvx" | null;
+  /** The agent here that stands for it (built in, or added before). */
+  added: string | null;
 }
 
 /** 关闭任务的结果。 */
@@ -1142,7 +1194,7 @@ export interface VoiceKeyStatus {
   shortcut: string;
 }
 
-export type SettingsPane = "disk" | "files" | "microphone" | "speech" | "sound" | "notifications";
+export type SettingsPane = "disk" | "files" | "microphone" | "accessibility" | "speech" | "sound" | "notifications";
 
 /** 系统通知的开关（设置 → 通用），和 `commands.rs` 的 `NotificationSettings` 一致。 */
 export interface NotificationPrefs {
@@ -1156,6 +1208,8 @@ export interface NotificationSettings extends NotificationPrefs {
   /** 系统的通知权限；`unknown` 是这个系统上查不到。 */
   permission: "granted" | "denied" | "notDetermined" | "unknown";
   microphone: NotificationSettings["permission"];
+  /** Whether Duolo, and the agents it runs, may control other apps (macOS Accessibility). */
+  accessibility: NotificationSettings["permission"];
 }
 
 export interface VoiceResult {
@@ -1227,7 +1281,16 @@ export const api = {
   projectsHome: () => invoke<string>("projects_home"),
   createProjectFolder: (name: string, parent: string | null) =>
     invoke<string>("create_project_folder", { name, parent }),
-  agentPlugins: () => invoke<AgentPlugin[]>("agent_plugins"),
+  /** The agents on `host`, or on this computer without one. So are the agent commands below. */
+  agentPlugins: (host?: string) => onHost<AgentPlugin[]>(host, "agent_plugins"),
+  /** A remote host's agents, checked there (this computer's come with `environment`). */
+  agentChecks: (host: string) => hostCall<Check[]>(host, "agent_checks"),
+  addAgent: (agent: CustomAgent, host?: string) => onHost<string>(host, "add_agent", { agent }),
+  removeAgent: (agent: string, host?: string) => onHost<void>(host, "remove_agent", { agent }),
+  /** The ACP Registry's agents; reads the network. */
+  acpRegistry: (host?: string) => onHost<AcpListing[]>(host, "acp_registry"),
+  /** Adds an ACP Registry agent (downloading its build); returns its id. */
+  addAcpAgent: (id: string, host?: string) => onHost<string>(host, "add_acp_agent", { id }),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (theme: string, themeLight: string, themeDark: string) =>
     invoke<void>("set_appearance", { theme, themeLight, themeDark }),
@@ -1293,6 +1356,10 @@ export const api = {
   resumeEarlierSession: (task: number) => invoke<number>("resume_earlier_session", { task }),
   /** The task's agent waiting for usage, or that failed to start after switching accounts, goes on now. */
   restartAgent: (task: number) => invoke<void>("restart_agent", { task }),
+  /** Signs the task's chat-mode writer in with a method the agent carries out itself, then starts it again. */
+  chatSignIn: (task: number, method: string) => invoke<void>("chat_sign_in", { task, method }),
+  /** The task's chat-mode writer could not pick its earlier session up: starts a new one told the conversation so far. */
+  chatNewSession: (task: number) => invoke<void>("chat_new_session", { task }),
   /** The account the task's writer uses (null: the one chosen for the agent), from its next start, or now (`restart`). */
   setTaskAccount: (task: number, account: string | null, restart: boolean) =>
     invoke<void>("set_task_account", { task, account, restart }),
@@ -1412,7 +1479,7 @@ export const api = {
   voiceKeyStatus: () => invoke<VoiceKeyStatus>("voice_key_status"),
   openSystemSettings: (pane: SettingsPane) => invoke<void>("open_system_settings", { pane }),
   pathReadable: (path: string) => invokeLocal<boolean>("path_readable", { path }),
-  requestSystemPermission: (pane: "microphone" | "notifications") =>
+  requestSystemPermission: (pane: "microphone" | "notifications" | "accessibility") =>
     invoke<NotificationSettings["permission"]>("request_system_permission", { pane }),
   notificationSettings: () => invoke<NotificationSettings>("notification_settings"),
   setNotificationSettings: (prefs: NotificationPrefs) => invoke<void>("set_notification_settings", { prefs }),
@@ -1456,6 +1523,7 @@ export const api = {
   /**
    * 在单独的终端里安装、升级 Agent 或登录账号，返回这是第几次（结束时发带着这个编号的 `setup-exit` 事件）。
    * 登录时 `account` 是要登录的账号，`new` 是新添加一个，返回里的 `account` 是新账号的文件夹。
+   * `chatLogin` runs the sign-in method `chat.method` that task `chat.task`'s chat-mode writer offered.
    */
   setupStart(
     agent: string,
@@ -1464,6 +1532,7 @@ export const api = {
     rows: number,
     cols: number,
     onData: (bytes: Uint8Array) => void,
+    chat?: { task: number; method: string },
   ) {
     const channel = new Channel<ArrayBuffer | number[]>();
     channel.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
@@ -1471,6 +1540,8 @@ export const api = {
       agent,
       step,
       account: account ?? null,
+      task: chat?.task ?? null,
+      method: chat?.method ?? null,
       rows,
       cols,
       onData: channel,

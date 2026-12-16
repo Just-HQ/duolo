@@ -1,23 +1,50 @@
 package io.duolo.app
 
-// 由 mobile/scripts/gen-agent-icons.mjs 生成，不要手改。
+// Made by mobile/scripts/gen-agent-icons.mjs: don't edit by hand.
 
-/** 插件自带的 Agent 图标，按 Agent 的种类找；没有的显示首字母。 */
+/** The built-in agents' icons by kind; an agent without one shows its initial. */
 val agentIcons: Map<String, Int> = mapOf(
+    "aider" to R.drawable.ic_agent_aider,
+    "amp" to R.drawable.ic_agent_amp,
+    "ante" to R.drawable.ic_agent_ante,
     "antigravity" to R.drawable.ic_agent_antigravity,
+    "auggie" to R.drawable.ic_agent_auggie,
+    "autohand" to R.drawable.ic_agent_autohand,
     "claude" to R.drawable.ic_agent_claude,
     "cline" to R.drawable.ic_agent_cline,
     "codebuddy" to R.drawable.ic_agent_codebuddy,
+    "codebuff" to R.drawable.ic_agent_codebuff,
     "codex" to R.drawable.ic_agent_codex,
+    "command-code" to R.drawable.ic_agent_command_code,
+    "continue-cli" to R.drawable.ic_agent_continue_cli,
     "copilot" to R.drawable.ic_agent_copilot,
+    "crush" to R.drawable.ic_agent_crush,
+    "cursor-cli" to R.drawable.ic_agent_cursor_cli,
+    "devin" to R.drawable.ic_agent_devin,
+    "droid" to R.drawable.ic_agent_droid,
     "dsh" to R.drawable.ic_agent_dsh,
+    "freebuff" to R.drawable.ic_agent_freebuff,
     "gemini" to R.drawable.ic_agent_gemini,
     "goose" to R.drawable.ic_agent_goose,
     "grok" to R.drawable.ic_agent_grok,
     "hermes" to R.drawable.ic_agent_hermes,
+    "jcode" to R.drawable.ic_agent_jcode,
     "kilo" to R.drawable.ic_agent_kilo,
     "kimi" to R.drawable.ic_agent_kimi,
+    "kiro" to R.drawable.ic_agent_kiro,
+    "mimo" to R.drawable.ic_agent_mimo,
+    "minimax" to R.drawable.ic_agent_minimax,
+    "mistral-vibe" to R.drawable.ic_agent_mistral_vibe,
+    "muse" to R.drawable.ic_agent_muse,
+    "omp" to R.drawable.ic_agent_omp,
+    "openclaude" to R.drawable.ic_agent_openclaude,
+    "openclaw" to R.drawable.ic_agent_openclaw,
     "opencode" to R.drawable.ic_agent_opencode,
     "pi" to R.drawable.ic_agent_pi,
+    "prime-agent" to R.drawable.ic_agent_prime_agent,
+    "qoder" to R.drawable.ic_agent_qoder,
+    "qoder-cn" to R.drawable.ic_agent_qoder_cn,
     "qwen" to R.drawable.ic_agent_qwen,
+    "reasonix" to R.drawable.ic_agent_reasonix,
+    "rovo" to R.drawable.ic_agent_rovo,
 )

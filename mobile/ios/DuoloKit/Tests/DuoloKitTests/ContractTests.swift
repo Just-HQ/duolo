@@ -132,6 +132,8 @@ extension JSONValue {
                 kinds.append("overview")
                 #expect(o.dispatchDisabled && o.reviewsDisabled && o.automationsDisabled)
                 #expect(o.rev == 7 && o.tasks.count == 4 && o.projects[0].branches == ["main", "develop"])
+                // An agent added in the computer's Settings: its icon's hash, to ask for.
+                #expect(o.agents.map(\.icon) == [nil, nil, "3f2a9c0b1d4e5f60"])
                 // A task on a WSL host: numbered by the computer, labelled with the host.
                 #expect(o.projects[0].host == nil && o.projects[0].label == "shop")
                 #expect(o.projects[1].host == "Ubuntu" && o.projects[1].label == "shop · Ubuntu")
@@ -226,13 +228,18 @@ extension JSONValue {
             case .branches(let project, let branch, let branches):
                 kinds.append("branches")
                 #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])
+            case .agentIcon(let icon):
+                kinds.append("agentIcon")
+                #expect(icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)
+                #expect(icon.paths[0].evenOdd && icon.paths[0].stroke == nil && icon.paths[1].stroke == 1.5 && icon.paths[1].cap == "round")
+                #expect(IconDrawing(icon)?.shapes.count == 2)
             case .syncAgain:
                 kinds.append("syncAgain")
             case .unknown:
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory", "branches", "syncAgain"])
+        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory", "branches", "agentIcon", "syncAgain"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

@@ -1,0 +1,21 @@
+# Antigma Labs' Ante (`ante`). macOS and Linux only.
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "ante"
+name = "Ante"
+command = "ante"
+
+[install]
+default = "curl -fsSL https://ante.run/install.sh | bash"
+bin_dirs = ["~/.ante/bin"]
+
+[start]
+# `--prompt` runs once and exits.
+prompt = "paste"
+
+[permissions]
+full = ["--yolo"]

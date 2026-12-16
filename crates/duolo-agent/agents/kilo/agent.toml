@@ -53,4 +53,6 @@ created = "created"
 # Chat mode: `kilo acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "kilo"
 args = ["acp"]

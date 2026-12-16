@@ -57,4 +57,6 @@ interrupt = "\u001B"
 # Chat mode: `gemini --acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "gemini"
 args = ["--acp"]

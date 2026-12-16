@@ -18,11 +18,14 @@ duolo-chat.workspace = true
 duolo-core.workspace = true
 duolo-git.workspace = true
 duolo-pty.workspace = true
+flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tar = "0.4"
 ureq.workspace = true
 uuid.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 tempfile.workspace = true

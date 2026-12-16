@@ -100,6 +100,8 @@ class LocalStore(private val db: Db) {
                 """create table review_full (
                   computer text not null, task integer not null, v text not null, json text not null, primary key (computer, task))""",
             ),
+            // Icons of agents added in a computer's Settings, by their hash: the same drawing whichever sent it.
+            listOf("create table agent_icon (icon text primary key, json text not null)"),
         )
         steps.forEachIndexed { i, statements ->
             val version = db.query("pragma user_version") { it.long(0) }.firstOrNull() ?: 0
@@ -222,6 +224,17 @@ class LocalStore(private val db: Db) {
         db.run(
             "insert or replace into review_full (computer, task, v, json) values (?, ?, ?, ?)", computer, task, v, WireJson.encodeToString(review),
         )
+    }
+
+    /** Keeps an agent's icon ([DesktopMessage.AgentIconCame]) under its hash. */
+    fun saveAgentIcon(icon: AgentIcon) = locked {
+        db.run("insert or replace into agent_icon (icon, json) values (?, ?)", icon.icon, WireJson.encodeToString(icon))
+    }
+
+    /** The icon kept under [hash] ([AgentOption.icon]), if any. */
+    fun agentIcon(hash: String): AgentIcon? = reading {
+        db.query("select json from agent_icon where icon = ?", hash) { it.text(0) }.firstOrNull()
+            ?.let { runCatching { WireJson.decodeFromString<AgentIcon>(it) }.getOrNull() }
     }
 
     /** The round and version each task's findings were read for (two rounds may find the same). */

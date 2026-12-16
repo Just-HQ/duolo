@@ -467,6 +467,7 @@ fn a_required_session_that_cannot_be_loaded_fails() {
     );
     let updates = until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
     assert_eq!(c.error(), Some(duolo_core::t("chat.sessionNotPickedUp")));
+    assert!(c.session_lost(), "the user can tell it to start a new one");
     assert!(updates.iter().chain(&c.take_updates()).all(|u| !matches!(u, Update::Session(_))), "no new session");
 }
 
@@ -561,6 +562,129 @@ fn refused_turn_reports_why() {
     let mut c = chat("cline-3.0.75-signed-out.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
     until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && c.error().is_some());
     assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
+}
+
+/// pi-acp 0.0.36 with pi signed out: no session until the user signs in, which it offers to do in a terminal (its
+/// own command with `--terminal-login`).
+#[test]
+fn signed_out_offers_its_ways_to_sign_in() {
+    let mut c = chat("pi-acp-0.0.36-signed-out.txt", Spec { prompt: Some("hi".into()), ..Spec::default() });
+    until(&mut c, "the refusal", |c, _| matches!(c.status(), Status::Exited { .. }));
+    assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
+    let logins = c.logins();
+    assert_eq!(logins.len(), 1, "{logins:?}");
+    assert_eq!((logins[0].id.as_str(), logins[0].name.as_str()), ("pi_terminal_login", "Launch pi in the terminal"));
+    let terminal = logins[0].terminal.as_ref().unwrap();
+    assert_eq!(terminal.program, std::env::current_exe().unwrap().display().to_string());
+    assert_eq!(
+        terminal.args.last().map(String::as_str),
+        Some("--terminal-login"),
+        "its own command, one more argument"
+    );
+}
+
+/// Signing in with a method the agent carries out itself (`authenticate`) before the session opens.
+#[test]
+fn signs_in_before_the_session() {
+    let spec = Spec { prompt: Some("hi".into()), authenticate: Some("device-pairing".into()), ..Spec::default() };
+    let mut c = chat("login-in-the-agent.txt", spec);
+    let updates = until(&mut c, "the reply", |c, u| c.status() == Status::Idle && u.len() >= 3);
+    assert_eq!(updates[2], Update::Entry(Entry::Agent("Hello.".into())));
+    assert!(c.logins().is_empty(), "nothing refused");
+    c.stop();
+}
+
+/// An earlier session whose login has expired: the refusal to pick it up asks for signing in, not for starting over.
+#[test]
+fn an_expired_login_asks_for_signing_in_to_pick_the_session_up() {
+    let spec = Spec { session: Some("s0".into()), require_session: true, ..Spec::default() };
+    let mut c = chat("login-expired-session.txt", spec);
+    until(&mut c, "the refusal", |c, _| matches!(c.status(), Status::Exited { .. }));
+    assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
+    assert_eq!(c.logins().len(), 1);
+    assert!(!c.session_lost(), "it may still be picked up once signed in");
+}
+
+/// A turn refused for want of signing in, by an agent that can't open a session again: it signs in on the process
+/// it has, which keeps the session, instead of a new process that would lose it. Signed in a terminal, it just goes
+/// on; with the agent's own way, it is asked to sign in there.
+#[test]
+fn a_refused_turn_signs_in_on_the_same_session() {
+    let mut c = chat("login-refused-turn-no-resume.txt", Spec::default());
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("one");
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && !c.logins().is_empty());
+    assert!(c.sign_in(None), "signed in a terminal: it goes on");
+    assert!(c.logins().is_empty() && c.error().is_none());
+    assert!(c.sign_in(Some("device-pairing")));
+    c.send("two");
+    let updates = until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.contains(&Update::Entry(Entry::Agent("Hello.".into())))
+    });
+    assert!(updates.iter().all(|u| !matches!(u, Update::Session(_))), "the same session: {updates:#?}");
+    assert!(c.error().is_none());
+    c.stop();
+}
+
+/// Signing in on the process fails: the ways to sign in are offered again, and a message written meanwhile waits
+/// for a sign-in that works instead of going to an agent still signed out.
+#[test]
+fn a_message_waits_for_a_sign_in_that_works() {
+    let mut c = chat("login-fails-then-works.txt", Spec::default());
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("one");
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && !c.logins().is_empty());
+    assert!(c.sign_in(Some("device-pairing")));
+    c.send("two");
+    let updates = until(&mut c, "the failed sign-in", |c, _| c.error().is_some() && !c.logins().is_empty());
+    assert_eq!(c.error().as_deref(), Some("Pairing expired"));
+    assert!(updates.iter().all(|u| !matches!(u, Update::Sent { .. })), "nothing sent: {updates:#?}");
+    assert!(c.sign_in(Some("device-pairing")));
+    until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.contains(&Update::Entry(Entry::Agent("Hello.".into())))
+    });
+    assert!(c.error().is_none() && c.logins().is_empty());
+    c.stop();
+}
+
+/// Signing in on the process fails without a word, and the user signs in a terminal instead: the failure is still
+/// said (with the ways to sign in shown by it), and the message waiting goes on at once.
+#[test]
+fn a_message_waiting_goes_on_once_signed_in_a_terminal() {
+    let mut c = chat("login-fails-then-terminal.txt", Spec::default());
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("one");
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && !c.logins().is_empty());
+    assert!(c.sign_in(Some("device-pairing")));
+    c.send("two");
+    until(&mut c, "the failed sign-in", |c, _| c.error().is_some() && !c.logins().is_empty());
+    assert_eq!(c.error(), Some(duolo_core::t("error.signInFailed")));
+    assert!(c.sign_in(None));
+    until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.contains(&Update::Entry(Entry::Agent("Hello.".into())))
+    });
+    c.stop();
+}
+
+/// The ways to sign in go with the turn that was refused for that: a later turn, and its other errors, don't offer
+/// them.
+#[test]
+fn ways_to_sign_in_last_until_the_next_turn() {
+    let mut c = chat("login-then-other-error.txt", Spec::default());
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("one");
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && c.error().is_some());
+    assert_eq!(c.logins().len(), 1);
+    c.send("two");
+    until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.contains(&Update::Entry(Entry::Agent("Hello.".into())))
+    });
+    assert!(c.logins().is_empty() && c.error().is_none());
+    c.send("three");
+    until(&mut c, "the error", |c, _| c.status() == Status::Idle && c.error().is_some());
+    assert_eq!(c.error().as_deref(), Some("Model overloaded"));
+    assert!(c.logins().is_empty(), "not for signing in");
+    c.stop();
 }
 
 /// 用真的 Agent 跑一遍：开会话、干活（要授权时都允许）、退出后接回同一个会话再问一句。

@@ -16,7 +16,7 @@ import { I18nProvider, loadInitialLocale } from "./i18n";
 import { parkFocusOffInput } from "./lib/focus";
 import { onVisibility } from "./lib/visibility";
 import { isMac } from "./lib/platform";
-import { loadPlugins } from "./lib/plugins";
+import { followHostAgents, loadPlugins } from "./lib/plugins";
 import { listenForSounds } from "./lib/sounds";
 import { loadBundledPlugins } from "./lib/bundledPlugins";
 import { loadVoiceSwitch } from "./lib/voiceSwitch";
@@ -52,6 +52,7 @@ await Promise.allSettled([
 ]);
 
 listenForSounds();
+followHostAgents();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

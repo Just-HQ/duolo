@@ -11,7 +11,7 @@ vi.mock("../lib/platform", async (original) => ({ ...await original<typeof impor
 it("rechecks the requested path on return without overwriting newer preferences", async () => {
   const div = document.body.appendChild(document.createElement("div"));
   const root = createRoot(div);
-  const initial: NotificationSettings = {permission: "granted", microphone: "granted", needsYou: true, done: true};
+  const initial: NotificationSettings = {permission: "granted", microphone: "granted", accessibility: "granted", needsYou: true, done: true};
   const read = vi.spyOn(api, "notificationSettings").mockResolvedValue(initial);
   const save = vi.spyOn(api, "setNotificationSettings").mockResolvedValue(undefined);
   const settings = vi.spyOn(api, "openSystemSettings").mockResolvedValue(undefined);
@@ -46,7 +46,7 @@ it("reports unavailable notification and microphone settings through the app err
   const onError = vi.fn();
   const unavailable = { code: "systemSettingsUnavailable" };
   vi.spyOn(api, "notificationSettings").mockResolvedValue({
-    permission: "unknown", microphone: "unknown", needsYou: true, done: true,
+    permission: "unknown", microphone: "unknown", accessibility: "unknown", needsYou: true, done: true,
   });
   const settings = vi.spyOn(api, "openSystemSettings").mockRejectedValue(unavailable);
   try {
@@ -59,6 +59,30 @@ it("reports unavailable notification and microphone settings through the app err
       expect(button.disabled).toBe(false);
       onError.mockClear();
     }
+  } finally {
+    act(() => root.unmount());
+    div.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("asks the system for accessibility once, then leads to System Settings", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  const initial: NotificationSettings = {permission: "granted", microphone: "granted", accessibility: "notDetermined", needsYou: true, done: true};
+  const read = vi.spyOn(api, "notificationSettings").mockResolvedValue(initial);
+  const request = vi.spyOn(api, "requestSystemPermission").mockResolvedValue("denied");
+  const settings = vi.spyOn(api, "openSystemSettings").mockResolvedValue(undefined);
+  try {
+    await act(async () => root.render(<Notifications onError={vi.fn()} />));
+    const button = () => div.querySelector<HTMLButtonElement>('button[aria-describedby="access-accessibility"]')!;
+    read.mockResolvedValue({ ...initial, accessibility: "denied" });
+    await act(async () => button().click());
+    expect(request).toHaveBeenCalledWith("accessibility");
+    expect(div.querySelector("#access-accessibility .access-off")).not.toBeNull();
+    await act(async () => button().click());
+    expect(settings).toHaveBeenCalledWith("accessibility");
+    expect(request).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
     div.remove();

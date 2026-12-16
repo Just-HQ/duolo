@@ -44,7 +44,7 @@ irm "$site/install.ps1" | iex
 
 **即将支持：** winget 和 apt 软件源。
 
-还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli)、[Antigravity](https://antigravity.google/docs/cli)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[GitHub Copilot](https://github.com/github/copilot-cli)、[Qwen Code](https://github.com/QwenLM/qwen-code)、[DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/)、[Hermes](https://hermes-agent.nousresearch.com/docs/)、[Kimi Code](https://www.kimi.com/code)、[Kilo Code](https://kilo.ai/docs/cli)、[goose](https://goose-docs.ai)、[CodeBuddy](https://www.codebuddy.ai/cli)、[Cline](https://docs.cline.bot/cline-cli/overview)。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
+还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli)、[Antigravity](https://antigravity.google/docs/cli)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[GitHub Copilot](https://github.com/github/copilot-cli)、[Qwen Code](https://github.com/QwenLM/qwen-code)、[DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/)、[Hermes](https://hermes-agent.nousresearch.com/docs/)、[Kimi Code](https://www.kimi.com/code)、[Kilo Code](https://kilo.ai/docs/cli)、[goose](https://goose-docs.ai)、[CodeBuddy](https://www.codebuddy.ai/cli)、[Cline](https://docs.cline.bot/cline-cli/overview)。Cursor CLI、Droid、Kiro、Qoder CLI（及 Qoder CLI CN）、Auggie、Devin、Amp、Aider、Crush、OpenClaude、oh-my-pi、MiMo Code、MiniMax Code、Mistral Vibe、Muse Code、Rovo Dev、Command Code、Continue、Codebuff、Freebuff、Ante、Autohand、Prime Agent、Reasonix、jcode 和 OpenClaw 也是内置的，属于基础支持：Duolo 负责启动、把第一句话交给它、设置权限；状态取自它自己的报告，或者终端标题里的转圈。列表外的命令行 Agent 在「设置 → Agent → 添加 Agent」里加，[ACP Registry](https://agentclientprotocol.com/get-started/registry) 里的 Agent 在那里点一下就能加。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
 
 <details>
 <summary><b>各 Agent 的安装命令，以及从源码构建</b></summary>
@@ -83,8 +83,8 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 
 ### Agent
 
-- **原生 CLI 嵌入**：右侧就是 Agent 本身（Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode、Grok 等十多种），Duolo 不改变它们的任何行为，每个任务都可以换。
-- **终端或聊天**：Claude Code、Codex 和支持 ACP 协议的 Agent（OpenCode、Grok、Antigravity、Gemini CLI、GitHub Copilot、Qwen Code、DeepSeek Harness、Hermes、Kimi Code、Kilo Code、goose、CodeBuddy 和 Cline）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务顶栏的图标上切换，接着同一个会话；新任务沿用上次的选择。
+- **原生 CLI 嵌入**：右侧就是 Agent 本身（Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok 等四十多种），Duolo 不改变它们的任何行为，每个任务都可以换。
+- **终端或聊天**：Claude Code、Codex 和支持 ACP 协议的 Agent（OpenCode、Grok、Antigravity、Gemini CLI、GitHub Copilot、Qwen Code、DeepSeek Harness、Hermes、Kimi Code、Kilo Code、goose、CodeBuddy、Cline、Cursor CLI、Droid、Kiro、Qoder CLI 和 Auggie）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务顶栏的图标上切换，接着同一个会话；新任务沿用上次的选择。
 - **交给另一个 Agent**：点任务顶栏的"交给…"（或者在侧边栏右键任务），选择由谁在同一个文件夹里接力，或者分出新任务接着做。分出的新任务把现在的代码（包括没提交的改动）复制到自己的分支，原来的 Agent 继续做原任务，两边并行。不管哪种，新的 Agent 都会拿到需求、最近的对话和你补充的一句话，并先看一遍现在的改动。一天之内换回原来的 Agent，它会接着自己原来的会话，并被告知这期间发生了什么。命令行用 `duolo handoff <任务> --to codex [--fork] [补充的话]`。终端界面里按 `t`。
 - **启动时不停下来问**：在任务里启动 Agent 之前，Duolo 先在 Claude Code（`~/.claude.json`）和 Codex（`~/.codex/config.toml`，按仓库记）里把这个文件夹记为已信任，并关掉它们启动时的升级提示，它们就不会停下来问。Claude 的那一项在任务关闭时删掉。
 - **会话恢复**：重新打开任务时按会话编号接着这个 Agent 自己的那次会话（`claude --resume <id>` / `codex resume <id>`）；没有可恢复的会话时带着原始需求重新开始。
@@ -182,7 +182,7 @@ organize = false   # 让服务器整理口头语和改口（默认不整理）
 
 ### 接入别的 Agent
 
-每种 Agent 都是一个插件：一份说明怎么启动、恢复、审阅它的 `agent.toml`，放在 `~/.duolo/agents/<id>/`。写法见 [docs/agents.md](agents.md)。Agent 升级后 Duolo 怎么还能用（状态报告、不让启动对话框出现、版本检查、钩子）见 [docs/agent-compat.md](agent-compat.md)。
+「设置 → Agent」里的**添加 Agent**：填名字、打开它交互界面的命令、第一句话怎么给（准备好后输入、作为最后一个参数、跟在 `--prompt=` 这样的选项后面），还可以填让它什么都不问的参数，以及聊天模式用的 ACP 命令（只填这一条的话，它只能在聊天模式下运行；两条都填的，对话在哪种模式里开始就留在哪种模式里）。加好后和内置的一样用；在那里加的也能在那里移除（文件夹移到 `~/.duolo/agents/.removed/` 留着）。**浏览 ACP Registry** 列出支持 Agent Client Protocol 的 Agent；点**添加**会把它适用于这个系统的程序下载到 `~/.duolo/acp/`（或者用 `npx`、`uvx` 运行，需要装好 Node.js 或 uv），之后它只在聊天模式下运行。Duolo 已经有的显示为"已经有了"。连着 WSL 或别的主机时，在这一页下面选加到哪里：主机有自己的 Agent，在它的项目里新建任务时列的是那台主机上的 Agent。聊天模式下的 Agent 要你先登录时，出错的地方会列出它给的登录方式：在终端里登录的会在 Duolo 的登录窗口里打开，登录完就可以接着聊；其余的由 Agent 自己登录，常常是在浏览器里。每种 Agent 都是一个插件：一份说明怎么启动、恢复、审阅它的 `agent.toml`，放在 `~/.duolo/agents/<id>/`，添加 Agent 写的就是它。写法见 [docs/agents.md](agents.md)。Agent 升级后 Duolo 怎么还能用（状态报告、不让启动对话框出现、版本检查、钩子）见 [docs/agent-compat.md](agent-compat.md)。
 
 ## 多语言
 

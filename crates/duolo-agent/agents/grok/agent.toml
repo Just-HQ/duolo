@@ -65,6 +65,8 @@ newline = "\n"
 # 聊天模式：`grok agent stdio` 用 ACP 对话，会话和终端里是同一套（--resume 用的编号）。
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "grok-build"
 args = ["agent", "stdio"]
 
 # 会话记录：~/.grok/sessions/<URL 编码的工作目录>/<会话编号>/chat_history.jsonl（可以用 GROK_HOME 换目录）。

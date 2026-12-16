@@ -9,6 +9,7 @@ import { api, type Check, type Task } from "../lib/api";
 import { agentOptions } from "../lib/agents";
 import { useEnvironment, type Environment } from "../lib/useEnvironment";
 import { ReviewPanel } from "./ReviewPanel";
+import { onSetupReady } from "../lib/setup";
 import { SetupDialog } from "./SetupDialog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -112,5 +113,50 @@ describe("SetupDialog", () => {
     const reviewers = [...document.querySelectorAll(".review-body .menu-item")].map((item) => item.textContent ?? "");
     expect(reviewers, "both independent reviewers are available").toHaveLength(2);
     expect(reviewers.some((name) => name.includes("Reviewer B"))).toBe(true);
+  });
+
+  // Signing in the way a task's chat offered: once done, that task's chat starts again, and no other task of the
+  // same agent hears of it.
+  it("starts only the chat that asked for signing in again", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const start = vi.spyOn(api, "setupStart").mockResolvedValue({ run: 3, account: null });
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    const checked = vi.spyOn(api, "environment");
+    const signIn = vi.spyOn(api, "chatSignIn").mockResolvedValue();
+    const ready = vi.fn();
+    const stop = onSetupReady(ready);
+    const option = agentOptions([agent("writer-agent", "Writer", true)])[0];
+    try {
+      root = createRoot(document.body.appendChild(document.createElement("div")));
+      act(() =>
+        root!.render(
+          <SetupDialog
+            agent={option}
+            step="chatLogin"
+            chat={{ task: 11, method: "pi_terminal_login" }}
+            checkEnv={async () => []}
+            onClose={() => {}}
+          />,
+        ),
+      );
+      await vi.waitFor(() => expect(start).toHaveBeenCalled());
+      expect(start.mock.calls[0][1]).toBe("chatLogin");
+      expect(start.mock.calls[0][6]).toEqual({ task: 11, method: "pi_terminal_login" });
+      await act(() => emit("setup-exit", { run: 3, success: true }));
+      await vi.waitFor(() => expect(signIn).toHaveBeenCalledWith(11, "pi_terminal_login"));
+      expect(signIn).toHaveBeenCalledTimes(1);
+      expect(ready).not.toHaveBeenCalled();
+      expect(checked).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain("You can go on with Writer in chat. If it still isn't signed in, it asks again.");
+      // Only the agent knows whether signing in worked.
+      expect(document.querySelector(".setup-title")?.textContent).toContain("Sign in to Writer");
+      // Closed while events are still mocked: it stops listening.
+      act(() => root!.unmount());
+      root = null;
+      await settle();
+    } finally {
+      stop();
+    }
   });
 });

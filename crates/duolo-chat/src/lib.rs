@@ -122,6 +122,27 @@ pub struct Spec {
     pub permission: Permission,
     /// Raised on every line the program writes, for whoever shows what the chat says (see `duolo_core::wake`).
     pub changes: Option<Arc<duolo_core::wake::Signal>>,
+    /// Signs in with this method of the agent's ([`Login::id`]) before the session opens (ACP's `authenticate`): the
+    /// agent does it itself, often in the browser.
+    pub authenticate: Option<String>,
+}
+
+/// A way the agent offers to sign in, when it refused to work until the user does (ACP's `authMethods`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Run in a terminal, where the user signs in; None: the agent does it when asked ([`Spec::authenticate`]).
+    pub terminal: Option<LoginCommand>,
+}
+
+/// The command a [`Login`] runs in a terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
 }
 
 /// An image sent with a message: what it is, and its file (see `duolo_core::Paths::image`).
@@ -342,6 +363,12 @@ struct Inner {
     permission: Permission,
     /// 最近一次出错（一轮对话失败）时 Agent 说的原因。
     error: Option<String>,
+    /// It refused to work until the user signs in: the ways it offers.
+    logins: Vec<Login>,
+    /// It stopped because the earlier session could not be picked up (`Spec::require_session`).
+    session_lost: bool,
+    /// Signing in on this process ([`Chat::sign_in`]): messages wait until it is done.
+    signing_in: bool,
     stderr: VecDeque<String>,
 }
 
@@ -525,6 +552,66 @@ impl Chat {
         inner.failed.clone().or_else(|| inner.error.clone()).or_else(|| failed.then(tail).flatten())
     }
 
+    /// It refused to work until the user signs in: the ways it offers; empty otherwise.
+    pub fn logins(&self) -> Vec<Login> {
+        self.link.inner().logins.clone()
+    }
+
+    /// Signs in on this process after a turn was refused for that, keeping its session: with the agent's method
+    /// `method` (ACP's `authenticate`, in the background), or, once signed in a terminal (`None`), by going on.
+    /// False when a new process should sign in instead: this one was refused before it had a session, or the user
+    /// signed in a terminal and a new process picks the session up again (and reads the new credentials for sure).
+    pub fn sign_in(&mut self, method: Option<&str>) -> bool {
+        if self.status() != Status::Idle || (method.is_none() && self.driver.picks_up()) {
+            return false;
+        }
+        let offered = {
+            let mut inner = self.link.inner();
+            inner.error = None;
+            inner.signing_in = method.is_some();
+            std::mem::take(&mut inner.logins)
+        };
+        // Messages waiting for the sign-in go on.
+        self.link.shared.wake.notify_all();
+        self.link.changed();
+        if let Some(method) = method {
+            let (link, driver, method) = (self.link.clone(), self.driver.clone(), method.to_string());
+            thread::spawn(move || {
+                let result = driver.authenticate(&link, &method);
+                let mut inner = link.inner();
+                // Not signed in: the ways to are offered again, and messages keep waiting for one that works.
+                let failed = match result {
+                    Ok(()) => false,
+                    // Shown with the ways to sign in again, so never empty.
+                    Err(Failure::Rejected(err)) => {
+                        let said = (!err.message.trim().is_empty()).then_some(err.message);
+                        inner.error = Some(said.unwrap_or_else(|| duolo_core::t("error.signInFailed")));
+                        true
+                    }
+                    Err(Failure::TimedOut) => {
+                        inner.error = Some(duolo_core::t("error.signInExpired"));
+                        true
+                    }
+                    // Gone: it says so as it exits.
+                    Err(Failure::Closed | Failure::SessionLost) => false,
+                };
+                if failed && inner.logins.is_empty() {
+                    inner.logins = offered;
+                }
+                inner.signing_in = failed && !inner.logins.is_empty();
+                drop(inner);
+                link.shared.wake.notify_all();
+                link.changed();
+            });
+        }
+        true
+    }
+
+    /// It stopped because the earlier session could not be picked up, without starting a new one.
+    pub fn session_lost(&self) -> bool {
+        self.link.inner().session_lost
+    }
+
     pub fn status(&mut self) -> Status {
         if let Some((code, success)) = self.poll_exit() {
             return Status::Exited { code, success };
@@ -540,7 +627,8 @@ impl Chat {
             Status::Asking
         } else if !inner.ready {
             Status::Starting
-        } else if inner.working || !inner.queue.is_empty() {
+        } else if inner.working || (!inner.queue.is_empty() && !inner.signing_in) {
+            // Messages waiting for a sign-in are not being worked on.
             Status::Working
         } else {
             Status::Idle
@@ -658,8 +746,10 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
                 if inner.closed {
                     return;
                 }
-                if let Some(message) = inner.queue.pop_front() {
-                    break message;
+                if !inner.signing_in {
+                    if let Some(message) = inner.queue.pop_front() {
+                        break message;
+                    }
                 }
                 inner = link.shared.wake.wait(inner).unwrap_or_else(|p| p.into_inner());
             }
@@ -675,6 +765,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             }
             inner.working = true;
             inner.error = None;
+            inner.logins.clear();
             inner.turn_end = None;
         }
         link.changed();
@@ -705,6 +796,14 @@ trait Driver: Send + Sync {
     fn interrupt(&self, link: &Link);
     /// 权限换了（[`Link::permission`] 已经是新的）：协议能改的告诉 Agent。改不了的只靠直接回答允许。
     fn set_permission(&self, _link: &Link, _permission: Permission) {}
+    /// Signs in with the agent's method `method` on this connection, waiting for it (ACP's `authenticate`).
+    fn authenticate(&self, _link: &Link, _method: &str) -> Result<(), Failure> {
+        Ok(())
+    }
+    /// A new process of the agent can pick its session up again.
+    fn picks_up(&self) -> bool {
+        true
+    }
 }
 
 /// 协议和共享的状态之间：读线程、流程线程、调用方都通过它改状态。
@@ -738,6 +837,12 @@ impl Link {
 
     fn session(&self) -> Option<String> {
         self.inner().session.clone()
+    }
+
+    /// The agent wants the user to sign in first, in one of these ways.
+    fn needs_login(&self, logins: &[Login]) {
+        self.inner().logins = logins.to_vec();
+        self.changed();
     }
 
     /// 协议报的错误类型。
@@ -864,6 +969,10 @@ impl Link {
                 Failure::Rejected(err) => err.message,
                 Failure::TimedOut => "timed out".into(),
                 Failure::Closed => String::new(),
+                Failure::SessionLost => {
+                    inner.session_lost = true;
+                    duolo_core::t("chat.sessionNotPickedUp")
+                }
             });
         }
         drop(inner);
@@ -899,6 +1008,5 @@ impl Recorder {
 
 /// Why a chat that had to continue an earlier session stopped (see [`Spec::require_session`]).
 pub(crate) fn not_picked_up() -> rpc::Failure {
-    let message = duolo_core::t("chat.sessionNotPickedUp");
-    rpc::Failure::Rejected(rpc::RpcError { code: 0, message })
+    rpc::Failure::SessionLost
 }

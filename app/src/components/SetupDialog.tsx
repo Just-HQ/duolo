@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { CircleCheck, TriangleAlert } from "lucide-react";
 
-import { useT } from "../i18n";
+import { errorMessage, useT } from "../i18n";
 import { api, type Check, type SetupStep } from "../lib/api";
 import { agentOptions, firstSetupStep, type AgentOption } from "../lib/agents";
 import { notifySetupReady } from "../lib/setup";
@@ -20,6 +20,7 @@ const TITLE = {
   install: "setup.installTitle",
   update: "setup.updateTitle",
   login: "setup.signInTitle",
+  chatLogin: "setup.signInTitle",
 } as const satisfies Record<SetupStep, string>;
 
 /**
@@ -31,6 +32,7 @@ export function SetupDialog({
   agent,
   account,
   step,
+  chat,
   checkEnv,
   onClose: close,
 }: {
@@ -39,6 +41,8 @@ export function SetupDialog({
   account?: string;
   /** 从哪一步开始；没给时按现状决定。 */
   step?: SetupStep;
+  /** With `chatLogin`: the task whose chat-mode writer offered the sign-in method `method`. */
+  chat?: { task: number; method: string };
   /** Checks the environment again after each step, through the app's check so a later one isn't undone (null when it failed). */
   checkEnv(): Promise<Check[] | null>;
   onClose(): void;
@@ -93,7 +97,9 @@ export function SetupDialog({
       if (e.payload.run === runId) finish(e.payload.success);
     });
     void exited
-      .then(() => api.setupStart(agent.id, step, target.current, term.rows, term.cols, (bytes) => term.write(bytes)))
+      .then(() =>
+        api.setupStart(agent.id, step, target.current, term.rows, term.cols, (bytes) => term.write(bytes), chat),
+      )
       .then((started) => {
         runId = started.run;
         if (started.account) target.current = added.current = started.account;
@@ -123,6 +129,18 @@ export function SetupDialog({
 
   /** 一步结束：重新检查环境，决定下一步。 */
   const next = async (finished: SetupStep, success: boolean) => {
+    // Signed in the way the chat offered: that task's chat starts again (also when it sits idle, refused a turn),
+    // and no other; whether it worked shows there.
+    if (finished === "chatLogin") {
+      if (!success || !chat) return setPhase({ kind: "failed", why: t("setup.failed") });
+      try {
+        await api.chatSignIn(chat.task, chat.method);
+        setPhase({ kind: "done" });
+      } catch (err) {
+        setPhase({ kind: "failed", why: errorMessage(t, err) });
+      }
+      return;
+    }
     const env = await checkEnv();
     const fresh = env && agentOptions(env).find((a) => a.id === agent.id);
     if (!success) return setPhase({ kind: "failed", why: t("setup.failed") });
@@ -160,7 +178,8 @@ export function SetupDialog({
 
   const adding = account === "new";
   const title =
-    phase.kind === "done"
+    // Duolo only knows the agent's own sign-in ended, not that it worked: keep the step's title.
+    phase.kind === "done" && run.step !== "chatLogin"
       ? t(adding ? "account.added" : "setup.ready", { agent: agent.name })
       : t(adding ? "account.addTitle" : TITLE[run.step], { agent: agent.name });
   const hint = adding
@@ -169,6 +188,7 @@ export function SetupDialog({
         install: t("setup.installHint", { command: agent.install }),
         update: t("setup.updateHint", { agent: agent.name }),
         login: t("setup.signInHint", { agent: agent.name }),
+        chatLogin: t("setup.chatLoginHint", { agent: agent.name }),
       }[run.step];
 
   return (
@@ -183,7 +203,10 @@ export function SetupDialog({
         {phase.kind === "done" && (
           <p className="setup-result">
             <CircleCheck size={15} strokeWidth={1.75} className="ok" />
-            {t(account === undefined ? "setup.readyBody" : "account.addedBody", { agent: agent.name })}
+            {t(
+              run.step === "chatLogin" ? "setup.chatLoginDone" : account === undefined ? "setup.readyBody" : "account.addedBody",
+              { agent: agent.name },
+            )}
           </p>
         )}
         {phase.kind === "failed" && (

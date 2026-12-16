@@ -377,6 +377,23 @@ pub struct FindingReplyView {
     pub at: u64,
 }
 
+/// A way a chat-mode agent offers to sign in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Run in a terminal (`api.setupStart` with `chatLogin`); else the agent does it (`api.chatSignIn`).
+    pub terminal: bool,
+}
+
+impl From<duolo_engine::Login> for LoginView {
+    fn from(login: duolo_engine::Login) -> Self {
+        Self { id: login.id, name: login.name, description: login.description, terminal: login.terminal.is_some() }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentView {
@@ -389,12 +406,20 @@ pub struct AgentView {
     pub session: Option<u64>,
     /// 在哪里运行：`terminal`（它自己的命令行）或 `chat`（界面自己画对话）。
     pub surface: &'static str,
-    /// 这种 Agent 能不能在聊天模式下运行。
+    /// It can switch between its terminal and chat mode (an agent that runs only in chat mode can't).
     pub chat: bool,
     /// 聊天模式下正在写的话、在想、在用的工具。
     pub draft: Option<DraftView>,
     /// 聊天模式下出错的原因（Agent 自己说的，不翻译）。
     pub error: Option<String>,
+    /// Chat mode was refused until the user signs in: the ways the agent offers (names in its own words). Left out
+    /// when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<LoginView>,
+    /// Chat mode stopped because it could not pick its earlier session up: the user may start a new conversation
+    /// (`chat_new_session`). Left out otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub session_lost: bool,
     /// 运行项目初始化命令的终端。
     pub setup: bool,
     /// 初始化命令还没运行（界面打开任务时打开终端面板，一挂上就运行）。
@@ -723,6 +748,10 @@ pub struct PluginView {
     pub permissions: Vec<Permission>,
     /// 聊天模式下能选的权限。
     pub chat_permissions: Vec<Permission>,
+    /// Added in Settings → Agents, so it can be removed there.
+    pub custom: bool,
+    /// Runs only in chat mode: an ACP agent without a terminal interface.
+    pub chat_only: bool,
 }
 
 impl From<&Plugin> for PluginView {
@@ -738,6 +767,8 @@ impl From<&Plugin> for PluginView {
             accounts: plugin.account_env().is_some(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),
+            custom: plugin.is_custom(),
+            chat_only: plugin.chat_only(),
         }
     }
 }
@@ -1084,9 +1115,13 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
                 Surface::Terminal => "terminal",
                 Surface::Chat => "chat",
             },
-            chat: agent.role == AgentRole::Writer && engine.supports_chat(&agent.kind),
+            chat: agent.role == AgentRole::Writer
+                && engine.supports_chat(&agent.kind)
+                && !engine.chat_only(&agent.kind),
             draft: engine.chat_draft(task.key(agent.id)).map(Into::into),
             error: engine.chat_error(task.key(agent.id)),
+            logins: engine.chat_logins(task.key(agent.id)).into_iter().map(Into::into).collect(),
+            session_lost: engine.chat_session_lost(task.key(agent.id)),
             setup: agent.setup,
             setup_pending: agent.setup && !agent.launched,
             early_exit: engine.early_exit(task.key(agent.id)),
@@ -1110,8 +1145,10 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             finished_at: r.finished_at * 1000,
         });
         // Waiting out a usage limit or failed to start after switching accounts: the agent may sit idle meanwhile, but
-        // the task waits for the user (docs/design/task-accounts.md).
-        if engine.quota_wait(task.id).is_some() || engine.restart_failed(task.id).is_some() {
+        // the task waits for the user (docs/design/task-accounts.md). So when its chat was refused until the user
+        // signs in: it did not crash.
+        let signing_in = writer.is_some_and(|key| !engine.chat_logins(key).is_empty());
+        if engine.quota_wait(task.id).is_some() || engine.restart_failed(task.id).is_some() || signing_in {
             TaskState::NeedsYou
         } else {
             TaskState::of(code, engine.review_started_at(task.id).is_some(), review, since)
@@ -1646,6 +1683,52 @@ mod tests {
     fn perf_baseline() {
         let now = measure_snapshot_loop(30, 20, 300);
         crate::perf::report("snapshot loop, 30 projects × 20 tasks", &now);
+    }
+
+    /// A chat refused until the user signs in: the task needs them, with the agent's ways to sign in; it did not crash.
+    #[test]
+    fn a_chat_refused_for_signing_in_needs_you() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join("home"));
+        let fake = paths.root().join("agents/fake");
+        std::fs::create_dir_all(&fake).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../duolo-chat/tests/fixtures/pi-acp-0.0.36-signed-out.txt");
+        let manifest = format!(
+            "schema = 1\nid = \"fake\"\nname = \"Fake\"\ncommand = {:?}\n[chat]\nprotocol = \"acp\"\n\
+             args = [\"plugins::workflow::recorded_agent\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
+             env = {{ {} = {:?} }}",
+            std::env::current_exe().unwrap().display().to_string(),
+            duolo_chat::testing::FIXTURE_ENV,
+            fixture.display().to_string(),
+        );
+        std::fs::write(fake.join("agent.toml"), manifest).unwrap();
+        let mut engine = duolo_engine::Engine::open(paths).unwrap();
+        let project_dir = dir.path().join("project");
+        std::fs::create_dir(&project_dir).unwrap();
+        let project = engine.add_project(&project_dir).unwrap();
+        let opts = duolo_engine::TaskOptions {
+            writer: Some(duolo_core::AgentKind("fake".into())),
+            surface: Some(duolo_core::Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "hi", &opts).unwrap();
+        let writer = engine.state().task(task).unwrap().agent_with_role(AgentRole::Writer).unwrap().id;
+        engine.start_agent(duolo_core::AgentKey { task, agent: writer }).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let view = loop {
+            engine.sync();
+            let snapshot = snapshot(&mut engine, false);
+            let view = snapshot.projects.into_iter().flat_map(|p| p.tasks).find(|t| t.id == task.0).unwrap();
+            if !view.agents[0].logins.is_empty() {
+                break view;
+            }
+            assert!(std::time::Instant::now() < deadline, "not refused: {:?}", view.agents[0]);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert_eq!(view.state, TaskState::NeedsYou);
+        assert_eq!(view.agents[0].logins[0].id, "pi_terminal_login");
+        engine.shutdown();
     }
 
     /// The snapshot the UI gets for a fixed state: two tasks, one forked from the other and run in place, with the

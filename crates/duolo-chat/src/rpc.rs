@@ -22,6 +22,8 @@ pub(crate) enum Failure {
     Closed,
     TimedOut,
     Rejected(RpcError),
+    /// Only the earlier session would do, and it could not be picked up (`Spec::require_session`).
+    SessionLost,
 }
 
 type Reply = Result<Value, RpcError>;

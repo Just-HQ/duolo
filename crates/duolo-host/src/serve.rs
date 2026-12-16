@@ -76,7 +76,13 @@ fn shut_down(host: &HostState) {
 
 fn handle(host: &HostState, out: &Arc<Out>, method: &str, params: Value) -> Result<Value, Error> {
     match method {
-        "hello" => Ok(serde_json::to_value(Hello::current()).map_err(anyhow::Error::from)?),
+        "hello" => {
+            // The desktop's language, also for a host whose own settings or system say another.
+            if let Some(locale) = params["locale"].as_str() {
+                commands::set_locale(host, locale.to_string())?;
+            }
+            Ok(serde_json::to_value(Hello::current()).map_err(anyhow::Error::from)?)
+        }
         "snapshot" => {
             let by_recent = projects_by_recent(host);
             Ok(serde_json::to_value(crate::view::snapshot(&mut host.engine(), by_recent))

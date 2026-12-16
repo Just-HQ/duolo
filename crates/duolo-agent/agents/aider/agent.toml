@@ -1,0 +1,30 @@
+# Aider (`aider`), in its chat.
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "aider"
+name = "Aider"
+command = "aider"
+icon_color = "#14b014"
+
+[install]
+default = "curl -LsSf https://aider.chat/install.sh | sh"
+windows = "irm https://aider.chat/install.ps1 | iex"
+bin_dirs = ["~/.local/bin"]
+
+[start]
+# Asking to add .aider* to .gitignore, or to show what is new, would take the first message as an answer.
+always_args = ["--no-gitignore", "--no-check-update", "--no-show-release-notes"]
+# --message would run it once and exit.
+prompt = "paste"
+# Its chat history is kept in the folder it runs in, and each task has its own.
+resume_args = ["--restore-chat-history"]
+
+[permissions]
+full = ["--yes-always"]
+
+[keys]
+interrupt = "\u0003"

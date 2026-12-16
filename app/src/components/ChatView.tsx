@@ -3,8 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowUp, ChevronDown, ChevronRight, FilePen, FileText, Globe, ImagePlus, Mic, Plus, RefreshCw, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
 
-import { errorMessage, useT } from "../i18n";
-import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
+import { errorCode, errorMessage, useT } from "../i18n";
+import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
+import { requestChatLogin } from "../lib/setup";
+import { taskOn } from "../lib/hosts";
 import { BotHome, type BotContext } from "./Bot";
 import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
@@ -29,6 +31,8 @@ interface Props {
   setVoiceTarget(target: VoiceTarget | null): void;
   /** Duolo Bot's chat: a plain chat; what waits for you is in its side panel, reached from the entry above the input. */
   bot?: BotContext;
+  /** Hands the task to another agent (offered when this one was removed). */
+  onHandoff?(): void;
   onError(err: unknown): void;
 }
 
@@ -59,7 +63,7 @@ function fold(items: Item[]): Entry[] {
  * 聊天模式下的任务页：对话由 Duolo 自己画（事件流），下面是输入框。和终端里是同一个会话，可以随时切回去。
  * 正在写的话、在用的工具来自快照（`agent.draft`），写完后变成事件。
  */
-export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: Props) {
+export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, onError }: Props) {
   const t = useT();
   const talkKey = useTalkKey();
   const { items, earlier } = useTimeline(task.id);
@@ -99,6 +103,8 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
   }, [!!bot]);
   // 启动没成功的原因，见 TaskView 的 AgentTerminal。
   const [failure, setFailure] = useState<string | null>(null);
+  // It failed to start because the user removed this agent (Settings): starting it again won't help.
+  const [gone, setGone] = useState(false);
   const ref = { task: task.id, agent: agent.id };
   const launchSettings = useLaunchSettings();
   const running = agent.status === "running";
@@ -110,11 +116,35 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
     try {
       await api.startAgent(ref);
     } catch (err) {
+      setGone(errorCode(err) === "unknownAgent");
       setFailure(errorMessage(t, err));
     } finally {
       setStarting(false);
     }
   }, [task.id, agent.id, t]);
+
+  // An older host (`duolo serve`) doesn't send them.
+  const logins = agent.logins ?? [];
+  // A task on another computer: a way run in a terminal is done there (the setup window's terminal is this
+  // computer's); the chat then starts again from here.
+  const remote = taskOn(task.id) !== null;
+  const signIn = (login: AgentLogin) => {
+    // The setup window starts the chat again once signed in (`chatSignIn`), this task's only.
+    if (login.terminal && !remote) return requestChatLogin(agent.kind, task.id, login.id);
+    setStarting(true);
+    api
+      .chatSignIn(task.id, login.id)
+      .catch((err: unknown) => setFailure(errorMessage(t, err)))
+      .finally(() => setStarting(false));
+  };
+
+  const newSession = () => {
+    setStarting(true);
+    api
+      .chatNewSession(task.id)
+      .catch((err: unknown) => setFailure(errorMessage(t, err)))
+      .finally(() => setStarting(false));
+  };
 
   // 别处启动了它（或者已经跑起来了），之前的失败就不算了。
   useEffect(() => {
@@ -347,6 +377,35 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             <div className="chat-error">
               <div className="chat-error-title">{t("chat.agentError", { agent: agent.name })}</div>
               <div className="chat-error-detail">{agent.error}</div>
+              {logins.length > 0 && (
+                <div className="chat-error-actions">
+                  {logins
+                    .filter((login) => !(remote && login.terminal))
+                    .map((login) => (
+                      <button
+                        key={login.id}
+                        className="btn small"
+                        title={login.description || undefined}
+                        disabled={starting}
+                        onClick={() => signIn(login)}
+                      >
+                        {t("chat.signIn", { method: login.name || login.id })}
+                      </button>
+                    ))}
+                </div>
+              )}
+              {remote && logins.some((login) => login.terminal) && (
+                <div className="chat-error-actions">
+                  <span className="grow">{t("chat.signInThere", { agent: agent.name })}</span>
+                  <button
+                    className="btn small"
+                    disabled={starting}
+                    onClick={() => signIn(logins.find((login) => login.terminal)!)}
+                  >
+                    {t("chat.signedInThere")}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -355,18 +414,38 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
       <div className="chat-composer" data-part="composer">
         {failure && !starting && agent.status === "not_started" && (
           <div className="chat-ended">
-            <span>{failure}</span>
-            <button className="btn" onClick={() => void start()}>
-              {t("task.retryStart")}
-            </button>
+            <span>{gone ? t("task.agentRemoved", { agent: agent.name }) : failure}</span>
+            {gone ? (
+              onHandoff && (
+                <button className="btn" onClick={onHandoff}>
+                  {t("handoff.button")}
+                </button>
+              )
+            ) : (
+              <button className="btn" onClick={() => void start()}>
+                {t("task.retryStart")}
+              </button>
+            )}
           </div>
         )}
         {ended && (
           <div className="chat-ended">
-            <span>{t(agent.status === "failed" ? "task.agentFailed" : "task.agentExited", { agent: agent.name })}</span>
-            <button className="btn" onClick={() => void start()} disabled={starting}>
-              {t("task.resume")}
-            </button>
+            <span>
+              {t(
+                logins.length > 0 ? "chat.signInFirst" : agent.status === "failed" ? "task.agentFailed" : "task.agentExited",
+                { agent: agent.name },
+              )}
+            </span>
+            {agent.sessionLost ? (
+              // Starting it again would fail the same way: the way on is a new conversation, when the user says so.
+              <button className="btn" onClick={newSession} disabled={starting}>
+                {t("chat.newConversation")}
+              </button>
+            ) : (
+              <button className="btn" onClick={() => void start()} disabled={starting}>
+                {t("task.resume")}
+              </button>
+            )}
           </div>
         )}
         {bot && pending > 0 && !panel.open && (

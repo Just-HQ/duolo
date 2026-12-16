@@ -9,6 +9,11 @@ function onHostOf<T>(task: number | undefined, cmd: string, args: Record<string,
   return on ? hostCall<T>(on.host, cmd, args) : invokeLocal<T>(cmd, args);
 }
 
+/** A host command on `host`, or on this computer without one. */
+function onHost<T>(host: string | undefined, cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  return host ? hostCall<T>(host, cmd, args) : invokeLocal<T>(cmd, args);
+}
+
 /** Every command goes through here: one for a remote task or project goes to its host (`hosts.ts`). */
 function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return (route(cmd, args) as Promise<T> | null) ?? invokeLocal<T>(cmd, args);
@@ -1276,13 +1281,16 @@ export const api = {
   projectsHome: () => invoke<string>("projects_home"),
   createProjectFolder: (name: string, parent: string | null) =>
     invoke<string>("create_project_folder", { name, parent }),
-  agentPlugins: () => invoke<AgentPlugin[]>("agent_plugins"),
-  addAgent: (agent: CustomAgent) => invoke<string>("add_agent", { agent }),
-  removeAgent: (agent: string) => invoke<void>("remove_agent", { agent }),
+  /** The agents on `host`, or on this computer without one. So are the agent commands below. */
+  agentPlugins: (host?: string) => onHost<AgentPlugin[]>(host, "agent_plugins"),
+  /** A remote host's agents, checked there (this computer's come with `environment`). */
+  agentChecks: (host: string) => hostCall<Check[]>(host, "agent_checks"),
+  addAgent: (agent: CustomAgent, host?: string) => onHost<string>(host, "add_agent", { agent }),
+  removeAgent: (agent: string, host?: string) => onHost<void>(host, "remove_agent", { agent }),
   /** The ACP Registry's agents; reads the network. */
-  acpRegistry: () => invoke<AcpListing[]>("acp_registry"),
+  acpRegistry: (host?: string) => onHost<AcpListing[]>(host, "acp_registry"),
   /** Adds an ACP Registry agent (downloading its build); returns its id. */
-  addAcpAgent: (id: string) => invoke<string>("add_acp_agent", { id }),
+  addAcpAgent: (id: string, host?: string) => onHost<string>(host, "add_acp_agent", { id }),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (theme: string, themeLight: string, themeDark: string) =>
     invoke<void>("set_appearance", { theme, themeLight, themeDark }),

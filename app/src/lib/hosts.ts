@@ -149,6 +149,13 @@ function hostsChanged() {
   watchers.forEach((watch) => watch());
 }
 
+/** Calls `watch` whenever a host is added or its status changes; returns how to stop. */
+export function watchHosts(watch: () => void): () => void {
+  watchers.add(watch);
+  watch();
+  return () => void watchers.delete(watch);
+}
+
 /** The remote hosts and their statuses, kept up to date. */
 export function useHosts(): HostInfo[] {
   const [list, setList] = useState(hosts);

@@ -1,24 +1,63 @@
 // Agent plugins: names and icons. Loaded before the UI shows, and again when the user adds or removes an agent of
-// their own in Settings → Agents.
+// their own in Settings → Agents. A remote host has agents of its own: those are loaded when it connects.
 
 import { useSyncExternalStore } from "react";
 
-import { api, type AgentPlugin } from "./api";
+import { api, type AgentPlugin, type Check } from "./api";
 
 import { bundledPluginEnabled } from "./bundledPlugins";
+import { hosts, watchHosts, type HostStatus } from "./hosts";
 
 const plugins = new Map<string, AgentPlugin>();
+/** Each remote host's agents, and their checks there (null until they are back). */
+const onHosts = new Map<string, { plugins: Map<string, AgentPlugin>; checks: Check[] | null }>();
 let revision = 0;
 const listeners = new Set<() => void>();
+
+function changed() {
+  revision += 1;
+  listeners.forEach((notify) => notify());
+}
 
 /** Fetches the plugin list. Without it icons show initials, nothing else is affected. */
 export async function loadPlugins() {
   const list = await api.agentPlugins();
   plugins.clear();
   for (const plugin of list) plugins.set(plugin.id, plugin);
-  revision += 1;
-  listeners.forEach((notify) => notify());
+  changed();
 }
+
+/** Fetches a remote host's agents, then checks them there (a few seconds: each one's `--version`). */
+export async function loadHostAgents(host: string) {
+  const list = await api.agentPlugins(host);
+  const known = onHosts.get(host);
+  onHosts.set(host, { plugins: new Map(list.map((p) => [p.id, p])), checks: known?.checks ?? null });
+  changed();
+  // Setting an agent up in one click (installing, signing in) runs on this computer: there the command is shown.
+  const checks = (await api.agentChecks(host)).map((c) => ({ ...c, canInstall: false, canUpdate: false, canSignIn: false }));
+  onHosts.set(host, { plugins: onHosts.get(host)!.plugins, checks });
+  changed();
+}
+
+/** Loads each remote host's agents when it connects (again); returns how to stop. */
+export function followHostAgents(): () => void {
+  const loaded = new Map<string, HostStatus>();
+  return watchHosts(() => {
+    for (const host of hosts()) {
+      if (host.status.state !== "connected" || loaded.get(host.id) === host.status) continue;
+      loaded.set(host.id, host.status);
+      loadHostAgents(host.id).catch((err) => console.error(`${host.id}: agents`, err));
+    }
+  });
+}
+
+/** The agents on `host`, or on this computer without one. */
+export const pluginsOn = (host?: string) =>
+  host ? [...(onHosts.get(host)?.plugins.values() ?? [])] : [...plugins.values()];
+
+/** The agent checks on `host` (null until known), or `local` (this computer's) without one. */
+export const checksOn = (host: string | undefined, local: Check[] | null) =>
+  host ? (onHosts.get(host)?.checks ?? null) : local;
 
 /** Changes whenever the list was loaded again: a dependency for what is computed from it. */
 export function usePluginsRevision() {
@@ -31,7 +70,9 @@ export function usePluginsRevision() {
   );
 }
 
-export const pluginOf = (id: string) => plugins.get(id);
+/** This computer's plugin of an agent, or else a remote host's (an agent added only there). */
+export const pluginOf = (id: string) =>
+  plugins.get(id) ?? [...onHosts.values()].map((on) => on.plugins.get(id)).find(Boolean);
 
 /** The built-in plugins that declare the loaded agents (an agent's `package`). */
 export function agentPackages(): string[] {
@@ -39,7 +80,7 @@ export function agentPackages(): string[] {
 }
 
 export function agentEnabled(id: string) {
-  const packageId = plugins.get(id)?.package;
+  const packageId = pluginOf(id)?.package;
   return !packageId || bundledPluginEnabled(packageId);
 }
 
@@ -47,4 +88,4 @@ export function agentEnabled(id: string) {
 export const allPlugins = () => [...plugins.values()];
 
 /** 显示名；插件已经不在了时用 id，首字母大写。 */
-export const pluginName = (id: string) => plugins.get(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
+export const pluginName = (id: string) => pluginOf(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);

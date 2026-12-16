@@ -254,6 +254,41 @@ host_commands! {
         Ok(projects_dir().display().to_string())
     }
 
+    /// The agents on this host: names, icons and what each can do.
+    fn agent_plugins(host) -> Vec<view::PluginView> {
+        Ok(host.engine().agents().iter().map(Into::into).collect())
+    }
+
+    /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).
+    fn agent_checks(host) -> Vec<view::CheckView> {
+        let (config, agents) = {
+            let engine = host.engine();
+            (engine.config().clone(), engine.available_agents())
+        };
+        let checks = duolo_engine::check_environment(&config, &agents);
+        Ok(checks.into_iter().filter(|c| c.kind == duolo_engine::CheckKind::Agent).map(Into::into).collect())
+    }
+
+    /// Settings → Agents: adds an agent of the user's own on this host; returns its id.
+    fn add_agent(host, agent: duolo_engine::CustomAgent) -> String {
+        Ok(host.engine().add_agent(&agent)?.0)
+    }
+
+    /// Settings → Agents: the agents in the ACP Registry, those for this host's system marked. Reads the network.
+    fn acp_registry(host) -> Vec<duolo_engine::acp_registry::Listing> {
+        ops::acp_registry(&host.engine)
+    }
+
+    /// Settings → Agents: adds an agent from the ACP Registry, downloading its build for this host; returns its id.
+    fn add_acp_agent(host, id: String) -> String {
+        Ok(ops::add_acp_agent(&host.engine, &id)?.0)
+    }
+
+    /// Settings → Agents: removes an agent added there.
+    fn remove_agent(host, agent: String) -> () {
+        host.engine().remove_agent(&AgentKind(agent))
+    }
+
     /// An agent's accounts on this host and whether each is signed in (asked of each at once: it reads the keychain).
     fn agent_accounts(host, agent: String) -> Vec<view::AccountView> {
         crate::accounts::agent_accounts(host, &AgentKind(agent))
@@ -831,6 +866,27 @@ mod tests {
         // camelCase keys, as the UI sends them; a missing Option is None.
         let err = dispatch(&host, "file_diff", json!({ "task": 9, "from": "a", "to": "b", "path": "x" })).unwrap();
         assert!(err.unwrap_err().chain().any(|e| e.downcast_ref::<UserError>().is_some()));
+    }
+
+    /// Settings → Agents works on a remote host as on this computer: added there, listed with its checks, removed.
+    #[test]
+    fn agents_are_added_and_removed_on_the_host() {
+        let (dir, host) = host();
+        let agent =
+            json!({ "agent": { "name": "Toy", "command": "toy-agent-not-installed --tui", "prompt": "paste" } });
+        let id = dispatch(&host, "add_agent", agent).unwrap().unwrap();
+        assert_eq!(id, json!("toy"));
+        assert!(dir.path().join(".duolo/agents/toy/agent.toml").is_file());
+        let plugins = dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap();
+        let toy = plugins.as_array().unwrap().iter().find(|p| p["id"] == "toy").expect("listed");
+        assert_eq!(toy["custom"], json!(true));
+        let checks = dispatch(&host, "agent_checks", json!(null)).unwrap().unwrap();
+        let checks = checks.as_array().unwrap();
+        assert!(checks.iter().all(|c| c["kind"] == "agent"), "only agents: {checks:?}");
+        assert!(checks.iter().any(|c| c["agent"] == "toy" && c["ok"] == false));
+        dispatch(&host, "remove_agent", json!({ "agent": "toy" })).unwrap().unwrap();
+        let plugins = dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap();
+        assert!(!plugins.as_array().unwrap().iter().any(|p| p["id"] == "toy"));
     }
 
     #[test]

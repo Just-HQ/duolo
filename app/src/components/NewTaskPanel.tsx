@@ -51,7 +51,7 @@ import {
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { useModalFocus } from "../lib/modal";
-import { agentEnabled, pluginName, pluginOf } from "../lib/plugins";
+import { agentEnabled, checksOn, loadHostAgents, pluginName, pluginOf, usePluginsRevision } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 import { AgentList, CopyCommand, Popover } from "./AgentMenu";
 import { BranchMenu } from "./BranchMenu";
@@ -97,10 +97,14 @@ type Menu = "project" | "repo" | "base" | "writer" | "issue" | null;
  * 第二行是谁写谁审。什么都不写直接回车，就开一个空白任务。
  */
 export function NewTaskPanel(props: Props) {
-  const { snap, voice, setVoiceTarget, env, defaults, onCreate, onClose } = props;
+  const { snap, voice, setVoiceTarget, defaults, onCreate, onClose } = props;
   const t = useT();
   const talkKey = useTalkKey();
   const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
+  usePluginsRevision();
+  // A remote project's agents are those on its host, checked there.
+  const host = project ? projectOn(project)?.host : undefined;
+  const env = checksOn(host, props.env);
   const current = snap.projects.find((p) => p.id === project);
   const draftKey = current ? newTaskDraftKey(current) : null;
   // What was being written for this project when the panel last closed comes back.
@@ -594,7 +598,10 @@ export function NewTaskPanel(props: Props) {
         </div>
       </div>
       {noAgent ? (
-        <NoAgentNotice agents={agents} onRecheck={props.onRefreshEnv} />
+        <NoAgentNotice
+          agents={agents}
+          onRecheck={host ? () => void loadHostAgents(host).catch(() => {}) : props.onRefreshEnv}
+        />
       ) : (
         <SetupHint agents={agents} writer={choice.writer} />
       )}

@@ -364,34 +364,34 @@ pub async fn task_actions(app: AppHandle) -> Res<Vec<view::TaskActionView>> {
     blocking(app, |state| Ok(state.plugins.get().map(|host| host.task_actions()).unwrap_or_default())).await
 }
 
-/// 可用的 Agent 插件：名字和图标。
+/// The agents on this computer: names and icons.
 #[tauri::command]
-pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
-    state.engine().agents().iter().map(Into::into).collect()
+pub fn agent_plugins(state: State<'_, AppState>) -> Res<Vec<PluginView>> {
+    Ok(host::agent_plugins(&state.host)?)
 }
 
 /// Settings → Agents: adds an agent of the user's own; returns its id.
 #[tauri::command]
 pub fn add_agent(state: State<'_, AppState>, agent: duolo_engine::CustomAgent) -> Res<String> {
-    Ok(state.engine().add_agent(&agent)?.0)
+    Ok(host::add_agent(&state.host, agent)?)
 }
 
 /// Settings → Agents: the agents in the ACP Registry. Reads the network, so not under the engine lock.
 #[tauri::command]
 pub async fn acp_registry(app: AppHandle) -> Res<Vec<duolo_engine::acp_registry::Listing>> {
-    blocking(app, |state| duolo_engine::ops::acp_registry(&state.engine)).await
+    blocking(app, |state| host::acp_registry(&state.host)).await
 }
 
 /// Settings → Agents: adds an agent from the ACP Registry, downloading its build; returns its id.
 #[tauri::command]
 pub async fn add_acp_agent(app: AppHandle, id: String) -> Res<String> {
-    blocking(app, move |state| Ok(duolo_engine::ops::add_acp_agent(&state.engine, &id)?.0)).await
+    blocking(app, move |state| host::add_acp_agent(&state.host, id)).await
 }
 
 /// Settings → Agents: removes an agent added there.
 #[tauri::command]
 pub fn remove_agent(state: State<'_, AppState>, agent: String) -> Res<()> {
-    Ok(state.engine().remove_agent(&duolo_core::AgentKind(agent))?)
+    Ok(host::remove_agent(&state.host, agent)?)
 }
 
 /// Settings → Appearance: themes and the current choice. Reads plugin files, so not under the engine lock.

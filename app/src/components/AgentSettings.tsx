@@ -13,7 +13,8 @@ import {
   quotesClosed,
   saveLaunchSettings,
 } from "../lib/permissions";
-import { agentEnabled, allPlugins, loadPlugins, pluginOf, usePluginsRevision } from "../lib/plugins";
+import { useHosts } from "../lib/hosts";
+import { agentEnabled, allPlugins, loadHostAgents, loadPlugins, pluginsOn, usePluginsRevision } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 
 /**
@@ -26,6 +27,10 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
   const [open, setOpen] = useState<string | null>(null);
   usePluginsRevision();
   const agents = allPlugins().filter((p) => p.id !== "shell" && agentEnabled(p.id));
+  // Agents are added on this computer, or on a connected remote host (which has agents of its own).
+  const connected = useHosts().filter((h) => h.status.state === "connected");
+  const [where, setWhere] = useState<string | undefined>(undefined);
+  const host = connected.find((h) => h.id === where);
 
   useEffect(() => {
     loadLaunchSettings().then(setSettings, onError);
@@ -80,9 +85,66 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
           />
         ))}
       </div>
-      <AddAgent onAdded={(id) => setOpen(id)} onError={onError} />
-      <AcpRegistry onAdded={(id) => setOpen(id)} onError={onError} />
+      {connected.length > 0 && (
+        <>
+          <div className="settings-card">
+            <label className="settings-row">
+              <span className="grow">{t("agentSettings.addOn")}</span>
+              <select value={host?.id ?? ""} onChange={(e) => setWhere(e.target.value || undefined)}>
+                <option value="">{t("agentSettings.thisComputer")}</option>
+                {connected.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {host &&
+              pluginsOn(host.id)
+                .filter((p) => p.custom)
+                .map((p) => (
+                  <div key={p.id} className="settings-row">
+                    <AgentIcon kind={p.id} size={14} />
+                    <span className="grow">
+                      {p.name}
+                      <span className="settings-hint">{t("agentSettings.addedOn", { host: host.name })}</span>
+                    </span>
+                    <RemoveAgent agent={p.id} host={host.id} onError={onError} />
+                  </div>
+                ))}
+          </div>
+        </>
+      )}
+      <AddAgent key={`add-${host?.id ?? ""}`} host={host?.id} onAdded={(id) => !host && setOpen(id)} onError={onError} />
+      <AcpRegistry key={`acp-${host?.id ?? ""}`} host={host?.id} onAdded={(id) => !host && setOpen(id)} onError={onError} />
     </>
+  );
+}
+
+/** Loads the agents again where one was added or removed. */
+const reload = (host: string | undefined) => (host ? loadHostAgents(host) : loadPlugins());
+
+/** Removes an agent added in Settings, on a second click within a few seconds. */
+function RemoveAgent({ agent, host, onError }: { agent: string; host?: string; onError(err: unknown): void }) {
+  const t = useT();
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+  const remove = () => {
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    api.removeAgent(agent, host).then(() => reload(host)).catch(onError);
+  };
+  return (
+    <button className={`btn small${confirming ? " danger" : ""}`} onClick={remove}>
+      <Trash2 size={13} strokeWidth={1.75} />
+      {confirming ? t("agentSettings.removeConfirm") : t("agentSettings.remove")}
+    </button>
   );
 }
 
@@ -92,7 +154,7 @@ const NO_AGENT: CustomAgent = { name: "", command: "", prompt: "paste", promptFl
  * Adds a command-line or ACP agent Duolo has no adapter for (written to `~/.duolo/agents`, docs/agents.md). With only
  * an ACP command, it runs only in chat mode.
  */
-function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err: unknown): void }) {
+function AddAgent({ host, onAdded, onError }: { host?: string; onAdded(id: string): void; onError(err: unknown): void }) {
   const t = useT();
   const [draft, setDraft] = useState<CustomAgent | null>(null);
   const [busy, setBusy] = useState(false);
@@ -116,8 +178,8 @@ function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err
   const add = async () => {
     setBusy(true);
     try {
-      const id = await api.addAgent(draft);
-      await loadPlugins();
+      const id = await api.addAgent(draft, host);
+      await reload(host);
       setDraft(null);
       onAdded(id);
     } catch (err) {
@@ -208,16 +270,17 @@ function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err
  * Agents from the ACP Registry (agentclientprotocol.com), added with one click: each runs only in chat mode, its own
  * build downloaded for this system, or run through npx / uvx (`crates/duolo-engine/src/acp_registry.rs`).
  */
-function AcpRegistry({ onAdded, onError }: { onAdded(id: string): void; onError(err: unknown): void }) {
+function AcpRegistry({ host, onAdded, onError }: { host?: string; onAdded(id: string): void; onError(err: unknown): void }) {
   const t = useT();
   const [list, setList] = useState<AcpListing[] | "loading" | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   // What was added is gone once removed (here, below, or elsewhere): it can be added again.
   usePluginsRevision();
-  const addedAs = (entry: AcpListing) => (entry.added && pluginOf(entry.added) ? entry.added : null);
+  const addedAs = (entry: AcpListing) =>
+    entry.added && pluginsOn(host).some((p) => p.id === entry.added) ? entry.added : null;
   const browse = () => {
     setList("loading");
-    api.acpRegistry().then(setList, (err) => {
+    api.acpRegistry(host).then(setList, (err) => {
       setList(null);
       onError(err);
     });
@@ -235,8 +298,8 @@ function AcpRegistry({ onAdded, onError }: { onAdded(id: string): void; onError(
   const add = async (entry: AcpListing) => {
     setAdding(entry.id);
     try {
-      const id = await api.addAcpAgent(entry.id);
-      await loadPlugins();
+      const id = await api.addAcpAgent(entry.id, host);
+      await reload(host);
       setList((l) => (Array.isArray(l) ? l.map((e) => (e.id === entry.id ? { ...e, added: id } : e)) : l));
       onAdded(id);
     } catch (err) {
@@ -300,20 +363,6 @@ function AgentLaunch({
   onError(err: unknown): void;
 }) {
   const t = useT();
-  // Removing asks for a second click within a few seconds.
-  const [confirming, setConfirming] = useState(false);
-  useEffect(() => {
-    if (!confirming) return;
-    const timer = setTimeout(() => setConfirming(false), 4000);
-    return () => clearTimeout(timer);
-  }, [confirming]);
-  const remove = () => {
-    if (!confirming) {
-      setConfirming(true);
-      return;
-    }
-    api.removeAgent(agent).then(loadPlugins).catch(onError);
-  };
   // 编辑中的参数和环境变量，离开输入框时保存。
   const [args, setArgs] = useState(settings.agentArgs[agent] ?? "");
   const [env, setEnv] = useState(() => envText(settings.agentEnv[agent]));
@@ -419,10 +468,7 @@ function AgentLaunch({
           {custom && (
             <div className="settings-row">
               <span className="grow settings-hint">{t(chatOnly ? "agentSettings.customChatHint" : "agentSettings.customHint")}</span>
-              <button className={`btn small${confirming ? " danger" : ""}`} onClick={remove}>
-                <Trash2 size={13} strokeWidth={1.75} />
-                {confirming ? t("agentSettings.removeConfirm") : t("agentSettings.remove")}
-              </button>
+              <RemoveAgent agent={agent} onError={onError} />
             </div>
           )}
         </div>

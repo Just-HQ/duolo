@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 
 import "../styles.css";
 import { api, type AgentPlugin, type LaunchSettings } from "../lib/api";
+import { setHostStatus } from "../lib/hosts";
 import { loadPlugins } from "../lib/plugins";
 import { AgentSettings } from "./AgentSettings";
 
@@ -56,14 +57,14 @@ it("adds an agent of the user's own, lists it, and removes it on a second click"
       promptFlag: "",
       fullAccess: "--yolo",
       acp: "",
-    });
+    }, undefined);
     // Listed and opened, with a way to remove it that asks once more.
     expect(div.textContent).toContain("My Agent");
     const removeButton = page.getByRole("button", { name: "Remove" });
     await act(async () => (removeButton.element() as HTMLButtonElement).click());
     expect(remove).not.toHaveBeenCalled();
     await act(async () => (page.getByRole("button", { name: "Click again to remove" }).element() as HTMLButtonElement).click());
-    expect(remove).toHaveBeenCalledWith("my-agent");
+    expect(remove).toHaveBeenCalledWith("my-agent", undefined);
     expect(div.textContent).not.toContain("My Agent");
   } finally {
     act(() => root.unmount());
@@ -86,7 +87,7 @@ it("adds an agent that only speaks ACP, with no terminal options to fill in", as
     expect(div.textContent).not.toContain("First message");
     await userEvent.fill(page.getByPlaceholder("my-agent acp"), "junie --acp=true");
     await click(page.getByRole("button", { name: "Add", exact: true }).element());
-    expect(add).toHaveBeenCalledWith(expect.objectContaining({ name: "Junie", command: "", acp: "junie --acp=true" }));
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ name: "Junie", command: "", acp: "junie --acp=true" }), undefined);
   } finally {
     act(() => root.unmount());
     div.remove();
@@ -124,7 +125,7 @@ it("lists the ACP Registry, adds one of its agents, and can add it again once re
     const buttons = page.getByRole("button", { name: "Add", exact: true }).elements();
     expect(buttons).toHaveLength(1);
     await click(buttons[0]);
-    expect(add).toHaveBeenCalledWith("junie");
+    expect(add).toHaveBeenCalledWith("junie", undefined);
     expect(page.getByRole("button", { name: "Add", exact: true }).elements()).toHaveLength(0);
     // Removed (it was opened once added): it can be added again from the list still shown.
     await click(page.getByRole("button", { name: "Remove" }).element());
@@ -150,6 +151,45 @@ it("offers no terminal arguments for an agent that runs only in chat", async () 
     expect(div.textContent).not.toContain("Extra arguments");
     expect(div.textContent).toContain("It runs only in chat");
   } finally {
+    act(() => root.unmount());
+    div.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("adds and removes agents on a connected remote host, which has agents of its own", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
+  const onHost = { ...mine, id: "far-agent", name: "Far Agent" };
+  const plugins = vi.spyOn(api, "agentPlugins").mockImplementation(async (host) => (host ? [] : [mine]));
+  vi.spyOn(api, "agentChecks").mockResolvedValue([]);
+  const add = vi.spyOn(api, "addAgent").mockImplementation(async () => {
+    plugins.mockImplementation(async (host) => (host ? [onHost] : [mine]));
+    return onHost.id;
+  });
+  const remove = vi.spyOn(api, "removeAgent").mockImplementation(async () => {
+    plugins.mockImplementation(async (host) => (host ? [] : [mine]));
+  });
+  try {
+    await loadPlugins();
+    setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "connected", os: "linux", arch: "x86_64" } });
+    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    const where = page.getByRole("combobox", { name: "Add agents on" });
+    await act(async () => userEvent.selectOptions(where.element(), "wsl:Ubuntu"));
+    await click(page.getByRole("button", { name: "Add agent" }).element());
+    await userEvent.fill(page.getByPlaceholder("My Agent"), "Far Agent");
+    await userEvent.fill(page.getByPlaceholder("my-agent --tui"), "far --tui");
+    await click(page.getByRole("button", { name: "Add", exact: true }).element());
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ name: "Far Agent" }), "wsl:Ubuntu");
+    // Listed under the host, apart from this computer's agents, and removed there.
+    expect(div.textContent).toContain("Added on Ubuntu");
+    await click(page.getByRole("button", { name: "Remove" }).element());
+    await click(page.getByRole("button", { name: "Click again to remove" }).element());
+    expect(remove).toHaveBeenCalledWith("far-agent", "wsl:Ubuntu");
+    expect(div.textContent).not.toContain("Far Agent");
+  } finally {
+    setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "stopped" } });
     act(() => root.unmount());
     div.remove();
     vi.restoreAllMocks();

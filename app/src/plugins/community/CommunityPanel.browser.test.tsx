@@ -562,3 +562,107 @@ it("shows no one signed in once a sign-out ends, after the panel closed and open
   await signIn("bob@example.com");
   expect($<HTMLTextAreaElement>("textarea")!.value).toBe("");
 });
+
+it("drops a message sent and deleted before it was seen", async () => {
+  const fake = plugin(person("erin", "Erin"), {
+    // Deleted on ReadmeX's site meanwhile: the next look brings only that.
+    send: (a) => {
+      fake.sent.push(a as Record<string, string>);
+      fake.state.incoming = [message(5, "", { deleted: true, mine: true, clientId: String(a.clientId) })];
+      return { id: message(5, "").id, seq: 5 };
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Gone soon{Enter}");
+  await settle();
+  await lookNow();
+  expect($(".community-msg.is-pending")).toBeNull();
+});
+
+it("closes the sign-in form once someone is signed in, from an earlier panel's form", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  const fake = plugin(null, { signIn: (a) => (String(a.email).startsWith("bob") ? answered.then(() => undefined) : undefined) });
+  await show(fake.ctx);
+  await settle();
+  await signIn("bob@example.com");
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  await show(fake.ctx);
+  await settle();
+  await userEvent.click($<HTMLButtonElement>(".community-gate .btn")!);
+  await userEvent.type($("input[type=email]")!, "alice@example.com");
+  await act(async () => release());
+  await settle();
+  expect($(".community-signin")).toBeNull();
+  expect($("textarea")).not.toBeNull();
+});
+
+it("keeps a newer status over an older one that fails late", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  let fail = () => {};
+  const failed = new Promise<void>((_, reject) => (fail = () => reject({ code: "plain", message: "old status timed out" })));
+  failed.catch(() => {});
+  let asked = 0;
+  const fake = plugin(person("bob", "Bob"), {
+    signOut: () => answered.then(() => undefined),
+    // The reopened panel's first look is slow, and fails.
+    status: () => (++asked === 2 ? failed.then(() => undefined) : undefined),
+  });
+  await show(fake.ctx);
+  await settle();
+  await openSettings();
+  await userEvent.click(buttons(".community-settings .btn").find((b) => b.textContent === "Sign out")!);
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  await show(fake.ctx);
+  await act(async () => release());
+  await settle();
+  expect($(".community-gate")?.textContent).toContain("Sign in");
+  await act(async () => fail());
+  await settle();
+  expect(document.body.textContent).not.toContain("old status timed out");
+  expect($(".community-gate")?.textContent).toContain("Sign in");
+});
+
+it("doesn't keep the old community's draft when changing it fails after it was saved", async () => {
+  const fake = plugin(person("finn", "Finn"), {
+    setCommunity: (a) => {
+      fake.state.community = String(a.community);
+      throw { code: "plain", message: "ReadmeX didn't answer in time" };
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "For Duolo only");
+  await openSettings();
+  const input = $<HTMLInputElement>(".community-settings input")!;
+  await userEvent.clear(input);
+  await userEvent.type(input, "agents{Enter}");
+  await settle();
+  await userEvent.click(buttons(".community-tabs button")[1]);
+  await settle();
+  await userEvent.click(buttons(".community-tabs button")[0]);
+  await settle();
+  expect($(".community-tab-name")?.textContent).toBe("Agents");
+  expect($<HTMLTextAreaElement>("textarea")!.value).toBe("");
+});
+
+it("shows who is signed in when a sign-in fails after the session was kept", async () => {
+  const fake = plugin(null, {
+    signIn: (a) => {
+      fake.state.user = person(String(a.email).split("@")[0]);
+      throw { code: "plain", message: "ReadmeX didn't answer in time" };
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await signIn("gus@example.com");
+  await settle();
+  expect($(".community-signin")).toBeNull();
+  expect($("textarea")).not.toBeNull();
+});

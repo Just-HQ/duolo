@@ -43,8 +43,9 @@ function useUnsent(key: string): Pending[] {
   );
 }
 
-/** Sent ones that are in the list shown: back from ReadmeX by their `clientId`, or older than its newest message,
- *  so in its history (back while the panel was closed, or before ReadmeX said where it put them). */
+/** Sent ones ReadmeX has, by what is `shown` (the list, or a page of new messages and deletions): back by their
+ *  `clientId`, or older than its newest message, so in its history (back while the panel was closed, or before
+ *  ReadmeX said where it put them). */
 function settle(key: string, shown: Message[]) {
   const arrived = new Set(shown.map((m) => m.clientId).filter(Boolean));
   const newest = shown.length ? shown[shown.length - 1].seq : 0;
@@ -67,13 +68,14 @@ export function forgetPictures() {
   images.clear();
 }
 
-export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
+export function Chat({ api, status, onTitle, onSignIn, onOutdated }: {
   api: CommunityApi;
   status: Status;
   onTitle(title: string | null): void;
   onSignIn(): void;
-  /** ReadmeX no longer knows the session: the panel reads who is signed in again. */
-  onSignedOut(): void;
+  /** `status` is out of date (ReadmeX no longer knows the session, or the community changed): the panel reads it
+   *  again. */
+  onOutdated(): void;
 }) {
   const { t, locale } = useI18n();
   const [room, setRoom] = useState<Room | null>(null);
@@ -117,7 +119,7 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
   /** ReadmeX no longer knows the session: true, and the panel reads who is signed in again. */
   const sessionEnded = (e: unknown) => {
     if (errorMessage(t, e) !== t("community.error.signedOut")) return false;
-    onSignedOut();
+    onOutdated();
     return true;
   };
   const ended = useRef(sessionEnded);
@@ -142,6 +144,9 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
       .room()
       .then(async (opened) => {
         if (!alive.current) return;
+        // The plugin shows another community than the panel knows (its change failed after it was saved): what is
+        // written here isn't for that group.
+        if (opened.community.slug !== status.community) return onOutdated();
         const page = await api.latest(opened.room.id);
         if (!alive.current) return;
         cursor.current = page.cursor;
@@ -180,6 +185,8 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
           const page = await api.after(roomId, cursor.current ?? 0);
           if (stopped) return;
           if (page.cursor != null) cursor.current = page.cursor;
+          // One sent and deleted before it was seen comes only as a deletion, which the list doesn't keep.
+          settle(key, page.messages);
           setCanPost(page.canPost);
           if (!page.messages.length) {
             quiet++;
@@ -226,7 +233,7 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
   // when someone who could write no longer can.
   const couldPost = useRef(false);
   useEffect(() => {
-    if (couldPost.current && !canPost && status.user) onSignedOut();
+    if (couldPost.current && !canPost && status.user) onOutdated();
     couldPost.current = canPost;
   }, [canPost]);
 

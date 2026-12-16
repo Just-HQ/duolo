@@ -14,7 +14,8 @@ let lastTab: Tab = "chat";
 /** Who was signed in when the panel last heard (an id, `null` for no one): the pictures downloaded are theirs. */
 let account: string | null | undefined;
 /** The panels showing, each reading who is signed in again: told when a sign-in, sign-out or community change ends
- *  too late for the panel that asked to show it (it closed, or asked something newer meanwhile). */
+ *  too late for the panel that asked to show it (it closed, or asked something newer meanwhile), or fails, which
+ *  may be after part of it was done (a community is saved before the account is read). */
 const panels = new Set<{ current: () => void }>();
 
 /** ReadmeX's community, docked at the right of the main window (docs/readmex-community.md): one community's group
@@ -45,20 +46,36 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
     lastTab = next;
     setTabState(next);
   };
-  /** The answer, once shown; `null` when it was dropped. `change`: it answers a change, which still happened
-   *  when it is dropped, so the panels showing read who is signed in again. */
+  /** The answer, once shown, or its error; `null` when it was dropped. `change`: it answers a change, which still
+   *  happened when it is dropped, and maybe in part when it failed: then the panels showing read who is signed in
+   *  again. */
   const track = (answer: Promise<Status>, change = false): Promise<Status | null> => {
     const n = ++asked.current;
-    return answer.then((next) => {
-      if (!alive.current || n !== asked.current) {
-        if (change) panels.forEach((reload) => reload.current());
-        return null;
-      }
-      if (account !== undefined && account !== (next.user?.id ?? null)) forgetPictures();
-      account = next.user?.id ?? null;
-      setStatusState(next);
-      return next;
-    });
+    const shown = () => alive.current && n === asked.current;
+    const reread = () => change && panels.forEach((reload) => reload.current());
+    return answer.then(
+      (next) => {
+        if (!shown()) {
+          reread();
+          return null;
+        }
+        if (account !== undefined && account !== (next.user?.id ?? null)) forgetPictures();
+        account = next.user?.id ?? null;
+        setStatusState(next);
+        // Signed in, by this panel's form or not: the form has done its job.
+        if (next.user) {
+          setSigningIn(false);
+          setSignIn({ busy: false, error: null });
+        }
+        return next;
+      },
+      (e) => {
+        const current = shown();
+        reread();
+        if (!current) return null;
+        throw e;
+      },
+    );
   };
 
   const load = () => {
@@ -77,14 +94,9 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
     setSignIn({ busy: true, error: null });
     const answer = api.signIn(email, password);
     track(answer, true).catch(() => {});
-    // The form goes once signed in, also when the panel shows who is a little later (it asked something newer).
+    // Signed in, the form goes once the panel shows who (`track`); here only why not.
     answer.then(
-      (next) => {
-        if (!alive.current) return;
-        if (!next.user) return setSignIn({ busy: false, error: t("community.error.signedOut") });
-        setSignIn({ busy: false, error: null });
-        setSigningIn(false);
-      },
+      (next) => alive.current && !next.user && setSignIn({ busy: false, error: t("community.error.signedOut") }),
       (e) => alive.current && setSignIn({ busy: false, error: errorMessage(t, e) }),
     );
   };
@@ -168,7 +180,7 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
           status={status}
           onTitle={setTitle}
           onSignIn={() => setSigningIn(true)}
-          onSignedOut={load}
+          onOutdated={load}
         />
       )}
     </div>

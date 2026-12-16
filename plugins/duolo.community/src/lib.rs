@@ -240,9 +240,12 @@ impl Shared {
         if jar.is_empty() {
             return Err(failed(Failure::Network("no session in the answer".into())));
         }
-        // Not kept when the user signed out or in again meanwhile.
+        // Not kept when the user signed out or in again meanwhile, nor when who signed in can't be told: the
+        // window would show no one while the session is used.
         self.store(Some(generation), jar)?;
-        self.status()
+        self.status().inspect_err(|_| {
+            let _ = self.store(Some(generation), Jar::default());
+        })
     }
 
     fn sign_out(&self) -> Result<Value, PluginError> {

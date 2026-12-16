@@ -819,3 +819,68 @@ it("cancels the browser sign-in when the browser can't be opened", async () => {
   expect(fake.state.browser).toEqual({ state: "idle" });
   expect($(".community-providers")).not.toBeNull();
 });
+
+it("joins the community shown, not one saved since, and doesn't take another's group", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  const joined: string[] = [];
+  const fake = plugin(person("kim", "Kim"), {
+    room: () => {
+      const name = fake.state.community[0].toUpperCase() + fake.state.community.slice(1);
+      return {
+        room: { id: ROOM, title: name },
+        community: { slug: fake.state.community, name, iconUrl: null, members: 3, joined: joined.includes(fake.state.community) },
+      };
+    },
+    join: (a) => {
+      joined.push(String(a.community));
+      return null;
+    },
+    // The change is saved; who is signed in is still being read.
+    setCommunity: (a) => {
+      fake.state.community = String(a.community);
+      return answered.then(() => undefined);
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  expect($(".community-gate")?.textContent).toContain("Join");
+  await openSettings();
+  const input = $<HTMLInputElement>(".community-settings input")!;
+  await userEvent.clear(input);
+  await userEvent.type(input, "agents{Enter}");
+  await settle();
+  await userEvent.click(buttons(".community-gate .btn").find((b) => b.textContent === "Join")!);
+  await settle();
+  expect(joined).toEqual(["duolo"]);
+  // The plugin now opens Agents' group: the panel reads the status again and shows Agents, not joined.
+  expect($(".community-tab-name")?.textContent).toBe("Agents");
+  expect($("textarea")).toBeNull();
+  await act(async () => release());
+  await settle();
+});
+
+it("keeps the code sent while a new one is asked for, and when that fails", async () => {
+  let sends = 0;
+  const fake = plugin(null, {
+    sendCode: () => {
+      if (++sends > 1) throw { code: "plain", message: "Too many tries. Wait a moment and try again." };
+      return undefined;
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  await userEvent.type($("input[type=email]")!, "lena@example.com");
+  await userEvent.click($<HTMLButtonElement>(".community-signin button[type=submit]")!);
+  await settle();
+  expect($("input[autocomplete=one-time-code]")).not.toBeNull();
+  // Resend: refused, but the first code still works.
+  await userEvent.click($<HTMLButtonElement>(".community-signin button[type=submit]")!);
+  await settle();
+  expect($(".community-error")?.textContent).toBe("Too many tries. Wait a moment and try again.");
+  expect($("input[autocomplete=one-time-code]")).not.toBeNull();
+  await userEvent.type($("input[autocomplete=one-time-code]")!, "123456");
+  await settle();
+  expect($("textarea")).not.toBeNull();
+});

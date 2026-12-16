@@ -85,18 +85,30 @@ pub fn start(shared: &Arc<Shared>, provider: &str) -> Result<Value, PluginError>
         readmex::ORIGIN,
         readmex::lang()
     );
+    // A sign-in of its own: one begun before it that answers later doesn't replace it.
+    let generation = shared.store(None, Jar::default())?;
     let id = {
         let mut flow = shared.browser.lock().unwrap_or_else(|p| p.into_inner());
         flow.cancel();
         flow.state = State::Waiting;
         flow.id
     };
+    let sign_in = SignIn { id, generation, state, verifier };
     let waiting = shared.clone();
     std::thread::Builder::new()
         .name("community-sign-in".into())
-        .spawn(move || waiting.wait_for_browser(listener, id, &state, &verifier))
+        .spawn(move || waiting.wait_for_browser(listener, &sign_in))
         .map_err(local)?;
     Ok(json!({ "url": url }))
+}
+
+/// One sign-in in the browser: its [`Flow`] id, the session generation it began ([`Shared::store`]), and its
+/// PKCE state and verifier.
+struct SignIn {
+    id: u64,
+    generation: u64,
+    state: String,
+    verifier: String,
 }
 
 /// 32 random bytes, as ReadmeX wants a PKCE verifier and a state.
@@ -111,9 +123,20 @@ impl Shared {
         self.browser.lock().unwrap_or_else(|p| p.into_inner()).id == id
     }
 
+    /// Marks sign-in `id` done, if it is still the one wanted.
+    fn done(&self, id: u64) -> bool {
+        let mut flow = self.browser.lock().unwrap_or_else(|p| p.into_inner());
+        let current = flow.id == id;
+        if current {
+            flow.state = State::Done;
+        }
+        current
+    }
+
     /// Waits for the browser to come back with the code, until the sign-in is cancelled or replaced, or [`WAIT`]
     /// passes.
-    fn wait_for_browser(&self, listener: TcpListener, id: u64, state: &str, verifier: &str) {
+    fn wait_for_browser(&self, listener: TcpListener, sign_in: &SignIn) {
+        let id = sign_in.id;
         let deadline = Instant::now() + WAIT;
         let outcome = loop {
             if !self.is_flow(id) {
@@ -121,7 +144,7 @@ impl Shared {
             }
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(outcome) = self.answer(stream, id, state, verifier) {
+                    if let Some(outcome) = self.answer(stream, sign_in) {
                         break outcome;
                     }
                 }
@@ -134,18 +157,16 @@ impl Shared {
                 Err(e) => break Err(Failure::Local(e.to_string()).message()),
             }
         };
+        // Done is set as the session is kept ([`Shared::finish`]).
         let mut flow = self.browser.lock().unwrap_or_else(|p| p.into_inner());
-        if flow.id == id {
-            flow.state = match outcome {
-                Ok(()) => State::Done,
-                Err(error) => State::Failed(error),
-            };
+        if let (true, Err(error)) = (flow.id == id, outcome) {
+            flow.state = State::Failed(error);
         }
     }
 
     /// One request to the port. The browser back with the code: `Some`, with how signing in went, which the
     /// browser is shown too. Anything else (its icon, a wrong state): `None`, still waiting.
-    fn answer(&self, mut stream: TcpStream, id: u64, state: &str, verifier: &str) -> Option<Result<(), String>> {
+    fn answer(&self, mut stream: TcpStream, sign_in: &SignIn) -> Option<Result<(), String>> {
         // An accepted connection may inherit the listener's non-blocking mode.
         stream.set_nonblocking(false).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
@@ -160,23 +181,34 @@ impl Shared {
         };
         let code = param("code");
         let valid = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        if param("state") != state || !valid(code) {
+        if param("state") != sign_in.state || !valid(code) {
             respond(&mut stream, "400 Bad Request", "");
             return None;
         }
-        let body = json!({ "code": code, "verifier": verifier });
-        let outcome = match readmex::request(Method::Post, "/api/auth/native/exchange", Some(&body), &Jar::default()) {
-            // Cancelled or replaced while ReadmeX answered: the session isn't kept.
-            _ if !self.is_flow(id) => Err(duolo_core::t("community.error.browserExpired")),
-            Ok(answer) => self.begin(&answer.set_cookies).map(drop).map_err(|e| e.message),
-            Err(failure) => Err(failure.message()),
-        };
+        let outcome = self.finish(code, sign_in).map_err(|e| e.message);
         let text = match &outcome {
             Ok(()) => duolo_core::t("community.browserDone"),
             Err(error) => error.clone(),
         };
         respond(&mut stream, "200 OK", &page(&text));
         Some(outcome)
+    }
+}
+
+impl Shared {
+    /// Turns the browser's code into the session, kept only while this sign-in is still the one wanted: cancelled
+    /// or replaced before that, it isn't, and after, the cancel finds it done.
+    fn finish(&self, code: &str, sign_in: &SignIn) -> Result<(), PluginError> {
+        let body = json!({ "code": code, "verifier": sign_in.verifier });
+        let answer = readmex::request(Method::Post, "/api/auth/native/exchange", Some(&body), &Jar::default())
+            .map_err(failed)?;
+        match self.begin(sign_in.generation, &answer.set_cookies, || self.done(sign_in.id))? {
+            Some(_) => Ok(()),
+            None => Err(PluginError::new(
+                duolo_plugin_api::protocol::ErrorCode::CommandFailed,
+                duolo_core::t("community.error.browserExpired"),
+            )),
+        }
     }
 }
 
@@ -268,6 +300,27 @@ mod tests {
         let config = json!({ "providers": { "google": true, "github": false, "watcha": true } });
         assert_eq!(providers(&config), json!({ "providers": ["google"] }));
         assert_eq!(providers(&json!({})), json!({ "providers": [] }));
+    }
+
+    #[test]
+    fn a_sign_in_cancelled_while_its_account_is_read_is_not_kept() {
+        let shared = plugin();
+        shared.run("browserSignIn", &json!({ "provider": "github" })).unwrap();
+        let id = shared.browser.lock().unwrap().id;
+        let generation = shared.jar().unwrap().0;
+        // ReadmeX gave the session and its account is being read when the user cancels.
+        shared.run("cancelSignIn", &json!({})).unwrap();
+        assert!(!shared.commit(generation, Jar::parse("account=browser"), || shared.done(id)).unwrap());
+        assert!(shared.jar().unwrap().1.is_empty());
+        assert_eq!(shared.run("browserState", &json!({})).unwrap(), json!({ "state": "idle" }));
+        // Not cancelled: kept and done together.
+        shared.run("browserSignIn", &json!({ "provider": "github" })).unwrap();
+        let id = shared.browser.lock().unwrap().id;
+        let generation = shared.jar().unwrap().0;
+        assert!(shared.commit(generation, Jar::parse("account=browser"), || shared.done(id)).unwrap());
+        assert_eq!(shared.jar().unwrap().1.header(), "account=browser");
+        assert_eq!(shared.run("browserState", &json!({})).unwrap(), json!({ "state": "done" }));
+        shared.run("cancelSignIn", &json!({})).unwrap();
     }
 
     #[test]

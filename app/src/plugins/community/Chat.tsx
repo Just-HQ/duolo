@@ -331,9 +331,12 @@ export function Chat({ api, status, onTitle, onSignIn, onOutdated }: {
     setBusy(true);
     setNotice(null);
     api
-      .join()
+      .join(status.community)
       .then(() => api.room())
       .then((opened) => {
+        if (!alive.current) return;
+        // The community changed since (its change failed after it was saved): this isn't the group shown.
+        if (opened.community.slug !== status.community) return onOutdated();
         setRoom(opened);
         wake.current();
       }, fail)

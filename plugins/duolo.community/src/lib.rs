@@ -150,7 +150,11 @@ impl Shared {
             "setCommunity" => self.set_community(&text("community")),
             "room" => self.room(),
             "join" => {
-                let slug = self.community()?;
+                // The community the window shows: one saved since isn't joined in its place.
+                let slug = text("community").to_ascii_lowercase();
+                if !valid_slug(&slug) {
+                    return Err(invalid(format!("{slug:?} is not a community")));
+                }
                 self.call(
                     Method::Post,
                     &format!("/api/communities/{slug}/membership"),
@@ -223,8 +227,13 @@ impl Shared {
     /// `{ user, community, origin, email }`: who is signed in (`null` for no one), the community shown, ReadmeX's
     /// site, and the email last sent a code (`null` for none).
     fn status(&self) -> Result<Value, PluginError> {
-        let community = self.community()?;
         let user = if self.jar()?.1.is_empty() { Value::Null } else { self.user()? };
+        self.status_of(user)
+    }
+
+    /// The status with `user` signed in (`null` for no one).
+    fn status_of(&self, user: Value) -> Result<Value, PluginError> {
+        let community = self.community()?;
         let email: StorageValue = self.host()?.call_as(method::STORAGE_GET, StorageKey { key: EMAIL_KEY.into() })?;
         let email = email.value.as_str().filter(|e| valid_email(e)).map(str::to_string);
         Ok(json!({ "user": user, "community": community, "origin": readmex::ORIGIN, "email": email }))
@@ -265,18 +274,32 @@ impl Shared {
         if !valid_email(email) || code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err(invalid("no email or code"));
         }
+        // A sign-in of its own: one begun before it that answers later doesn't replace it.
+        let generation = self.store(None, Jar::default())?;
         let body = json!({ "action": "signInWithCode", "email": email, "otp": code });
         let answer =
             readmex::request(Method::Post, "/api/auth/native/email", Some(&body), &Jar::default()).map_err(failed)?;
-        let status = self.begin(&answer.set_cookies)?;
-        // Signed in: a sign-in still waiting in the browser isn't wanted.
-        self.browser.lock().unwrap_or_else(|p| p.into_inner()).cancel();
-        Ok(status)
+        match self.begin(generation, &answer.set_cookies, || true)? {
+            Some(status) => {
+                // Signed in: a sign-in still waiting in the browser isn't wanted.
+                self.browser.lock().unwrap_or_else(|p| p.into_inner()).cancel();
+                Ok(status)
+            }
+            // Someone signed in or out since: that stays, and is what the window shows.
+            None => self.status(),
+        }
     }
 
-    /// Keeps the session ReadmeX set as a new one, in place of whatever was kept, and returns the status. Not kept
-    /// when who signed in can't be told: the window would show no one while the session is used.
-    fn begin(&self, set_cookies: &[String]) -> Result<Value, PluginError> {
+    /// Signs in with the session ReadmeX set, for the sign-in begun as generation `seen` ([`Shared::store`] with
+    /// `None`). Who it is is read first, with that session; it is kept only then, and only if no other sign-in or
+    /// sign-out came since and `wanted()`, asked while keeping it: a cancel lands before or after, never between.
+    /// Returns the status, or `None` when the session wasn't kept.
+    fn begin(
+        &self,
+        seen: u64,
+        set_cookies: &[String],
+        wanted: impl FnOnce() -> bool,
+    ) -> Result<Option<Value>, PluginError> {
         let mut jar = Jar::default();
         for cookie in set_cookies {
             jar.set(cookie);
@@ -284,10 +307,29 @@ impl Shared {
         if jar.is_empty() {
             return Err(failed(Failure::Unexpected));
         }
-        let generation = self.store(None, jar)?;
-        self.status().inspect_err(|_| {
-            let _ = self.store(Some(generation), Jar::default());
-        })
+        let boot = readmex::request(Method::Get, "/api/mobile/v1/bootstrap", None, &jar).map_err(failed)?;
+        for cookie in &boot.set_cookies {
+            jar.set(cookie);
+        }
+        let user = signed_in(&boot.json).map_err(failed)?;
+        if user.is_null() || jar.is_empty() {
+            return Err(failed(Failure::SignedOut));
+        }
+        if !self.commit(seen, jar, wanted)? {
+            return Ok(None);
+        }
+        self.status_of(user).map(Some)
+    }
+
+    /// Keeps `jar` as a new session if it is still generation `seen` and `wanted()` (see [`Shared::begin`]).
+    /// Returns whether it was kept.
+    fn commit(&self, seen: u64, jar: Jar, wanted: impl FnOnce() -> bool) -> Result<bool, PluginError> {
+        let mut session = self.session.lock().unwrap_or_else(|p| p.into_inner());
+        if session.generation != seen || !wanted() {
+            return Ok(false);
+        }
+        self.keep(&mut session, jar, true)?;
+        Ok(true)
     }
 
     fn sign_out(&self) -> Result<Value, PluginError> {
@@ -395,20 +437,26 @@ impl Shared {
         if seen.is_some_and(|g| g != session.generation) {
             return Ok(session.generation);
         }
+        let new = seen.is_none() || jar.is_empty();
+        self.keep(&mut session, jar, new)?;
+        Ok(session.generation)
+    }
+
+    /// Writes `jar` to the credential store and keeps it; `new`: it is a new generation.
+    fn keep(&self, session: &mut Session, jar: Jar, new: bool) -> Result<(), PluginError> {
         let key = SESSION_KEY.to_string();
         if jar.is_empty() {
             self.host()?.call_as::<Value>(method::SECRETS_DELETE, StorageKey { key })?;
         } else {
             self.host()?.call_as::<Value>(method::SECRETS_SET, SecretSetParams { key, value: jar.header() })?;
         }
-        let new = seen.is_none() || jar.is_empty();
         session.jar = Some(jar);
         if new {
             session.generation += 1;
             // A private picture isn't shown to whoever comes next.
             *self.picture.lock().unwrap_or_else(|p| p.into_inner()) = None;
         }
-        Ok(session.generation)
+        Ok(())
     }
 
     /// A message's picture, downloaded once for the parts the window asks for one after another.
@@ -603,6 +651,25 @@ pub(crate) mod tests {
         let shared = Arc::new(Shared::default());
         let _ = shared.host.set(Arc::new(FakeHost::default()));
         shared
+    }
+
+    #[test]
+    fn a_sign_in_begun_earlier_does_not_replace_a_later_one() {
+        let shared = plugin();
+        // Bob's code goes out, then Alice's; Alice's answer comes first.
+        let bob = shared.store(None, Jar::default()).unwrap();
+        let alice = shared.store(None, Jar::default()).unwrap();
+        assert!(shared.commit(alice, Jar::parse("s=alice"), || true).unwrap());
+        assert!(!shared.commit(bob, Jar::parse("s=bob"), || true).unwrap());
+        assert_eq!(shared.jar().unwrap().1.header(), "s=alice");
+        let saved: SecretValue =
+            shared.host().unwrap().call_as(method::SECRETS_GET, StorageKey { key: SESSION_KEY.into() }).unwrap();
+        assert_eq!(saved.value.as_deref(), Some("s=alice"));
+        // Signing out after a sign-in began: its late answer doesn't sign anyone in.
+        let carol = shared.store(None, Jar::default()).unwrap();
+        shared.store(None, Jar::default()).unwrap();
+        assert!(!shared.commit(carol, Jar::parse("s=carol"), || true).unwrap());
+        assert!(shared.jar().unwrap().1.is_empty());
     }
 
     #[test]

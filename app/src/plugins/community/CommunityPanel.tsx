@@ -110,11 +110,12 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
 
   const signInBusy = useRef(false);
   signInBusy.current = signIn.busy || signIn.browser;
+  /** A code sent before stays usable while a new one is asked for, and when asking fails. */
   const sendCode = (email: string) => {
-    setSignIn({ ...NO_SIGN_IN, busy: true });
+    setSignIn((s) => ({ ...NO_SIGN_IN, busy: true, sentTo: s.sentTo }));
     api.sendCode(email).then(
       () => alive.current && setSignIn({ ...NO_SIGN_IN, sentTo: email }),
-      (e) => alive.current && setSignIn({ ...NO_SIGN_IN, error: errorMessage(t, e) }),
+      (e) => alive.current && setSignIn((s) => ({ ...NO_SIGN_IN, sentTo: s.sentTo, error: errorMessage(t, e) })),
     );
   };
   const submitCode = (email: string, code: string) => {

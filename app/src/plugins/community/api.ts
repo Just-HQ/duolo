@@ -57,7 +57,8 @@ export function communityApi(ctx: PanelContext) {
     signOut: () => ctx.command<Status>("signOut"),
     setCommunity: (community: string) => ctx.command<Status>("setCommunity", { community }),
     room: () => ctx.command<Room>("room"),
-    join: () => ctx.command<void>("join"),
+    /** `community`: the one the window shows, not whatever was saved since. */
+    join: (community: string) => ctx.command<void>("join", { community }),
     latest: (room: string) => ctx.command<Page>("messages", { room }),
     after: (room: string, after: number) => ctx.command<Page>("messages", { room, after }),
     before: (room: string, before: number) => ctx.command<Page>("messages", { room, before }),

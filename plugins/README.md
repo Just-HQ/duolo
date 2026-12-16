@@ -22,6 +22,7 @@ plugin; a new feature picks one of these, and only a new place needs a change in
 | `task.more` | An item in a task's "More" menu | the same |
 | `project.menu` | An item in a project's menu in the sidebar, and its tasks' | `panel:<native panel>`; the window gets the project |
 | `sidebar.footer` | A button at the bottom of the sidebar (needs an icon) | `panel:<native panel>`; a window for the whole app |
+| `app.dock` | A button at the bottom of the sidebar (needs an icon) that shows the window docked at the right of the main window, beside the tasks, and hides it again | `panel:<native panel>`; a window for the whole app, closed by its `onDone` |
 
 ```toml
 [[contributes.panels]]

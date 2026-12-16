@@ -1,0 +1,486 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, CornerUpLeft, RotateCw, Send, Trash2, X } from "lucide-react";
+import { errorMessage, useI18n } from "../../i18n";
+import { linkify, merge, newClientId, type CommunityApi, type Message, type Room, type Status } from "./api";
+
+/** How often new messages are looked for while the panel shows (as ReadmeX's phone apps do), after a failure, and
+ *  once nothing came for [`QUIET_AFTER`] looks. Hidden, nothing is looked for. */
+const POLL_MS = 3000;
+const RETRY_MS = 8000;
+const QUIET_MS = 10000;
+const QUIET_AFTER = 20;
+/** Messages closer together than this from one person go under one name. */
+const GROUP_MS = 5 * 60 * 1000;
+const MAX_CHARS = 4000;
+
+/** What was written and not sent, per community, kept while Duolo runs. */
+const drafts = new Map<string, string>();
+/** Pictures of messages, downloaded once while Duolo runs. */
+const images = new Map<string, Promise<string>>();
+
+/** A message being sent: shown until it comes back from ReadmeX, or marked failed with a retry. */
+interface Pending { clientId: string; body: string; replyTo: string | null; failed: boolean }
+
+export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
+  api: CommunityApi;
+  status: Status;
+  onTitle(title: string | null): void;
+  onSignIn(): void;
+  /** ReadmeX no longer knows the session: the panel reads who is signed in again. */
+  onSignedOut(): void;
+}) {
+  const { t, locale } = useI18n();
+  const [room, setRoom] = useState<Room | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [canPost, setCanPost] = useState(false);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [text, setTextState] = useState(drafts.get(status.community) ?? "");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const cursor = useRef<number | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  /** At the bottom: new messages keep it there. */
+  const stick = useRef(true);
+  /** The list's height before older messages went on top, to keep what was in view in place. */
+  const anchor = useRef<number | null>(null);
+  const loadingOlder = useRef(false);
+  /** Looks for new messages now. */
+  const wake = useRef<() => void>(() => {});
+  const readSeq = useRef(0);
+  const roomId = room?.room.id;
+
+  const setText = (value: string) => {
+    setTextState(value);
+    if (value) drafts.set(status.community, value);
+    else drafts.delete(status.community);
+  };
+
+  const fail = (e: unknown) => {
+    const message = errorMessage(t, e);
+    if (message === t("community.error.signedOut")) onSignedOut();
+    else setNotice(message);
+  };
+
+  const open = useCallback(() => {
+    setError(null);
+    setRoom(null);
+    api
+      .room()
+      .then(async (opened) => {
+        const page = await api.latest(opened.room.id);
+        cursor.current = page.cursor;
+        stick.current = true;
+        setMessages(merge([], page.messages));
+        setHasOlder(page.hasMore);
+        setCanPost(page.canPost);
+        setRoom(opened);
+        onTitle(opened.community.name || opened.room.title || opened.community.slug);
+      })
+      .catch((e) => setError(errorMessage(t, e)));
+    // `t` changes with the language, which doesn't need the room opened again.
+  }, [api]);
+  useEffect(open, [open]);
+  useEffect(() => () => onTitle(null), []);
+
+  // New messages: looked for while the panel shows and the window can be seen, sooner after the user wrote.
+  useEffect(() => {
+    if (!roomId) return;
+    let timer: number | undefined;
+    let stopped = false;
+    let running = false;
+    let failing = false;
+    let quiet = 0;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (stopped || document.hidden) return;
+      timer = window.setTimeout(() => void look(), failing ? RETRY_MS : quiet >= QUIET_AFTER ? QUIET_MS : POLL_MS);
+    };
+    const look = async () => {
+      if (running) return;
+      running = true;
+      try {
+        for (;;) {
+          const page = await api.after(roomId, cursor.current ?? 0);
+          if (stopped) return;
+          if (page.cursor != null) cursor.current = page.cursor;
+          setCanPost(page.canPost);
+          if (!page.messages.length) {
+            quiet++;
+            break;
+          }
+          quiet = 0;
+          setMessages((list) => merge(list, page.messages));
+          const arrived = new Set(page.messages.map((m) => m.clientId).filter(Boolean));
+          setPending((list) => list.filter((p) => !arrived.has(p.clientId)));
+          if (!page.hasMore) break;
+        }
+        failing = false;
+      } catch {
+        failing = true;
+      } finally {
+        running = false;
+        schedule();
+      }
+    };
+    wake.current = () => {
+      quiet = 0;
+      window.clearTimeout(timer);
+      void look();
+    };
+    const visibility = () => (document.hidden ? window.clearTimeout(timer) : wake.current());
+    document.addEventListener("visibilitychange", visibility);
+    schedule();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
+      wake.current = () => {};
+    };
+  }, [api, roomId]);
+
+  // Read up to the last message shown, for someone signed in.
+  const lastSeq = messages.length ? messages[messages.length - 1].seq : 0;
+  useEffect(() => {
+    if (!roomId || !status.user || lastSeq <= readSeq.current || document.hidden) return;
+    readSeq.current = lastSeq;
+    void api.read(roomId, lastSeq).catch(() => {});
+  }, [api, roomId, lastSeq, status.user]);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (anchor.current !== null) {
+      el.scrollTop += el.scrollHeight - anchor.current;
+      anchor.current = null;
+    } else if (stick.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages, pending, room]);
+
+  const loadOlder = () => {
+    const first = messages[0];
+    if (!roomId || !first || !hasOlder || loadingOlder.current) return;
+    loadingOlder.current = true;
+    api
+      .before(roomId, first.seq)
+      .then((page) => {
+        anchor.current = scroller.current?.scrollHeight ?? null;
+        setMessages((list) => merge(list, page.messages));
+        setHasOlder(page.hasMore);
+      }, fail)
+      .finally(() => {
+        loadingOlder.current = false;
+      });
+  };
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (el.scrollTop < 80) loadOlder();
+  };
+
+  const send = (body: string, replyId: string | null, clientId = newClientId()) => {
+    if (!roomId) return;
+    setNotice(null);
+    stick.current = true;
+    setPending((list) => [...list.filter((p) => p.clientId !== clientId), { clientId, body, replyTo: replyId, failed: false }]);
+    api.send(roomId, body, clientId, replyId).then(
+      () => wake.current(),
+      (e) => {
+        setPending((list) => list.map((p) => (p.clientId === clientId ? { ...p, failed: true } : p)));
+        fail(e);
+      },
+    );
+  };
+
+  const submit = () => {
+    const body = text.trim();
+    if (!body || [...body].length > MAX_CHARS) return;
+    send(body, replyTo?.id ?? null);
+    setText("");
+    setReplyTo(null);
+    input.current?.focus();
+  };
+
+  const remove = (m: Message) => {
+    if (confirming !== m.id) {
+      setConfirming(m.id);
+      return;
+    }
+    setConfirming(null);
+    api.remove(m.id).then(() => {
+      setMessages((list) => list.filter((x) => x.id !== m.id));
+      wake.current();
+    }, fail);
+  };
+
+  const join = () => {
+    setBusy(true);
+    setNotice(null);
+    api
+      .join()
+      .then(() => api.room())
+      .then((opened) => {
+        setRoom(opened);
+        wake.current();
+      }, fail)
+      .finally(() => setBusy(false));
+  };
+
+  // The composer grows with what is written, up to its CSS height.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text, canPost]);
+
+  if (error) {
+    return (
+      <div className="community-empty">
+        <p>{error}</p>
+        <button className="btn small" onClick={open}>{t("community.retry")}</button>
+      </div>
+    );
+  }
+  if (!room) return <div className="community-empty dim">{t("common.pleaseWait")}</div>;
+
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+  const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
+  const today = new Date().toDateString();
+  const when = (iso: string) => {
+    const d = new Date(iso);
+    return d.toDateString() === today ? time.format(d) : `${day.format(d)} ${time.format(d)}`;
+  };
+  const tooLong = [...text.trim()].length > MAX_CHARS;
+
+  return (
+    <div className="community-chat">
+      <div className="community-list" ref={scroller} onScroll={onScroll}>
+        {!hasOlder && (
+          <p className="community-start dim">
+            {t("community.start", { name: room.community.name || room.community.slug })}
+          </p>
+        )}
+        {messages.map((m, i) => {
+          const prev = messages[i - 1];
+          const grouped = !!prev && prev.author === m.author && prev.kind === m.kind && !m.replyTo
+            && new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < GROUP_MS;
+          return (
+            <MessageRow
+              key={m.id}
+              m={m}
+              grouped={grouped}
+              when={when(m.createdAt)}
+              replied={m.replyTo ? byId.get(m.replyTo) ?? null : null}
+              origin={status.origin}
+              api={api}
+              canReply={canPost}
+              confirming={confirming === m.id}
+              onReply={() => {
+                setReplyTo(m);
+                input.current?.focus();
+              }}
+              onDelete={() => remove(m)}
+            />
+          );
+        })}
+        {pending.map((p) => (
+          <div key={p.clientId} className={`community-msg mine is-pending ${p.failed ? "is-failed" : ""}`}>
+            <div className="community-msg-body">
+              <p className="community-text">{p.body}</p>
+              {p.failed && (
+                <div className="community-failed">
+                  <span>{t("community.notSent")}</span>
+                  <button className="icon-btn" title={t("community.retry")} aria-label={t("community.retry")} onClick={() => send(p.body, p.replyTo, p.clientId)}>
+                    <RotateCw size={12} strokeWidth={1.75} />
+                  </button>
+                  <button className="icon-btn" title={t("common.cancel")} aria-label={t("common.cancel")} onClick={() => setPending((list) => list.filter((x) => x.clientId !== p.clientId))}>
+                    <X size={12} strokeWidth={1.75} />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      {notice && (
+        <div className="community-notice">
+          <span>{notice}</span>
+          <button className="icon-btn" title={t("common.collapse")} aria-label={t("common.collapse")} onClick={() => setNotice(null)}>
+            <X size={12} strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
+      <div className="community-compose">
+        {!status.user ? (
+          <div className="community-gate">
+            <span>{t("community.signInToChat")}</span>
+            <button className="btn small primary" onClick={onSignIn}>{t("community.signIn")}</button>
+          </div>
+        ) : !room.community.joined ? (
+          <div className="community-gate">
+            <span>{t("community.joinToChat")}</span>
+            <button className="btn small primary" disabled={busy} onClick={join}>{t("community.join")}</button>
+          </div>
+        ) : !canPost ? (
+          <div className="community-gate dim">{t("community.readOnly")}</div>
+        ) : (
+          <div className="chat-input">
+            {replyTo && (
+              <div className="community-replying">
+                <CornerUpLeft size={12} strokeWidth={1.75} />
+                <span className="community-replying-text">
+                  {t("community.replyingTo", { name: replyTo.authorName || replyTo.author || "" })}: {replyTo.body}
+                </span>
+                <button className="icon-btn" title={t("common.cancel")} aria-label={t("common.cancel")} onClick={() => setReplyTo(null)}>
+                  <X size={12} strokeWidth={1.75} />
+                </button>
+              </div>
+            )}
+            <div className="chat-input-row">
+              <textarea
+                ref={input}
+                rows={1}
+                value={text}
+                placeholder={t("community.placeholder")}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // An input method's Enter picks its candidate; it doesn't send.
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault();
+                    submit();
+                  } else if (e.key === "Escape" && replyTo) {
+                    setReplyTo(null);
+                  }
+                }}
+              />
+              <button
+                className="icon-btn strong"
+                title={tooLong ? t("community.tooLong", { max: MAX_CHARS }) : t("community.send")}
+                aria-label={t("community.send")}
+                disabled={!text.trim() || tooLong}
+                onClick={submit}
+              >
+                <Send size={14} strokeWidth={1.75} />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MessageRow({ m, grouped, when, replied, origin, api, canReply, confirming, onReply, onDelete }: {
+  m: Message;
+  grouped: boolean;
+  when: string;
+  replied: Message | null;
+  origin: string;
+  api: CommunityApi;
+  canReply: boolean;
+  confirming: boolean;
+  onReply(): void;
+  onDelete(): void;
+}) {
+  const { t } = useI18n();
+  const name = m.kind === "ai" ? "Readmex" : m.authorName || m.author || "";
+  const pictures = m.attachments.filter((a) => a.kind === "image");
+  const files = m.attachments.filter((a) => a.kind !== "image");
+  // Stickers and cards Duolo doesn't draw yet.
+  const unknown = !m.body.trim() && !m.attachments.length;
+  return (
+    <div className={`community-msg ${m.mine ? "mine" : ""} ${m.kind === "ai" ? "is-ai" : ""} ${m.kind === "system" ? "is-system" : ""} ${grouped ? "is-grouped" : ""}`}>
+      {!grouped && (
+        <div className="community-msg-head">
+          <Avatar name={name} url={m.authorAvatar} origin={origin} ai={m.kind === "ai"} />
+          <span className="community-author">{name}</span>
+          <span className="community-time dim">{when}</span>
+        </div>
+      )}
+      <div className="community-msg-body" title={grouped ? when : undefined}>
+        {m.replyTo && (
+          <div className="community-quote">
+            {replied ? `${replied.authorName || replied.author || ""}: ${replied.body}` : t("community.repliedTo")}
+          </div>
+        )}
+        {m.body.trim() && (
+          <p className="community-text">
+            {linkify(m.body).map(([piece, url], i) =>
+              url ? (
+                <button key={i} type="button" className="community-link" title={url} onClick={() => void api.open(url).catch(() => {})}>
+                  {piece}
+                </button>
+              ) : (
+                <span key={i}>{piece}</span>
+              ),
+            )}
+          </p>
+        )}
+        {pictures.map((a) => <Picture key={a.id} id={a.id} name={a.name} api={api} />)}
+        {(files.length > 0 || unknown) && (
+          <button type="button" className="community-link community-elsewhere" onClick={() => void api.open(`${origin}/messages`).catch(() => {})}>
+            {t("community.viewOnSite")}
+          </button>
+        )}
+        <div className="community-msg-actions">
+          {canReply && m.kind !== "system" && (
+            <button className="icon-btn" title={t("community.reply")} aria-label={t("community.reply")} onClick={onReply}>
+              <CornerUpLeft size={12} strokeWidth={1.75} />
+            </button>
+          )}
+          {m.mine && (
+            <button
+              className={`icon-btn ${confirming ? "is-danger" : ""}`}
+              title={confirming ? t("community.confirmDelete") : t("community.delete")}
+              aria-label={confirming ? t("community.confirmDelete") : t("community.delete")}
+              onClick={onDelete}
+            >
+              {confirming ? <Check size={12} strokeWidth={1.75} /> : <Trash2 size={12} strokeWidth={1.75} />}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** ReadmeX's avatars are on its own site; anything else shows the initial. */
+function Avatar({ name, url, origin, ai }: { name: string; url: string | null; origin: string; ai: boolean }) {
+  const [broken, setBroken] = useState(false);
+  const src = url?.startsWith("/") && !url.startsWith("//") ? `${origin}${url}` : url;
+  if (src && !broken && src.startsWith("https://")) {
+    return <img className="community-avatar" src={src} alt="" onError={() => setBroken(true)} />;
+  }
+  return <span className={`community-avatar ${ai ? "is-ai" : ""}`}>{[...name.trim()][0]?.toUpperCase() ?? "?"}</span>;
+}
+
+/** A picture of a message: downloaded by the plugin, with the session it needs. */
+function Picture({ id, name, api }: { id: string; name: string; api: CommunityApi }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    let loading = images.get(id);
+    if (!loading) {
+      loading = api.image(id);
+      images.set(id, loading);
+      loading.catch(() => images.delete(id));
+    }
+    loading.then((url) => live && setSrc(url), () => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [api, id]);
+  if (failed) return <span className="community-picture is-missing dim">{name}</span>;
+  if (!src) return <span className="community-picture is-loading" />;
+  return <img className="community-picture" src={src} alt={name} />;
+}

@@ -44,6 +44,7 @@ import { PaneGrid } from "./components/PaneGrid";
 import { PaneDragGhost } from "./components/PaneDragGhost";
 import { SetupDialog } from "./components/SetupDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
+import { Dock } from "./components/Dock";
 import { onSetupRequest, type SetupRequest } from "./lib/setup";
 import { onAskBot, requestBotHome } from "./lib/botHome";
 import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
@@ -1102,6 +1103,7 @@ export function App() {
           />
         )}
       </main>
+      <Dock />
       {settingsOpen && (
         <SettingsDialog
           accessPath={current?.task.worktree ?? userProjects(snap)[0]?.root}

@@ -1,0 +1,95 @@
+// The community plugin's commands, for its window (docs/readmex-community.md): ReadmeX is reached by the plugin,
+// which keeps the sign-in; the window only gets what it shows.
+import type { PanelContext } from "../../ui";
+
+export interface User { username: string; displayName: string | null; avatarUrl: string | null }
+/** `community`: the slug of the community shown. `origin`: ReadmeX's site. */
+export interface Status { user: User | null; community: string; origin: string }
+export interface Room {
+  room: { id: string; title: string | null };
+  community: { slug: string; name: string | null; iconUrl: string | null; members: number | null; joined: boolean };
+}
+export interface Attachment { id: string; name: string; mime: string; kind: "image" | "file"; size: number }
+/** One of ReadmeX's chat messages (its `ChatMessage`), with what the window uses. `kind` is `user`, `ai` or
+ *  `system`; a deleted one comes back with `deleted` when looking for changes. */
+export interface Message {
+  id: string;
+  seq: number;
+  body: string;
+  kind: string;
+  author: string | null;
+  authorName: string | null;
+  authorAvatar: string | null;
+  attachments: Attachment[];
+  mine: boolean;
+  deleted: boolean;
+  replyTo: string | null;
+  clientId: string | null;
+  stickerId?: string | null;
+  createdAt: string;
+}
+/** `cursor`: where the next look for new messages starts. */
+export interface Page { messages: Message[]; hasMore: boolean; cursor: number | null; canPost: boolean; ai: boolean }
+export interface Headline { id: string; title: string; source: string | null; url: string }
+
+export function communityApi(ctx: PanelContext) {
+  return {
+    status: () => ctx.command<Status>("status"),
+    signIn: (email: string, password: string) => ctx.command<Status>("signIn", { email, password }),
+    signOut: () => ctx.command<Status>("signOut"),
+    setCommunity: (community: string) => ctx.command<Status>("setCommunity", { community }),
+    room: () => ctx.command<Room>("room"),
+    join: () => ctx.command<void>("join"),
+    latest: (room: string) => ctx.command<Page>("messages", { room }),
+    after: (room: string, after: number) => ctx.command<Page>("messages", { room, after }),
+    before: (room: string, before: number) => ctx.command<Page>("messages", { room, before }),
+    /** `clientId` is the same for every try of one message, so a retry never sends it twice. */
+    send: (room: string, body: string, clientId: string, replyTo: string | null) =>
+      ctx.command<{ id: string; seq: number }>("send", { room, body, clientId, replyTo }),
+    remove: (id: string) => ctx.command<void>("delete", { id }),
+    read: (room: string, seq: number) => ctx.command<void>("read", { room, seq }),
+    /** A `data:` address of the picture. */
+    image: (id: string) => ctx.command<{ url: string }>("attachment", { id }).then((r) => r.url),
+    headlines: () => ctx.command<{ headlines: Headline[] }>("headlines").then((r) => r.headlines),
+    /** In the user's browser (`url:open`). */
+    open: (url: string) => ctx.call<void>("url/open", { url }),
+  };
+}
+export type CommunityApi = ReturnType<typeof communityApi>;
+
+/** A random id in ReadmeX's form (a UUID): `crypto.randomUUID` is newer than the WebKit of the oldest macOS Duolo
+ *  runs on. */
+export function newClientId(): string {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Messages by position, with `incoming` taken in: new ones added, changed ones replaced, deleted ones gone. */
+export function merge(list: Message[], incoming: Message[]): Message[] {
+  const byId = new Map(list.map((m) => [m.id, m]));
+  for (const m of incoming) {
+    if (m.deleted) byId.delete(m.id);
+    else byId.set(m.id, m);
+  }
+  return [...byId.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/** Text with its web addresses as links: `[text, url | null]` pieces. */
+export function linkify(text: string): Array<[string, string | null]> {
+  const out: Array<[string, string | null]> = [];
+  const re = /https?:\/\/[^\s<>"'，。！？、）)\]]+/g;
+  let at = 0;
+  for (const match of text.matchAll(re)) {
+    const start = match.index ?? 0;
+    // A sentence's last dot or comma isn't part of the address.
+    const url = match[0].replace(/[.,;:!?]+$/, "");
+    if (start > at) out.push([text.slice(at, start), null]);
+    out.push([url, url]);
+    at = start + url.length;
+  }
+  if (at < text.length) out.push([text.slice(at), null]);
+  return out;
+}

@@ -13,7 +13,7 @@ const POLL_IDLE_MS = 15000;
 const DISMISS_KEY = "duolo.phoneCardDismissed";
 
 /**
- * The phone entry in the sidebar (docs/design/bot-roles/Sidebar*.html): a button at the top, by Automations, with a green
+ * The phone entry in the sidebar (docs/design/bot-roles/Sidebar*.html): a button in the footer, by Settings, with a green
  * dot while a phone is online, its panel (how to install and pair, or the paired phones), and, until a phone is paired,
  * a card above the footer that can be dismissed. Returns the card and the button for the sidebar to place.
  */
@@ -64,7 +64,7 @@ export function usePhoneEntry({ onOpenSettings, onError }: { onOpenSettings(): v
     <>
       <button
         ref={anchor}
-        className={`square-btn phone-btn ${open ? "is-on" : ""}`}
+        className={`icon-btn phone-btn ${open ? "strong" : ""}`}
         title={label}
         aria-label={label}
         aria-expanded={open}

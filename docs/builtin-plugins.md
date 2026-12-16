@@ -407,10 +407,11 @@ order = 50                    # 可选
 
 - **初始的位置**就是现在已有的四个：`task.toolbar`（任务工具栏，原 `task_actions`）、`task.more`（任务的"更多"菜单，原 `task_menu`）、
   `project.menu`（侧边栏项目菜单和它的任务的菜单，原 `project_menu`）、`sidebar.footer`（侧边栏底部按钮，原 `app_actions`）。
-  以后要的位置（社区抽屉顶部、原生菜单、命令面板）每个加一次。
+  以后要的位置（社区抽屉顶部、原生菜单、命令面板）每个加一次。后来加了 `sidebar.top`（侧边栏顶部一排按钮，闹钟旁边），
+  反馈插件的灯泡放在这里，手机入口挪到了底部。
 - 宿主只提供一个列表（`Host::entries()`：位置、插件、标题、图标、动作），界面每个位置用同一个组件按位置取、按 `order` 排，
   不认识是哪个插件。`turn_off_each` 改成检查 `entries`。
-- 位置决定窗口的上下文：`project.menu` 打开的窗口拿到项目（和任务），`sidebar.footer` 打开的拿不到。
+- 位置决定窗口的上下文：`project.menu` 打开的窗口拿到项目（和任务），`sidebar.footer`、`sidebar.top` 打开的拿不到。
 - 兼容：四个旧贡献点名字保留为别名，读清单时换算成 `entries`，第三方插件不用改；清单格式只增不改。
 - 图标：`sidebar.footer` 也允许插件自带 `.svg`，`ICONS` 不用为一个插件加名字。
 

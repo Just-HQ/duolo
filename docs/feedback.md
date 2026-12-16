@@ -13,7 +13,7 @@
 
 ## 用户看到的样子
 
-1. **入口**：侧边栏底部的灯泡按钮。社区抽屉做好以后，抽屉顶部也放一个。
+1. **入口**：侧边栏顶部一排按钮里的灯泡（闹钟旁边）。社区抽屉做好以后，抽屉顶部也放一个。
 2. **写一句话**：一个输入框，下面一行写明会附上什么（Duolo 版本、平台、系统版本）。没发出去就关掉窗口，再打开时写的还在；
    点窗口外面不关，用输入法时按 Esc 只结束输入，发送途中不能关。
 3. **发送**：
@@ -38,7 +38,7 @@ Sent from Duolo
 |---|---|
 | 插件 | `plugins/duolo.feedback/`：命令 `status`（仓库、`gh` 登录的账号、附带的信息）、`submit`（`gh issue create`） |
 | 窗口 | `app/src/plugins/feedback/`：标题、正文和浏览器里的新建 issue 地址都在这里生成，两条路发出去的一样 |
-| 侧边栏按钮 | 清单里的 `entries`，位置 `sidebar.footer`；打开网页用能力 `url:open`（见 [builtin-plugins.md](builtin-plugins.md) "新功能不改内核"） |
+| 侧边栏按钮 | 清单里的 `entries`，位置 `sidebar.top`；打开网页用能力 `url:open`（见 [builtin-plugins.md](builtin-plugins.md) "新功能不改内核"） |
 | 修好了回复 | `scripts/ci/fixed-issues.mjs`，在 `release-published.yml` 里运行，见 [release.md](release.md) "修好了哪些 issue" |
 
 - 内置插件只通过 `duolo-plugin-api` 和内核打交道，内核不认识这个插件。

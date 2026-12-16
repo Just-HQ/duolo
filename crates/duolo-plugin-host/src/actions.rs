@@ -397,7 +397,7 @@ action = "panel:status"
     }
 
     /// The app draws a view only while the built-in plugin offering it is on, and opens windows from the
-    /// entries in the sidebar: the database's in the project menu, feedback's at the bottom, the community's docked.
+    /// entries in the sidebar: the database's in the project menu, feedback's at the top, the community's docked.
     #[test]
     fn views_and_entries_follow_their_plugins() {
         let none = tempfile::tempdir().unwrap();
@@ -408,10 +408,10 @@ action = "panel:status"
         let items = entries(&registry);
         let database = items.iter().find(|e| e.id == "duolo.database:project.menu:database").unwrap();
         assert_eq!((database.slot.as_str(), database.panel.native.as_deref()), ("project.menu", Some("database")));
-        let feedback = items.iter().find(|e| e.id == "duolo.feedback:sidebar.footer:feedback").unwrap();
+        let feedback = items.iter().find(|e| e.id == "duolo.feedback:sidebar.top:feedback").unwrap();
         assert_eq!(
             (feedback.slot.as_str(), feedback.icon.as_deref(), feedback.panel.native.as_deref()),
-            ("sidebar.footer", Some("lightbulb"), Some("feedback"))
+            ("sidebar.top", Some("lightbulb"), Some("feedback"))
         );
         assert!(task_actions(&registry).iter().all(|a| a.plugin != "duolo.feedback"));
         let community = items.iter().find(|e| e.id == "duolo.community:app.dock:community").unwrap();

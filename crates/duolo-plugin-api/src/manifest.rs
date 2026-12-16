@@ -337,11 +337,13 @@ pub mod slot {
     pub const PROJECT_MENU: &str = "project.menu";
     /// A button at the bottom of the sidebar. Its window is for the whole app.
     pub const SIDEBAR_FOOTER: &str = "sidebar.footer";
+    /// A button in the row at the top of the sidebar, by Automations. Its window is for the whole app.
+    pub const SIDEBAR_TOP: &str = "sidebar.top";
     /// A button at the bottom of the sidebar that shows its window docked at the right of the main window, beside
     /// the tasks, and hides it again. Its window is for the whole app.
     pub const APP_DOCK: &str = "app.dock";
     /// Every slot. A new one also needs its check in the manifest validator; a test goes through these.
-    pub const ALL: &[&str] = &[TASK_TOOLBAR, TASK_MORE, PROJECT_MENU, SIDEBAR_FOOTER, APP_DOCK];
+    pub const ALL: &[&str] = &[TASK_TOOLBAR, TASK_MORE, PROJECT_MENU, SIDEBAR_FOOTER, SIDEBAR_TOP, APP_DOCK];
 }
 
 /// One thing a plugin puts in Duolo's interface: where ([`slot`]), with what icon and title, and what a click
@@ -1097,7 +1099,7 @@ impl Validator<'_> {
                     self.action(&entry.action_spec(), entry.slot == slot::TASK_MORE, commands)
                 }
                 // Windows the app draws: a built-in plugin's native panels.
-                slot::PROJECT_MENU | slot::SIDEBAR_FOOTER | slot::APP_DOCK => {
+                slot::PROJECT_MENU | slot::SIDEBAR_FOOTER | slot::SIDEBAR_TOP | slot::APP_DOCK => {
                     if !self.native_panel(entry.action.strip_prefix("panel:")) {
                         self.error(Code::Action, &[("id", &entry.id), ("action", &entry.action)]);
                     }
@@ -1587,6 +1589,11 @@ action = "panel:feedback"
             (manifest.replacen("icon = \"lightbulb\"", "icon = \"unicorn\"", 1), Some(Code::Icon)),
             (manifest.replacen("icon = \"lightbulb\"\n", "", 1), Some(Code::Icon)),
             (manifest.replacen("sidebar.footer", "chat.header", 1), Some(Code::Value)),
+            (manifest.replacen("sidebar.footer", "sidebar.top", 1), None),
+            (
+                manifest.replacen("sidebar.footer", "sidebar.top", 1).replacen("icon = \"lightbulb\"\n", "", 1),
+                Some(Code::Icon),
+            ),
             (manifest.replacen("project.menu", "sidebar.footer", 1), Some(Code::Duplicate)),
             // On a menu item: an icon must exist; `when` and `shortcut` are for task buttons only.
             (

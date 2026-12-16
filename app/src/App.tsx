@@ -309,7 +309,7 @@ export function App() {
    * 写了需求时，Agent 启动后直接开始做。
    */
   const createTask = useCallback(
-    async (project: string, prompt: string, opts: NewTaskOptions = {}) => {
+    async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
       // Windows 上 git 给的路径用 /，其他的用 \\，统一了再比。
       const norm = (path?: string) => path?.replace(/\\/g, "/");
@@ -322,10 +322,15 @@ export function App() {
           (!opts.surface || writerOf(t)?.surface === opts.surface),
       );
       setPanel(null);
-      if (!prompt && !opts.images?.length && !opts.base && !opts.branch && blank) return openTask(blank.id);
+      if (!prompt && !opts.images?.length && !opts.base && !opts.branch && blank) {
+        openTask(blank.id);
+        return true;
+      }
       setCreating(true);
+      let created = false;
       try {
         const id = await api.createTask(project, prompt, opts);
+        created = true;
         if (prompt || opts.images?.length) void remindForTask(setAccess);
         await refresh();
         setView({ kind: "task", task: id });
@@ -334,6 +339,7 @@ export function App() {
       } finally {
         setCreating(false);
       }
+      return created;
     },
     [openTask, refresh, fail],
   );

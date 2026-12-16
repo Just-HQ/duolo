@@ -124,9 +124,11 @@ export function Sidebar(props: Props) {
   // A plugin's window over the app: for a project and maybe one of its tasks, or for the whole app (no project).
   const views = useViews();
   const [opened, setOpened] = useState<{ view: NativeView; project: string | null; task: number | null } | null>(null);
-  // What plugins put in the project and task menus, and at the bottom: the entries opening a window this app draws.
+  // What plugins put in the project and task menus, at the top and at the bottom: the entries opening a window this
+  // app draws.
   const drawn = (entry: PluginEntry) => !!entry.panel.native && WINDOWS.has(entry.panel.native);
   const windowActions = useEntries("project.menu").filter(drawn);
+  const topEntries = useEntries("sidebar.top").filter(drawn);
   const footerEntries = useEntries("sidebar.footer").filter(drawn);
   // Buttons showing a window docked at the right of the main window, beside the tasks (components/Dock.tsx).
   const dockEntries = useEntries("app.dock").filter(drawn);
@@ -291,7 +293,20 @@ export function Sidebar(props: Props) {
         >
           <AlarmClock {...ICON} />
         </button>
-        {phone.button}
+        {topEntries.map((entry) => {
+          const Icon = pluginIcon(entry.icon);
+          return (
+            <button
+              key={entry.id}
+              className="square-btn"
+              title={entry.title}
+              aria-label={entry.title}
+              onClick={() => openWindow(entry, null, null)}
+            >
+              <Icon {...ICON} />
+            </button>
+          );
+        })}
         <button className="square-btn" title={t("sidebar.addProjectShortcut")} onClick={onAddProject}>
           <FolderPlus {...ICON} />
         </button>
@@ -470,6 +485,7 @@ export function Sidebar(props: Props) {
             <CircleArrowUp {...ICON} />
           </button>
         )}
+        {phone.button}
         {dockEntries.map((entry) => {
           const Icon = pluginIcon(entry.icon);
           return (

@@ -321,6 +321,8 @@ fn main() {
             commands::save_image_file,
             commands::discard_image,
             commands::agent_plugins,
+            commands::add_agent,
+            commands::remove_agent,
             commands::appearance,
             commands::set_appearance,
             commands::plugins,

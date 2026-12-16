@@ -73,8 +73,12 @@ describe("AgentPicker", () => {
 
   it("lists installed agents first, then the rest, then the terminal", () => {
     const picks = renderBar("agent-5", true);
-    const items = [...document.querySelectorAll<HTMLElement>(".agent-picker .menu-item")];
     const installed = many.filter((a) => a.installed).length;
+    // Many not installed: folded behind one row until asked for.
+    const folded = [...document.querySelectorAll<HTMLElement>(".agent-picker .menu-item")];
+    expect(folded).toHaveLength(installed + 2);
+    act(() => folded[installed].click());
+    const items = [...document.querySelectorAll<HTMLElement>(".agent-picker .menu-item")];
     expect(items).toHaveLength(many.length + 1);
     expect(items.slice(0, installed).every((i) => !i.classList.contains("is-disabled"))).toBe(true);
     expect(items.slice(installed, many.length).every((i) => i.classList.contains("is-disabled"))).toBe(true);

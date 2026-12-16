@@ -51,7 +51,8 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 |---|---|---|
 | OSC 7501 | `duolo-pty/src/status.rs` | 回答 Agent 的询问 `ESC ] 7501 ; ?`，之后它报告 idle / working / done / blocked / error。收到过报告就只看报告，只有一个例外（见下） |
 | 钩子 | `duolo-core/src/hook.rs`、`duolo-agent/src/hooks.rs` | 请求授权时的工具和命令、准确的会话编号（见下面第 5 节） |
-| 画面上的字 | 插件的 `[screen]` | 只在它不报告、或者还没开始报告时用（启动时的对话框期间两个 Agent 都还不报告） |
+| 终端标题 | `duolo-pty/src/title.rs` | 不报告 OSC 7501、但在标题里转圈（盲文点 U+2800–28FF、四分之一圆 U+25D0–25D3，和 Orca 认的一样）的程序：标题在转就是在工作，停了就是空闲，代替"最近 1.5 秒有没有输出"（停在输入框上还在重绘的 TUI 以前会一直算在工作）。转圈 3 秒没变算停了（程序退出后留下的旧标题）。没转过圈的（普通 shell）照旧按输出判断 |
+| 画面上的字 | 插件的 `[screen]` | 只在它不报告、或者还没开始报告时用（启动时的对话框期间两个 Agent 都还不报告）；确认框的字比标题优先 |
 
 例外：报告 working，画面底部却停着确认框（有 `[screen].approval` 的字样，没有 `[screen].busy` 的转圈）超过 2 秒，算在等用户；
 这时也不替用户发消息（`Session::state`、`Engine::accepts_message`）。Claude Code 2.1.311 的 auto 模式拿不准、弹框问用户时

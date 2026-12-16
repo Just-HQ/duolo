@@ -481,6 +481,36 @@ impl Engine {
         &self.agents
     }
 
+    /// Adds an agent of the user's own (Settings → Agents) as a plugin in `~/.duolo/agents` and loads it, with an
+    /// id no other agent has. Returns that id.
+    pub fn add_agent(&mut self, agent: &duolo_agent::custom::CustomAgent) -> Result<AgentKind> {
+        let agents = &self.agents;
+        let taken = |id: &str| id == AgentKind::SHELL || agents.get(&AgentKind(id.into())).is_ok();
+        let id = duolo_agent::custom::add(&self.paths.agents(), agent, taken)?;
+        self.reload_agents();
+        Ok(AgentKind(id))
+    }
+
+    /// Removes an agent added in Settings → Agents (its folder is kept aside, see `duolo_agent::custom::remove`).
+    /// Running sessions of it go on; new ones can't start.
+    pub fn remove_agent(&mut self, kind: &AgentKind) -> Result<()> {
+        duolo_agent::custom::remove(&self.paths.agents(), &kind.0)?;
+        self.reload_agents();
+        Ok(())
+    }
+
+    /// Whether this agent was added in Settings → Agents, and so can be removed there.
+    pub fn is_custom_agent(&self, kind: &AgentKind) -> bool {
+        duolo_agent::custom::is_custom(&self.paths.agents(), &kind.0)
+    }
+
+    /// Reads the agent plugins again: the built-in ones, `~/.duolo/agents` and config.toml.
+    fn reload_agents(&mut self) {
+        let (agents, problems) = Registry::load(&self.config, &self.paths.agents());
+        self.agents = agents;
+        self.notices.extend(problems);
+    }
+
     pub fn available_agents(&self) -> Registry {
         self.agents.selecting(|p| p.package().is_none_or(|id| self.package_enabled(id)))
     }
@@ -3222,7 +3252,7 @@ fi"#;
         let review = engine.state().task(id).unwrap().review.clone().unwrap();
         assert_eq!(review.summary(), "reviewed by claude");
 
-        let unknown = TaskOptions { writer: Some(AgentKind("aider".into())), ..TaskOptions::default() };
+        let unknown = TaskOptions { writer: Some(AgentKind("no-such-agent".into())), ..TaskOptions::default() };
         assert!(engine.create_task_with(&project, "x", &unknown).is_err());
     }
 

@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>电脑上所有的编程 Agent，在一个地方指挥。</b><br>Claude Code、Codex、Gemini CLI、GitHub Copilot 等 16 种 Agent 并排干活，用的是你已经在付费的订阅。<br>一个写，一个审；Duolo Bot 推着每个任务往前走。<br>原生 Rust，不是 Electron：体积不到同类 Electron 工具的七分之一，内存约三分之一，CPU 约一半。</p>
+<p align="center"><b>电脑上所有的编程 Agent，在一个地方指挥。</b><br>Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot 等 43 种 Agent 并排干活，用的是你已经在付费的订阅。<br>一个写，一个审；Duolo Bot 推着每个任务往前走。<br>原生 Rust，不是 Electron：体积不到同类 Electron 工具的七分之一，内存约三分之一，CPU 约一半。</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>
@@ -20,7 +20,7 @@ Duolo 是一个并行运行编程 Agent 的桌面应用。每个任务有自己�
 
 ### 所有 Agent，都在一个地方
 
-- **什么 Agent 都行，跑的就是它本身。** 内置 16 种：Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、goose、Cline 等等，别的 Agent 写[一个文件](docs/agents.md)就能加进来。每个都按它自己的样子运行，可以用它自己的终端，也可以切到同一个会话的聊天视图。
+- **什么 Agent 都行，跑的就是它本身。** 内置 43 种：Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok、Qwen Code、Kimi Code、Droid、Kiro、Aider、Amp 等等，别的命令行 Agent 在「设置 → Agent」里添加，或者写[一个文件](docs/agents.md)。每个都按它自己的样子运行，可以用它自己的终端，也可以切到同一个会话的聊天视图。
 - **所有任务并排跑。** 每个任务有自己的分支和 worktree，Agent 之间互不干扰，也不碰你自己那份代码。最多同时看六个。
 - **一行就知道谁在等你。** 状态由 Agent 自己报告，Duolo 不用去认屏幕上的字。每个任务一行，写着在跑、在等你、做完了还是出错了，`⌥↓` 跳到下一个要你处理的。Agent 启动时也不会卡在"信任这个文件夹吗""要更新吗"的提示上。
 - **一个任务里换着用。** Claude 写，Codex 审，做到一半交给 Gemini 接手；也可以把任务分叉出去，让两个 Agent 同时试。换回来时，每个 Agent 都接着自己原来的对话。
@@ -88,7 +88,7 @@ Duolo 是 Rust 写的内核加 Tauri 外壳，用系统自带的 WebView；手�
 | **基本功能** | | | |
 | 跑 Agent 原生的 CLI，用你自己的订阅 | ✓ | ✓ | ✓ |
 | 每个任务一个 git worktree，并行干活 | ✓ | ✓ | ✓ |
-| 支持很多 Agent，也能加自己的 | ✓ 内置 16 种，写一个文件就能加 | ✓ 任何 CLI Agent | ✓ 任何 ACP Agent |
+| 支持很多 Agent，也能加自己的 | ✓ 内置 43 种，别的 CLI Agent 在设置里添加 | ✓ 任何 CLI Agent | ✓ 任何 ACP Agent |
 | 看 diff、合并、提 PR | ✓ | ✓ | ✓ |
 | 手机端 | ✓ 原生 | ✓ | ✓ |
 | **Duolo 做得更多的** | | | |

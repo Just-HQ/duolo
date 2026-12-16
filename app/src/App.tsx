@@ -1,5 +1,5 @@
 import { useBundledPlugins } from "./lib/bundledPlugins";
-import { agentPackages } from "./lib/plugins";
+import { agentPackages, usePluginsRevision } from "./lib/plugins";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -123,6 +123,8 @@ export function App() {
   const [notices, setNotices] = useState<unknown[]>([]);
   const clearNotices = useCallback(() => setNotices([]), []);
   const enabledBuiltins = useBundledPlugins();
+  // Agents of the user's own added or removed in Settings: check which are installed again.
+  const agentsRevision = usePluginsRevision();
   const adapterPackages = agentPackages().filter((id) => enabledBuiltins.has(id)).sort().join(",");
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
@@ -409,7 +411,7 @@ export function App() {
     refreshEnv();
     void api.agentDefaults().then((defaults) => { if (current) setAgentDefaults(defaults); }, () => {});
     return () => { current = false; };
-  }, [adapterPackages, refreshEnv]);
+  }, [adapterPackages, agentsRevision, refreshEnv]);
 
   /** 正在一键安装或登录的 Agent（和账号）。 */
   const [setup, setSetup] = useState<SetupRequest | null>(null);

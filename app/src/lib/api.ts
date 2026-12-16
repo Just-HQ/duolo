@@ -941,6 +941,21 @@ export interface AgentPlugin {
   permissions: Permission[];
   /** 聊天模式下能选的权限。 */
   chatPermissions: Permission[];
+  /** Added in Settings → Agents, so it can be removed there. */
+  custom: boolean;
+}
+
+/** An agent of the user's own, as filled in under Settings → Agents. */
+export interface CustomAgent {
+  name: string;
+  /** The command line that starts it: the program, then arguments. */
+  command: string;
+  /** How the first message is handed to it. */
+  prompt: "argument" | "flag" | "paste";
+  /** For `flag`: the option joined to the first message, e.g. `--prompt=`. */
+  promptFlag: string;
+  /** The arguments that make it ask for nothing; empty when it has none. */
+  fullAccess: string;
 }
 
 /** 关闭任务的结果。 */
@@ -1227,6 +1242,8 @@ export const api = {
   createProjectFolder: (name: string, parent: string | null) =>
     invoke<string>("create_project_folder", { name, parent }),
   agentPlugins: () => invoke<AgentPlugin[]>("agent_plugins"),
+  addAgent: (agent: CustomAgent) => invoke<string>("add_agent", { agent }),
+  removeAgent: (agent: string) => invoke<void>("remove_agent", { agent }),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (theme: string, themeLight: string, themeDark: string) =>
     invoke<void>("set_appearance", { theme, themeLight, themeDark }),

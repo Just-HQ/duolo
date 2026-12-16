@@ -1,14 +1,34 @@
-// Agent 插件：名字和图标。插件在应用启动时加载，运行中不会变，所以只取一次。
+// Agent plugins: names and icons. Loaded before the UI shows, and again when the user adds or removes an agent of
+// their own in Settings → Agents.
+
+import { useSyncExternalStore } from "react";
 
 import { api, type AgentPlugin } from "./api";
 
 import { bundledPluginEnabled } from "./bundledPlugins";
 
 const plugins = new Map<string, AgentPlugin>();
+let revision = 0;
+const listeners = new Set<() => void>();
 
-/** 取插件列表，界面显示之前调用。取不到时图标显示首字母，不影响使用。 */
+/** Fetches the plugin list. Without it icons show initials, nothing else is affected. */
 export async function loadPlugins() {
-  for (const plugin of await api.agentPlugins()) plugins.set(plugin.id, plugin);
+  const list = await api.agentPlugins();
+  plugins.clear();
+  for (const plugin of list) plugins.set(plugin.id, plugin);
+  revision += 1;
+  listeners.forEach((notify) => notify());
+}
+
+/** Changes whenever the list was loaded again: a dependency for what is computed from it. */
+export function usePluginsRevision() {
+  return useSyncExternalStore(
+    (notify) => {
+      listeners.add(notify);
+      return () => { listeners.delete(notify); };
+    },
+    () => revision,
+  );
 }
 
 export const pluginOf = (id: string) => plugins.get(id);

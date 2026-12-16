@@ -723,6 +723,8 @@ pub struct PluginView {
     pub permissions: Vec<Permission>,
     /// 聊天模式下能选的权限。
     pub chat_permissions: Vec<Permission>,
+    /// Added in Settings → Agents, so it can be removed there.
+    pub custom: bool,
 }
 
 impl From<&Plugin> for PluginView {
@@ -738,6 +740,7 @@ impl From<&Plugin> for PluginView {
             accounts: plugin.account_env().is_some(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),
+            custom: false,
         }
     }
 }

@@ -5,6 +5,7 @@
 //! 别的 crate 只通过 [`Registry`] 和 [`Plugin`] 使用，不出现任何产品的名字。写法见 docs/agents.md。
 
 mod accounts;
+pub mod custom;
 mod hooks;
 mod manifest;
 mod plugin;

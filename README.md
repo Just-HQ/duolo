@@ -2,7 +2,7 @@
 
 <h1 align="center">Duolo</h1>
 
-<p align="center"><b>Every coding agent on your computer, run from one place.</b><br>Claude Code, Codex, Gemini CLI, GitHub Copilot and 12 more, side by side, with the subscriptions you already pay for.<br>One writes, another reviews, and Duolo Bot keeps every task moving.<br>Native Rust, not Electron: a seventh of the size or less, a third of the memory and half the CPU.</p>
+<p align="center"><b>Every coding agent on your computer, run from one place.</b><br>Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot and 38 more, side by side, with the subscriptions you already pay for.<br>One writes, another reviews, and Duolo Bot keeps every task moving.<br>Native Rust, not Electron: a seventh of the size or less, a third of the memory and half the CPU.</p>
 
 <p align="center">
   <a href="https://github.com/OtterMind/duolo/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/OtterMind/duolo"></a>
@@ -20,7 +20,7 @@ Duolo is a desktop app for running coding agents in parallel. Every task gets it
 
 ### All your agents, in one place
 
-- **Any agent, the real one.** 16 are built in: Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Grok, Qwen Code, Kimi Code, goose, Cline and more. Add any other with [one file](docs/agents.md). Each runs as itself, in its own terminal or in a chat view of the same session.
+- **Any agent, the real one.** 43 are built in: Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Grok, Qwen Code, Kimi Code, Droid, Kiro, Aider, Amp and more. Any other command-line agent can be added in Settings → Agents, or with [one file](docs/agents.md). Each runs as itself, in its own terminal or in a chat view of the same session.
 - **Every task side by side.** Each task has its own branch and worktree, so agents never step on each other or on your checkout. Watch up to six at once.
 - **One row tells you who needs you.** Agents report their own state, so Duolo doesn't have to guess from the screen. Each task's row says running, waiting for you, done or failed, and `⌥↓` jumps to the next one that needs you. Agents start without stopping at trust or update prompts.
 - **Mix agents in one task.** Claude writes, Codex reviews, and Gemini takes over halfway. You can also fork a task so two agents try it in parallel. Switch back and each agent picks up its own conversation.
@@ -88,7 +88,7 @@ Duolo stays quiet while nothing changes: it updates the window when an agent wri
 | **The basics** | | | |
 | The agents' real CLIs, with your own subscriptions | ✓ | ✓ | ✓ |
 | A git worktree per task, tasks in parallel | ✓ | ✓ | ✓ |
-| Many agents, and room for your own | ✓ 16 built in, add one with a file | ✓ any CLI agent | ✓ any ACP agent |
+| Many agents, and room for your own | ✓ 43 built in, any other CLI agent in Settings | ✓ any CLI agent | ✓ any ACP agent |
 | Diff, merge and pull requests | ✓ | ✓ | ✓ |
 | Phone app | ✓ native | ✓ | ✓ |
 | **Where Duolo does more** | | | |

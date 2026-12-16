@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, TriangleAlert } from "lucide-react";
+import { ChevronRight, Plus, Trash2, TriangleAlert } from "lucide-react";
 
 import { useT } from "../i18n";
-import type { LaunchSettings, Permission } from "../lib/api";
+import { api, type CustomAgent, type LaunchSettings, type Permission } from "../lib/api";
 import {
   agentPermission,
   loadLaunchSettings,
@@ -13,7 +13,7 @@ import {
   quotesClosed,
   saveLaunchSettings,
 } from "../lib/permissions";
-import { agentEnabled, allPlugins } from "../lib/plugins";
+import { agentEnabled, allPlugins, loadPlugins, usePluginsRevision } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 
 /**
@@ -24,6 +24,7 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
   const t = useT();
   const [settings, setSettings] = useState<LaunchSettings | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  usePluginsRevision();
   const agents = allPlugins().filter((p) => p.id !== "shell" && agentEnabled(p.id));
 
   useEffect(() => {
@@ -69,12 +70,114 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
             key={p.id}
             agent={p.id}
             name={p.name}
+            custom={p.custom}
             settings={settings}
             open={open === p.id}
             onToggle={() => setOpen((o) => (o === p.id ? null : p.id))}
             onSave={save}
+            onError={onError}
           />
         ))}
+      </div>
+      <AddAgent
+        onAdded={(id) => setOpen(id)}
+        onError={onError}
+      />
+    </>
+  );
+}
+
+const NO_AGENT: CustomAgent = { name: "", command: "", prompt: "paste", promptFlag: "", fullAccess: "" };
+
+/** Adds a command-line agent Duolo has no adapter for (written to `~/.duolo/agents`, docs/agents.md). */
+function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err: unknown): void }) {
+  const t = useT();
+  const [draft, setDraft] = useState<CustomAgent | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!draft) {
+    return (
+      <div className="settings-actions">
+        <span className="grow settings-hint">{t("agentSettings.addHint")}</span>
+        <button className="btn small" onClick={() => setDraft(NO_AGENT)}>
+          <Plus size={13} strokeWidth={2} />
+          {t("agentSettings.add")}
+        </button>
+      </div>
+    );
+  }
+  const set = (patch: Partial<CustomAgent>) => setDraft({ ...draft, ...patch });
+  const ready =
+    !!draft.name.trim() && !!draft.command.trim() && (draft.prompt !== "flag" || !!draft.promptFlag.trim());
+  const add = async () => {
+    setBusy(true);
+    try {
+      const id = await api.addAgent(draft);
+      await loadPlugins();
+      setDraft(null);
+      onAdded(id);
+    } catch (err) {
+      onError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="settings-group-title">{t("agentSettings.addTitle")}</div>
+      <div className="settings-card settings-form">
+        <label className="settings-field">
+          <span>{t("agentSettings.addName")}</span>
+          <input value={draft.name} autoFocus placeholder="Rovo Dev" onChange={(e) => set({ name: e.target.value })} />
+        </label>
+        <label className="settings-field">
+          <span>{t("agentSettings.addCommand")}</span>
+          <input
+            value={draft.command}
+            spellCheck={false}
+            placeholder="acli rovodev run"
+            onChange={(e) => set({ command: e.target.value })}
+          />
+          <span className="settings-hint">
+            {quotesClosed(draft.command) ? t("agentSettings.addCommandHint") : t("agentSettings.argsUnclosed")}
+          </span>
+        </label>
+        <label className="settings-row">
+          <span className="grow">{t("agentSettings.addPrompt")}</span>
+          <select value={draft.prompt} onChange={(e) => set({ prompt: e.target.value as CustomAgent["prompt"] })}>
+            <option value="paste">{t("agentSettings.addPromptPaste")}</option>
+            <option value="argument">{t("agentSettings.addPromptArgument")}</option>
+            <option value="flag">{t("agentSettings.addPromptFlag")}</option>
+          </select>
+        </label>
+        {draft.prompt === "flag" && (
+          <label className="settings-field">
+            <span>{t("agentSettings.addPromptOption")}</span>
+            <input
+              value={draft.promptFlag}
+              spellCheck={false}
+              placeholder="--prompt="
+              onChange={(e) => set({ promptFlag: e.target.value })}
+            />
+          </label>
+        )}
+        <label className="settings-field">
+          <span>{t("agentSettings.addFull", { mode: permissionName(t, "full") })}</span>
+          <input
+            value={draft.fullAccess}
+            spellCheck={false}
+            placeholder="--yolo"
+            onChange={(e) => set({ fullAccess: e.target.value })}
+          />
+          <span className="settings-hint">{t("agentSettings.addFullHint")}</span>
+        </label>
+        <div className="settings-form-actions">
+          <button className="btn small" onClick={() => setDraft(null)}>
+            {t("common.cancel")}
+          </button>
+          <button className="btn small primary" disabled={!ready || busy} onClick={() => void add()}>
+            {t("agentSettings.addConfirm")}
+          </button>
+        </div>
       </div>
     </>
   );
@@ -83,19 +186,37 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
 function AgentLaunch({
   agent,
   name,
+  custom,
   settings,
   open,
   onToggle,
   onSave,
+  onError,
 }: {
   agent: string;
   name: string;
+  custom: boolean;
   settings: LaunchSettings;
   open: boolean;
   onToggle(): void;
   onSave(next: LaunchSettings): void;
+  onError(err: unknown): void;
 }) {
   const t = useT();
+  // Removing asks for a second click within a few seconds.
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+  const remove = () => {
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    api.removeAgent(agent).then(loadPlugins).catch(onError);
+  };
   // 编辑中的参数和环境变量，离开输入框时保存。
   const [args, setArgs] = useState(settings.agentArgs[agent] ?? "");
   const [env, setEnv] = useState(() => envText(settings.agentEnv[agent]));
@@ -196,6 +317,15 @@ function AgentLaunch({
               {badEnv.length > 0 ? t("agentSettings.envInvalid", { lines: badEnv.join(", ") }) : t("agentSettings.envHint")}
             </span>
           </label>
+          {custom && (
+            <div className="settings-row">
+              <span className="grow settings-hint">{t("agentSettings.customHint")}</span>
+              <button className={`btn small${confirming ? " danger" : ""}`} onClick={remove}>
+                <Trash2 size={13} strokeWidth={1.75} />
+                {confirming ? t("agentSettings.removeConfirm") : t("agentSettings.remove")}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

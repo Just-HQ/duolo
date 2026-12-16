@@ -17,6 +17,25 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 只改了 `resume_args`、没写 `resume_session_args` 时，不再按编号恢复（免得和改过的对不上）。
 没有插件、只在 config.toml 里写一段也能用：按最常见的方式启动，没有恢复、审阅和对话记录。
 
+**设置里添加**（「设置 → Agent → 添加 Agent」，`duolo_agent::custom`）：用户填名字、命令（程序加参数，引号里的空格算一个参数）、
+第一句话怎么给（`paste` / `argument` / `flag` 加选项）和"什么都不问"的参数，Duolo 写成 `~/.duolo/agents/<id>/agent.toml`
+（第一行是 `# Added in Duolo's Settings → Agents.`），马上重新读插件（`Engine::add_agent`），不用重启。id 由名字来，
+和已有的 Agent（包括内置的）重名时加 `-2`，不会顶掉别的。只有带这行标记的能在设置里移除：文件夹移到 `~/.duolo/agents/.removed/`，
+不删；用过它的任务记录还在，显示它的 id。
+
+## 两档支持
+
+学 Orca（"任何 CLI Agent"）的做法：终端本身对谁都能用，内置清单分档，加一种很便宜。
+
+- **完整支持**：有真实画面的 `fixtures/`、会话记录或会话列表、钩子、信任文件夹、聊天模式、审阅……前 16 种（claude 到 cline）。
+- **基础支持**：只声明安装、启动（`always_args` 关掉启动时会抢第一句话的问题）、第一句话怎么给、权限参数，有的还有按目录恢复和
+  追加说明。不写 `[screen]`（用通用的字），也就不要 `fixtures/`；conformance 只查声明了的（恢复、按编号恢复、画面）。
+  状态靠 OSC 7501、终端标题里的转圈（见 [agent-compat.md](agent-compat.md)）或者最近有没有输出。
+  Cursor CLI、Droid、Kiro、Qoder、Auggie、OpenClaw 用真实的 CLI 启动过（带着 Duolo 拼的参数，停在登录上）；
+  其余的照官方文档和 Orca 的清单写，插件开头注明"not yet run against a real install"，装上以后按下面「加一个内置插件」核对再往上加。
+  ZCode（没有公开的安装方式）、TRAE CLI（安装脚本只在第三方页面上）没有内置，用设置里的"添加 Agent"。
+- 新任务选 Agent 时，没装的超过 4 个就先收起（"还有 N 个未安装"），一个都没装时全部列出。
+
 ## 声明
 
 ```toml
@@ -279,6 +298,9 @@ Codex、Qwen Code、pi 的格式会读用量。
   报 `earlierSessionGone`。
 
 ## 加一个内置插件
+
+id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plugins_know_product_names` 拦下），用 `cursor-cli` 这样的。
+基础支持只要第 1 步和第 4 步；声明了 `[screen]` 就要有第 2 步的画面。
 
 1. 在 `crates/duolo-agent/agents/<id>/` 放 `agent.toml` 和 `icon.svg`，在 `registry.rs` 的 `builtin!` 里加上它。
 2. 在 `fixtures/` 放**真实**的画面和会话记录：`approval.txt`（确认框）、`dialog.txt`（启动时的对话框）、

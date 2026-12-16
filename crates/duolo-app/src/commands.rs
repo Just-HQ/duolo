@@ -367,7 +367,24 @@ pub async fn task_actions(app: AppHandle) -> Res<Vec<view::TaskActionView>> {
 /// 可用的 Agent 插件：名字和图标。
 #[tauri::command]
 pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
-    state.engine().agents().iter().map(Into::into).collect()
+    let engine = state.engine();
+    engine
+        .agents()
+        .iter()
+        .map(|plugin| PluginView { custom: engine.is_custom_agent(&plugin.kind()), ..plugin.into() })
+        .collect()
+}
+
+/// Settings → Agents: adds an agent of the user's own; returns its id.
+#[tauri::command]
+pub fn add_agent(state: State<'_, AppState>, agent: duolo_engine::CustomAgent) -> Res<String> {
+    Ok(state.engine().add_agent(&agent)?.0)
+}
+
+/// Settings → Agents: removes an agent added there.
+#[tauri::command]
+pub fn remove_agent(state: State<'_, AppState>, agent: String) -> Res<()> {
+    Ok(state.engine().remove_agent(&duolo_core::AgentKind(agent))?)
 }
 
 /// Settings → Appearance: themes and the current choice. Reads plugin files, so not under the engine lock.

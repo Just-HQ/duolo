@@ -67,6 +67,9 @@ pub struct Manifest {
     /// 账号：查有没有登录、怎么登录，以及用同一个账号的桌面客户端。
     #[serde(default)]
     pub account: Option<AccountSpec>,
+    /// Written by Settings → Agents (or its ACP Registry list), so it can be removed there.
+    #[serde(default)]
+    pub added_in_settings: bool,
 }
 
 /// 账号。装了用同一个账号的桌面客户端、却没装这个 CLI 时，界面提示可以一键装上，用同一个账号登录。
@@ -540,6 +543,7 @@ impl Manifest {
             minimum_version: None,
             install: Install::default(),
             account: None,
+            added_in_settings: false,
             start: StartSpec::default(),
             permissions: PermissionsSpec::default(),
             review: None,

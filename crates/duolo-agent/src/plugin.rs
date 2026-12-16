@@ -23,8 +23,6 @@ pub struct Plugin {
     package: Option<&'static str>,
     /// config.toml 里整条换掉的审阅命令。
     review_command: Option<Vec<String>>,
-    /// Added in Settings → Agents (see `crate::custom`).
-    custom: bool,
 }
 
 /// 在终端里启动它要知道的事。
@@ -72,7 +70,7 @@ pub struct ChatLaunch {
 
 impl Plugin {
     pub(crate) fn new(manifest: Manifest, icon: Option<String>) -> Self {
-        Self { manifest, icon, package: None, review_command: None, custom: false }
+        Self { manifest, icon, package: None, review_command: None }
     }
 
     /// 套用 config.toml 里 `[agents.<id>]` 的修改，没写的沿用原来的。
@@ -105,11 +103,6 @@ impl Plugin {
 
     pub(crate) fn bundled(mut self, id: &'static str) -> Self {
         self.package = Some(id);
-        self
-    }
-
-    pub(crate) fn added_in_settings(mut self) -> Self {
-        self.custom = true;
         self
     }
 
@@ -572,7 +565,7 @@ impl Plugin {
 
     /// Added in Settings → Agents (or from the ACP Registry there), so it can be removed there.
     pub fn is_custom(&self) -> bool {
-        self.custom
+        self.manifest.added_in_settings
     }
 
     /// Duolo comes to know the session of a conversation in the terminal: it picks the id, or finds it in the

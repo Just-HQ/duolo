@@ -14,9 +14,6 @@ use serde::Deserialize;
 
 use crate::manifest::{Manifest, PromptVia};
 
-/// The first line of a manifest written here: only those are offered for removal in Settings.
-const MARK: &str = "# Added in Duolo's Settings → Agents.";
-
 /// Where removed agents are kept (a folder without `agent.toml`, so it is not read as a plugin).
 const REMOVED: &str = ".removed";
 
@@ -98,7 +95,7 @@ pub fn add(dir: &Path, agent: &NewAgent, id_hint: Option<&str>, taken: impl Fn(&
         .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
         .find(|id| !taken(id) && !dir.join(id).exists() && !was_removed(dir, id))
         .expect("some id is free");
-    let text = format!("{MARK}\n{}", toml::to_string(&manifest(&id, agent))?);
+    let text = toml::to_string(&manifest(&id, agent))?;
     // What is written must read back as a plugin, or it would only show up as a mistake at the next start.
     Manifest::parse(&text)?;
     let folder = dir.join(&id);
@@ -119,6 +116,8 @@ fn manifest(id: &str, agent: &NewAgent) -> toml::Table {
     table.insert("name".into(), agent.name.clone().into());
     let program = agent.terminal.as_ref().or(agent.acp.as_ref()).and_then(|w| w.first()).cloned().unwrap_or_default();
     table.insert("command".into(), program.clone().into());
+    // Only those written here are offered for removal in Settings.
+    table.insert("added_in_settings".into(), true.into());
     if let Some(install) = &agent.install {
         let mut section = toml::Table::new();
         section.insert("default".into(), install.clone().into());
@@ -173,17 +172,13 @@ fn manifest(id: &str, agent: &NewAgent) -> toml::Table {
     table
 }
 
-/// Whether a manifest's text was written here.
-pub(crate) fn marked(text: &str) -> bool {
-    text.starts_with(MARK)
-}
-
 /// Removes an agent added in Settings: its folder moves to `dir/.removed/`, not deleted, so nothing the user
 /// wrote into it is lost. Tasks that used it keep their record and show its id, which is not given out again.
 pub fn remove(dir: &Path, id: &str) -> Result<PathBuf> {
     // Ids written here are made by `slug`: a folder right in `dir`, never one a path leads to.
     let folder = slug(id) == id;
-    let written = folder && std::fs::read_to_string(dir.join(id).join("agent.toml")).is_ok_and(|text| marked(&text));
+    let read = || Manifest::parse(&std::fs::read_to_string(dir.join(id).join("agent.toml"))?);
+    let written = folder && read().is_ok_and(|manifest| manifest.added_in_settings);
     if !written {
         return Err(UserError::AgentNotRemovable { kind: id.into() }.into());
     }

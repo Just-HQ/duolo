@@ -19,8 +19,8 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 
 **设置里添加**（「设置 → Agent → 添加 Agent」，`duolo_agent::custom`）：用户填名字、命令（程序加参数，引号里的空格算一个参数）、
 第一句话怎么给（`paste` / `argument` / `flag` 加选项）和"什么都不问"的参数，Duolo 写成 `~/.duolo/agents/<id>/agent.toml`
-（第一行是 `# Added in Duolo's Settings → Agents.`），马上重新读插件（`Engine::add_agent`），不用重启。id 由名字来，
-和已有的 Agent（包括内置的）重名时加 `-2`，不会顶掉别的。只有带这行标记的能在设置里移除：文件夹移到 `~/.duolo/agents/.removed/`，
+（带 `added_in_settings = true`），马上重新读插件（`Engine::add_agent`），不用重启。id 由名字来，
+和已有的 Agent（包括内置的）重名时加 `-2`，不会顶掉别的。只有带这个字段的能在设置里移除：文件夹移到 `~/.duolo/agents/.removed/`，
 不删；用过它的任务记录还在，显示它的 id，这个 id 也不再分给新加的 Agent（免得旧任务和设置接到别的 Agent 上）。
 移除只认注册表里标着是这样添加的 id（`Plugin::is_custom`，id 是一段，不是路径）；正在聊天的照常聊完，仍显示为聊天模式。
 还可以填一条 **ACP 命令**（`[chat]`，聊天模式用）；只填 ACP 命令、不填终端命令的是"只有聊天模式"的 Agent（`[chat].only`）。
@@ -67,6 +67,7 @@ name = "Toy"               # 界面上显示的名字，不翻译
 command = "toy"            # 可执行文件
 icon_color = "#d97757"     # 图标颜色，可省略（跟随文字颜色）
 minimum_version = "1.2.0"  # 最低能用的版本（`--version` 打印的）。更旧的不能选，环境检查里提示升级；读不出版本时照样用
+added_in_settings = false  # 设置里添加的 Agent 才写 true：只有这样的能在设置里移除。自己写的插件不用写
 
 [install]                  # 没安装时的安装命令：可以复制，也可以一键运行（用户的 shell 里，Windows 上是 PowerShell）
 default = "curl -fsSL https://toy.dev/install.sh | sh"   # 最好用官方的安装脚本，不要求先装 Node

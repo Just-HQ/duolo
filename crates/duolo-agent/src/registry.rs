@@ -216,8 +216,7 @@ fn read(dir: &Path) -> Result<Plugin> {
     let manifest = Manifest::parse(&text)?;
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
     ensure!(manifest.id == name, "id is {:?} but the folder is {name:?}", manifest.id);
-    let plugin = Plugin::new(manifest, std::fs::read_to_string(dir.join("icon.svg")).ok());
-    Ok(if crate::custom::marked(&text) { plugin.added_in_settings() } else { plugin })
+    Ok(Plugin::new(manifest, std::fs::read_to_string(dir.join("icon.svg")).ok()))
 }
 
 #[cfg(test)]

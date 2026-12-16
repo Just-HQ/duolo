@@ -52,9 +52,12 @@ export function communityApi(ctx: PanelContext) {
     remove: (id: string) => ctx.command<void>("delete", { id }),
     read: (room: string, seq: number) => ctx.command<void>("read", { room, seq }),
     /** A `data:` address of the picture. It comes in parts (a plugin's answer is at most 1 MiB), one picture at a
-     *  time: the plugin keeps only the last one it downloaded. */
-    image: (id: string) => {
-      const part = (n: number) => ctx.command<{ mime: string; parts: number; data: string }>("attachment", { id, part: n });
+     *  time: the plugin keeps only the last one it downloaded. Once `signal` aborts, no more parts are asked for. */
+    image: (id: string, signal?: AbortSignal) => {
+      const part = (n: number) => {
+        if (signal?.aborted) return Promise.reject(new Error("no longer wanted"));
+        return ctx.command<{ mime: string; parts: number; data: string }>("attachment", { id, part: n });
+      };
       const load = async () => {
         const first = await part(0);
         const data = [first.data];

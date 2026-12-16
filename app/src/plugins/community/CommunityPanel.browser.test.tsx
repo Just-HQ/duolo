@@ -269,3 +269,139 @@ it("names the community shown, not one it moved away from", async () => {
   await settle();
   expect($(".community-tab-name")?.textContent).toBe("Agents");
 });
+
+it("shows the sign-in again when marking read finds the session ended", async () => {
+  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null }, {
+    read: () => {
+      fake.state.user = null;
+      throw signedOut;
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await settle();
+  expect($("textarea")).toBeNull();
+  expect($(".community-gate")?.textContent).toContain("Sign in");
+});
+
+it("keeps a sign-in being answered while the headlines show", async () => {
+  let release = () => {};
+  const answered = new Promise<void>((resolve) => (release = resolve));
+  const fake = plugin(null, { signIn: () => answered.then(() => undefined) });
+  await show(fake.ctx);
+  await settle();
+  await signIn("bob@example.com");
+  await userEvent.click(buttons(".community-tabs button")[1]);
+  await settle();
+  await userEvent.click(buttons(".community-tabs button")[0]);
+  await settle();
+  // Back to the form: still waiting, and it can't be cancelled or sent again.
+  expect(buttons(".community-signin .btn").every((b) => b.disabled)).toBe(true);
+  await act(async () => release());
+  await settle();
+  expect($("textarea")).not.toBeNull();
+});
+
+it("drops a message sent once ReadmeX has it, even off the latest page", async () => {
+  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null }, {
+    // ReadmeX has it at 5; it isn't looked for before the panel moves away.
+    send: (a) => {
+      fake.sent.push(a as Record<string, string>);
+      return { id: message(5, "").id, seq: 5 };
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Hello{Enter}");
+  await settle();
+  await userEvent.click(buttons(".community-tabs button")[1]);
+  await settle();
+  // Many more came meanwhile: the latest page starts after it.
+  fake.state.latest = Array.from({ length: 5 }, (_, i) => message(i + 6, `Later ${i + 6}`));
+  await userEvent.click(buttons(".community-tabs button")[0]);
+  await settle();
+  expect($(".community-msg.is-pending")).toBeNull();
+});
+
+it("stops loading pictures nobody can see", async () => {
+  const asked: number[] = [];
+  const picture = (seq: number) =>
+    message(seq, "", { attachments: [{ id: `00000000-0000-4000-9000-${String(seq).padStart(12, "0")}`, name: "a.png", mime: "image/png", kind: "image", size: 9 }] });
+  const fake = plugin(null, {
+    attachment: async (a) => {
+      asked.push(Number(a.part));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { mime: "image/png", parts: 3, data: "" };
+    },
+  });
+  fake.state.latest = [picture(1), picture(2), picture(3)];
+  await show(fake.ctx);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  act(() => root?.unmount());
+  root = null;
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 200)));
+  // The part being asked for when the panel closed, and nothing after it.
+  expect(asked).toEqual([0]);
+});
+
+it("ignores who was signed in by the time a closed panel hears", async () => {
+  let release = () => {};
+  const late = new Promise<void>((resolve) => (release = resolve));
+  const first = plugin({ username: "bob", displayName: "Bob", avatarUrl: null }, { status: () => late.then(() => undefined) });
+  await show(first.ctx);
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  const second = plugin({ username: "alice", displayName: "Alice", avatarUrl: null });
+  await show(second.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Alice's draft");
+  await act(async () => release());
+  await settle();
+  await userEvent.click(buttons(".community-tabs button")[1]);
+  await settle();
+  await userEvent.click(buttons(".community-tabs button")[0]);
+  await settle();
+  expect($<HTMLTextAreaElement>("textarea")!.value).toBe("Alice's draft");
+});
+
+it("reads what came while the window was behind once it is in front", async () => {
+  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null });
+  let hidden = false;
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  try {
+    await show(fake.ctx);
+    await settle();
+    expect(fake.read).toEqual([4]);
+    // One more look is on its way when the window goes behind; it brings a message.
+    fake.state.incoming = [message(5, "While away")];
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      hidden = true;
+    });
+    await settle();
+    expect(document.body.textContent).toContain("While away");
+    expect(fake.read).toEqual([4]);
+    hidden = false;
+    await lookNow();
+    expect(fake.read).toEqual([4, 5]);
+  } finally {
+    delete (document as { hidden?: boolean }).hidden;
+  }
+});
+
+it("keeps a message that failed when the session ended, for the same account", async () => {
+  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null }, {
+    send: () => {
+      fake.state.user = null;
+      throw signedOut;
+    },
+  });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Still mine{Enter}");
+  await settle();
+  expect($(".community-gate")).not.toBeNull();
+  await signIn("bob@example.com");
+  expect($(".community-msg.is-failed")?.textContent).toContain("Still mine");
+});

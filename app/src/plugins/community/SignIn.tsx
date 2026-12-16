@@ -1,35 +1,28 @@
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, useT } from "../../i18n";
-import type { CommunityApi, Status } from "./api";
+import { useT } from "../../i18n";
+import type { CommunityApi } from "./api";
 
 /** Signing in with a ReadmeX account's email and password (ReadmeX's in-app email sign-in). Accounts made with
- *  GitHub or Google, and new ones, are sent to ReadmeX's site. */
-export function SignIn({ api, origin, onDone, onCancel }: {
+ *  GitHub or Google, and new ones, are sent to ReadmeX's site. The panel sends it (`onSubmit`) and keeps whether
+ *  it is being answered (`busy`). */
+export function SignIn({ api, origin, busy, error, onSubmit, onCancel }: {
   api: CommunityApi;
   origin: string;
-  onDone(status: Status): void;
+  busy: boolean;
+  error: string | null;
+  onSubmit(email: string, password: string): void;
   onCancel(): void;
 }) {
   const t = useT();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password || busy) return;
-    setBusy(true);
-    setError(null);
-    api
-      .signIn(email.trim(), password)
-      .then((status) => {
-        if (status.user) onDone(status);
-        else setError(t("community.error.signedOut"));
-      }, (err) => setError(errorMessage(t, err)))
-      .finally(() => setBusy(false));
+    onSubmit(email.trim(), password);
   };
 
   return (

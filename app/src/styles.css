@@ -185,7 +185,9 @@ kbd {
 
 .sidebar {
   position: relative;
-  flex: none;
+  /* Narrower than its width when a docked panel and the tasks need the room (.dock). */
+  flex: 0 1 auto;
+  min-width: 220px;
   display: flex;
   flex-direction: column;
   background: var(--side);

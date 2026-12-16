@@ -57,15 +57,16 @@ struct Community {
 struct Shared {
     host: OnceLock<Arc<dyn HostApi>>,
     session: Mutex<Session>,
-    /// Its id and `(mime, bytes)`: the window asks for a picture part by part.
-    picture: Mutex<Option<(String, Picture)>>,
+    /// The session's generation, the picture's id, and `(mime, bytes)`: the window asks for a picture part by part.
+    picture: Mutex<Option<(u64, String, Picture)>>,
 }
 
 /// A picture's mime type and bytes.
 type Picture = Arc<(String, Vec<u8>)>;
 
-/// The session as read from the credential store (`jar` is `None` until read). `generation` changes when the user
-/// signs in or out: an answer to a request made before that doesn't touch the session after it.
+/// The session as read from the credential store (`jar` is `None` until read). `generation` changes when a session
+/// begins or ends (the user signs in or out, ReadmeX ends it): an answer to a request made before that doesn't
+/// touch the session after it.
 #[derive(Default)]
 struct Session {
     generation: u64,
@@ -138,7 +139,7 @@ impl Shared {
                     (None, None) => String::new(),
                 };
                 let page = self.call(Method::Get, &format!("/api/chat/rooms/{room}/messages{query}"), None)?;
-                Ok(messages(&page))
+                Ok(messages(&page, seq("after")))
             }
             "send" => {
                 let room = uuid(&text("room"))?;
@@ -201,6 +202,7 @@ impl Shared {
     /// The signed-in user as the window shows them; `null`, and the session forgotten, when ReadmeX doesn't know
     /// the session any more.
     fn user(&self) -> Result<Value, PluginError> {
+        let (generation, _) = self.jar()?;
         let boot = match self.call(Method::Get, "/api/mobile/v1/bootstrap", None) {
             Ok(boot) => boot,
             // The session ended ([`Shared::call`] forgot it): signed out now.
@@ -209,7 +211,8 @@ impl Shared {
         };
         let user = boot.get("user").filter(|u| u.is_object());
         let Some(user) = user else {
-            self.store(None, Jar::default())?;
+            // Only the session it was asked with: someone may have signed in since.
+            self.store(Some(generation), Jar::default())?;
             return Ok(Value::Null);
         };
         Ok(json!({
@@ -336,8 +339,8 @@ impl Shared {
     }
 
     /// Keeps `jar` as the session (an empty one forgets it), in the credential store too. `seen`: the generation
-    /// the change comes from, an answer's; left alone when the user signed in or out since. `None`: the user
-    /// signs in or out, a new generation. Returns the generation now.
+    /// the change comes from, an answer's; left alone when the session began or ended since. `None`: the user
+    /// signs in or out. A session that ends or begins is a new generation. Returns the generation now.
     fn store(&self, seen: Option<u64>, jar: Jar) -> Result<u64, PluginError> {
         // Held while the credential store is written, so changes land in order.
         let mut session = self.session.lock().unwrap_or_else(|p| p.into_inner());
@@ -350,8 +353,9 @@ impl Shared {
         } else {
             self.host()?.call_as::<Value>(method::SECRETS_SET, SecretSetParams { key, value: jar.header() })?;
         }
+        let new = seen.is_none() || jar.is_empty();
         session.jar = Some(jar);
-        if seen.is_none() {
+        if new {
             session.generation += 1;
             // A private picture isn't shown to whoever comes next.
             *self.picture.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -361,17 +365,15 @@ impl Shared {
 
     /// A message's picture, downloaded once for the parts the window asks for one after another.
     fn picture(&self, id: &str) -> Result<Picture, PluginError> {
-        if let Some((last, picture)) = self.picture.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
-            if last == id {
+        let (generation, jar) = self.jar()?;
+        // Only the session's own: one downloaded for someone before isn't anyone else's.
+        if let Some((seen, last, picture)) = self.picture.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            if *seen == generation && last == id {
                 return Ok(picture.clone());
             }
         }
-        let (generation, jar) = self.jar()?;
         let picture = Arc::new(readmex::image(&format!("/api/chat/attachments/{id}"), &jar).map_err(failed)?);
-        // Not kept for whoever signed in meanwhile.
-        if self.jar()?.0 == generation {
-            *self.picture.lock().unwrap_or_else(|p| p.into_inner()) = Some((id.to_string(), picture.clone()));
-        }
+        *self.picture.lock().unwrap_or_else(|p| p.into_inner()) = Some((generation, id.to_string(), picture.clone()));
         Ok(picture)
     }
 }
@@ -392,7 +394,7 @@ fn uuid(text: &str) -> Result<String, PluginError> {
 }
 
 /// What the window uses of a message (`Message` in its `api.ts`); ReadmeX's AI requests, badges and the like stay
-/// out, which keeps a page well within the host's `MAX_MESSAGE_BYTES`.
+/// out.
 const MESSAGE_FIELDS: &[&str] = &[
     "id",
     "seq",
@@ -414,15 +416,22 @@ fn pick(value: &Value, fields: &[&str]) -> Value {
     fields.iter().filter_map(|f| Some(((*f).to_string(), value.get(*f)?.clone()))).collect()
 }
 
+/// The most a page of messages takes in an answer, leaving room in the host's `MAX_MESSAGE_BYTES` for the rest.
+const PAGE_BYTES: usize = 768 * 1024;
+
 /// A page of messages, for the window: its messages, whether there are more, where the next look for new ones
-/// starts (`cursor`), and whether the user may write here.
-fn messages(page: &Value) -> Value {
-    let cursor = page.get("syncCursor").or_else(|| page.get("head")).and_then(Value::as_u64);
-    let list: Vec<Value> = page
-        .get("messages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+/// starts (`cursor`), and whether the user may write here. `after`: the page is what came after that position.
+///
+/// A page over [`PAGE_BYTES`] (ReadmeX sends up to 100 messages of up to 12,000 characters) is cut short: a page
+/// of new ones keeps its oldest and says there are more, its cursor where ReadmeX's would be for what was kept
+/// (the highest position delivered); the latest page or one of history keeps its newest, the older ones are
+/// history to load.
+fn messages(page: &Value, after: Option<u64>) -> Value {
+    let all = page.get("messages").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let mut has_more = page.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+    let mut cursor = page.get("syncCursor").or_else(|| page.get("head")).and_then(Value::as_u64);
+    let mut list: Vec<Value> = all
+        .iter()
         .map(|m| {
             let mut out = pick(m, MESSAGE_FIELDS);
             let attachments = m.get("attachments").and_then(Value::as_array).into_iter().flatten();
@@ -430,9 +439,33 @@ fn messages(page: &Value) -> Value {
             out
         })
         .collect();
+    let sizes: Vec<usize> = list.iter().map(|m| m.to_string().len() + 1).collect();
+    if sizes.iter().sum::<usize>() > PAGE_BYTES {
+        // At least one message, so the window always gets somewhere.
+        let fits = |sizes: &mut dyn Iterator<Item = &usize>| {
+            let mut total = 0;
+            sizes
+                .take_while(|n| {
+                    total += **n;
+                    total <= PAGE_BYTES
+                })
+                .count()
+                .max(1)
+        };
+        has_more = true;
+        if let Some(after) = after {
+            let kept = fits(&mut sizes.iter());
+            list.truncate(kept);
+            let position = |m: &Value| m.get("pos").or_else(|| m.get("seq")).and_then(Value::as_u64).unwrap_or(0);
+            cursor = Some(all[..kept].iter().map(position).fold(after, u64::max));
+        } else {
+            let kept = fits(&mut sizes.iter().rev());
+            list.drain(..list.len() - kept);
+        }
+    }
     json!({
         "messages": list,
-        "hasMore": page.get("hasMore").and_then(Value::as_bool).unwrap_or(false),
+        "hasMore": has_more,
         "cursor": cursor,
         "canPost": page.get("canPost").and_then(Value::as_bool).unwrap_or(false),
         "ai": page.get("ai").and_then(Value::as_bool).unwrap_or(false),
@@ -558,6 +591,41 @@ mod tests {
         let now = shared.jar().unwrap().0;
         shared.store(Some(now), session("s=bob2")).unwrap();
         assert_eq!(shared.jar().unwrap().1.header(), "s=bob2");
+        // ReadmeX ends Bob's session: that is a new generation too, so a refresh of his that comes after it, or
+        // his picture, doesn't bring it back.
+        let id = "6a2277c9-5d28-46bd-b114-f5c71f0667d8";
+        *shared.picture.lock().unwrap() = Some((now, id.into(), Arc::new(("image/png".into(), b"Bob's".to_vec()))));
+        shared.store(Some(now), Jar::default()).unwrap();
+        shared.store(Some(now), session("s=bob3")).unwrap();
+        assert!(shared.jar().unwrap().1.is_empty());
+        assert!(shared.picture.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_page_too_big_for_one_answer_is_cut_short() {
+        let long = "\u{1b}".repeat(12_000);
+        let page = |n: u64| {
+            let list: Vec<Value> =
+                (1..=n).map(|i| json!({ "id": i.to_string(), "seq": i, "pos": i + 1000, "body": long })).collect();
+            json!({ "messages": list, "hasMore": false, "syncCursor": n + 1000, "canPost": true, "ai": false })
+        };
+        // New ones: the oldest are kept, the cursor is after the last kept, and the rest come next.
+        let newer = messages(&page(100), Some(500));
+        let kept = newer["messages"].as_array().unwrap();
+        assert!(newer.to_string().len() < MAX_MESSAGE_BYTES * 9 / 10, "{}", newer.to_string().len());
+        assert!(!kept.is_empty() && kept.len() < 100);
+        assert_eq!(kept[0]["seq"], 1);
+        assert_eq!(newer["cursor"], kept.len() as u64 + 1000);
+        assert_eq!(newer["hasMore"], true);
+        // The latest: the newest are kept, the older ones are history.
+        let latest = messages(&page(50), None);
+        let kept = latest["messages"].as_array().unwrap();
+        assert!(latest.to_string().len() < MAX_MESSAGE_BYTES * 9 / 10);
+        assert_eq!(kept.last().unwrap()["seq"], 50);
+        assert_eq!((latest["cursor"].clone(), latest["hasMore"].clone()), (json!(1050), json!(true)));
+        // A page that fits is as ReadmeX sent it.
+        assert_eq!(messages(&page(3), Some(0))["messages"].as_array().unwrap().len(), 3);
+        assert_eq!(messages(&page(3), Some(0))["hasMore"], false);
     }
 
     #[test]
@@ -565,7 +633,8 @@ mod tests {
         let shared = plugin();
         let id = "6a2277c9-5d28-46bd-b114-f5c71f0667d8";
         let bytes: Vec<u8> = (0..PICTURE_PART * 2 + 5).map(|i| i as u8).collect();
-        *shared.picture.lock().unwrap() = Some((id.into(), Arc::new(("image/png".into(), bytes.clone()))));
+        let generation = shared.jar().unwrap().0;
+        *shared.picture.lock().unwrap() = Some((generation, id.into(), Arc::new(("image/png".into(), bytes.clone()))));
         let mut data = String::new();
         for part in 0..3 {
             let answer = shared.run("attachment", &json!({ "id": id, "part": part })).unwrap();
@@ -600,7 +669,7 @@ mod tests {
             "extraction": "none", "url": "/api/chat/attachments/c" }] }],
             "hasMore": true, "syncCursor": 9, "head": 9, "canPost": false, "ai": true, "aiRequests": [] });
         assert_eq!(
-            messages(&page),
+            messages(&page, None),
             json!({ "messages": [{ "id": "a", "seq": 9, "body": "hi",
                 "attachments": [{ "id": "c", "name": "x.png", "kind": "image" }] }],
                 "hasMore": true, "cursor": 9, "canPost": false, "ai": true })

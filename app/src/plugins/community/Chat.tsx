@@ -13,8 +13,9 @@ const QUIET_AFTER = 20;
 const GROUP_MS = 5 * 60 * 1000;
 const MAX_CHARS = 4000;
 
-/** A message being sent: shown until it comes back from ReadmeX, or marked failed with a retry. */
-interface Pending { clientId: string; body: string; replyTo: string | null; failed: boolean }
+/** A message being sent: shown until it comes back from ReadmeX, or marked failed with a retry. `seq`: ReadmeX has
+ *  it, at that position. */
+interface Pending { clientId: string; body: string; replyTo: string | null; failed: boolean; seq?: number }
 
 /** Kept while Duolo runs, per account and community (`account:community`), so closing the panel or looking at the
  *  headlines loses nothing: what was written and not sent, and the messages sent and not yet back. */
@@ -42,12 +43,26 @@ function useUnsent(key: string): Pending[] {
   );
 }
 
-/** Someone else signs in, or no one: nothing of the last account's is left to show. */
+/** Sent ones that are in the list now: back from ReadmeX by their `clientId`, or older than the newest message
+ *  shown, so in its history (back while the panel was closed, then pushed off the latest page). */
+function settle(key: string, shown: Message[]) {
+  const arrived = new Set(shown.map((m) => m.clientId).filter(Boolean));
+  const newest = shown.length ? shown[shown.length - 1].seq : 0;
+  changeUnsent(key, (list) => list.filter((p) => !arrived.has(p.clientId) && !(p.seq !== undefined && p.seq <= newest)));
+}
+
+/** The user signed out: nothing they wrote is left to show. (A session ReadmeX ended keeps it, for when the same
+ *  account signs in again; another account never sees it, as it is kept per account.) */
 export function forgetAccount() {
   drafts.clear();
   unsent.clear();
-  images.clear();
+  forgetPictures();
   unsentListeners.forEach((notify) => notify());
+}
+
+/** Someone else signs in, or no one: the pictures downloaded were for the last account. */
+export function forgetPictures() {
+  images.clear();
 }
 
 export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
@@ -82,6 +97,8 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
   const loadingOlder = useRef(false);
   /** Looks for new messages now. */
   const wake = useRef<() => void>(() => {});
+  /** Marks what is in view read ([`markRead`] as of the last render). */
+  const readNow = useRef<() => void>(() => {});
   /** Read up to here on ReadmeX, or being marked so. */
   const readSeq = useRef(0);
   /** Still showing: an answer that comes after the panel closed, or after it moved to another community or
@@ -129,8 +146,7 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
         stick.current = true;
         setMessages(merge([], page.messages));
         // Sent while the panel was closed, and back already.
-        const arrived = new Set(page.messages.map((m) => m.clientId).filter(Boolean));
-        changeUnsent(key, (list) => list.filter((p) => !arrived.has(p.clientId)));
+        settle(key, page.messages);
         setHasOlder(page.hasMore);
         setCanPost(page.canPost);
         setRoom(opened);
@@ -172,8 +188,7 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
           }
           quiet = 0;
           setMessages((list) => merge(list, page.messages));
-          const arrived = new Set(page.messages.map((m) => m.clientId).filter(Boolean));
-          changeUnsent(key, (list) => list.filter((p) => !arrived.has(p.clientId)));
+          settle(key, page.messages);
           if (!page.hasMore) break;
         }
         failing = false;
@@ -190,7 +205,12 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
       window.clearTimeout(timer);
       void look();
     };
-    const visibility = () => (document.hidden ? window.clearTimeout(timer) : wake.current());
+    const visibility = () => {
+      if (document.hidden) return window.clearTimeout(timer);
+      wake.current();
+      // What came while the window was behind is in view now.
+      readNow.current();
+    };
     document.addEventListener("visibilitychange", visibility);
     schedule();
     return () => {
@@ -209,10 +229,12 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
     if (!roomId || !status.user || seq <= readSeq.current || document.hidden || !stick.current) return;
     const before = readSeq.current;
     readSeq.current = seq;
-    api.read(roomId, seq).catch(() => {
+    api.read(roomId, seq).catch((e) => {
       if (readSeq.current === seq) readSeq.current = before;
+      ended.current(e);
     });
   };
+  readNow.current = markRead;
   useEffect(markRead, [api, roomId, lastSeq, status.user]);
 
   useLayoutEffect(() => {
@@ -256,7 +278,11 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
     stick.current = true;
     setPending((list) => [...list.filter((p) => p.clientId !== clientId), { clientId, body, replyTo: replyId, failed: false }]);
     api.send(roomId, body, clientId, replyId).then(
-      () => wake.current(),
+      // Kept until the message is in the list, also when that is after the panel opens again.
+      (sent) => {
+        setPending((list) => list.map((p) => (p.clientId === clientId ? { ...p, seq: sent.seq } : p)));
+        wake.current();
+      },
       (e) => {
         setPending((list) => list.map((p) => (p.clientId === clientId ? { ...p, failed: true } : p)));
         fail(e);
@@ -535,14 +561,23 @@ function Picture({ id, name, api }: { id: string; name: string; api: CommunityAp
   useEffect(() => {
     let live = true;
     let loading = images.get(id);
+    // Started here: stopped if the picture goes before it is in (the panel closed, another account).
+    let started: AbortController | null = null;
+    let done = false;
     if (!loading) {
-      loading = api.image(id);
-      images.set(id, loading);
-      loading.catch(() => images.delete(id));
+      started = new AbortController();
+      const mine = api.image(id, started.signal);
+      images.set(id, mine);
+      mine.catch(() => images.get(id) === mine && images.delete(id));
+      loading = mine;
     }
-    loading.then((url) => live && setSrc(url), () => live && setFailed(true));
+    loading.then((url) => live && setSrc(url), () => live && setFailed(true)).finally(() => (done = true));
     return () => {
       live = false;
+      if (started && !done) {
+        started.abort();
+        if (images.get(id) === loading) images.delete(id);
+      }
     };
   }, [api, id]);
   if (failed) return <span className="community-picture is-missing dim">{name}</span>;

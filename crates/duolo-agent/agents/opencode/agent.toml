@@ -75,6 +75,6 @@ created = "created"
 [chat]
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
-registry = "opencode"
+registry = ["opencode", "opencode-v2"]
 args = ["acp"]
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }

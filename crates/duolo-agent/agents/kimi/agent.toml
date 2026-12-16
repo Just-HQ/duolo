@@ -70,7 +70,7 @@ created = "createdAt"
 [chat]
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
-registry = "kimi"
+registry = "kimi-code"
 args = ["acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }

@@ -694,7 +694,7 @@ pub fn created_by(engine: &Mutex<Engine>, origin: &str) -> Option<CommandResult>
 pub fn acp_registry(engine: &Mutex<Engine>) -> Result<Vec<crate::acp_registry::Listing>> {
     let entries = crate::acp_registry::fetch()?;
     let engine = lock(engine);
-    let here = |id: &str| engine.agents().iter().find(|p| p.registry_id() == Some(id)).map(|p| p.kind());
+    let here = |id: &str| engine.agents().iter().find(|p| p.stands_for(id)).map(|p| p.kind());
     Ok(entries.iter().map(|e| crate::acp_registry::Listing { added: here(&e.id), ..e.listing() }).collect())
 }
 
@@ -705,7 +705,7 @@ pub fn add_acp_agent(engine: &Mutex<Engine>, id: &str) -> Result<AgentKind> {
     let entry = entries.iter().find(|e| e.id == id).ok_or(UserError::AcpNotListed { agent: id.into() })?;
     let builds = {
         let engine = lock(engine);
-        if let Some(plugin) = engine.agents().iter().find(|p| p.registry_id() == Some(id)) {
+        if let Some(plugin) = engine.agents().iter().find(|p| p.stands_for(id)) {
             return Ok(plugin.kind());
         }
         engine.paths().acp_builds()

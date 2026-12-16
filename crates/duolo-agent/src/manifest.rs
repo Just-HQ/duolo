@@ -463,9 +463,10 @@ pub struct ChatSpec {
     /// can't move to the terminal; `command` is then the chat program.
     #[serde(default)]
     pub only: bool,
-    /// Its id in the ACP Registry (cdn.agentclientprotocol.com), so the registry's entry is not offered again.
-    #[serde(default)]
-    pub registry: Option<String>,
+    /// Its id in the ACP Registry (cdn.agentclientprotocol.com), so the registry's entry is not offered again; a
+    /// list when the registry has it under more than one (OpenCode's legacy id).
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub registry: Vec<String>,
     /// 跟在命令后面的参数，例如 `["acp"]`。
     #[serde(default)]
     pub args: Vec<String>,
@@ -494,6 +495,20 @@ pub struct ChatSpec {
 pub struct EnvSpec {
     /// 启动任何 Agent 时都不传下去的环境变量（它给自己的子进程设置的标记）。
     pub remove: Vec<String>,
+}
+
+/// A string, or a list of them.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(one) => vec![one],
+        OneOrMany::Many(many) => many,
+    })
 }
 
 fn yes() -> bool {

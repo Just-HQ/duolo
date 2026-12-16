@@ -153,7 +153,10 @@ struct TokensView: View {
                             .font(.app(10, last ? .semibold : .regular, relativeTo: .caption2))
                             .foregroundStyle(last ? Palette.text : Palette.muted)
                             .lineLimit(1).fixedSize()
-                            .frame(maxWidth: .infinity)
+                            // As wide as it is, past its bar's (90 bars a few points each), without widening the
+                            // chart: its neighbours have none. Sized by its label, the row grew past the screen and
+                            // took every tab with it (`HomeView` keeps them all in one stack).
+                            .frame(minWidth: 0, maxWidth: .infinity)
                     }
                     .frame(maxWidth: .infinity)
                 }

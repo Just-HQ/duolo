@@ -2330,6 +2330,7 @@
   "community.signingIn": "Вход…",
   "community.byReadmex": "Сообщество Duolo на ReadmeX",
   "community.or": "или",
+  "community.signInWith": "Войти через {provider}",
   "community.sendCode": "Отправить код",
   "community.resend": "Отправить ещё раз",
   "community.code": "6-значный код",

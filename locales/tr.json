@@ -2330,6 +2330,7 @@
   "community.signingIn": "Giriş yapılıyor…",
   "community.byReadmex": "ReadmeX tarafından sunulan Duolo topluluğu",
   "community.or": "veya",
+  "community.signInWith": "{provider} ile giriş yap",
   "community.sendCode": "Kod gönder",
   "community.resend": "Yeniden gönder",
   "community.code": "6 haneli kod",

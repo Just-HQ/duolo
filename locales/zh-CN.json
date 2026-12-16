@@ -2330,6 +2330,7 @@
   "community.signingIn": "正在登录…",
   "community.byReadmex": "Duolo 社区由 ReadmeX 提供",
   "community.or": "或",
+  "community.signInWith": "用 {provider} 登录",
   "community.sendCode": "发送验证码",
   "community.resend": "重新发送",
   "community.code": "6 位验证码",

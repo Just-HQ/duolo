@@ -149,13 +149,15 @@
   justify-content: center;
 }
 .community-providers {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.community-providers .btn {
+  display: flex;
   justify-content: center;
-  gap: 6px;
+  gap: 12px;
+}
+.community-providers .icon-btn {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
 }
 .community-or {
   display: flex;

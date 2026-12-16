@@ -2330,6 +2330,7 @@
   "community.signingIn": "로그인 중…",
   "community.byReadmex": "ReadmeX가 제공하는 Duolo 커뮤니티",
   "community.or": "또는",
+  "community.signInWith": "{provider}(으)로 로그인",
   "community.sendCode": "코드 보내기",
   "community.resend": "다시 보내기",
   "community.code": "6자리 코드",

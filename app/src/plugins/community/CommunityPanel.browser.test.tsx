@@ -733,7 +733,7 @@ it("signs in with GitHub in the browser", async () => {
   await show(fake.ctx);
   await settle();
   await openSignIn();
-  await userEvent.click(buttons(".community-providers .btn").find((b) => b.textContent === "GitHub")!);
+  await userEvent.click(buttons(".community-providers button").find((b) => b.title === "Sign in with GitHub")!);
   await settle();
   expect(fake.opened).toEqual(["https://readmex.ai/native-auth?platform=duolo&provider=github"]);
   expect($(".community-signin")?.textContent).toContain("Continue in your browser");
@@ -752,13 +752,13 @@ it("goes back to the choices when the browser sign-in is cancelled or fails", as
   await show(fake.ctx);
   await settle();
   await openSignIn();
-  await userEvent.click(buttons(".community-providers .btn").find((b) => b.textContent === "Google")!);
+  await userEvent.click(buttons(".community-providers button").find((b) => b.title === "Sign in with Google")!);
   await settle();
   await userEvent.click(buttons(".community-signin .btn").find((b) => b.textContent === "Cancel")!);
   await settle();
   expect(fake.state.browser).toEqual({ state: "idle" });
   expect($(".community-providers")).not.toBeNull();
-  await userEvent.click(buttons(".community-providers .btn").find((b) => b.textContent === "Google")!);
+  await userEvent.click(buttons(".community-providers button").find((b) => b.title === "Sign in with Google")!);
   await settle();
   fake.state.browser = { state: "failed", error: "Signing in in the browser wasn't finished. Try again." };
   await browserLook();
@@ -771,7 +771,7 @@ it("keeps waiting on the browser after the panel closed and opened again", async
   await show(fake.ctx);
   await settle();
   await openSignIn();
-  await userEvent.click(buttons(".community-providers .btn").find((b) => b.textContent === "GitHub")!);
+  await userEvent.click(buttons(".community-providers button").find((b) => b.title === "Sign in with GitHub")!);
   await settle();
   act(() => root?.unmount());
   root = null;
@@ -792,7 +792,7 @@ it("offers only the browser sign-ins ReadmeX has set up", async () => {
   await settle();
   await openSignIn();
   await settle();
-  expect(buttons(".community-providers .btn").map((b) => b.textContent)).toEqual(["Google"]);
+  expect(buttons(".community-providers button").map((b) => b.title)).toEqual(["Sign in with Google"]);
   // None at all: only the code.
   await userEvent.click(buttons(".community-signin .btn").find((b) => b.textContent === "Cancel")!);
   fake.state.providers = [];

@@ -2330,6 +2330,7 @@
   "community.signingIn": "Sedang masuk…",
   "community.byReadmex": "Komunitas Duolo, disediakan oleh ReadmeX",
   "community.or": "atau",
+  "community.signInWith": "Masuk dengan {provider}",
   "community.sendCode": "Kirim kode",
   "community.resend": "Kirim ulang",
   "community.code": "Kode 6 digit",

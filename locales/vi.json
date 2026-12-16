@@ -2330,6 +2330,7 @@
   "community.signingIn": "Đang đăng nhập…",
   "community.byReadmex": "Cộng đồng Duolo do ReadmeX cung cấp",
   "community.or": "hoặc",
+  "community.signInWith": "Đăng nhập bằng {provider}",
   "community.sendCode": "Gửi mã",
   "community.resend": "Gửi lại",
   "community.code": "Mã 6 chữ số",

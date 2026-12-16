@@ -2330,6 +2330,7 @@
   "community.signingIn": "Connexion…",
   "community.byReadmex": "Communauté Duolo, proposée par ReadmeX",
   "community.or": "ou",
+  "community.signInWith": "Se connecter avec {provider}",
   "community.sendCode": "Envoyer le code",
   "community.resend": "Renvoyer",
   "community.code": "Code à 6 chiffres",

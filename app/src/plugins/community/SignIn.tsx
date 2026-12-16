@@ -8,8 +8,17 @@ import type { CommunityApi, Provider } from "./api";
 export interface SignInState { busy: boolean; browser: boolean; sentTo: string | null; error: string | null }
 export const NO_SIGN_IN: SignInState = { busy: false, browser: false, sentTo: null, error: null };
 
-/** Signing in to ReadmeX: in the browser with GitHub or Google (those ReadmeX has set up), or with a code ReadmeX
- *  mails. `email`: the one to fill in, the last one used. */
+/** Google's "G", in the text color like the other icons. */
+function GoogleMark() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+      <path d="M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z" />
+    </svg>
+  );
+}
+
+/** Signing in to ReadmeX: with a code ReadmeX mails, or in the browser with GitHub or Google (those ReadmeX has set
+ *  up). `email`: the one to fill in, the last one used. */
 export function SignIn({ api, state, email: remembered, onBrowser, onSendCode, onCode, onCancel }: {
   api: CommunityApi;
   state: SignInState;
@@ -71,19 +80,6 @@ export function SignIn({ api, state, email: remembered, onBrowser, onSendCode, o
   return (
     <div className="community-signin">
       <h3>{t("community.byReadmex")}</h3>
-      {providers.length > 0 && (
-        <>
-          <div className="community-providers">
-            {providers.map((p) => (
-              <button key={p} type="button" className="btn" disabled={busy} onClick={() => onBrowser(p)}>
-                {p === "github" && <Github size={14} strokeWidth={1.75} />}
-                {p === "github" ? "GitHub" : "Google"}
-              </button>
-            ))}
-          </div>
-          <div className="community-or dim">{t("community.or")}</div>
-        </>
-      )}
       <form
         className="community-row"
         onSubmit={(e) => {
@@ -121,6 +117,29 @@ export function SignIn({ api, state, email: remembered, onBrowser, onSendCode, o
       )}
       {busy && sent && code.length === 6 && <p className="dim">{t("community.signingIn")}</p>}
       {error && <p className="community-error">{error}</p>}
+      {providers.length > 0 && (
+        <>
+          <div className="community-or dim">{t("community.or")}</div>
+          <div className="community-providers">
+            {providers.map((p) => {
+              const name = p === "github" ? "GitHub" : "Google";
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  className="icon-btn"
+                  disabled={busy}
+                  title={t("community.signInWith", { provider: name })}
+                  aria-label={t("community.signInWith", { provider: name })}
+                  onClick={() => onBrowser(p)}
+                >
+                  {p === "github" ? <Github size={18} strokeWidth={1.75} /> : <GoogleMark />}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
       <div className="community-row">
         {/* Once asked, ReadmeX signs in whether or not the answer is still wanted: wait for it. */}
         <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t("common.cancel")}</button>

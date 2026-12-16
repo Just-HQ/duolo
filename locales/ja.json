@@ -2330,6 +2330,7 @@
   "community.signingIn": "サインイン中…",
   "community.byReadmex": "Duolo コミュニティ（ReadmeX 提供）",
   "community.or": "または",
+  "community.signInWith": "{provider} でサインイン",
   "community.sendCode": "コードを送信",
   "community.resend": "再送信",
   "community.code": "6 桁のコード",

@@ -2330,6 +2330,7 @@
   "community.signingIn": "Accesso in corso…",
   "community.byReadmex": "Community di Duolo, offerta da ReadmeX",
   "community.or": "oppure",
+  "community.signInWith": "Accedi con {provider}",
   "community.sendCode": "Invia codice",
   "community.resend": "Invia di nuovo",
   "community.code": "Codice di 6 cifre",

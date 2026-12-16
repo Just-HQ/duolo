@@ -84,7 +84,8 @@ const icon = (name: keyof typeof ICON, size = 20) =>
 const mark = (size: number, color = "#2bd27a") =>
   `<svg width="${size}" height="${size}" viewBox="0 0 63.02 63.02" aria-hidden="true"><circle cx="23.92" cy="31.51" r="23.92" fill="${color}"/><circle cx="39.1" cy="31.51" r="21.16" fill="none" stroke="${color}" stroke-width="5.52"/></svg>`;
 
-/** 内置的 Agent：图标和插件里的一样（site/agents/*.svg 复制自 crates/duolo-agent/agents/<id>/icon.svg，测试核对）。 */
+/** Built-in agents the page shows. Their icons are the plugins' (site/agents/*.svg, copied from
+ *  crates/duolo-agent/agents/<id>/icon.svg; the test checks they match). */
 const AGENTS = [
   { id: "claude", name: "Claude Code", color: "#d97757" },
   { id: "codex", name: "Codex" },
@@ -613,9 +614,10 @@ export function registerSite(app: FastifyInstance, publicUrl: string, createDemo
   for (const name of readdirSync(dir).filter((f) => /^google[0-9a-f]+\.html$/.test(f))) {
     app.get(`/${name}`, (_request, reply) => reply.header("content-type", "text/html; charset=utf-8").send(file(name)));
   }
-  for (const { id } of AGENTS) {
-    app.get(`/agents/${id}.svg`, (_request, reply) =>
-      reply.header("content-type", "image/svg+xml").header("cache-control", "public, max-age=86400").send(file(`agents/${id}.svg`)),
+  // Every built-in agent's icon, not only those the page lists (the test checks they match the plugins).
+  for (const name of readdirSync(`${dir}/agents`).filter((f) => f.endsWith(".svg"))) {
+    app.get(`/agents/${name}`, (_request, reply) =>
+      reply.header("content-type", "image/svg+xml").header("cache-control", "public, max-age=86400").send(file(`agents/${name}`)),
     );
   }
   // 别的地址：接口（/v1/…）照常回 JSON 的 404；浏览器来的给一个网页。

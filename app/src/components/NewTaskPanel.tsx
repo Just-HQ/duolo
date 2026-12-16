@@ -446,7 +446,7 @@ export function NewTaskPanel(props: Props) {
                     refocus();
                   }}
                   onCreated={(path) => {
-                    void reloadRepos().then(() => setRepo(path));
+                    void reloadRepos(path);
                     refocus();
                   }}
                   onError={props.onError}
@@ -606,13 +606,15 @@ function useRepos(project: string | null, onError: (err: unknown) => void) {
   const [repo, setRepoState] = useState<string | null>(null);
   // Only the latest answer counts: one for a project picked before arriving late would put its repo here.
   const request = useRef(0);
-  const load = async () => {
+  /** Reads the project's repos; `select` (one just added) is picked once they're in. */
+  const load = async (select?: string) => {
     if (!project) return;
     const mine = ++request.current;
     try {
       const list = await api.projectRepos(project);
       if (mine !== request.current) return;
       setRepos(list);
+      if (select) writeLastRepo(project, select);
       const last = readLastRepo(project);
       setRepoState(list.find((r) => r.path === last)?.path ?? list[0]?.path ?? null);
     } catch (err) {

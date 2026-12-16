@@ -26,9 +26,12 @@ const issue = {
 const roots: Root[] = [];
 /** How long project `a`'s repos take to arrive. */
 let slowA = 0;
+/** Project `a`'s repos (one shows no repo menu). */
+let reposA: string[] = [];
 
 beforeEach(async () => {
   slowA = 0;
+  reposA = ["/work/a"];
   localStorage.clear();
   // The writer is a plain terminal: no agent to install.
   localStorage.setItem("duolo.lastAgents", JSON.stringify({ writer: "shell" }));
@@ -38,7 +41,12 @@ beforeEach(async () => {
       if (cmd === "project_repos") {
         const id = (args as { project: string }).project;
         if (id === "a" && slowA) await new Promise((r) => setTimeout(r, slowA));
+        if (id === "a") return reposA.map((path) => ({ name: path.split("/").pop(), path }));
         return [{ name: "", path: `/work/${id}` }];
+      }
+      if (cmd === "add_repo") {
+        reposA = [...reposA, "/work/a/new"];
+        return "/work/a/new";
       }
       if (cmd === "agent_defaults") return { writer: "shell", reviewer: "", surface: "terminal" };
       if (cmd === "branches") return [];
@@ -184,6 +192,26 @@ describe("new task panel draft", () => {
     enter(host);
     await act(async () => {});
     expect(saved()).toMatchObject({ project: "a", text: "Fix the login page" });
+  });
+
+  it("doesn't pick a repo added in a project left before its list arrived", async () => {
+    reposA = ["/work/a/x", "/work/a/y"];
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
+    const chip = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".chip")].find((c) => c.textContent === label)!;
+    act(() => chip("x").click());
+    act(() => [...host.querySelectorAll<HTMLButtonElement>(".menu-item")].pop()!.click());
+    const name = host.querySelector<HTMLInputElement>(".menu-search input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "new");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    slowA = 100;
+    await act(async () => name.form!.requestSubmit());
+    await pick(host, "b");
+    await act(async () => await new Promise((r) => setTimeout(r, 150)));
+    enter(host);
+    expect(onCreate.mock.calls[0]).toMatchObject(["b", "", { repo: "/work/b" }]);
   });
 
   it("uses the repo of the project picked, whatever arrives late", async () => {

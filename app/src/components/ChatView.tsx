@@ -398,7 +398,12 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
         )}
         {ended && (
           <div className="chat-ended">
-            <span>{t(agent.status === "failed" ? "task.agentFailed" : "task.agentExited", { agent: agent.name })}</span>
+            <span>
+              {t(
+                logins.length > 0 ? "chat.signInFirst" : agent.status === "failed" ? "task.agentFailed" : "task.agentExited",
+                { agent: agent.name },
+              )}
+            </span>
             <button className="btn" onClick={() => void start()} disabled={starting}>
               {t("task.resume")}
             </button>

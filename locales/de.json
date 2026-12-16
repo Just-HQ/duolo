@@ -679,6 +679,7 @@
   "chat.sessionNotPickedUp": "Der Chatmodus konnte das bisherige Gespräch nicht übernehmen und hat angehalten, ohne ein neues zu beginnen. Wechsle zurück zum Terminal, um es dort fortzusetzen.",
   "chat.agentError": "{agent} hat einen Fehler gemeldet",
   "chat.signIn": "Anmelden: {method}",
+  "chat.signInFirst": "{agent} verlangt zuerst eine Anmeldung",
   "tui.chatMode": "{agent} läuft im Chatmodus · öffne diese Aufgabe in der Duolo-App oder wechsle dort zum Terminal",
   "sidebar.openBeside": "Daneben öffnen",
   "task.split": "Eine weitere Aufgabe daneben öffnen",

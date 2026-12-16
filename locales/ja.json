@@ -679,6 +679,7 @@
   "chat.sessionNotPickedUp": "チャットモードで前の会話を引き継げなかったため、新しい会話は始めずに停止しました。ターミナルに戻すと続きから再開できます。",
   "chat.agentError": "{agent} がエラーを報告しました",
   "chat.signIn": "サインイン：{method}",
+  "chat.signInFirst": "{agent} を使うには先にサインインが必要です",
   "tui.chatMode": "{agent} はチャットモードで実行中 · Duolo アプリでこのタスクを開くか、そこでターミナルに切り替えてください",
   "sidebar.openBeside": "横に開く",
   "task.split": "横にもう一つタスクを開く",

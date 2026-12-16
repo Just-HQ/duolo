@@ -679,6 +679,7 @@
   "chat.sessionNotPickedUp": "Chế độ trò chuyện không tiếp nối được cuộc trò chuyện trước nên đã dừng, không mở cuộc mới. Chuyển lại sang terminal để tiếp tục ở đó.",
   "chat.agentError": "{agent} đã báo lỗi",
   "chat.signIn": "Đăng nhập: {method}",
+  "chat.signInFirst": "{agent} cần bạn đăng nhập trước",
   "tui.chatMode": "{agent} đang chạy ở chế độ trò chuyện · mở tác vụ này trong ứng dụng Duolo, hoặc chuyển sang terminal ở đó",
   "sidebar.openBeside": "Mở bên cạnh",
   "task.split": "Mở thêm một tác vụ bên cạnh",

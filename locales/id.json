@@ -679,6 +679,7 @@
   "chat.sessionNotPickedUp": "Mode obrolan tidak dapat melanjutkan percakapan sebelumnya, jadi berhenti tanpa memulai yang baru. Beralih kembali ke terminal untuk melanjutkannya.",
   "chat.agentError": "{agent} melaporkan kesalahan",
   "chat.signIn": "Masuk: {method}",
+  "chat.signInFirst": "{agent} meminta Anda masuk terlebih dahulu",
   "tui.chatMode": "{agent} berjalan dalam mode obrolan · buka tugas ini di aplikasi Duolo, atau beralih ke terminal di sana",
   "sidebar.openBeside": "Buka di samping",
   "task.split": "Buka tugas lain di samping",

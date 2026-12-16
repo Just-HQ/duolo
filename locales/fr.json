@@ -679,6 +679,7 @@
   "chat.sessionNotPickedUp": "Le mode chat n'a pas pu reprendre la conversation précédente : il s'est arrêté sans en commencer une nouvelle. Revenez au terminal pour la poursuivre.",
   "chat.agentError": "{agent} a signalé une erreur",
   "chat.signIn": "Se connecter : {method}",
+  "chat.signInFirst": "{agent} vous demande de vous connecter d’abord",
   "tui.chatMode": "{agent} tourne en mode chat · ouvrez cette tâche dans l'app Duolo, ou repassez-y au terminal",
   "sidebar.openBeside": "Ouvrir à côté",
   "task.split": "Ouvrir une autre tâche à côté",

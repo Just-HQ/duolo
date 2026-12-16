@@ -66,7 +66,7 @@ export function useViews(): ReadonlyMap<NativeView, string> {
   return useSyncExternalStore(subscribe, () => views);
 }
 
-/** What the active plugins put in one slot (`project.menu`, `sidebar.footer`, …). */
+/** What the active plugins put in one slot (`project.menu`, `sidebar.footer`, `sidebar.top`, …). */
 export function useEntries(slot: string): PluginEntry[] {
   return useSyncExternalStore(subscribe, () => entries.get(slot) ?? NO_ENTRIES);
 }

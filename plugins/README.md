@@ -22,6 +22,7 @@ plugin; a new feature picks one of these, and only a new place needs a change in
 | `task.more` | An item in a task's "More" menu | the same |
 | `project.menu` | An item in a project's menu in the sidebar, and its tasks' | `panel:<native panel>`; the window gets the project |
 | `sidebar.footer` | A button at the bottom of the sidebar (needs an icon) | `panel:<native panel>`; a window for the whole app |
+| `sidebar.top` | A button in the row at the top of the sidebar, by Automations (needs an icon) | the same |
 
 ```toml
 [[contributes.panels]]
@@ -31,7 +32,7 @@ native = "feedback"
 
 [[contributes.entries]]
 id = "feedback"
-slot = "sidebar.footer"
+slot = "sidebar.top"
 icon = "lightbulb"
 title = "%feedback.title%"
 action = "panel:feedback"

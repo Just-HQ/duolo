@@ -914,13 +914,13 @@ body.is-resizing * {
 }
 .phone-btn-dot {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 3px;
+  right: 3px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--pass);
-  box-shadow: 0 0 0 2px var(--raised);
+  box-shadow: 0 0 0 2px var(--side);
 }
 .phone-btn-dot.is-inline {
   position: static;

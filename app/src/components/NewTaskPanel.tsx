@@ -61,6 +61,7 @@ import { useTalkKey } from "../lib/voiceSwitch";
 import { userProjects } from "../lib/format";
 import { projectOn } from "../lib/hosts";
 import { AccountPicker } from "./AccountPicker";
+import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
 
 interface Props {
   snap: Snapshot;
@@ -74,7 +75,8 @@ interface Props {
   defaults: AgentChoice | null;
   /** 重新检查环境（用户可能刚装好 Agent）。 */
   onRefreshEnv(): void;
-  onCreate(project: string, prompt: string, opts: NewTaskOptions): Promise<void>;
+  /** Resolves to whether the task was created (a failure is reported by the caller). */
+  onCreate(project: string, prompt: string, opts: NewTaskOptions): Promise<boolean>;
   /** 打开"添加项目"弹窗。 */
   onAddProject(): void;
   onError(err: unknown): void;
@@ -99,13 +101,19 @@ export function NewTaskPanel(props: Props) {
   const t = useT();
   const talkKey = useTalkKey();
   const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
-  const [prompt, setPrompt] = useState("");
+  const current = snap.projects.find((p) => p.id === project);
+  const draftKey = current ? newTaskDraftKey(current) : null;
+  // What was being written for this project when the panel last closed comes back.
+  const [saved] = useState(() => {
+    const draft = readNewTaskDraft();
+    return draft && draft.project === draftKey ? draft : null;
+  });
+  const [prompt, setPrompt] = useState(saved?.text ?? "");
   const [creating, setCreating] = useState(false);
   const [open, setOpen] = useState<Menu>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
-  const current = snap.projects.find((p) => p.id === project);
 
   const { repos, repo, setRepo, reload: reloadRepos } = useRepos(project, props.onError);
   const [base, setBase] = useState<string | null>(null);
@@ -118,9 +126,17 @@ export function NewTaskPanel(props: Props) {
   const issueRequest = useRef(0);
   const [issue, setIssue] = useState<IssueDraft | null>(null);
   const filled = useRef<string | null>(null);
+  // The issue a restored draft was filled from: linked again once its repo is the one picked.
+  const savedIssue = useRef(saved?.issue ?? null);
   useEffect(() => {
     setIssue(null);
     setLoadingIssue(false);
+    const back = savedIssue.current;
+    if (repo !== null) savedIssue.current = null;
+    if (back && back.repo === repo && issuesEnabled) {
+      filled.current = back.filled;
+      setIssue(back.draft);
+    }
     return () => { issueRequest.current++; };
   }, [repo, issuesEnabled]);
   const applyIssue = (draft: IssueDraft) => {
@@ -152,6 +168,19 @@ export function NewTaskPanel(props: Props) {
     }
   };
   const branch = useBranchName(prompt, issue !== null || !namingEnabled);
+
+  const draft = (project: string): NewTaskDraft => ({
+    project,
+    text: promptRef.current,
+    issue: issue && repo && filled.current ? { repo, draft: issue, filled: filled.current } : savedIssue.current,
+  });
+  // Kept as it's written, for the project picked. Another project's draft stays until something is written here.
+  const owns = useRef(saved !== null);
+  useEffect(() => {
+    if (!draftKey) return;
+    if (prompt.trim()) owns.current = true;
+    if (owns.current) saveNewTaskDraft(draft(draftKey));
+  }, [prompt, issue, repo, draftKey]);
 
   const [choice, setChoice] = useState<AgentChoice>(() => defaultChoice(env, defaults));
   // 环境检查晚于面板打开时，按检查结果重新挑一次默认值（之前挑的可能没装）。
@@ -194,6 +223,13 @@ export function NewTaskPanel(props: Props) {
   const launchSettings = useLaunchSettings();
 
   useModalFocus(input);
+  // A restored draft is written on from its end, in view (after the focus above and the height below).
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.scrollTop = el.scrollHeight;
+  }, []);
   const refocus = () => {
     setOpen(null);
     input.current?.focus();
@@ -236,11 +272,15 @@ export function NewTaskPanel(props: Props) {
   const submit = async () => {
     if (!canStart || !project || !pics.ready) return;
     setCreating(true);
+    let restore: (() => void) | undefined;
+    let created = false;
     try {
       rememberChoice(choice);
       // 没动过就交给后端按上次的定；动过的记下来，下次照着用。
       const chosen = pickedSurface.current && chatCapable ? surface : undefined;
-      await onCreate(project, prompt.trim(), {
+      // Back unless the task was made, whatever went wrong. Another project's draft isn't this one's to take.
+      if (draftKey && owns.current) restore = takeNewTaskDraft(draft(draftKey));
+      created = await onCreate(project, prompt.trim(), {
         repo,
         base,
         branch: branch.value,
@@ -254,6 +294,7 @@ export function NewTaskPanel(props: Props) {
         images: shell ? [] : pics.take(),
       });
     } finally {
+      if (!created) restore?.();
       setCreating(false);
     }
   };
@@ -407,7 +448,7 @@ export function NewTaskPanel(props: Props) {
                     refocus();
                   }}
                   onCreated={(path) => {
-                    void reloadRepos().then(() => setRepo(path));
+                    void reloadRepos(path);
                     refocus();
                   }}
                   onError={props.onError}
@@ -565,14 +606,21 @@ export function NewTaskPanel(props: Props) {
 function useRepos(project: string | null, onError: (err: unknown) => void) {
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [repo, setRepoState] = useState<string | null>(null);
-  const load = async () => {
+  // Only the latest answer counts: one for a project picked before arriving late would put its repo here.
+  const request = useRef(0);
+  /** Reads the project's repos; `select` (one just added) is picked once they're in. */
+  const load = async (select?: string) => {
     if (!project) return;
+    const mine = ++request.current;
     try {
       const list = await api.projectRepos(project);
+      if (mine !== request.current) return;
       setRepos(list);
+      if (select) writeLastRepo(project, select);
       const last = readLastRepo(project);
       setRepoState(list.find((r) => r.path === last)?.path ?? list[0]?.path ?? null);
     } catch (err) {
+      if (mine !== request.current) return;
       onError(err);
       setRepos([]);
     }

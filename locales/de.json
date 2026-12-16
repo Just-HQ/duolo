@@ -718,7 +718,7 @@
   "setup.installHint": "Offizieller Installer läuft: {command}",
   "setup.signInHint": "Dein Browser öffnet die Anmeldung für {agent}. Wenn ein Code angezeigt wird, füge ihn unten ein.",
   "setup.chatLoginHint": "Melden Sie sich unten bei {agent} an, wie es verlangt. Danach startet sein Chat neu.",
-  "setup.chatLoginDone": "Der Chat mit {agent} wurde neu gestartet. Bist du noch nicht angemeldet, wirst du erneut gefragt.",
+  "setup.chatLoginDone": "Du kannst den Chat mit {agent} fortsetzen. Bist du noch nicht angemeldet, wirst du erneut gefragt.",
   "setup.ready": "{agent} ist bereit",
   "setup.readyBody": "{agent} ist installiert und angemeldet. Wähle es beim Erstellen einer Aufgabe.",
   "setup.failed": "Nicht abgeschlossen. Sieh dir die Ausgabe oben an und versuche es erneut.",

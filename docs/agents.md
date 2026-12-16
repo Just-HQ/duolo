@@ -24,7 +24,8 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 不删；用过它的任务记录还在，显示它的 id，这个 id 也不再分给新加的 Agent（免得旧任务和设置接到别的 Agent 上）。
 移除只认注册表里标着是这样添加的 id（`Plugin::is_custom`，id 是一段，不是路径）；正在聊天的照常聊完，仍显示为聊天模式。
 还可以填一条 **ACP 命令**（`[chat]`，聊天模式用）；只填 ACP 命令、不填终端命令的是"只有聊天模式"的 Agent（`[chat].only`）。
-两种都填的没有恢复参数：聊天模式里开始过的对话不切回终端（`UserError::TerminalCannotContinue`，终端会从头开始、重发需求）。
+两种都填的，Duolo 不知道它两边的会话：聊天模式里开始过的对话不切回终端（`UserError::TerminalCannotContinue`，终端会从头开始、重发需求），
+终端里开始过的也不切到聊天模式（写上 `[chat].continues_terminal = false`，在关掉终端之前就说明原因）。
 
 **任何 ACP Agent**（学 T3 Code）：「设置 → Agent → 浏览 ACP Registry」列出
 [ACP Registry](https://agentclientprotocol.com/get-started/registry)（`cdn.agentclientprotocol.com/registry/v1/latest/registry.json`）

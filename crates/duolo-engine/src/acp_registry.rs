@@ -345,18 +345,33 @@ fn unpack_tar_gz(file: impl Read, dir: &Path, limit: u64) -> io::Result<()> {
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
     archive.set_overwrite(true);
     let mut total = 0u64;
+    let mut folders = Vec::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
-        // An entry's data is as long as its header says.
-        total = total.saturating_add(entry.header().entry_size()?);
+        // As long as the data read for it, which a PAX header may set apart from the plain one.
+        total = total.saturating_add(entry.size());
         if total > limit {
             return Err(too_large());
         }
-        if !entry.unpack_in(dir)? {
-            return Err(io::Error::other(format!("unsafe path in archive: {:?}", entry.path()?)));
+        // Folders last, deepest first, as `tar::Archive::unpack` does: one made read-only would refuse what goes in it.
+        if entry.header().entry_type().is_dir() {
+            folders.push(entry);
+            continue;
         }
+        unpack_entry(&mut entry, dir)?;
+    }
+    folders.sort_by(|a, b| b.path_bytes().cmp(&a.path_bytes()));
+    for mut folder in folders {
+        unpack_entry(&mut folder, dir)?;
     }
     Ok(())
+}
+
+fn unpack_entry<R: Read>(entry: &mut tar::Entry<'_, R>, dir: &Path) -> io::Result<()> {
+    match entry.unpack_in(dir)? {
+        true => Ok(()),
+        false => Err(io::Error::other(format!("unsafe path in archive: {:?}", entry.path()?))),
+    }
 }
 
 /// Unpacks a `.zip`, up to `limit` bytes, refusing entries with paths outside `dir`.
@@ -497,6 +512,51 @@ mod tests {
         assert!(program_in(dir.path(), "./bin/agent").is_ok());
         let err = unpack_tar_gz(&gz[..], tempfile::tempdir().unwrap().path(), 1023).unwrap_err();
         assert_eq!(err.to_string(), too_large().to_string());
+    }
+
+    /// What a PAX header says an entry holds counts, not the plain header's size.
+    #[test]
+    fn a_tar_counts_the_size_a_pax_header_gives() {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        tar.append_pax_extensions([("size", &b"1024"[..])]).unwrap();
+        let mut header = tar::Header::new_ustar();
+        header.set_path("bin/agent").unwrap();
+        header.set_size(0);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append(&header, &[0u8; 1024][..]).unwrap();
+        let gz = tar.into_inner().unwrap().finish().unwrap();
+        let err = unpack_tar_gz(&gz[..], tempfile::tempdir().unwrap().path(), 1023).unwrap_err();
+        assert_eq!(err.to_string(), too_large().to_string());
+        let dir = tempfile::tempdir().unwrap();
+        unpack_tar_gz(&gz[..], dir.path(), 1024).unwrap();
+        assert_eq!(std::fs::metadata(dir.path().join("bin/agent")).unwrap().len(), 1024);
+    }
+
+    /// A read-only folder that comes before its files still gets them.
+    #[cfg(unix)]
+    #[test]
+    fn a_tar_fills_a_read_only_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut folder = tar::Header::new_gnu();
+        folder.set_entry_type(tar::EntryType::Directory);
+        folder.set_size(0);
+        folder.set_mode(0o555);
+        folder.set_cksum();
+        tar.append_data(&mut folder, "bin/", io::empty()).unwrap();
+        let mut file = tar::Header::new_gnu();
+        file.set_size(4);
+        file.set_mode(0o755);
+        file.set_cksum();
+        tar.append_data(&mut file, "bin/agent", &b"#!/x"[..]).unwrap();
+        let gz = tar.into_inner().unwrap().finish().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        unpack_tar_gz(&gz[..], dir.path(), 1024).unwrap();
+        assert!(program_in(dir.path(), "./bin/agent").is_ok());
+        let mode = std::fs::metadata(dir.path().join("bin")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o555, "the folder keeps its mode");
+        std::fs::set_permissions(dir.path().join("bin"), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// A program that links out of its folder is refused, and what it links to is left as it was.

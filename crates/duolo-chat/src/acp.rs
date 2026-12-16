@@ -24,6 +24,8 @@ pub(crate) struct Acp {
     images: AtomicBool,
     /// How it signs in (`authMethods` of `initialize`), offered when it asks for that.
     logins: Mutex<Vec<Login>>,
+    /// It can open an earlier session again (`loadSession`, or `session/resume`).
+    picks_up: AtomicBool,
 }
 
 /// It refused for want of signing in.
@@ -132,8 +134,7 @@ impl Driver for Acp {
         let reply = wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
         *self.logins.lock().unwrap_or_else(|p| p.into_inner()) = logins(&reply["authMethods"], spec);
         if let Some(method) = &spec.authenticate {
-            wait(&link.rpc.request("authenticate", json!({"methodId": method})), Some(LOGIN_TIMEOUT))
-                .inspect_err(|failure| self.refused(link, failure))?;
+            self.authenticate(link, method)?;
         }
         self.open_session(link, spec, &reply["agentCapabilities"]).inspect_err(|failure| self.refused(link, failure))
     }
@@ -157,6 +158,16 @@ impl Driver for Acp {
             link.rpc.notify("session/cancel", json!({"sessionId": session}));
         }
     }
+
+    fn authenticate(&self, link: &Link, method: &str) -> Result<(), Failure> {
+        wait(&link.rpc.request("authenticate", json!({"methodId": method})), Some(LOGIN_TIMEOUT))
+            .map(|_| ())
+            .inspect_err(|failure| self.refused(link, failure))
+    }
+
+    fn picks_up(&self) -> bool {
+        self.picks_up.load(Ordering::Relaxed)
+    }
 }
 
 impl Acp {
@@ -174,6 +185,7 @@ impl Acp {
         };
         let loads = caps["loadSession"].as_bool() == Some(true);
         let resumes = caps["sessionCapabilities"].get("resume").is_some();
+        self.picks_up.store(loads || resumes, Ordering::Relaxed);
         if let Some(id) = earlier.as_deref().filter(|_| loads) {
             link.begin_history();
             let load = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});

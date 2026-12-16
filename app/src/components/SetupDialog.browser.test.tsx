@@ -148,7 +148,7 @@ describe("SetupDialog", () => {
       expect(signIn).toHaveBeenCalledTimes(1);
       expect(ready).not.toHaveBeenCalled();
       expect(checked).not.toHaveBeenCalled();
-      expect(document.body.textContent).toContain("Writer's chat started again. If it still isn't signed in, it asks again.");
+      expect(document.body.textContent).toContain("You can go on with Writer in chat. If it still isn't signed in, it asks again.");
       // Only the agent knows whether signing in worked.
       expect(document.querySelector(".setup-title")?.textContent).toContain("Sign in to Writer");
       // Closed while events are still mocked: it stops listening.

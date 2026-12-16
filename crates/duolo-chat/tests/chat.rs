@@ -605,6 +605,27 @@ fn an_expired_login_asks_for_signing_in_to_pick_the_session_up() {
     assert!(!c.session_lost(), "it may still be picked up once signed in");
 }
 
+/// A turn refused for want of signing in, by an agent that can't open a session again: it signs in on the process
+/// it has, which keeps the session, instead of a new process that would lose it. Signed in a terminal, it just goes
+/// on; with the agent's own way, it is asked to sign in there.
+#[test]
+fn a_refused_turn_signs_in_on_the_same_session() {
+    let mut c = chat("login-refused-turn-no-resume.txt", Spec::default());
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("one");
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && !c.logins().is_empty());
+    assert!(c.sign_in(None), "signed in a terminal: it goes on");
+    assert!(c.logins().is_empty() && c.error().is_none());
+    assert!(c.sign_in(Some("device-pairing")));
+    c.send("two");
+    let updates = until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.contains(&Update::Entry(Entry::Agent("Hello.".into())))
+    });
+    assert!(updates.iter().all(|u| !matches!(u, Update::Session(_))), "the same session: {updates:#?}");
+    assert!(c.error().is_none());
+    c.stop();
+}
+
 /// The ways to sign in go with the turn that was refused for that: a later turn, and its other errors, don't offer
 /// them.
 #[test]

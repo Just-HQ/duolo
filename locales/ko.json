@@ -718,7 +718,7 @@
   "setup.installHint": "공식 설치 스크립트 실행 중: {command}",
   "setup.signInHint": "브라우저에서 {agent} 로그인 페이지가 열립니다. 코드가 표시되면 아래에 붙여 넣으세요.",
   "setup.chatLoginHint": "{agent}의 안내에 따라 아래에서 로그인하세요. 끝나면 채팅이 다시 시작됩니다.",
-  "setup.chatLoginDone": "{agent} 채팅을 다시 시작했습니다. 아직 로그인되지 않았다면 다시 안내합니다.",
+  "setup.chatLoginDone": "이제 {agent}와(과) 채팅을 이어갈 수 있습니다. 아직 로그인되지 않았다면 다시 안내합니다.",
   "setup.ready": "{agent} 준비 완료",
   "setup.readyBody": "{agent}이(가) 설치되고 로그인되었습니다. 작업을 만들 때 선택하세요.",
   "setup.failed": "완료되지 않았습니다. 위의 출력을 확인하고 다시 시도하세요.",

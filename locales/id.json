@@ -718,7 +718,7 @@
   "setup.installHint": "Menjalankan pemasang resmi: {command}",
   "setup.signInHint": "Browser Anda membuka halaman masuk {agent}. Jika menampilkan kode, tempel di bawah.",
   "setup.chatLoginHint": "Masuk ke {agent} di bawah, sesuai permintaannya. Obrolannya mulai lagi setelah selesai.",
-  "setup.chatLoginDone": "Chat {agent} dimulai lagi. Jika Anda belum masuk, ia akan meminta lagi.",
+  "setup.chatLoginDone": "Anda bisa lanjut mengobrol dengan {agent}. Jika Anda belum masuk, ia akan meminta lagi.",
   "setup.ready": "{agent} siap",
   "setup.readyBody": "{agent} sudah terpasang dan masuk. Pilih saat membuat tugas.",
   "setup.failed": "Belum selesai. Lihat keluaran di atas, lalu coba lagi.",

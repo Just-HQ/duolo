@@ -397,13 +397,19 @@ impl Engine {
         Ok(found.ok_or(UserError::AgentNotRunning)?)
     }
 
-    /// Signs the writer in the way it offered, then starts its chat again on the same session (also when it was
-    /// refused a turn and sits idle). One the agent carries out itself (ACP's `authenticate`, often in the browser)
-    /// is asked for as it starts; one run in a terminal (`chat_login_command`) was done before this.
+    /// Signs the writer in the way it offered. One the agent carries out itself (ACP's `authenticate`, often in the
+    /// browser) it is asked for; one run in a terminal (`chat_login_command`) was done before this. A chat refused a
+    /// turn signs in on the process it has, which keeps its session (`Chat::sign_in`); otherwise it starts again on
+    /// the same session, signing in first.
     pub fn chat_sign_in(&mut self, task: TaskId, method: &str) -> Result<()> {
         let login = self.offered_login(task, method)?;
         let key = self.writer_key(task)?;
-        if login.terminal.is_none() {
+        let by_agent = login.terminal.is_none().then_some(method);
+        if self.chats.get_mut(&key).is_some_and(|chat| chat.sign_in(by_agent)) {
+            self.changes.raise();
+            return Ok(());
+        }
+        if let Some(method) = by_agent {
             self.authenticate.insert(key, method.to_string());
         }
         self.relaunch(key)
@@ -1079,6 +1085,35 @@ submit_delay_ms = 400
         engine.shutdown();
     }
 
+    /// A turn refused for want of signing in, by an agent that can't open its session again: signing in keeps the
+    /// process and its session, and the next message gets its answer there.
+    #[test]
+    fn signing_in_after_a_refused_turn_keeps_the_session() {
+        let (_dir, mut engine, project) = engine("login-refused-turn-no-resume.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "one", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while engine.chat_logins(key).is_empty() {
+            assert!(Instant::now() < deadline, "not refused: {:?}", engine.chat_error(key));
+            engine.poll_events();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let started = engine.chats[&key].started();
+        engine.chat_sign_in(task, "device-pairing").unwrap();
+        assert_eq!(engine.chats[&key].started(), started, "the same process");
+        assert!(engine.chat_logins(key).is_empty() && !engine.authenticate.contains_key(&key));
+        engine.queue_message(key, "two");
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the answer", |events| message(events, Speaker::Agent, "Hello."));
+        engine.into_inner().unwrap().shutdown();
+    }
+
     #[test]
     fn an_agent_with_only_chat_runs_in_chat_and_stays_there() {
         let (_dir, mut engine, project) = engine_with_protocol("permission.txt", "acp", "only = true\n");
@@ -1125,6 +1160,27 @@ submit_delay_ms = 400
         engine.remove_agent(&kind).unwrap();
         assert!(engine.agents().get(&kind).is_err());
         assert_eq!(engine.surface_of(key), Surface::Chat, "its chat still runs");
+        engine.shutdown();
+    }
+
+    /// An agent added in Settings with both a terminal and chat mode: a conversation begun in its terminal stays
+    /// there (its sessions are unknown to Duolo), refused before the terminal stops, not after.
+    #[test]
+    fn a_terminal_conversation_of_an_added_agent_stays_in_the_terminal() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let kind = add_fake_agent(&mut engine, "Both", true);
+        let opts = crate::TaskOptions { writer: Some(kind), surface: Some(Surface::Terminal), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agent_mut(key.agent).unwrap().launched = true;
+                Ok(())
+            })
+            .unwrap();
+        let err = engine.set_surface(task, Surface::Chat).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::ChatCannotContinue));
+        assert_eq!(engine.surface_of(key), Surface::Terminal);
         engine.shutdown();
     }
 

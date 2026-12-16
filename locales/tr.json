@@ -718,7 +718,7 @@
   "setup.installHint": "Resmi yükleyici çalışıyor: {command}",
   "setup.signInHint": "Tarayıcınız {agent} giriş sayfasını açar. Bir kod gösterirse aşağıya yapıştırın.",
   "setup.chatLoginHint": "{agent} nasıl istiyorsa aşağıdan giriş yapın. Bitince sohbeti yeniden başlar.",
-  "setup.chatLoginDone": "{agent} sohbeti yeniden başladı. Henüz giriş yapmadıysan tekrar sorar.",
+  "setup.chatLoginDone": "{agent} ile sohbete devam edebilirsin. Henüz giriş yapmadıysan tekrar sorar.",
   "setup.ready": "{agent} hazır",
   "setup.readyBody": "{agent} kuruldu ve giriş yapıldı. Görev oluştururken seçebilirsiniz.",
   "setup.failed": "Tamamlanmadı. Yukarıdaki çıktıya bakıp tekrar deneyin.",

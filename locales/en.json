@@ -718,7 +718,7 @@
   "setup.installHint": "Running the official installer: {command}",
   "setup.signInHint": "Your browser opens to sign in to {agent}. If it shows a code, paste it below.",
   "setup.chatLoginHint": "Sign in to {agent} below, the way it asks. Its chat starts again once this finishes.",
-  "setup.chatLoginDone": "{agent}'s chat started again. If it still isn't signed in, it asks again.",
+  "setup.chatLoginDone": "You can go on with {agent} in chat. If it still isn't signed in, it asks again.",
   "setup.ready": "{agent} is ready",
   "setup.readyBody": "{agent} is installed and signed in. Pick it when you create a task.",
   "setup.failed": "Didn't finish. See the output above, then try again.",

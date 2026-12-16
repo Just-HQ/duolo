@@ -367,6 +367,8 @@ struct Inner {
     logins: Vec<Login>,
     /// It stopped because the earlier session could not be picked up (`Spec::require_session`).
     session_lost: bool,
+    /// Signing in on this process ([`Chat::sign_in`]): messages wait until it is done.
+    signing_in: bool,
     stderr: VecDeque<String>,
 }
 
@@ -555,6 +557,38 @@ impl Chat {
         self.link.inner().logins.clone()
     }
 
+    /// Signs in on this process after a turn was refused for that, keeping its session: with the agent's method
+    /// `method` (ACP's `authenticate`, in the background), or, once signed in a terminal (`None`), by going on.
+    /// False when a new process should sign in instead: this one was refused before it had a session, or the user
+    /// signed in a terminal and a new process picks the session up again (and reads the new credentials for sure).
+    pub fn sign_in(&mut self, method: Option<&str>) -> bool {
+        if self.status() != Status::Idle || (method.is_none() && self.driver.picks_up()) {
+            return false;
+        }
+        {
+            let mut inner = self.link.inner();
+            inner.logins.clear();
+            inner.error = None;
+            inner.signing_in = method.is_some();
+        }
+        self.link.changed();
+        if let Some(method) = method {
+            let (link, driver, method) = (self.link.clone(), self.driver.clone(), method.to_string());
+            thread::spawn(move || {
+                let result = driver.authenticate(&link, &method);
+                let mut inner = link.inner();
+                inner.signing_in = false;
+                if let Err(Failure::Rejected(err)) = result {
+                    inner.error = Some(err.message);
+                }
+                drop(inner);
+                link.shared.wake.notify_all();
+                link.changed();
+            });
+        }
+        true
+    }
+
     /// It stopped because the earlier session could not be picked up, without starting a new one.
     pub fn session_lost(&self) -> bool {
         self.link.inner().session_lost
@@ -693,8 +727,10 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
                 if inner.closed {
                     return;
                 }
-                if let Some(message) = inner.queue.pop_front() {
-                    break message;
+                if !inner.signing_in {
+                    if let Some(message) = inner.queue.pop_front() {
+                        break message;
+                    }
                 }
                 inner = link.shared.wake.wait(inner).unwrap_or_else(|p| p.into_inner());
             }
@@ -741,6 +777,14 @@ trait Driver: Send + Sync {
     fn interrupt(&self, link: &Link);
     /// 权限换了（[`Link::permission`] 已经是新的）：协议能改的告诉 Agent。改不了的只靠直接回答允许。
     fn set_permission(&self, _link: &Link, _permission: Permission) {}
+    /// Signs in with the agent's method `method` on this connection, waiting for it (ACP's `authenticate`).
+    fn authenticate(&self, _link: &Link, _method: &str) -> Result<(), Failure> {
+        Ok(())
+    }
+    /// A new process of the agent can pick its session up again.
+    fn picks_up(&self) -> bool {
+        true
+    }
 }
 
 /// 协议和共享的状态之间：读线程、流程线程、调用方都通过它改状态。

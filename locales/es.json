@@ -718,7 +718,7 @@
   "setup.installHint": "Ejecutando el instalador oficial: {command}",
   "setup.signInHint": "Tu navegador abre el inicio de sesión de {agent}. Si muestra un código, pégalo abajo.",
   "setup.chatLoginHint": "Inicia sesión en {agent} abajo, como te lo pida. Su chat vuelve a empezar cuando termine.",
-  "setup.chatLoginDone": "El chat de {agent} se reinició. Si aún no has iniciado sesión, te lo volverá a pedir.",
+  "setup.chatLoginDone": "Puedes seguir chateando con {agent}. Si aún no has iniciado sesión, te lo volverá a pedir.",
   "setup.ready": "{agent} está listo",
   "setup.readyBody": "{agent} está instalado y con sesión iniciada. Elígelo al crear una tarea.",
   "setup.failed": "No terminó. Revisa la salida de arriba e inténtalo de nuevo.",

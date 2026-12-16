@@ -718,7 +718,7 @@
   "setup.installHint": "Đang chạy trình cài đặt chính thức: {command}",
   "setup.signInHint": "Trình duyệt sẽ mở trang đăng nhập {agent}. Nếu hiện mã, hãy dán vào bên dưới.",
   "setup.chatLoginHint": "Đăng nhập {agent} ở bên dưới theo hướng dẫn của nó. Xong thì cuộc trò chuyện bắt đầu lại.",
-  "setup.chatLoginDone": "Cuộc trò chuyện với {agent} đã bắt đầu lại. Nếu bạn chưa đăng nhập, nó sẽ hỏi lại.",
+  "setup.chatLoginDone": "Bạn có thể tiếp tục trò chuyện với {agent}. Nếu bạn chưa đăng nhập, nó sẽ hỏi lại.",
   "setup.ready": "{agent} đã sẵn sàng",
   "setup.readyBody": "{agent} đã được cài và đăng nhập. Chọn nó khi tạo tác vụ.",
   "setup.failed": "Chưa hoàn tất. Xem kết quả phía trên rồi thử lại.",

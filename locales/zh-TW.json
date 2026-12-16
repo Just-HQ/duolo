@@ -718,7 +718,7 @@
   "setup.installHint": "正在執行官方安裝指令碼：{command}",
   "setup.signInHint": "瀏覽器會開啟 {agent} 的登入頁。如果頁面給出授權碼，貼到下面。",
   "setup.chatLoginHint": "依 {agent} 的提示在下面登入。結束後它的聊天會重新開始。",
-  "setup.chatLoginDone": "{agent} 的聊天重新開始了。如果還沒登入好，它會再提示你。",
+  "setup.chatLoginDone": "可以接著和 {agent} 聊了。如果還沒登入好，它會再提示你。",
   "setup.ready": "{agent} 可以用了",
   "setup.readyBody": "{agent} 已經裝好並登入，新建任務時選它就行。",
   "setup.failed": "沒有完成。看看上面的輸出，再試一次。",

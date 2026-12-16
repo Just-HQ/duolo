@@ -153,6 +153,10 @@ fn manifest(id: &str, agent: &NewAgent) -> toml::Table {
         }
         if agent.terminal.is_none() {
             chat.insert("only".into(), true.into());
+        } else {
+            // Duolo knows nothing of its terminal's sessions: a conversation begun there stays there, instead of
+            // the terminal stopping for a chat that can't pick it up.
+            chat.insert("continues_terminal".into(), false.into());
         }
         if words.len() > 1 {
             chat.insert("args".into(), words[1..].to_vec().into());
@@ -278,6 +282,7 @@ mod tests {
         let chat = plugin.chat().unwrap();
         assert_eq!((chat.protocol.as_str(), chat.program.as_str()), ("acp", "vibe-acp"));
         assert!(!plugin.chat_only());
+        assert!(!plugin.chat_continues_terminal(), "its terminal's sessions are unknown");
 
         let mut only = agent("Junie", "", PromptVia::Paste);
         only.acp = "\"/Apps/Junie/junie\" --acp=true".into();

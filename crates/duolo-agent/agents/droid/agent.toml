@@ -28,3 +28,10 @@ instructions_args = ["--append-system-prompt", "{instructions}"]
 edits = ["--auto", "low"]
 auto = ["--auto", "medium"]
 full = ["--auto", "high"]
+
+[chat]
+# Chat mode: `--output-format acp` answers the ACP handshake in 1.28 (real_chat_commands); the ACP Registry's
+# 1.34 entry names `acp-daemon`, not yet checked here.
+protocol = "acp"
+args = ["exec", "--output-format", "acp"]
+registry = "factory-droid"

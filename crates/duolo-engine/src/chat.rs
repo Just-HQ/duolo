@@ -15,7 +15,13 @@ impl Engine {
     /// 这个 Agent 要在聊天模式下运行：选了聊天、是写代码的、插件支持。插件不再支持时照旧在终端里运行。
     pub(crate) fn runs_in_chat(&self, key: AgentKey) -> bool {
         let Some(agent) = self.state.task(key.task).and_then(|t| t.agent(key.agent)) else { return false };
-        agent.surface == Surface::Chat && agent.role == AgentRole::Writer && self.supports_chat(&agent.kind)
+        let chat = agent.surface == Surface::Chat || self.chat_only(&agent.kind);
+        chat && agent.role == AgentRole::Writer && self.supports_chat(&agent.kind)
+    }
+
+    /// This kind of agent runs only in chat mode: it has no terminal interface.
+    pub fn chat_only(&self, kind: &AgentKind) -> bool {
+        self.agents.get(kind).is_ok_and(|p| p.chat_only())
     }
 
     /// 这种 Agent 能不能在聊天模式下运行。
@@ -26,6 +32,7 @@ impl Engine {
     /// 新的写代码的 Agent 用什么方式运行：想要聊天但它不支持时用终端。
     pub(crate) fn surface_for(&self, kind: &AgentKind, wanted: Surface) -> Surface {
         match wanted {
+            _ if self.chat_only(kind) => Surface::Chat,
             Surface::Chat if self.supports_chat(kind) => Surface::Chat,
             _ => Surface::Terminal,
         }
@@ -66,6 +73,9 @@ impl Engine {
         let kind = self.state.task(task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone()).context("agent")?;
         if surface == Surface::Chat && !self.supports_chat(&kind) {
             return Err(UserError::ChatUnsupported.into());
+        }
+        if surface == Surface::Terminal && self.chat_only(&kind) {
+            return Err(UserError::ChatOnly.into());
         }
         // A conversation its chat mode cannot pick up stays where it is, instead of the task starting over in a
         // new session; the user decides (a new task runs in chat mode).
@@ -922,6 +932,23 @@ submit_delay_ms = 400
         assert_eq!(err.downcast_ref(), Some(&UserError::ChatUnsupported));
         assert!(engine.supports_chat(&AgentKind("fake".into())));
         assert!(!engine.supports_chat(&AgentKind("pi".into())));
+    }
+
+    #[test]
+    fn an_agent_with_only_chat_runs_in_chat_and_stays_there() {
+        let (_dir, mut engine, project) = engine_with_protocol("permission.txt", "acp", "only = true\n");
+        let fake = AgentKind("fake".into());
+        assert!(engine.chat_only(&fake));
+        let terminal =
+            crate::TaskOptions { writer: Some(fake.clone()), surface: Some(Surface::Terminal), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &terminal).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        assert_eq!(engine.surface_of(key), Surface::Chat, "it has no terminal to run in");
+        assert!(engine.runs_in_chat(key));
+        let err = engine.set_surface(task, Surface::Terminal).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::ChatOnly));
+        assert_eq!(engine.default_surface(), Surface::Terminal, "what it has to do is not taken as a choice");
+        engine.shutdown();
     }
 
     #[test]

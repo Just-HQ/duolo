@@ -365,6 +365,7 @@ fn real_commands_accept_our_arguments() {
 fn real_chat_commands_accept_our_arguments() {
     use std::io::{BufRead, Write};
     let dir = tempfile::tempdir().unwrap();
+    let mut failed = Vec::new();
     for p in builtin().iter().filter(|p| p.is_installed()) {
         let Some(chat) = p.chat().filter(|c| c.protocol == "acp") else { continue };
         let log = dir.path().join(format!("{}.log", p.id()));
@@ -392,8 +393,14 @@ fn real_chat_commands_accept_our_arguments() {
         let _ = child.kill();
         let _ = child.wait();
         let err = std::fs::read_to_string(&log).unwrap_or_default();
-        let reply = reply.unwrap_or_else(|_| panic!("{} chat: no answer to initialize\n{err}", p.id()));
-        println!("== {} chat: {}", p.id(), reply["result"]["agentInfo"]);
-        assert!(reply["result"]["protocolVersion"].is_number(), "{} chat: {reply}\n{err}", p.id());
+        match reply {
+            Ok(reply) if reply["result"]["protocolVersion"].is_number() => {
+                println!("== {} chat: {}", p.id(), reply["result"]["agentInfo"])
+            }
+            Ok(reply) => failed.push(format!("{} chat: {reply}\n{err}", p.id())),
+            Err(_) => failed.push(format!("{} chat: no answer to initialize\n{err}", p.id())),
+        }
     }
+    // Every agent is tried: one broken install doesn't hide the others.
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

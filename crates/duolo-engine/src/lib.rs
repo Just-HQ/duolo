@@ -4,6 +4,7 @@
 //! 这里的公开方法就是守护进程对外提供的接口，终端、手机和网页客户端都通过它操作。
 
 mod accounts;
+pub mod acp_registry;
 pub mod actions;
 pub mod attachments;
 pub mod automation;

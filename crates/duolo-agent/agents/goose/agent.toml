@@ -59,6 +59,8 @@ created = "created_at"
 # Chat mode: `goose acp`, the same sessions (by id) as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "goose"
 args = ["acp"]
 # `goose acp` takes no --system (1.62.0), so the extra instructions stay in the terminal.
 instructions_args = []

@@ -322,6 +322,8 @@ fn main() {
             commands::discard_image,
             commands::agent_plugins,
             commands::add_agent,
+            commands::acp_registry,
+            commands::add_acp_agent,
             commands::remove_agent,
             commands::appearance,
             commands::set_appearance,

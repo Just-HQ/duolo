@@ -69,6 +69,8 @@ created = "createdAt"
 # Chat mode: `kimi acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "kimi"
 args = ["acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }

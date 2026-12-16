@@ -23,6 +23,8 @@ pub struct Plugin {
     package: Option<&'static str>,
     /// config.toml 里整条换掉的审阅命令。
     review_command: Option<Vec<String>>,
+    /// Added in Settings → Agents (see `crate::custom`).
+    custom: bool,
 }
 
 /// 在终端里启动它要知道的事。
@@ -70,7 +72,7 @@ pub struct ChatLaunch {
 
 impl Plugin {
     pub(crate) fn new(manifest: Manifest, icon: Option<String>) -> Self {
-        Self { manifest, icon, package: None, review_command: None }
+        Self { manifest, icon, package: None, review_command: None, custom: false }
     }
 
     /// 套用 config.toml 里 `[agents.<id>]` 的修改，没写的沿用原来的。
@@ -103,6 +105,11 @@ impl Plugin {
 
     pub(crate) fn bundled(mut self, id: &'static str) -> Self {
         self.package = Some(id);
+        self
+    }
+
+    pub(crate) fn added_in_settings(mut self) -> Self {
+        self.custom = true;
         self
     }
 
@@ -545,12 +552,27 @@ impl Plugin {
         let spec = self.manifest.chat.as_ref()?;
         Some(ChatLaunch {
             protocol: spec.protocol.clone(),
-            program: self.command().to_string(),
+            program: spec.command.clone().unwrap_or_else(|| self.command().to_string()),
             args: spec.args.clone(),
             resume_session_args: spec.resume_session_args.clone(),
             resume_args: spec.resume_args.clone(),
             env: spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         })
+    }
+
+    /// It runs only in chat mode (`[chat].only`): it has no terminal interface.
+    pub fn chat_only(&self) -> bool {
+        self.manifest.chat.as_ref().is_some_and(|c| c.only)
+    }
+
+    /// Its id in the ACP Registry (`[chat].registry`).
+    pub fn registry_id(&self) -> Option<&str> {
+        self.manifest.chat.as_ref()?.registry.as_deref()
+    }
+
+    /// Added in Settings → Agents (or from the ACP Registry there), so it can be removed there.
+    pub fn is_custom(&self) -> bool {
+        self.custom
     }
 
     /// Duolo comes to know the session of a conversation in the terminal: it picks the id, or finds it in the

@@ -389,7 +389,7 @@ pub struct AgentView {
     pub session: Option<u64>,
     /// 在哪里运行：`terminal`（它自己的命令行）或 `chat`（界面自己画对话）。
     pub surface: &'static str,
-    /// 这种 Agent 能不能在聊天模式下运行。
+    /// It can switch between its terminal and chat mode (an agent that runs only in chat mode can't).
     pub chat: bool,
     /// 聊天模式下正在写的话、在想、在用的工具。
     pub draft: Option<DraftView>,
@@ -725,6 +725,8 @@ pub struct PluginView {
     pub chat_permissions: Vec<Permission>,
     /// Added in Settings → Agents, so it can be removed there.
     pub custom: bool,
+    /// Runs only in chat mode: an ACP agent without a terminal interface.
+    pub chat_only: bool,
 }
 
 impl From<&Plugin> for PluginView {
@@ -740,7 +742,8 @@ impl From<&Plugin> for PluginView {
             accounts: plugin.account_env().is_some(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),
-            custom: false,
+            custom: plugin.is_custom(),
+            chat_only: plugin.chat_only(),
         }
     }
 }
@@ -1087,7 +1090,9 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
                 Surface::Terminal => "terminal",
                 Surface::Chat => "chat",
             },
-            chat: agent.role == AgentRole::Writer && engine.supports_chat(&agent.kind),
+            chat: agent.role == AgentRole::Writer
+                && engine.supports_chat(&agent.kind)
+                && !engine.chat_only(&agent.kind),
             draft: engine.chat_draft(task.key(agent.id)).map(Into::into),
             error: engine.chat_error(task.key(agent.id)),
             setup: agent.setup,

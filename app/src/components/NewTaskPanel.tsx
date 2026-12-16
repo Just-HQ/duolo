@@ -187,6 +187,8 @@ export function NewTaskPanel(props: Props) {
     void api.agentDefaults().then((d) => pickedSurface.current || setSurface(d.surface), () => {});
   }, []);
   const chatCapable = pluginOf(choice.writer)?.chat === true;
+  // An ACP agent without a terminal interface: always chat mode, nothing to switch.
+  const chatOnly = pluginOf(choice.writer)?.chatOnly === true;
   // 这个任务的权限，null 时按设置。
   const [permission, setPermission] = useState<Permission | null>(null);
   const launchSettings = useLaunchSettings();
@@ -457,7 +459,7 @@ export function NewTaskPanel(props: Props) {
               refocus();
             }}
           />
-          {chatCapable && (
+          {chatCapable && !chatOnly && (
             <div className="segmented" role="group">
               <button
                 className={`icon-btn ${surface === "terminal" ? "is-on" : ""}`}
@@ -486,7 +488,7 @@ export function NewTaskPanel(props: Props) {
           {!shell && launchSettings && (
             <PermissionMenu
               agent={choice.writer}
-              surface={chatCapable ? surface : "terminal"}
+              surface={chatOnly ? "chat" : chatCapable ? surface : "terminal"}
               chosen={permission}
               settings={launchSettings}
               onPick={(p) => {

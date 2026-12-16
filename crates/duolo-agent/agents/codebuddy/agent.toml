@@ -62,6 +62,8 @@ submit_delay_ms = 300
 # Chat mode: `codebuddy --acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "codebuddy-code"
 args = ["--acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { DISABLE_AUTOUPDATER = "1" }

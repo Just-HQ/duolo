@@ -11,9 +11,9 @@ import { AgentSettings } from "./AgentSettings";
 
 const settings: LaunchSettings = { permission: "full", agentPermissions: {}, agentArgs: {}, agentEnv: {} };
 
-const rovo: AgentPlugin = {
-  id: "rovo-dev",
-  name: "Rovo Dev",
+const mine: AgentPlugin = {
+  id: "my-agent",
+  name: "My Agent",
   icon: null,
   color: null,
   reviews: false,
@@ -22,7 +22,10 @@ const rovo: AgentPlugin = {
   permissions: ["full"],
   chatPermissions: [],
   custom: true,
+  chatOnly: false,
 };
+
+const click = (element: Element) => act(async () => (element as HTMLButtonElement).click());
 
 it("adds an agent of the user's own, lists it, and removes it on a second click", async () => {
   const div = document.body.appendChild(document.createElement("div"));
@@ -30,8 +33,8 @@ it("adds an agent of the user's own, lists it, and removes it on a second click"
   vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
   const plugins = vi.spyOn(api, "agentPlugins").mockResolvedValue([]);
   const add = vi.spyOn(api, "addAgent").mockImplementation(async () => {
-    plugins.mockResolvedValue([rovo]);
-    return rovo.id;
+    plugins.mockResolvedValue([mine]);
+    return mine.id;
   });
   const remove = vi.spyOn(api, "removeAgent").mockImplementation(async () => {
     plugins.mockResolvedValue([]);
@@ -40,26 +43,79 @@ it("adds an agent of the user's own, lists it, and removes it on a second click"
     await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
     await act(async () => page.getByRole("button", { name: "Add agent" }).element().dispatchEvent(new MouseEvent("click", { bubbles: true })));
     const confirm = page.getByRole("button", { name: "Add", exact: true });
-    expect(confirm.element()).toBeDisabled();
-    await userEvent.fill(page.getByPlaceholder("Rovo Dev"), "Rovo Dev");
-    await userEvent.fill(page.getByPlaceholder("acli rovodev run"), "acli rovodev run");
+    expect((confirm.element() as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.fill(page.getByPlaceholder("My Agent"), "My Agent");
+    await userEvent.fill(page.getByPlaceholder("my-agent --tui"), "my-agent --tui");
     await userEvent.fill(page.getByPlaceholder("--yolo"), "--yolo");
     await act(async () => (confirm.element() as HTMLButtonElement).click());
     expect(add).toHaveBeenCalledWith({
-      name: "Rovo Dev",
-      command: "acli rovodev run",
+      name: "My Agent",
+      command: "my-agent --tui",
       prompt: "paste",
       promptFlag: "",
       fullAccess: "--yolo",
+      acp: "",
     });
     // Listed and opened, with a way to remove it that asks once more.
-    expect(div.textContent).toContain("Rovo Dev");
+    expect(div.textContent).toContain("My Agent");
     const removeButton = page.getByRole("button", { name: "Remove" });
     await act(async () => (removeButton.element() as HTMLButtonElement).click());
     expect(remove).not.toHaveBeenCalled();
     await act(async () => (page.getByRole("button", { name: "Click again to remove" }).element() as HTMLButtonElement).click());
-    expect(remove).toHaveBeenCalledWith("rovo-dev");
-    expect(div.textContent).not.toContain("Rovo Dev");
+    expect(remove).toHaveBeenCalledWith("my-agent");
+    expect(div.textContent).not.toContain("My Agent");
+  } finally {
+    act(() => root.unmount());
+    div.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("adds an agent that only speaks ACP, with no terminal options to fill in", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([]);
+  const add = vi.spyOn(api, "addAgent").mockResolvedValue("junie");
+  try {
+    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    await click(page.getByRole("button", { name: "Add agent" }).element());
+    await userEvent.fill(page.getByPlaceholder("My Agent"), "Junie");
+    // With no terminal command, how the first message is given there doesn't matter.
+    expect(div.textContent).not.toContain("First message");
+    await userEvent.fill(page.getByPlaceholder("my-agent acp"), "junie --acp=true");
+    await click(page.getByRole("button", { name: "Add", exact: true }).element());
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ name: "Junie", command: "", acp: "junie --acp=true" }));
+  } finally {
+    act(() => root.unmount());
+    div.remove();
+    vi.restoreAllMocks();
+  }
+});
+
+it("lists the ACP Registry and adds one of its agents", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([]);
+  const listing = { version: "1.0", description: "", website: null, license: null, icon: null };
+  vi.spyOn(api, "acpRegistry").mockResolvedValue([
+    { ...listing, id: "toy-acp", name: "Toy", via: "npx", added: "toy" },
+    { ...listing, id: "junie", name: "Junie", via: "binary", added: null },
+    { ...listing, id: "far", name: "Far Away", via: null, added: null },
+  ]);
+  const add = vi.spyOn(api, "addAcpAgent").mockResolvedValue("junie");
+  try {
+    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    await click(page.getByRole("button", { name: "Browse the ACP Registry" }).element());
+    expect(div.textContent).toContain("Already available");
+    expect(div.textContent).toContain("Not available for this system");
+    // Only Junie can be added: Toy is here already, Far Away has nothing for this system.
+    const buttons = page.getByRole("button", { name: "Add", exact: true }).elements();
+    expect(buttons).toHaveLength(1);
+    await click(buttons[0]);
+    expect(add).toHaveBeenCalledWith("junie");
+    expect(page.getByRole("button", { name: "Add", exact: true }).elements()).toHaveLength(0);
   } finally {
     act(() => root.unmount());
     div.remove();

@@ -73,6 +73,8 @@ newline = "\n"
 # Chat mode: `qwen --acp`, sharing sessions with the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "qwen-code"
 args = ["--acp"]
 
 [transcript]

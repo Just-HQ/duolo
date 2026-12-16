@@ -28,3 +28,9 @@ edits = ["--permission-mode", "accept_edits"]
 auto = ["--permission-mode", "auto"]
 full = ["--dangerously-skip-permissions"]
 flags = ["--permission-mode"]
+
+[chat]
+# Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
+protocol = "acp"
+args = ["--acp"]
+registry = "qoder"

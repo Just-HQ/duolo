@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Trash2, TriangleAlert } from "lucide-react";
 
 import { useT } from "../i18n";
-import { api, type CustomAgent, type LaunchSettings, type Permission } from "../lib/api";
+import { api, type AcpListing, type CustomAgent, type LaunchSettings, type Permission } from "../lib/api";
 import {
   agentPermission,
   loadLaunchSettings,
@@ -79,17 +79,18 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
           />
         ))}
       </div>
-      <AddAgent
-        onAdded={(id) => setOpen(id)}
-        onError={onError}
-      />
+      <AddAgent onAdded={(id) => setOpen(id)} onError={onError} />
+      <AcpRegistry onAdded={(id) => setOpen(id)} onError={onError} />
     </>
   );
 }
 
-const NO_AGENT: CustomAgent = { name: "", command: "", prompt: "paste", promptFlag: "", fullAccess: "" };
+const NO_AGENT: CustomAgent = { name: "", command: "", prompt: "paste", promptFlag: "", fullAccess: "", acp: "" };
 
-/** Adds a command-line agent Duolo has no adapter for (written to `~/.duolo/agents`, docs/agents.md). */
+/**
+ * Adds a command-line or ACP agent Duolo has no adapter for (written to `~/.duolo/agents`, docs/agents.md). With only
+ * an ACP command, it runs only in chat mode.
+ */
 function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err: unknown): void }) {
   const t = useT();
   const [draft, setDraft] = useState<CustomAgent | null>(null);
@@ -106,8 +107,11 @@ function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err
     );
   }
   const set = (patch: Partial<CustomAgent>) => setDraft({ ...draft, ...patch });
+  const terminal = !!draft.command.trim();
   const ready =
-    !!draft.name.trim() && !!draft.command.trim() && (draft.prompt !== "flag" || !!draft.promptFlag.trim());
+    !!draft.name.trim() &&
+    (terminal || !!draft.acp.trim()) &&
+    (!terminal || draft.prompt !== "flag" || !!draft.promptFlag.trim());
   const add = async () => {
     setBusy(true);
     try {
@@ -127,29 +131,31 @@ function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err
       <div className="settings-card settings-form">
         <label className="settings-field">
           <span>{t("agentSettings.addName")}</span>
-          <input value={draft.name} autoFocus placeholder="Rovo Dev" onChange={(e) => set({ name: e.target.value })} />
+          <input value={draft.name} autoFocus placeholder="My Agent" onChange={(e) => set({ name: e.target.value })} />
         </label>
         <label className="settings-field">
           <span>{t("agentSettings.addCommand")}</span>
           <input
             value={draft.command}
             spellCheck={false}
-            placeholder="acli rovodev run"
+            placeholder="my-agent --tui"
             onChange={(e) => set({ command: e.target.value })}
           />
           <span className="settings-hint">
             {quotesClosed(draft.command) ? t("agentSettings.addCommandHint") : t("agentSettings.argsUnclosed")}
           </span>
         </label>
-        <label className="settings-row">
-          <span className="grow">{t("agentSettings.addPrompt")}</span>
-          <select value={draft.prompt} onChange={(e) => set({ prompt: e.target.value as CustomAgent["prompt"] })}>
-            <option value="paste">{t("agentSettings.addPromptPaste")}</option>
-            <option value="argument">{t("agentSettings.addPromptArgument")}</option>
-            <option value="flag">{t("agentSettings.addPromptFlag")}</option>
-          </select>
-        </label>
-        {draft.prompt === "flag" && (
+        {terminal && (
+          <label className="settings-row">
+            <span className="grow">{t("agentSettings.addPrompt")}</span>
+            <select value={draft.prompt} onChange={(e) => set({ prompt: e.target.value as CustomAgent["prompt"] })}>
+              <option value="paste">{t("agentSettings.addPromptPaste")}</option>
+              <option value="argument">{t("agentSettings.addPromptArgument")}</option>
+              <option value="flag">{t("agentSettings.addPromptFlag")}</option>
+            </select>
+          </label>
+        )}
+        {terminal && draft.prompt === "flag" && (
           <label className="settings-field">
             <span>{t("agentSettings.addPromptOption")}</span>
             <input
@@ -160,15 +166,29 @@ function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err
             />
           </label>
         )}
+        {terminal && (
+          <label className="settings-field">
+            <span>{t("agentSettings.addFull", { mode: permissionName(t, "full") })}</span>
+            <input
+              value={draft.fullAccess}
+              spellCheck={false}
+              placeholder="--yolo"
+              onChange={(e) => set({ fullAccess: e.target.value })}
+            />
+            <span className="settings-hint">{t("agentSettings.addFullHint")}</span>
+          </label>
+        )}
         <label className="settings-field">
-          <span>{t("agentSettings.addFull", { mode: permissionName(t, "full") })}</span>
+          <span>{t("agentSettings.addAcp")}</span>
           <input
-            value={draft.fullAccess}
+            value={draft.acp}
             spellCheck={false}
-            placeholder="--yolo"
-            onChange={(e) => set({ fullAccess: e.target.value })}
+            placeholder="my-agent acp"
+            onChange={(e) => set({ acp: e.target.value })}
           />
-          <span className="settings-hint">{t("agentSettings.addFullHint")}</span>
+          <span className="settings-hint">
+            {quotesClosed(draft.acp) ? t("agentSettings.addAcpHint") : t("agentSettings.argsUnclosed")}
+          </span>
         </label>
         <div className="settings-form-actions">
           <button className="btn small" onClick={() => setDraft(null)}>
@@ -179,6 +199,76 @@ function AddAgent({ onAdded, onError }: { onAdded(id: string): void; onError(err
           </button>
         </div>
       </div>
+    </>
+  );
+}
+
+/**
+ * Agents from the ACP Registry (agentclientprotocol.com), added with one click: each runs only in chat mode, its own
+ * build downloaded for this system, or run through npx / uvx (`crates/duolo-engine/src/acp_registry.rs`).
+ */
+function AcpRegistry({ onAdded, onError }: { onAdded(id: string): void; onError(err: unknown): void }) {
+  const t = useT();
+  const [list, setList] = useState<AcpListing[] | "loading" | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  const browse = () => {
+    setList("loading");
+    api.acpRegistry().then(setList, (err) => {
+      setList(null);
+      onError(err);
+    });
+  };
+  if (list === null) {
+    return (
+      <div className="settings-actions">
+        <span className="grow settings-hint">{t("agentSettings.acpHint")}</span>
+        <button className="btn small" onClick={browse}>
+          {t("agentSettings.acpBrowse")}
+        </button>
+      </div>
+    );
+  }
+  const add = async (entry: AcpListing) => {
+    setAdding(entry.id);
+    try {
+      const id = await api.addAcpAgent(entry.id);
+      await loadPlugins();
+      setList((l) => (Array.isArray(l) ? l.map((e) => (e.id === entry.id ? { ...e, added: id } : e)) : l));
+      onAdded(id);
+    } catch (err) {
+      onError(err);
+    } finally {
+      setAdding(null);
+    }
+  };
+  return (
+    <>
+      <div className="settings-group-title">{t("agentSettings.acpTitle")}</div>
+      {list === "loading" ? (
+        <p className="settings-hint">{t("common.pleaseWait")}</p>
+      ) : (
+        <div className="settings-card">
+          {list.map((entry) => (
+            <div key={entry.id} className="settings-row">
+              {entry.added ? <AgentIcon kind={entry.added} size={14} /> : <span className="agent-icon agent-mask" style={{ width: 14, height: 14 }} />}
+              <span className="grow">
+                {entry.name}
+                <span className="settings-hint">{entry.description || entry.version}</span>
+              </span>
+              {entry.added ? (
+                <span className="settings-hint">{t("agentSettings.acpAdded")}</span>
+              ) : !entry.via ? (
+                <span className="settings-hint">{t("agentSettings.acpNotHere")}</span>
+              ) : (
+                <button className="btn small" disabled={adding !== null} onClick={() => void add(entry)}>
+                  {adding === entry.id ? t("agentSettings.acpAdding") : t("agentSettings.addConfirm")}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="settings-hint settings-after">{t("agentSettings.acpChatOnly")}</p>
     </>
   );
 }

@@ -33,3 +33,9 @@ resume_session_args = ["--resume-id", "{session}"]
 ask = ["--trust-tools="]
 full = ["--trust-all-tools"]
 flags = ["-a", "--trust-tools"]
+
+[chat]
+# Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
+protocol = "acp"
+args = ["acp"]
+registry = "kiro"

@@ -456,6 +456,16 @@ pub const CHAT_PROTOCOLS: &[&str] = &["acp", "claude", "codex"];
 pub struct ChatSpec {
     /// 协议：`acp`（Agent Client Protocol）、`claude`（Claude Code 的 stream-json）、`codex`（Codex 的 app-server）。
     pub protocol: String,
+    /// The program for chat mode when it is not the terminal's `command` (Mistral Vibe's `vibe-acp`).
+    #[serde(default)]
+    pub command: Option<String>,
+    /// It runs only in chat mode: an ACP agent without a terminal interface. Its tasks start in chat mode and
+    /// can't move to the terminal; `command` is then the chat program.
+    #[serde(default)]
+    pub only: bool,
+    /// Its id in the ACP Registry (cdn.agentclientprotocol.com), so the registry's entry is not offered again.
+    #[serde(default)]
+    pub registry: Option<String>,
     /// 跟在命令后面的参数，例如 `["acp"]`。
     #[serde(default)]
     pub args: Vec<String>,

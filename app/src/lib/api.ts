@@ -41,7 +41,7 @@ export interface Agent {
   session: number | null;
   /** 在哪里运行：它自己的命令行，或者 Duolo 画的对话。 */
   surface: Surface;
-  /** 能不能在聊天模式下运行。 */
+  /** It can switch between its terminal and chat mode (an agent that runs only in chat mode can't). */
   chat: boolean;
   /** 聊天模式下正在写的话、在想、在用的工具（还没记成事件）。 */
   draft: Draft | null;
@@ -943,6 +943,8 @@ export interface AgentPlugin {
   chatPermissions: Permission[];
   /** Added in Settings → Agents, so it can be removed there. */
   custom: boolean;
+  /** Runs only in chat mode: an ACP agent without a terminal interface. */
+  chatOnly: boolean;
 }
 
 /** An agent of the user's own, as filled in under Settings → Agents. */
@@ -956,6 +958,23 @@ export interface CustomAgent {
   promptFlag: string;
   /** The arguments that make it ask for nothing; empty when it has none. */
   fullAccess: string;
+  /** The command line of its ACP server, for chat mode; alone, the agent runs only in chat mode. */
+  acp: string;
+}
+
+/** An agent in the ACP Registry, as Settings → Agents lists it. */
+export interface AcpListing {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  website: string | null;
+  license: string | null;
+  icon: string | null;
+  /** How it would run here; null when it has nothing for this system. */
+  via: "binary" | "npx" | "uvx" | null;
+  /** The agent here that stands for it (built in, or added before). */
+  added: string | null;
 }
 
 /** 关闭任务的结果。 */
@@ -1244,6 +1263,10 @@ export const api = {
   agentPlugins: () => invoke<AgentPlugin[]>("agent_plugins"),
   addAgent: (agent: CustomAgent) => invoke<string>("add_agent", { agent }),
   removeAgent: (agent: string) => invoke<void>("remove_agent", { agent }),
+  /** The ACP Registry's agents; reads the network. */
+  acpRegistry: () => invoke<AcpListing[]>("acp_registry"),
+  /** Adds an ACP Registry agent (downloading its build); returns its id. */
+  addAcpAgent: (id: string) => invoke<string>("add_acp_agent", { id }),
   appearance: () => invoke<Appearance>("appearance"),
   setAppearance: (theme: string, themeLight: string, themeDark: string) =>
     invoke<void>("set_appearance", { theme, themeLight, themeDark }),

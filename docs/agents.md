@@ -21,7 +21,16 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 第一句话怎么给（`paste` / `argument` / `flag` 加选项）和"什么都不问"的参数，Duolo 写成 `~/.duolo/agents/<id>/agent.toml`
 （第一行是 `# Added in Duolo's Settings → Agents.`），马上重新读插件（`Engine::add_agent`），不用重启。id 由名字来，
 和已有的 Agent（包括内置的）重名时加 `-2`，不会顶掉别的。只有带这行标记的能在设置里移除：文件夹移到 `~/.duolo/agents/.removed/`，
-不删；用过它的任务记录还在，显示它的 id。
+不删；用过它的任务记录还在，显示它的 id，这个 id 也不再分给新加的 Agent（免得旧任务和设置接到别的 Agent 上）。
+还可以填一条 **ACP 命令**（`[chat]`，聊天模式用）；只填 ACP 命令、不填终端命令的是"只有聊天模式"的 Agent（`[chat].only`）。
+
+**任何 ACP Agent**（学 T3 Code）：「设置 → Agent → 浏览 ACP Registry」列出
+[ACP Registry](https://agentclientprotocol.com/get-started/registry)（`cdn.agentclientprotocol.com/registry/v1/latest/registry.json`）
+里的 Agent，点"添加"就加成一个只有聊天模式的 Agent（`duolo_engine::acp_registry`，联网和下载不拿引擎的锁，`ops::add_acp_agent`）：
+有这个系统的自带程序（`.tar.gz`、`.zip` 或程序本身）就下载到 `~/.duolo/acp/<id>/<版本>/`，有 SHA-256 时核对，解压时不许出这个文件夹；
+没有就用 `npx -y <包>` / `uvx <包>`（要装好 Node.js / uv）；图标只从 Registry 自己的域名取。插件的 `[chat].registry` 写着它在
+Registry 里的 id，列表里显示"已经有了"，不再重复添加；内置的 Agent 也写了（Gemini CLI 是 `gemini`，Cursor CLI 是 `cursor`……）。
+`ACP_AGENT=<id> cargo test -p duolo-engine a_live_agent -- --ignored` 真的下载一个、让它回答 ACP 握手（vtcode、crow-cli、kilo、pi-acp 试过）。
 
 ## 两档支持
 
@@ -186,6 +195,9 @@ remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变�
 
 [chat]                     # 聊天模式：不开终端，Duolo 通过协议和它对话、自己画界面；没有就只能在终端里用
 protocol = "acp"           # acp（Agent Client Protocol）、claude（Claude Code 的 stream-json）、codex（Codex 的 app-server）
+# command = "toy-acp"      # 聊天模式的程序不是上面的 command 时写（Mistral Vibe 的 vibe-acp）
+# only = true              # 只有聊天模式、没有终端界面：任务总在聊天模式里，不能切到终端（这时 command 就是聊天的程序）
+# registry = "toy"         # 它在 ACP Registry 里的 id，设置里不再重复提供
 args = ["acp"]             # 跟在命令后面
 env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
@@ -336,7 +348,6 @@ id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plu
 
 ## 现在还做不到的
 
-- 只有 ACP、没有终端界面的 Agent：任务默认先在终端里启动，聊天模式要在任务里切过去。
 - 聊天模式下 Claude 问用户的选择题（AskUserQuestion）答不了，已经关掉，它会直接在回复里问；Codex 的
   `item/tool/requestUserInput`、MCP 的表单请求也还不支持。
 - 聊天模式下的审阅者：后台审阅照旧用 `[review]`，在终端里打开的审阅者也照旧在终端里。

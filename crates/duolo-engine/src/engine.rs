@@ -484,9 +484,15 @@ impl Engine {
     /// Adds an agent of the user's own (Settings → Agents) as a plugin in `~/.duolo/agents` and loads it, with an
     /// id no other agent has. Returns that id.
     pub fn add_agent(&mut self, agent: &duolo_agent::custom::CustomAgent) -> Result<AgentKind> {
+        let agent = agent.to_new()?;
+        self.add_new_agent(&agent, None)
+    }
+
+    /// Writes an agent to add (typed in, or from the ACP Registry) and loads it.
+    pub fn add_new_agent(&mut self, agent: &duolo_agent::custom::NewAgent, id_hint: Option<&str>) -> Result<AgentKind> {
         let agents = &self.agents;
         let taken = |id: &str| id == AgentKind::SHELL || agents.get(&AgentKind(id.into())).is_ok();
-        let id = duolo_agent::custom::add(&self.paths.agents(), agent, taken)?;
+        let id = duolo_agent::custom::add(&self.paths.agents(), agent, id_hint, taken)?;
         self.reload_agents();
         Ok(AgentKind(id))
     }
@@ -499,16 +505,10 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether this agent was added in Settings → Agents, and so can be removed there.
-    pub fn is_custom_agent(&self, kind: &AgentKind) -> bool {
-        duolo_agent::custom::is_custom(&self.paths.agents(), &kind.0)
-    }
-
-    /// Reads the agent plugins again: the built-in ones, `~/.duolo/agents` and config.toml.
+    /// Reads the agent plugins again: the built-in ones, `~/.duolo/agents` and config.toml. Mistakes in them were
+    /// reported at startup, and what Settings writes is checked before; they are not reported again.
     fn reload_agents(&mut self) {
-        let (agents, problems) = Registry::load(&self.config, &self.paths.agents());
-        self.agents = agents;
-        self.notices.extend(problems);
+        self.agents = Registry::load(&self.config, &self.paths.agents()).0;
     }
 
     pub fn available_agents(&self) -> Registry {

@@ -90,6 +90,11 @@ impl Paths {
         self.root.join("agents")
     }
 
+    /// Builds of ACP agents added from the ACP Registry: `acp/<id>/<version>/`.
+    pub fn acp_builds(&self) -> PathBuf {
+        self.root.join("acp")
+    }
+
     /// Plugins the user installed: `plugins/<id>/duolo-plugin.toml` (see docs/plugin-p0.md).
     pub fn plugins(&self) -> PathBuf {
         self.root.join("plugins")

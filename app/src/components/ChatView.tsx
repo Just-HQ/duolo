@@ -5,7 +5,8 @@ import { ArrowUp, ChevronDown, ChevronRight, FilePen, FileText, Globe, ImagePlus
 
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
-import { onSetupReady, requestChatLogin } from "../lib/setup";
+import { requestChatLogin } from "../lib/setup";
+import { taskOn } from "../lib/hosts";
 import { BotHome, type BotContext } from "./Bot";
 import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
@@ -119,16 +120,12 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
 
   // An older host (`duolo serve`) doesn't send them.
   const logins = agent.logins ?? [];
-  // Signed in the way it offered (in the terminal of the setup window): its chat starts again.
-  useEffect(
-    () =>
-      onSetupReady((kind) => {
-        if (kind === agent.kind && logins.length > 0) void start();
-      }),
-    [agent.kind, logins.length, start],
-  );
+  // A task on another computer: a way run in a terminal is done there (the setup window's terminal is this
+  // computer's); the chat then starts again from here.
+  const remote = taskOn(task.id) !== null;
   const signIn = (login: AgentLogin) => {
-    if (login.terminal) return requestChatLogin(agent.kind, task.id, login.id);
+    // The setup window starts the chat again once signed in (`chatSignIn`), this task's only.
+    if (login.terminal && !remote) return requestChatLogin(agent.kind, task.id, login.id);
     setStarting(true);
     api
       .chatSignIn(task.id, login.id)
@@ -369,17 +366,31 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
               <div className="chat-error-detail">{agent.error}</div>
               {logins.length > 0 && (
                 <div className="chat-error-actions">
-                  {logins.map((login) => (
-                    <button
-                      key={login.id}
-                      className="btn small"
-                      title={login.description || undefined}
-                      disabled={starting}
-                      onClick={() => signIn(login)}
-                    >
-                      {t("chat.signIn", { method: login.name || login.id })}
-                    </button>
-                  ))}
+                  {logins
+                    .filter((login) => !(remote && login.terminal))
+                    .map((login) => (
+                      <button
+                        key={login.id}
+                        className="btn small"
+                        title={login.description || undefined}
+                        disabled={starting}
+                        onClick={() => signIn(login)}
+                      >
+                        {t("chat.signIn", { method: login.name || login.id })}
+                      </button>
+                    ))}
+                </div>
+              )}
+              {remote && logins.some((login) => login.terminal) && (
+                <div className="chat-error-actions">
+                  <span className="grow">{t("chat.signInThere", { agent: agent.name })}</span>
+                  <button
+                    className="btn small"
+                    disabled={starting}
+                    onClick={() => signIn(logins.find((login) => login.terminal)!)}
+                  >
+                    {t("chat.signedInThere")}
+                  </button>
                 </div>
               )}
             </div>

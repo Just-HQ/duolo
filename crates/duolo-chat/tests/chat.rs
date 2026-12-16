@@ -593,6 +593,37 @@ fn signs_in_before_the_session() {
     c.stop();
 }
 
+/// An earlier session whose login has expired: the refusal to pick it up asks for signing in, not for starting over.
+#[test]
+fn an_expired_login_asks_for_signing_in_to_pick_the_session_up() {
+    let spec = Spec { session: Some("s0".into()), require_session: true, ..Spec::default() };
+    let mut c = chat("login-expired-session.txt", spec);
+    until(&mut c, "the refusal", |c, _| matches!(c.status(), Status::Exited { .. }));
+    assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
+    assert_eq!(c.logins().len(), 1);
+}
+
+/// The ways to sign in go with the turn that was refused for that: a later turn, and its other errors, don't offer
+/// them.
+#[test]
+fn ways_to_sign_in_last_until_the_next_turn() {
+    let mut c = chat("login-then-other-error.txt", Spec::default());
+    until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    c.send("one");
+    until(&mut c, "the refusal", |c, _| c.status() == Status::Idle && c.error().is_some());
+    assert_eq!(c.logins().len(), 1);
+    c.send("two");
+    until(&mut c, "the reply", |c, u| {
+        c.status() == Status::Idle && u.contains(&Update::Entry(Entry::Agent("Hello.".into())))
+    });
+    assert!(c.logins().is_empty() && c.error().is_none());
+    c.send("three");
+    until(&mut c, "the error", |c, _| c.status() == Status::Idle && c.error().is_some());
+    assert_eq!(c.error().as_deref(), Some("Model overloaded"));
+    assert!(c.logins().is_empty(), "not for signing in");
+    c.stop();
+}
+
 /// 用真的 Agent 跑一遍：开会话、干活（要授权时都允许）、退出后接回同一个会话再问一句。
 /// 要装好、登录好对应的 CLI，手动运行，例如：
 /// `cargo test -p duolo-chat --test chat real_claude -- --ignored`

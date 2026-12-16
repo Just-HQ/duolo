@@ -22,12 +22,15 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 （第一行是 `# Added in Duolo's Settings → Agents.`），马上重新读插件（`Engine::add_agent`），不用重启。id 由名字来，
 和已有的 Agent（包括内置的）重名时加 `-2`，不会顶掉别的。只有带这行标记的能在设置里移除：文件夹移到 `~/.duolo/agents/.removed/`，
 不删；用过它的任务记录还在，显示它的 id，这个 id 也不再分给新加的 Agent（免得旧任务和设置接到别的 Agent 上）。
+移除只认注册表里标着是这样添加的 id（`Plugin::is_custom`，id 是一段，不是路径）；正在聊天的照常聊完，仍显示为聊天模式。
 还可以填一条 **ACP 命令**（`[chat]`，聊天模式用）；只填 ACP 命令、不填终端命令的是"只有聊天模式"的 Agent（`[chat].only`）。
+两种都填的没有恢复参数：聊天模式里开始过的对话不切回终端（`UserError::TerminalCannotContinue`，终端会从头开始、重发需求）。
 
 **任何 ACP Agent**（学 T3 Code）：「设置 → Agent → 浏览 ACP Registry」列出
 [ACP Registry](https://agentclientprotocol.com/get-started/registry)（`cdn.agentclientprotocol.com/registry/v1/latest/registry.json`）
 里的 Agent，点"添加"就加成一个只有聊天模式的 Agent（`duolo_engine::acp_registry`，联网和下载不拿引擎的锁，`ops::add_acp_agent`）：
-有这个系统的自带程序（`.tar.gz`、`.zip` 或程序本身）就下载到 `~/.duolo/acp/<id>/<版本>/`，有 SHA-256 时核对，解压时不许出这个文件夹；
+有这个系统的自带程序（`.tar.gz`、`.zip` 或程序本身）就下载到 `~/.duolo/acp/<id>/<版本>/`，有 SHA-256 时核对，解压时不许出这个文件夹、
+总共不超过 4 GiB，程序（包括它链接到的）也不许出这个文件夹；用不了的报 `UserError::AcpBadBuild`；
 没有就用 `npx -y <包>` / `uvx <包>`（要装好 Node.js / uv）；图标只从 Registry 自己的域名取。插件的 `[chat].registry` 写着它在
 Registry 里的 id，列表里显示"已经有了"，不再重复添加；内置的 Agent 也写了（Gemini CLI 是 `gemini`，Cursor CLI 是 `cursor`……）。
 `ACP_AGENT=<id> cargo test -p duolo-engine a_live_agent -- --ignored` 真的下载一个、让它回答 ACP 握手（vtcode、crow-cli、kilo、pi-acp 试过）。
@@ -35,8 +38,11 @@ Registry 里的 id，列表里显示"已经有了"，不再重复添加；内置
 **要先登录的 ACP Agent**：开会话或者一轮对话被拒、错误码是 ACP 的 `auth_required`（-32000）时，聊天的出错框里列出它在 `initialize`
 的 `authMethods` 里给的登录方式（`duolo_chat::Login`，名字用它自己的说法）。在终端里登录的（`type: "terminal"` 是它自己的命令加
 `args`，pi-acp 这样；`_meta["terminal-auth"]` 写了命令的用那条，Copilot 这样）在安装 / 登录用的那个终端窗口里运行（`chatLogin` 这一步，
-带着聊天模式启动时的环境变量），结束后聊天重新开始；其余的由 Agent 自己登录：带着 `authenticate` 重新开始（`Engine::chat_sign_in`），
-常常是打开浏览器（Gemini 的"Log in with Google"、Droid 的配对码）。只认协议里的字段，不从说明文字里认命令。
+带着聊天模式启动时的环境变量），结束后只有发起登录的那个任务的聊天接着原来的会话重新开始（`Engine::chat_sign_in`，一轮对话被拒、
+进程还空闲着时也重开）；其余的由 Agent 自己登录：带着 `authenticate` 重新开始，常常是打开浏览器（Gemini 的"Log in with Google"、
+Droid 的配对码）。接回旧会话（`session/load`、`session/resume`、`session/list`）被拒为要登录时也一样，不当成接不上。等登录的任务
+显示为"需要你"，不算崩溃；新的一轮开始时之前的登录方式就不再显示。远程任务的终端登录要在那台电脑上做（设置窗口的终端是本机的），
+界面只给"已登录，重新开始"。只认协议里的字段，不从说明文字里认命令。
 
 ## 两档支持
 

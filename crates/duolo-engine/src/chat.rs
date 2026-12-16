@@ -14,6 +14,10 @@ use crate::engine::Engine;
 impl Engine {
     /// 这个 Agent 要在聊天模式下运行：选了聊天、是写代码的、插件支持。插件不再支持时照旧在终端里运行。
     pub(crate) fn runs_in_chat(&self, key: AgentKey) -> bool {
+        // Its chat goes on also when its plugin is gone meanwhile (removed in Settings).
+        if self.chats.contains_key(&key) {
+            return true;
+        }
         let Some(agent) = self.state.task(key.task).and_then(|t| t.agent(key.agent)) else { return false };
         let chat = agent.surface == Surface::Chat || self.chat_only(&agent.kind);
         chat && agent.role == AgentRole::Writer && self.supports_chat(&agent.kind)
@@ -85,6 +89,12 @@ impl Engine {
         let moving = surface == Surface::Chat && self.surface_of(key) == Surface::Terminal && started;
         if moving && !continues {
             return Err(UserError::ChatCannotContinue.into());
+        }
+        // Back in the terminal it would start over too, when it can't take the session up there.
+        let leaving = surface == Surface::Terminal && self.surface_of(key) == Surface::Chat && started;
+        let session = agent.and_then(|a| a.session.as_deref());
+        if leaving && !self.agents.get(&kind).is_ok_and(|p| p.can_resume(session)) {
+            return Err(UserError::TerminalCannotContinue.into());
         }
         // Its session is found a moment after the start (goose's session list): until then chat mode could not
         // pick the conversation up and would start over, so it stays in the terminal. An agent whose session is
@@ -386,14 +396,15 @@ impl Engine {
         Ok(found.ok_or(UserError::AgentNotRunning)?)
     }
 
-    /// Signs the writer in with a method the agent carries out itself (ACP's `authenticate`, often in the browser),
-    /// then opens its session again.
+    /// Signs the writer in the way it offered, then starts its chat again on the same session (also when it was
+    /// refused a turn and sits idle). One the agent carries out itself (ACP's `authenticate`, often in the browser)
+    /// is asked for as it starts; one run in a terminal (`chat_login_command`) was done before this.
     pub fn chat_sign_in(&mut self, task: TaskId, method: &str) -> Result<()> {
-        if self.offered_login(task, method)?.terminal.is_some() {
-            return Err(UserError::AgentNotRunning.into());
-        }
+        let login = self.offered_login(task, method)?;
         let key = self.writer_key(task)?;
-        self.authenticate.insert(key, method.to_string());
+        if login.terminal.is_none() {
+            self.authenticate.insert(key, method.to_string());
+        }
         self.relaunch(key)
     }
 
@@ -566,6 +577,8 @@ mod tests {
                 "acp",
                 r#"[start]
 args = ["chat::tests::idle_terminal_fixture", "--exact", "--ignored", "--nocapture"]
+# Takes the chat's session up (as one more name for the test to run, which none has).
+resume_session_args = ["{session}"]
 [keys]
 submit_delay_ms = 400
 "#,
@@ -987,9 +1000,12 @@ submit_delay_ms = 400
         assert_eq!(command.program, std::env::current_exe().unwrap().display().to_string());
         assert_eq!(command.args.last().map(String::as_str), Some("--terminal-login"));
         assert!(command.env.iter().any(|(k, _)| k == duolo_chat::testing::FIXTURE_ENV), "as its chat starts");
-        // Run in a terminal, not by the agent; and only what it offered.
-        assert!(engine.chat_sign_in(task, "pi_terminal_login").is_err());
+        // Only what it offered.
         assert!(engine.chat_login_command(task, "other").is_err());
+        assert!(engine.chat_sign_in(task, "other").is_err());
+        // Signed in in the terminal: its chat starts again, without asking the agent to sign in.
+        engine.chat_sign_in(task, "pi_terminal_login").unwrap();
+        assert!(!engine.authenticate.contains_key(&key));
         engine.shutdown();
     }
 
@@ -1007,6 +1023,58 @@ submit_delay_ms = 400
         let err = engine.set_surface(task, Surface::Terminal).unwrap_err();
         assert_eq!(err.downcast_ref(), Some(&UserError::ChatOnly));
         assert_eq!(engine.default_surface(), Surface::Terminal, "what it has to do is not taken as a choice");
+        engine.shutdown();
+    }
+
+    /// An agent added in Settings that talks ACP through the fake agent; with a terminal command too when `terminal`.
+    fn add_fake_agent(engine: &mut Engine, name: &str, terminal: bool) -> AgentKind {
+        let exe = std::env::current_exe().unwrap().display().to_string();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../duolo-chat/tests/fixtures/permission.txt");
+        let agent = duolo_agent::custom::NewAgent {
+            name: name.into(),
+            terminal: terminal.then(|| vec!["sh".into()]),
+            acp: Some(
+                [&exe, "chat::tests::fake_agent", "--exact", "--nocapture", "--test-threads=1"]
+                    .map(String::from)
+                    .into(),
+            ),
+            acp_env: [(duolo_chat::testing::FIXTURE_ENV.into(), fixture.display().to_string())].into(),
+            ..Default::default()
+        };
+        engine.add_new_agent(&agent, None).unwrap()
+    }
+
+    #[test]
+    fn a_chat_goes_on_in_chat_when_its_agent_is_removed() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let kind = add_fake_agent(&mut engine, "Mine", false);
+        let opts = crate::TaskOptions { writer: Some(kind.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        engine.remove_agent(&kind).unwrap();
+        assert!(engine.agents().get(&kind).is_err());
+        assert_eq!(engine.surface_of(key), Surface::Chat, "its chat still runs");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn a_chat_stays_when_its_terminal_cannot_take_the_conversation_up() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let kind = add_fake_agent(&mut engine, "Both", true);
+        let opts = crate::TaskOptions { writer: Some(kind), surface: Some(Surface::Chat), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !engine.state().task(task).unwrap().agent(key.agent).unwrap().launched {
+            assert!(Instant::now() < deadline, "no session: {:?}", engine.chat_error(key));
+            engine.poll_chats();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let err = engine.set_surface(task, Surface::Terminal).unwrap_err();
+        assert_eq!(err.downcast_ref(), Some(&UserError::TerminalCannotContinue));
+        assert_eq!(engine.surface_of(key), Surface::Chat);
         engine.shutdown();
     }
 

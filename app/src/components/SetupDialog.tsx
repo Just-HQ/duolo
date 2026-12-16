@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { CircleCheck, TriangleAlert } from "lucide-react";
 
-import { useT } from "../i18n";
+import { errorMessage, useT } from "../i18n";
 import { api, type Check, type SetupStep } from "../lib/api";
 import { agentOptions, firstSetupStep, type AgentOption } from "../lib/agents";
 import { notifySetupReady } from "../lib/setup";
@@ -129,11 +129,16 @@ export function SetupDialog({
 
   /** 一步结束：重新检查环境，决定下一步。 */
   const next = async (finished: SetupStep, success: boolean) => {
-    // Signed in the way the chat offered: whether it worked shows when the chat starts again.
+    // Signed in the way the chat offered: that task's chat starts again (also when it sits idle, refused a turn),
+    // and no other; whether it worked shows there.
     if (finished === "chatLogin") {
-      if (!success) return setPhase({ kind: "failed", why: t("setup.failed") });
-      setPhase({ kind: "done" });
-      notifySetupReady(agent.id);
+      if (!success || !chat) return setPhase({ kind: "failed", why: t("setup.failed") });
+      try {
+        await api.chatSignIn(chat.task, chat.method);
+        setPhase({ kind: "done" });
+      } catch (err) {
+        setPhase({ kind: "failed", why: errorMessage(t, err) });
+      }
       return;
     }
     const env = await checkEnv();

@@ -503,6 +503,9 @@ impl Engine {
     /// Removes an agent added in Settings → Agents (its folder is kept aside, see `duolo_agent::custom::remove`).
     /// Running sessions of it go on; new ones can't start.
     pub fn remove_agent(&mut self, kind: &AgentKind) -> Result<()> {
+        if !self.agents.get(kind).is_ok_and(|p| p.is_custom()) {
+            return Err(UserError::AgentNotRemovable { kind: kind.0.clone() }.into());
+        }
         duolo_agent::custom::remove(&self.paths.agents(), &kind.0)?;
         self.reload_agents();
         Ok(())

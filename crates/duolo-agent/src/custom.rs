@@ -177,7 +177,9 @@ pub(crate) fn marked(text: &str) -> bool {
 /// Removes an agent added in Settings: its folder moves to `dir/.removed/`, not deleted, so nothing the user
 /// wrote into it is lost. Tasks that used it keep their record and show its id, which is not given out again.
 pub fn remove(dir: &Path, id: &str) -> Result<PathBuf> {
-    let written = std::fs::read_to_string(dir.join(id).join("agent.toml")).is_ok_and(|text| marked(&text));
+    // Ids written here are made by `slug`: a folder right in `dir`, never one a path leads to.
+    let folder = slug(id) == id;
+    let written = folder && std::fs::read_to_string(dir.join(id).join("agent.toml")).is_ok_and(|text| marked(&text));
     if !written {
         return Err(UserError::AgentNotRemovable { kind: id.into() }.into());
     }
@@ -341,5 +343,15 @@ mod tests {
         .unwrap();
         let err = remove(dir.path(), "own").unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::AgentNotRemovable { kind: "own".into() }));
+        // Nor one a path leads to, though written here.
+        let inner = dir.path().join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        let id = add_custom(&inner, &agent("Elsewhere", "elsewhere", PromptVia::Paste), |_| false);
+        for path in
+            [format!("inner/{id}"), format!("../{}/inner/{id}", dir.path().file_name().unwrap().to_string_lossy())]
+        {
+            assert!(remove(dir.path(), &path).is_err(), "{path}");
+        }
+        assert!(inner.join(&id).join("agent.toml").is_file());
     }
 }

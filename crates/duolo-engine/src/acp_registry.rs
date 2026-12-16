@@ -23,6 +23,8 @@ pub const URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/re
 const ICON_HOST: &str = "https://cdn.agentclientprotocol.com/";
 /// A build larger than this is refused before it fills the disk.
 const MAX_BUILD: u64 = 2 * 1024 * 1024 * 1024;
+/// What a build may take up once unpacked.
+const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_LIST: u64 = 8 * 1024 * 1024;
 const MAX_ICON: u64 = 64 * 1024;
 
@@ -211,7 +213,13 @@ pub fn prepare(root: &Path, entry: &Entry) -> Result<NewAgent> {
     let (acp, env) = match entry.way() {
         None => return Err(UserError::AcpNoBuild { agent: entry.name.clone() }.into()),
         Some(Way::Binary(build)) => {
-            let program = unpack(root, entry, build)?;
+            let program = unpack(root, entry, build).map_err(|err| match err.downcast::<UserError>() {
+                Ok(user) => user.into(),
+                Err(err) => anyhow::Error::from(UserError::AcpBadBuild {
+                    agent: entry.name.clone(),
+                    detail: format!("{err:#}"),
+                }),
+            })?;
             let words = [program.display().to_string()].into_iter().chain(build.args.iter().cloned()).collect();
             (words, build.env.clone())
         }
@@ -266,8 +274,8 @@ fn unpack(root: &Path, entry: &Entry, build: &Build) -> Result<PathBuf> {
         let unpacked = stage.join("build");
         std::fs::create_dir_all(&unpacked)?;
         match kind {
-            Archive::TarGz => unpack_tar_gz(File::open(&part)?, &unpacked)?,
-            Archive::Zip => unpack_zip(File::open(&part)?, &unpacked)?,
+            Archive::TarGz => unpack_tar_gz(File::open(&part)?, &unpacked, MAX_UNPACKED)?,
+            Archive::Zip => unpack_zip(File::open(&part)?, &unpacked, MAX_UNPACKED)?,
             Archive::Plain => {
                 let name = Path::new(&build.cmd).file_name().context("no program name")?;
                 std::fs::rename(&part, unpacked.join(name))?;
@@ -293,7 +301,7 @@ fn unpack(root: &Path, entry: &Entry, build: &Build) -> Result<PathBuf> {
     result
 }
 
-/// The program `cmd` (`./bin/agent`) names inside `dir`, which it may not leave.
+/// The program `cmd` (`./bin/agent`) names inside `dir`, which it may not leave, by its name or by a link.
 fn program_in(dir: &Path, cmd: &str) -> Result<PathBuf> {
     let relative = Path::new(cmd.trim_start_matches("./"));
     anyhow::ensure!(
@@ -302,6 +310,10 @@ fn program_in(dir: &Path, cmd: &str) -> Result<PathBuf> {
     );
     let path = dir.join(relative);
     anyhow::ensure!(path.is_file(), "the build has no {cmd}");
+    anyhow::ensure!(
+        path.canonicalize()?.starts_with(dir.canonicalize()?),
+        "the program {cmd} links outside its folder"
+    );
     Ok(path)
 }
 
@@ -322,15 +334,34 @@ impl Write for Hashing<'_> {
     }
 }
 
-/// Unpacks a `.tar.gz`. Entries that would land outside `dir` are refused by `tar`; file modes are kept.
-fn unpack_tar_gz(file: File, dir: &Path) -> io::Result<()> {
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
-    archive.set_overwrite(true);
-    archive.unpack(dir)
+/// More unpacked than a build may take up: the archive is refused (and what was unpacked goes with its stage).
+fn too_large() -> io::Error {
+    io::Error::other("the build unpacks to more than its size allows")
 }
 
-/// Unpacks a `.zip`, refusing entries with paths outside `dir`.
-fn unpack_zip(file: impl Read + Seek, dir: &Path) -> io::Result<()> {
+/// Unpacks a `.tar.gz`, up to `limit` bytes. Entries that would land outside `dir` are refused by `tar`; file modes
+/// are kept.
+fn unpack_tar_gz(file: impl Read, dir: &Path, limit: u64) -> io::Result<()> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
+    archive.set_overwrite(true);
+    let mut total = 0u64;
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        // An entry's data is as long as its header says.
+        total = total.saturating_add(entry.header().entry_size()?);
+        if total > limit {
+            return Err(too_large());
+        }
+        if !entry.unpack_in(dir)? {
+            return Err(io::Error::other(format!("unsafe path in archive: {:?}", entry.path()?)));
+        }
+    }
+    Ok(())
+}
+
+/// Unpacks a `.zip`, up to `limit` bytes, refusing entries with paths outside `dir`.
+fn unpack_zip(file: impl Read + Seek, dir: &Path, limit: u64) -> io::Result<()> {
+    let mut left = limit;
     let mut archive = zip::ZipArchive::new(file).map_err(io::Error::other)?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(io::Error::other)?;
@@ -346,7 +377,9 @@ fn unpack_zip(file: impl Read + Seek, dir: &Path) -> io::Result<()> {
             std::fs::create_dir_all(parent)?;
         }
         let mut out = File::create(&path)?;
-        io::copy(&mut entry, &mut out)?;
+        // Its size in the listing may not be what it unpacks to.
+        let written = io::copy(&mut (&mut entry).take(left + 1), &mut out)?;
+        left = left.checked_sub(written).ok_or_else(too_large)?;
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt;
@@ -444,8 +477,80 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         bytes.set_position(0);
-        unpack_zip(bytes, dir.path()).unwrap();
+        unpack_zip(bytes.clone(), dir.path(), 64).unwrap();
         assert!(program_in(dir.path(), "./dist/agent").is_ok());
+        let err = unpack_zip(bytes, tempfile::tempdir().unwrap().path(), 4).unwrap_err();
+        assert_eq!(err.to_string(), too_large().to_string());
+    }
+
+    #[test]
+    fn a_tar_unpacks_up_to_its_limit() {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1024);
+        header.set_mode(0o755);
+        header.set_cksum();
+        tar.append_data(&mut header, "bin/agent", &[0u8; 1024][..]).unwrap();
+        let gz = tar.into_inner().unwrap().finish().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        unpack_tar_gz(&gz[..], dir.path(), 1024).unwrap();
+        assert!(program_in(dir.path(), "./bin/agent").is_ok());
+        let err = unpack_tar_gz(&gz[..], tempfile::tempdir().unwrap().path(), 1023).unwrap_err();
+        assert_eq!(err.to_string(), too_large().to_string());
+    }
+
+    /// A program that links out of its folder is refused, and what it links to is left as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_may_not_link_out_of_its_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("victim");
+        std::fs::write(&target, "").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bin")).unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("bin/agent")).unwrap();
+        assert!(program_in(dir.path(), "./bin/agent").is_err());
+        std::os::unix::fs::symlink("real", dir.path().join("bin/inside")).unwrap();
+        std::fs::write(dir.path().join("bin/real"), "").unwrap();
+        assert!(program_in(dir.path(), "./bin/inside").is_ok(), "a link inside its folder is fine");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_build_without_its_program_says_so_in_the_users_language() {
+        let mut bytes = io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut bytes);
+            writer.start_file("other", zip::write::SimpleFileOptions::default()).unwrap();
+            writer.finish().unwrap();
+        }
+        // Served once from here, as the registry's host would.
+        let body = bytes.into_inner();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        });
+        let e = entry(&format!(
+            r#"{{"id":"a","name":"A","version":"1","distribution":{{
+                "binary":{{"{here}":{{"archive":"http://127.0.0.1:{port}/a.zip","cmd":"./agent"}}}}}}}}"#,
+            here = here()
+        ));
+        let root = tempfile::tempdir().unwrap();
+        let err = prepare(root.path(), &e).unwrap_err();
+        let user = err.downcast_ref::<UserError>().expect("a UserError");
+        assert!(
+            matches!(user, UserError::AcpBadBuild { agent, detail } if agent == "A" && detail.contains("./agent")),
+            "{user:?}"
+        );
+        assert!(!root.path().join("a/1").exists(), "nothing is kept");
     }
 
     /// One agent of the live registry, downloaded and unpacked (or run through npx / uvx), answers the ACP

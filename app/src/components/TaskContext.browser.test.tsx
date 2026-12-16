@@ -5,6 +5,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type Agent, type Task, type TaskAction } from "../lib/api";
 import { onSetupRequest, type SetupRequest } from "../lib/setup";
+import { remoteTask } from "../lib/hosts";
 import { isMac } from "../lib/platform";
 import { toggleTaskPanel } from "../lib/taskPanels";
 import type { Voice } from "../lib/voice";
@@ -106,14 +107,14 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function render(chat: boolean, status: Agent["status"] = "idle", shown: Agent = agent) {
+async function render(chat: boolean, status: Agent["status"] = "idle", shown: Agent = agent, on: Task = task) {
   await act(async () =>
     root.render(
-      <TaskContext task={task}>
+      <TaskContext task={on}>
         <div className="task-body" style={{ height: 680, width: 1080 }}>
           <div className="task-main">
             {chat ? (
-              <ChatView task={task} agent={shown} voice={voice} setVoiceTarget={() => {}} onError={onError} />
+              <ChatView task={on} agent={shown} voice={voice} setVoiceTarget={() => {}} onError={onError} />
             ) : (
               <>
                 <div className="terminal-wrap" />
@@ -166,6 +167,33 @@ it("offers the agent's ways to sign in when its chat was refused for that", asyn
     expect(requests).toEqual([{ agent: "toy", step: "chatLogin", chat: { task: task.id, method: "pi_terminal_login" } }]);
     await act(async () => button("Sign in: Log in with Google").click());
     expect(signIn).toHaveBeenCalledWith(task.id, "oauth");
+  } finally {
+    stop();
+  }
+});
+
+it("leaves signing in in a terminal to the computer a remote task runs on", async () => {
+  const signIn = vi.spyOn(api, "chatSignIn").mockResolvedValue();
+  const requests: SetupRequest[] = [];
+  const stop = onSetupRequest((r) => requests.push(r));
+  const remote = { ...task, id: remoteTask("box", task.id) } as Task;
+  const refused = {
+    ...agent,
+    status: "failed",
+    error: "Authentication required",
+    logins: [
+      { id: "pi_terminal_login", name: "Launch pi in the terminal", description: "", terminal: true },
+      { id: "oauth", name: "Log in with Google", description: "", terminal: false },
+    ],
+  } as Agent;
+  try {
+    await render(true, "failed", refused, remote);
+    const names = [...document.querySelectorAll(".chat-error-actions button")].map((b) => b.textContent);
+    expect(names).toEqual(["Sign in: Log in with Google", "Signed in, start again"]);
+    const buttons = document.querySelectorAll<HTMLButtonElement>(".chat-error-actions button");
+    await act(async () => buttons[buttons.length - 1].click());
+    expect(requests).toEqual([]);
+    expect(signIn).toHaveBeenCalledWith(remote.id, "pi_terminal_login");
   } finally {
     stop();
   }

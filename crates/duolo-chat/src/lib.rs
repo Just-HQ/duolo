@@ -703,6 +703,7 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
             }
             inner.working = true;
             inner.error = None;
+            inner.logins.clear();
             inner.turn_end = None;
         }
         link.changed();

@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 
 import "../styles.css";
 import { api, type AgentPlugin, type LaunchSettings } from "../lib/api";
+import { loadPlugins } from "../lib/plugins";
 import { AgentSettings } from "./AgentSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -93,18 +94,27 @@ it("adds an agent that only speaks ACP, with no terminal options to fill in", as
   }
 });
 
-it("lists the ACP Registry and adds one of its agents", async () => {
+it("lists the ACP Registry, adds one of its agents, and can add it again once removed", async () => {
   const div = document.body.appendChild(document.createElement("div"));
   const root = createRoot(div);
   vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
-  vi.spyOn(api, "agentPlugins").mockResolvedValue([]);
+  const toy = { ...mine, id: "toy", name: "Toy", chat: true, chatOnly: true };
+  const junie = { ...toy, id: "junie", name: "Junie" };
+  const plugins = vi.spyOn(api, "agentPlugins").mockResolvedValue([toy]);
+  await loadPlugins();
   const listing = { version: "1.0", description: "", website: null, license: null, icon: null };
   vi.spyOn(api, "acpRegistry").mockResolvedValue([
     { ...listing, id: "toy-acp", name: "Toy", via: "npx", added: "toy" },
     { ...listing, id: "junie", name: "Junie", via: "binary", added: null },
     { ...listing, id: "far", name: "Far Away", via: null, added: null },
   ]);
-  const add = vi.spyOn(api, "addAcpAgent").mockResolvedValue("junie");
+  const add = vi.spyOn(api, "addAcpAgent").mockImplementation(async () => {
+    plugins.mockResolvedValue([toy, junie]);
+    return "junie";
+  });
+  vi.spyOn(api, "removeAgent").mockImplementation(async () => {
+    plugins.mockResolvedValue([toy]);
+  });
   try {
     await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
     await click(page.getByRole("button", { name: "Browse the ACP Registry" }).element());
@@ -116,6 +126,10 @@ it("lists the ACP Registry and adds one of its agents", async () => {
     await click(buttons[0]);
     expect(add).toHaveBeenCalledWith("junie");
     expect(page.getByRole("button", { name: "Add", exact: true }).elements()).toHaveLength(0);
+    // Removed (it was opened once added): it can be added again from the list still shown.
+    await click(page.getByRole("button", { name: "Remove" }).element());
+    await click(page.getByRole("button", { name: "Click again to remove" }).element());
+    expect(page.getByRole("button", { name: "Add", exact: true }).elements()).toHaveLength(1);
   } finally {
     act(() => root.unmount());
     div.remove();

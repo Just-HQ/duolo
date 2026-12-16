@@ -26,11 +26,16 @@ pub(crate) struct Acp {
     logins: Mutex<Vec<Login>>,
 }
 
+/// It refused for want of signing in.
+fn wants_login(failure: &Failure) -> bool {
+    matches!(failure, Failure::Rejected(err) if err.code == AUTH_REQUIRED)
+}
+
 impl Acp {
     /// It refused: when for want of signing in, the user is offered its ways to.
     fn refused(&self, link: &Link, failure: &Failure) {
         let logins = self.logins.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        if matches!(failure, Failure::Rejected(err) if err.code == AUTH_REQUIRED) && !logins.is_empty() {
+        if wants_login(failure) && !logins.is_empty() {
             link.needs_login(&logins);
         }
     }
@@ -163,7 +168,7 @@ impl Acp {
         let earlier = match &spec.session {
             Some(id) => Some(id.clone()),
             None if spec.resume_latest && caps["sessionCapabilities"].get("list").is_some() => {
-                latest_session(link, &spec.cwd)
+                latest_session(link, &spec.cwd)?
             }
             None => None,
         };
@@ -172,20 +177,29 @@ impl Acp {
         if let Some(id) = earlier.as_deref().filter(|_| loads) {
             link.begin_history();
             let load = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
-            let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT)).is_ok();
-            link.end_history(loaded);
-            if loaded {
-                link.set_session(id);
-                return Ok(());
+            let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT));
+            link.end_history(loaded.is_ok());
+            match loaded {
+                Ok(_) => {
+                    link.set_session(id);
+                    return Ok(());
+                }
+                // Signing in comes first: the session is picked up after.
+                Err(failure) if wants_login(&failure) => return Err(failure),
+                Err(_) => {}
             }
         }
         // Picks the session up without replaying it: the only way some agents offer (DeepSeek Harness), and the
         // next try when replaying it failed.
         if let Some(id) = earlier.as_deref().filter(|_| resumes) {
             let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
-            if wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)).is_ok() {
-                link.set_session(id);
-                return Ok(());
+            match wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)) {
+                Ok(_) => {
+                    link.set_session(id);
+                    return Ok(());
+                }
+                Err(failure) if wants_login(&failure) => return Err(failure),
+                Err(_) => {}
             }
         }
         if spec.require_session {
@@ -215,13 +229,18 @@ fn content(message: &Outgoing, images: bool) -> Result<Vec<Value>, String> {
     Ok(text.into_iter().chain(images).collect())
 }
 
-/// 这个目录里最近的一次会话。
-fn latest_session(link: &Link, cwd: &Path) -> Option<String> {
+/// The latest session in this folder; none when it can't tell, unless it wants the user to sign in first.
+fn latest_session(link: &Link, cwd: &Path) -> Result<Option<String>, Failure> {
     let request = link.rpc.request("session/list", json!({"cwd": cwd.display().to_string()}));
-    let list = wait(&request, Some(SETUP_TIMEOUT)).ok()?;
-    let mut sessions: Vec<&Value> = list["sessions"].as_array()?.iter().collect();
+    let list = match wait(&request, Some(SETUP_TIMEOUT)) {
+        Ok(list) => list,
+        Err(failure) if wants_login(&failure) => return Err(failure),
+        Err(_) => return Ok(None),
+    };
+    let Some(sessions) = list["sessions"].as_array() else { return Ok(None) };
+    let mut sessions: Vec<&Value> = sessions.iter().collect();
     sessions.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
-    sessions.first()?["sessionId"].as_str().map(str::to_string)
+    Ok(sessions.first().and_then(|s| s["sessionId"].as_str()).map(str::to_string))
 }
 
 /// `session/update` 的 `update`。你说的话只在重放以前的对话时记（见 `Conversation::replaying`）。

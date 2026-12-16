@@ -13,7 +13,7 @@ import {
   quotesClosed,
   saveLaunchSettings,
 } from "../lib/permissions";
-import { agentEnabled, allPlugins, loadPlugins, usePluginsRevision } from "../lib/plugins";
+import { agentEnabled, allPlugins, loadPlugins, pluginOf, usePluginsRevision } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 
 /**
@@ -211,6 +211,9 @@ function AcpRegistry({ onAdded, onError }: { onAdded(id: string): void; onError(
   const t = useT();
   const [list, setList] = useState<AcpListing[] | "loading" | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
+  // What was added is gone once removed (here, below, or elsewhere): it can be added again.
+  usePluginsRevision();
+  const addedAs = (entry: AcpListing) => (entry.added && pluginOf(entry.added) ? entry.added : null);
   const browse = () => {
     setList("loading");
     api.acpRegistry().then(setList, (err) => {
@@ -250,12 +253,12 @@ function AcpRegistry({ onAdded, onError }: { onAdded(id: string): void; onError(
         <div className="settings-card">
           {list.map((entry) => (
             <div key={entry.id} className="settings-row">
-              {entry.added ? <AgentIcon kind={entry.added} size={14} /> : <span className="agent-icon agent-mask" style={{ width: 14, height: 14 }} />}
+              {addedAs(entry) ? <AgentIcon kind={addedAs(entry)!} size={14} /> : <span className="agent-icon agent-mask" style={{ width: 14, height: 14 }} />}
               <span className="grow">
                 {entry.name}
                 <span className="settings-hint">{entry.description || entry.version}</span>
               </span>
-              {entry.added ? (
+              {addedAs(entry) ? (
                 <span className="settings-hint">{t("agentSettings.acpAdded")}</span>
               ) : !entry.via ? (
                 <span className="settings-hint">{t("agentSettings.acpNotHere")}</span>

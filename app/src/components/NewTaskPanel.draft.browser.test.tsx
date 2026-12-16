@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../styles.css";
 import type { IssueDraft, Project, Snapshot } from "../lib/api";
 import { loadBundledPlugins } from "../lib/bundledPlugins";
-import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft } from "../lib/newTaskDraft";
+import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
 import type { Voice } from "../lib/voice";
 import { NewTaskPanel } from "./NewTaskPanel";
 
@@ -24,15 +24,22 @@ const issue = {
 } as IssueDraft;
 
 const roots: Root[] = [];
+/** How long project `a`'s repos take to arrive. */
+let slowA = 0;
 
 beforeEach(async () => {
+  slowA = 0;
   localStorage.clear();
   // The writer is a plain terminal: no agent to install.
   localStorage.setItem("duolo.lastAgents", JSON.stringify({ writer: "shell" }));
   mockIPC(
-    (cmd, args) => {
+    async (cmd, args) => {
       if (cmd === "plugins") return { plugins: [], natives: [{ point: "task_sources", native: "github_issues", plugin: "github" }] };
-      if (cmd === "project_repos") return [{ name: "", path: `/work/${(args as { project: string }).project}` }];
+      if (cmd === "project_repos") {
+        const id = (args as { project: string }).project;
+        if (id === "a" && slowA) await new Promise((r) => setTimeout(r, slowA));
+        return [{ name: "", path: `/work/${id}` }];
+      }
       if (cmd === "agent_defaults") return { writer: "shell", reviewer: "", surface: "terminal" };
       if (cmd === "branches") return [];
       return undefined;
@@ -76,7 +83,16 @@ async function open(onCreate: () => Promise<boolean> = async () => true, at = "a
 
 const input = (host: HTMLElement) => host.querySelector<HTMLTextAreaElement>(".new-task-input")!;
 const chip = (host: HTMLElement) => host.querySelector(".issue-chip")?.textContent ?? null;
-const text = (p: Project) => readNewTaskDraft(newTaskDraftKey(p))?.text ?? null;
+const save = (p: Project, draft: Omit<NewTaskDraft, "project">) => saveNewTaskDraft({ project: newTaskDraftKey(p), ...draft });
+const saved = () => {
+  const draft = readNewTaskDraft();
+  return draft && { ...draft, project: draft.project.split("\n")[0] };
+};
+const enter = (host: HTMLElement) =>
+  act(() => {
+    input(host).focus();
+    input(host).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
 
 function type(host: HTMLElement, value: string) {
   const el = input(host);
@@ -104,72 +120,79 @@ describe("new task panel draft", () => {
     expect(input(host).selectionStart).toBe("Fix the login page".length);
   });
 
-  it("shows the other project's own draft when switching, keeping both", async () => {
-    saveNewTaskDraft(newTaskDraftKey(b), { text: "B request" });
-    const host = await open();
-    await pick(host, "b");
-    expect(input(host).value).toBe("B request");
-    expect(text(b)).toBe("B request");
+  it("comes back only for its project, and stays until something is written there", async () => {
+    save(b, { text: "B request" });
+    let host = await open();
+    expect(input(host).value).toBe("");
+    act(() => roots.pop()!.unmount());
+    expect(saved()?.text).toBe("B request");
 
-    type(host, "B request, more");
-    saveNewTaskDraft(newTaskDraftKey(a), { text: "A request" });
-    await pick(host, "a");
-    expect(input(host).value).toBe("A request");
-    await pick(host, "b");
-    expect(input(host).value).toBe("B request, more");
-    expect(text(a)).toBe("A request");
-    expect(text(b)).toBe("B request, more");
+    host = await open(undefined, "b");
+    expect(input(host).value).toBe("B request");
+    act(() => roots.pop()!.unmount());
+
+    host = await open();
+    type(host, "A request");
+    expect(saved()).toMatchObject({ project: "a", text: "A request" });
   });
 
-  it("takes what's written to a project with nothing written", async () => {
+  it("isn't taken by a task made in another project", async () => {
+    save(b, { text: "B request" });
     const host = await open();
+    enter(host);
+    await act(async () => {});
+    expect(saved()).toMatchObject({ project: "b", text: "B request" });
+  });
+
+  it("stays as it is when the project is switched, and is then for that project", async () => {
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
     type(host, "A request");
     await pick(host, "b");
     expect(input(host).value).toBe("A request");
-    expect(text(a)).toBeNull();
-    expect(text(b)).toBe("A request");
+    expect(saved()).toMatchObject({ project: "b", text: "A request" });
+    await pick(host, "a");
+    expect(saved()).toMatchObject({ project: "a", text: "A request" });
   });
 
   it("keeps the issue it was filled from", async () => {
-    saveNewTaskDraft(newTaskDraftKey(a), { text: issue.prompt, issue: { repo: "/work/a", draft: issue, filled: issue.prompt } });
-    const host = await open();
+    save(a, { text: issue.prompt, issue: { repo: "/work/a", draft: issue, filled: issue.prompt } });
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
     expect(input(host).value).toBe(issue.prompt);
     expect(chip(host)).toContain("#42");
-  });
-
-  it("drops an issue it can't read, keeping the text", async () => {
-    localStorage.setItem(
-      "duolo.newTaskDrafts",
-      JSON.stringify({ [newTaskDraftKey(a)]: { text: "Fix it", issue: { repo: "/work/a", filled: "Fix it", draft: { prompt: "Fix it" } } } }),
-    );
-    const host = await open();
-    expect(input(host).value).toBe("Fix it");
-    expect(chip(host)).toBeNull();
+    enter(host);
+    expect(onCreate.mock.calls[0]).toMatchObject(["a", issue.prompt, { repo: "/work/a", issue: issue.issue }]);
   });
 
   it("isn't another project's that had the same id", async () => {
-    saveNewTaskDraft(newTaskDraftKey({ id: "a", root: "/old/a" }), { text: "Old request" });
+    saveNewTaskDraft({ project: newTaskDraftKey({ id: "a", root: "/old/a" }), text: "Old request" });
     const host = await open();
     expect(input(host).value).toBe("");
   });
 
-  it("comes back with its issue to a panel opened while creating failed", async () => {
-    saveNewTaskDraft(newTaskDraftKey(a), { text: issue.prompt, issue: { repo: "/work/a", draft: issue, filled: issue.prompt } });
-    let fail!: () => void;
-    const onCreate = vi.fn(() => new Promise<boolean>((resolve) => (fail = () => resolve(false))));
-    const first = await open(onCreate);
-    act(() => {
-      input(first).focus();
-      input(first).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    });
-    expect(onCreate).toHaveBeenCalledTimes(1);
-    expect(text(a)).toBeNull();
+  it("is gone once the task is made, and back when making it failed", async () => {
+    let host = await open(async () => true);
+    type(host, "Fix the login page");
+    enter(host);
+    await act(async () => {});
+    expect(saved()).toBeNull();
+    act(() => roots.pop()!.unmount());
 
-    const second = await open();
-    expect(input(second).value).toBe("");
-    await act(async () => fail());
-    expect(input(second).value).toBe(issue.prompt);
-    expect(chip(second)).toContain("#42");
-    expect(readNewTaskDraft(newTaskDraftKey(a))?.issue?.draft.issue.number).toBe(42);
+    host = await open(async () => false);
+    type(host, "Fix the login page");
+    enter(host);
+    await act(async () => {});
+    expect(saved()).toMatchObject({ project: "a", text: "Fix the login page" });
+  });
+
+  it("uses the repo of the project picked, whatever arrives late", async () => {
+    slowA = 100;
+    const onCreate = vi.fn(async () => true);
+    const host = await open(onCreate);
+    await pick(host, "b");
+    await act(async () => await new Promise((r) => setTimeout(r, 150)));
+    enter(host);
+    expect(onCreate.mock.calls[0]).toMatchObject(["b", "", { repo: "/work/b" }]);
   });
 });

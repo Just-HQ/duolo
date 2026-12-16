@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use duolo_core::proctree::{Members, ProcessTree};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
-use crate::detect::{classify, classify_by_title, shows_dialog, AgentState, Rules};
+use crate::detect::{classify, classify_spinning, shows_dialog, AgentState, Rules};
 use crate::status::{Message, Reported, Scanner, QUERY_REPLY};
 use crate::title::Title;
 
@@ -415,11 +415,12 @@ impl Session {
             return state;
         }
         let tail = self.with_screen(|screen| tail_text(screen, DETECT_TAIL_LINES));
-        // A spinner in the title says more than output does: an idle screen may keep repainting.
-        match self.lock().callbacks().working() {
-            Some(working) => classify_by_title(&self.rules, &tail, working),
-            None => classify(&self.rules, &tail, self.activity.quiet_for()),
+        // A spinner turning in the title is work even when nothing else is written.
+        let spinning = self.lock().callbacks().spinning();
+        if spinning {
+            return classify_spinning(&self.rules, &tail);
         }
+        classify(&self.rules, &tail, self.activity.quiet_for())
     }
 
     /// 画面底部最多 `lines` 行有字的（行尾空格去掉），手机上照着它按键回答（见 `duolo_engine` 的 `press_keys`）。
@@ -665,7 +666,7 @@ fn process_or_reset(parser: &mut Terminal, bytes: &[u8]) {
     if result.is_err() {
         let (rows, cols) = parser.screen().size();
         eprintln!("duolo-pty: terminal parser panicked at {rows}x{cols}; screen reset");
-        *parser = vt100::Parser::new_with_callbacks(rows, cols, SCROLLBACK_LINES, Title::default());
+        *parser = new_parser(Size::new(rows.get(), cols.get()));
     }
 }
 
@@ -734,19 +735,17 @@ mod tests {
     }
 
     /// A program that animates a spinner in its title is working while it does, though it writes nothing else;
-    /// once the spinner is gone it is idle, though it keeps repainting.
+    /// once the spinner stops, recent output decides again.
     #[cfg(unix)]
     #[test]
     fn a_spinning_title_means_work() {
         let script = "printf '\\033]0;\\342\\240\\202 fix\\007> '; sleep 2; \
-                      printf '\\033]0;\\342\\234\\263 fix\\007'; \
-                      while :; do printf '\\033[s\\033[u'; sleep 0.2; done";
+                      printf '\\033]0;\\342\\234\\263 fix\\007'; sleep 5";
         let mut session = Session::spawn(spec("sh", &["-c", script])).unwrap();
-        wait_until(|| session.lock().callbacks().working() == Some(true));
+        wait_until(|| session.lock().callbacks().spinning());
         std::thread::sleep(Duration::from_millis(1_600));
         assert_eq!(session.state(), AgentState::Running, "no output for a while, the title still spins");
         wait_until(|| session.state() == AgentState::Idle);
-        assert!(session.quiet_for() < Duration::from_millis(1_500), "it kept writing, yet is idle");
         session.stop();
     }
 

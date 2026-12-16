@@ -22,9 +22,11 @@ export function AgentList({
   onPick(id: string): void;
 }) {
   const t = useT();
-  const missing = agents.filter((a) => !a.installed).length;
+  const [expanded, setExpanded] = useState(false);
+  // Folded behind one row: those not installed, except the one picked (it stays in view).
+  const folded = agents.filter((a) => !a.installed && a.id !== selected).length;
   // With none installed, every one is shown: picking one to install is the only thing to do here.
-  const [showMissing, setShowMissing] = useState(missing < FOLD_MISSING || missing === agents.length);
+  const showMissing = expanded || folded < FOLD_MISSING || agents.every((a) => !a.installed);
   const shown = showMissing ? agents : agents.filter((a) => a.installed || a.id === selected);
   return (
     <>
@@ -52,9 +54,9 @@ export function AgentList({
           ),
         )}
         {!showMissing && (
-          <button className="menu-item" onClick={() => setShowMissing(true)}>
+          <button className="menu-item" onClick={() => setExpanded(true)}>
             <ChevronRight size={14} strokeWidth={1.75} className="dim" />
-            <span>{t("newTask.moreAgents", { count: missing })}</span>
+            <span>{t("newTask.moreAgents", { count: folded })}</span>
           </button>
         )}
       </div>

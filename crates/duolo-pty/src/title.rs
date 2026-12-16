@@ -1,8 +1,8 @@
 //! What a program says through the terminal title (OSC 0 / OSC 2): many agents animate a spinner there while they
-//! work (Claude Code's braille dots, later quarter circles) and drop it once they stop. A program sets its title
-//! on purpose, so this outlasts screen words across upgrades; it is read only for a program that does not report
-//! its status (OSC 7501), and only once it has shown a spinner, so a plain shell or an agent that never animates
-//! its title keeps the older rule (how recently it wrote anything).
+//! work (Claude Code's braille dots, later quarter circles). A program sets its title on purpose, so this outlasts
+//! screen words across upgrades. It is read only for a program that does not report its status (OSC 7501), and it
+//! only ever says "working": a title without a spinner says nothing (an agent may spin only while it thinks, then
+//! stream its answer under a plain title), so then recent output decides, as for any program.
 
 use std::time::{Duration, Instant};
 
@@ -15,19 +15,19 @@ const STALE_SPINNER: Duration = Duration::from_secs(3);
 pub(crate) struct Title {
     /// The title currently set.
     text: String,
-    /// When the title last changed while showing a spinner.
+    /// When the title last changed to another frame of a spinner.
     spun_at: Option<Instant>,
 }
 
 impl Title {
-    /// Whether the title says the program works: `None` until it has shown a spinner at all.
-    pub(crate) fn working(&self) -> Option<bool> {
-        let spun = self.spun_at?;
-        Some(has_spinner(&self.text) && spun.elapsed() < STALE_SPINNER)
+    /// The title shows a spinner that is still turning: the program works.
+    pub(crate) fn spinning(&self) -> bool {
+        has_spinner(&self.text) && self.spun_at.is_some_and(|at| at.elapsed() < STALE_SPINNER)
     }
 
     fn set(&mut self, text: String) {
-        if has_spinner(&text) {
+        // Only a new frame turns the spinner: a fixed glyph set again on every repaint is not work.
+        if has_spinner(&text) && text != self.text {
             self.spun_at = Some(Instant::now());
         }
         self.text = text;
@@ -37,6 +37,13 @@ impl Title {
 impl vt100::Callbacks for Title {
     fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
         self.set(String::from_utf8_lossy(title).into_owned());
+    }
+
+    /// A title with a `;` in it comes in more than two parts, which the parser leaves unhandled.
+    fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
+        if let [b"0" | b"2", rest @ ..] = params {
+            self.set(String::from_utf8_lossy(&rest.join(&b";"[..])).into_owned());
+        }
     }
 }
 
@@ -62,15 +69,16 @@ mod tests {
     #[test]
     fn spinner_in_the_title_means_work() {
         let mut parser = parser();
-        assert_eq!(parser.callbacks().working(), None, "no title yet");
+        assert!(!parser.callbacks().spinning(), "no title yet");
         parser.process("\x1b]0;~/shop\x07".as_bytes());
-        assert_eq!(parser.callbacks().working(), None, "a shell's title says nothing");
+        assert!(!parser.callbacks().spinning(), "a shell's title says nothing");
         parser.process("\x1b]0;\u{2810} Export orders\x07".as_bytes());
-        assert_eq!(parser.callbacks().working(), Some(true));
-        parser.process("\x1b]2;\u{25d1} Export orders\x1b\\".as_bytes());
-        assert_eq!(parser.callbacks().working(), Some(true));
+        assert!(parser.callbacks().spinning());
+        parser.process("\x1b]2;\u{25d1} Export orders; add tests\x1b\\".as_bytes());
+        assert!(parser.callbacks().spinning(), "a title with a ';' in it");
+        assert_eq!(parser.callbacks().text, "\u{25d1} Export orders; add tests");
         parser.process("\x1b]0;\u{2733} Export orders\x07".as_bytes());
-        assert_eq!(parser.callbacks().working(), Some(false), "it stopped: no spinner");
+        assert!(!parser.callbacks().spinning(), "it stopped: no spinner");
     }
 
     #[test]
@@ -78,6 +86,11 @@ mod tests {
         let mut title = Title::default();
         title.set("\u{2802} Export orders".into());
         title.spun_at = Some(Instant::now() - STALE_SPINNER);
-        assert_eq!(title.working(), Some(false));
+        assert!(!title.spinning());
+        // The same frame set again on a repaint does not turn it.
+        title.set("\u{2802} Export orders".into());
+        assert!(!title.spinning());
+        title.set("\u{2810} Export orders".into());
+        assert!(title.spinning());
     }
 }

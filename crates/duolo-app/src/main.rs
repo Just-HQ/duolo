@@ -142,6 +142,10 @@ fn main() {
         Err(err) => return cannot_start(&err),
     };
     duolo_cli::host_actions::register(&mut engine);
+    // The language chosen, already for what starts before the window says it (`apply_locale`): the remote hosts
+    // connected at startup take it with their `hello`.
+    let chosen = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default().language;
+    duolo_core::i18n::apply_preference(&chosen);
     if let Ok(exe) = std::env::current_exe() {
         let bin = engine.paths().root().join("bin");
         match platform::install_cli(&bin, &platform::cli_program(exe.clone())) {

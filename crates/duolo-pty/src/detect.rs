@@ -42,6 +42,19 @@ pub fn classify(rules: &Rules, tail: &str, quiet_for: Duration) -> AgentState {
     AgentState::Idle
 }
 
+/// Like [`classify`], for a program whose terminal title shows a spinner while it works (see `title.rs`): the
+/// spinner, not recent output, says whether it works.
+pub fn classify_by_title(rules: &Rules, tail: &str, working: bool) -> AgentState {
+    let lower = tail.to_lowercase();
+    if rules.approval.iter().any(|m| lower.contains(m)) {
+        return AgentState::NeedsInput;
+    }
+    if working || rules.busy.iter().any(|m| lower.contains(m)) {
+        return AgentState::Running;
+    }
+    AgentState::Idle
+}
+
 /// 画面底部停着一个确认框：有确认框的字样，又没有正在工作的字样（转圈那一行带着"esc to interrupt"）。
 /// Agent 自己报告"在工作"时也要看这个：Claude Code 的 auto 模式拿不准、弹框问用户时，报告的还是"在工作"。
 pub fn shows_dialog(rules: &Rules, tail: &str) -> bool {
@@ -81,6 +94,15 @@ mod tests {
         // 干活时它自己写的话里出现这句，底部还有转圈那一行：不算。
         assert!(!shows_dialog(&rules, "Do you want to proceed? I will ask.\n✻ Zesting… (esc to interrupt)"));
         assert!(!shows_dialog(&Rules::default(), dialog));
+    }
+
+    #[test]
+    fn the_title_spinner_decides_over_recent_output() {
+        let rules = Rules { approval: vec!["1. yes".into()], busy: Vec::new() };
+        assert_eq!(classify_by_title(&rules, "> ", true), AgentState::Running);
+        // Repainting the prompt (a blinking cursor, a clock) is not work.
+        assert_eq!(classify_by_title(&rules, "> ", false), AgentState::Idle);
+        assert_eq!(classify_by_title(&rules, "Run it?\n› 1. Yes", true), AgentState::NeedsInput);
     }
 
     #[test]

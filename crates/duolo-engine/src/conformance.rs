@@ -114,18 +114,21 @@ fn prompt_arrives_whole_and_is_never_an_option() {
         if p.can_resume(None) {
             assert_ne!(resumed.args, blank.args, "{} 不能恢复会话", p.id());
         }
-        assert!(p.can_resume(Some(SESSION)), "{} 不能按编号恢复会话", p.id());
-        let by_id = p.launch(Start {
-            role: AgentRole::Writer,
-            resume: true,
-            session: Some(SESSION),
-            hooks: None,
-            prompt: None,
-            instructions: None,
-            permission: Permission::Own,
-            args: &[],
-        });
-        assert!(by_id.args.iter().any(|a| a.contains(SESSION)), "{} 不能按编号恢复会话", p.id());
+        // A basic adapter (launch only, docs/agents.md) may have no way back into a session; one that declares it
+        // must put the session id where it belongs.
+        if p.resumes_session() {
+            let by_id = p.launch(Start {
+                role: AgentRole::Writer,
+                resume: true,
+                session: Some(SESSION),
+                hooks: None,
+                prompt: None,
+                instructions: None,
+                permission: Permission::Own,
+                args: &[],
+            });
+            assert!(by_id.args.iter().any(|a| a.contains(SESSION)), "{} cannot resume a session by id", p.id());
+        }
         if p.assigns_session() {
             let start = Start {
                 role: AgentRole::Writer,
@@ -145,12 +148,20 @@ fn prompt_arrives_whole_and_is_never_an_option() {
 }
 
 #[test]
-/// 声明了什么就查什么：有的 Agent 不要求确认（pi），有的启动时没有对话框，有的工作时画面上没有固定的字
-/// （靠它自己报告状态）。`idle.txt` 都要有。
+/// Checks what is declared: some agents ask for no approval (pi), some show no dialog at startup, some show no fixed
+/// words while working (they report their status). A basic adapter without `fixtures/` declares no screen words of
+/// its own and goes by the common ones, the terminal title and how recently it wrote anything.
 fn recognizes_its_own_screens() {
     for p in builtin().iter() {
         let id = p.id();
         let screen = p.screen();
+        if !fixture_path(p, "").exists() {
+            let common = duolo_agent::Screen::default();
+            let own = (&screen.approval, &screen.busy, &screen.choosing, &screen.cursor);
+            let words = (&common.approval, &common.busy, &common.choosing, &common.cursor);
+            assert_eq!(own, words, "{id}: screen words of its own need real screens in fixtures/");
+            continue;
+        }
         let has = |name: &str| fixture_path(p, name).exists();
         let choosing = |name: &str| is_choosing(&fixture(p, name), screen);
         if !screen.approval.is_empty() {

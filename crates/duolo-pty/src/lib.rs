@@ -8,6 +8,7 @@
 mod detect;
 mod session;
 mod status;
+mod title;
 
 pub use detect::{classify, shows_dialog, AgentState, Rules};
 pub use session::{Exit, OutputHook, OutputSink, Session, SessionSpec, Size};

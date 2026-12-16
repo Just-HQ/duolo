@@ -71,6 +71,7 @@ export function AgentSettings({ onError }: { onError(err: unknown): void }) {
             agent={p.id}
             name={p.name}
             custom={p.custom}
+            chatOnly={p.chatOnly}
             settings={settings}
             open={open === p.id}
             onToggle={() => setOpen((o) => (o === p.id ? null : p.id))}
@@ -280,6 +281,7 @@ function AgentLaunch({
   agent,
   name,
   custom,
+  chatOnly,
   settings,
   open,
   onToggle,
@@ -289,6 +291,8 @@ function AgentLaunch({
   agent: string;
   name: string;
   custom: boolean;
+  /** Its extra arguments would go only to a terminal it doesn't have. */
+  chatOnly: boolean;
   settings: LaunchSettings;
   open: boolean;
   onToggle(): void;
@@ -383,6 +387,7 @@ function AgentLaunch({
               {t("agentSettings.unsupported", { agent: name, mode: permissionName(t, agentPermission(settings, agent)) })}
             </span>
           )}
+          {!chatOnly && (
           <label className="settings-field">
             <span>{t("agentSettings.args")}</span>
             <input
@@ -396,6 +401,7 @@ function AgentLaunch({
               {quotesClosed(args) ? t("agentSettings.argsHint") : t("agentSettings.argsUnclosed")}
             </span>
           </label>
+          )}
           <label className="settings-field">
             <span>{t("agentSettings.env")}</span>
             <textarea
@@ -412,7 +418,7 @@ function AgentLaunch({
           </label>
           {custom && (
             <div className="settings-row">
-              <span className="grow settings-hint">{t("agentSettings.customHint")}</span>
+              <span className="grow settings-hint">{t(chatOnly ? "agentSettings.customChatHint" : "agentSettings.customHint")}</span>
               <button className={`btn small${confirming ? " danger" : ""}`} onClick={remove}>
                 <Trash2 size={13} strokeWidth={1.75} />
                 {confirming ? t("agentSettings.removeConfirm") : t("agentSettings.remove")}

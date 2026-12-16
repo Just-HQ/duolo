@@ -156,7 +156,8 @@ function TaskBody(props: Props) {
             {task.untitled ? t("task.untitled") : task.title}
           </span>
         )}
-        <StatusIcon status={agent.status} />
+        {/* A chat refused until the user signs in needs them; it did not crash (the task's state says the same). */}
+        <StatusIcon status={agent.logins?.length ? "needs_input" : agent.status} />
         {props.bot ? (
           <BotMeta bot={props.bot} />
         ) : task.inPlace ? (

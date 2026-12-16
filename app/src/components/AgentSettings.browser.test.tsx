@@ -136,3 +136,22 @@ it("lists the ACP Registry, adds one of its agents, and can add it again once re
     vi.restoreAllMocks();
   }
 });
+
+it("offers no terminal arguments for an agent that runs only in chat", async () => {
+  const div = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(div);
+  vi.spyOn(api, "launchSettings").mockResolvedValue(settings);
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([{ ...mine, chat: true, chatOnly: true }]);
+  try {
+    await loadPlugins();
+    await act(async () => root.render(<AgentSettings onError={(err) => { throw err; }} />));
+    await click([...div.querySelectorAll(".settings-fold-head")].find((b) => b.textContent?.includes("My Agent"))!);
+    expect(div.textContent).toContain("Environment variables");
+    expect(div.textContent).not.toContain("Extra arguments");
+    expect(div.textContent).toContain("It runs only in chat");
+  } finally {
+    act(() => root.unmount());
+    div.remove();
+    vi.restoreAllMocks();
+  }
+});

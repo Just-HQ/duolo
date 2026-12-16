@@ -178,7 +178,8 @@ export function SetupDialog({
 
   const adding = account === "new";
   const title =
-    phase.kind === "done"
+    // Duolo only knows the agent's own sign-in ended, not that it worked: keep the step's title.
+    phase.kind === "done" && run.step !== "chatLogin"
       ? t(adding ? "account.added" : "setup.ready", { agent: agent.name })
       : t(adding ? "account.addTitle" : TITLE[run.step], { agent: agent.name });
   const hint = adding

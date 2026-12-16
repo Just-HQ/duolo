@@ -11,6 +11,10 @@ import { hosts, watchHosts, type HostStatus } from "./hosts";
 const plugins = new Map<string, AgentPlugin>();
 /** Each remote host's agents, and their checks there (null until they are back). */
 const onHosts = new Map<string, { plugins: Map<string, AgentPlugin>; checks: Check[] | null }>();
+/** Hosts that couldn't list their agents (a Duolo too old to): their projects are offered this computer's, as before. */
+const unlisted = new Set<string>();
+/** The latest check asked of each host: an older one coming back later is dropped. */
+const checking = new Map<string, number>();
 let revision = 0;
 const listeners = new Set<() => void>();
 
@@ -29,12 +33,23 @@ export async function loadPlugins() {
 
 /** Fetches a remote host's agents, then checks them there without waiting (a few seconds: each one's `--version`). */
 export async function loadHostAgents(host: string) {
-  const list = await api.agentPlugins(host);
+  let list: AgentPlugin[];
+  try {
+    list = await api.agentPlugins(host);
+  } catch (err) {
+    unlisted.add(host);
+    changed();
+    throw err;
+  }
+  unlisted.delete(host);
   const known = onHosts.get(host);
   onHosts.set(host, { plugins: new Map(list.map((p) => [p.id, p])), checks: known?.checks ?? null });
   changed();
+  const asked = (checking.get(host) ?? 0) + 1;
+  checking.set(host, asked);
   api.agentChecks(host).then(
     (found) => {
+      if (checking.get(host) !== asked) return;
       // Setting an agent up in one click (installing, signing in) runs on this computer: there the command is shown.
       const checks = found.map((c) => ({ ...c, canInstall: false, canUpdate: false, canSignIn: false }));
       onHosts.set(host, { plugins: onHosts.get(host)?.plugins ?? new Map(), checks });
@@ -62,7 +77,7 @@ export const pluginsOn = (host?: string) =>
 
 /** The agent checks on `host` (null until known), or `local` (this computer's) without one. */
 export const checksOn = (host: string | undefined, local: Check[] | null) =>
-  host ? (onHosts.get(host)?.checks ?? null) : local;
+  host && !unlisted.has(host) ? (onHosts.get(host)?.checks ?? null) : local;
 
 /** Changes whenever the list was loaded again: a dependency for what is computed from it. */
 export function usePluginsRevision() {

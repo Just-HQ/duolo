@@ -433,16 +433,16 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
     case planHistory(before: Int64? = nil, beforeId: Int64? = nil, limit: Int = 0, request: String? = nil)
     /// A project's branches, for a new task's base.
     case branches(project: String)
-    /// The icon of an agent added in the computer's Settings (`AgentOption.icon`), answered with
-    /// `DesktopMessage.agentIcon`.
-    case agentIcon(kind: String)
+    /// The icon of an agent added in the computer's Settings, answered with `DesktopMessage.agentIcon`. `icon` is the
+    /// hash wanted (`AgentOption.icon`): the same agent may have another icon on a remote host.
+    case agentIcon(kind: String, icon: String? = nil)
     /// This phone has the overview at `rev`: the computer sends the next one only then (docs/design/push-pacing.md, P2).
     /// Only to computers with `Feature.overviewAck`.
     case overviewAck(rev: Int64)
 
     private enum Keys: String, CodingKey {
         case v, type, task, after, id, at, command, rev, features, watching, round, force, request, from, to, path, oldPath, rows, project
-        case before, beforeId, limit, older, olderStates, olderIssues, days, offset, kind
+        case before, beforeId, limit, older, olderStates, olderIssues, days, offset, kind, icon
     }
 
     /// Task states by id, with how many issues each found (`issues`, by id).
@@ -482,7 +482,7 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
                 before: try c.decodeIfPresent(Int64.self, forKey: .before), beforeId: try c.decodeIfPresent(Int64.self, forKey: .beforeId),
                 limit: try c.decodeIfPresent(Int.self, forKey: .limit) ?? 0, request: try c.decodeIfPresent(String.self, forKey: .request))
         case "branches": self = .branches(project: try c.decode(String.self, forKey: .project))
-        case "agent_icon": self = .agentIcon(kind: try c.decode(String.self, forKey: .kind))
+        case "agent_icon": self = .agentIcon(kind: try c.decode(String.self, forKey: .kind), icon: try c.decodeIfPresent(String.self, forKey: .icon))
         case "overview_ack": self = .overviewAck(rev: try c.decode(Int64.self, forKey: .rev))
         case "file_diff":
             self = .fileDiff(
@@ -531,9 +531,10 @@ public enum PhoneMessage: Codable, Hashable, Sendable {
         case .branches(let project):
             try c.encode("branches", forKey: .type)
             try c.encode(project, forKey: .project)
-        case .agentIcon(let kind):
+        case .agentIcon(let kind, let icon):
             try c.encode("agent_icon", forKey: .type)
             try c.encode(kind, forKey: .kind)
+            try c.encodeIfPresent(icon, forKey: .icon)
         case .overviewAck(let rev):
             try c.encode("overview_ack", forKey: .type)
             try c.encode(rev, forKey: .rev)

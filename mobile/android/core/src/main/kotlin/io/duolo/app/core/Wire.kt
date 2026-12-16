@@ -1036,10 +1036,11 @@ sealed interface PhoneMessage {
     @SerialName("branches")
     data class Branches(val project: String) : PhoneMessage
 
-    /** The icon of an agent added in the computer's Settings ([AgentOption.icon]), answered with [DesktopMessage.AgentIconCame]. */
+    /** The icon of an agent added in the computer's Settings, answered with [DesktopMessage.AgentIconCame]. [icon] is the
+     *  hash wanted ([AgentOption.icon]): the same agent may have another icon on a remote host. */
     @Serializable
     @SerialName("agent_icon")
-    data class AgentIcon(val kind: String) : PhoneMessage
+    data class AgentIcon(val kind: String, val icon: String? = null) : PhoneMessage
 
     /** This phone has the overview at [rev]: the computer sends the next one only then (docs/design/push-pacing.md, P2).
      *  Only to computers with [Feature.OVERVIEW_ACK]. */

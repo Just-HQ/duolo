@@ -248,6 +248,11 @@ final class AppModel {
         switch change {
         case .link(let next):
             if next != link { log.notice("link \(String(describing: next), privacy: .public)") }
+            // Back with the computer: the icons that didn't come are asked for again.
+            if next != link, next == .connected(computerOnline: true), !missingIcons.isEmpty {
+                missingIcons.removeAll()
+                iconsCame += 1
+            }
             link = next
             reloadComputers()
         case .dropped(let why): log.notice("link dropped: \(why, privacy: .public)")
@@ -293,7 +298,7 @@ final class AppModel {
         case .branches(let project, _, let list):
             branchLists[project] = list
         case .agentIcon(let hash):
-            askedIcons.remove(hash)
+            missingIcons.remove(hash)
             iconsCame += 1
         }
     }
@@ -302,8 +307,8 @@ final class AppModel {
 
     /// Their drawings by hash, read from the store once each (nil for one that can't be drawn).
     @ObservationIgnored private var drawings: [String: IconDrawing?] = [:]
-    /// Asked of the computer and not come yet.
-    @ObservationIgnored private var askedIcons: Set<String> = []
+    /// Not kept: asked of the computer (or it was away), not asked again until it is back.
+    @ObservationIgnored private var missingIcons: Set<String> = []
     /// Counts the icons that came: the marks waiting for one draw again.
     private var iconsCame = 0
 
@@ -313,16 +318,14 @@ final class AppModel {
         guard let hash = agent.icon else { return nil }
         _ = iconsCame
         if let drawing = drawings[hash] { return drawing }
+        if missingIcons.contains(hash) { return nil }
         if let icon = try? store.agentIcon(hash) {
             let drawing = IconDrawing(icon)
             drawings[hash] = drawing
             return drawing
         }
-        if let engine, askedIcons.insert(hash).inserted {
-            Task { [weak self] in
-                if await !engine.requestAgentIcon(kind: agent.kind) { self?.askedIcons.remove(hash) }
-            }
-        }
+        missingIcons.insert(hash)
+        if let engine { Task { await engine.requestAgentIcon(kind: agent.kind, icon: hash) } }
         return nil
     }
 

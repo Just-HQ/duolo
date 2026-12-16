@@ -478,10 +478,10 @@ fn on_phone_message(
             link.send_to(phone, link.plan_history(phone, before.map(|at| (at, before_id)), limit, request))
         }
         PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
-        PhoneMessage::AgentIcon { kind } => {
+        PhoneMessage::AgentIcon { kind, icon } => {
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {
-                if let Some(icon) = host.agent_icon(&kind) {
+                if let Some(icon) = host.agent_icon(&kind, icon.as_deref()) {
                     link.send_to(&phone, DesktopMessage::AgentIcon(icon));
                 }
             });

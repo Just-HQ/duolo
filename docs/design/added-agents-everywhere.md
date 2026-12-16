@@ -19,7 +19,7 @@
 - 协议（先改 `mobile/contract/wire.json`、`behavior.json`）：
   - overview 的 `agents[]` 每项可多一个 `icon`：图标内容的短哈希（16 位十六进制）。只有手机可能没有的才带，也就是
     设置里添加的（`Plugin::is_custom`）；内置的照旧用打包进应用的。
-  - 新请求 `agent_icon {kind}`，回 `{kind, icon, width, height, paths}`：`paths` 是一组 SVG path 数据（带描边宽度、线头、填充规则），已经把
+  - 新请求 `agent_icon {kind, icon}`（`icon` 是要的哈希），回 `{kind, icon, width, height, paths}`：`paths` 是一组 SVG path 数据（带描边宽度、线头、填充规则），已经把
     `line`、`circle`、`ellipse`、`rotate()` 换成 path，和生成脚本认的是同一套。认不了的图标不带 `icon`，手机显示首字母。
 - 转换放在 Rust（`duolo_agent::icon`，纯计算，不联网），生成脚本改为调用它（`phone-icon` 示例），两边不会画得不一样。
   换过来后重新生成的 43 个内置图标和原来逐字节相同；ACP Registry 的 46 个图标里有 42 个能转。

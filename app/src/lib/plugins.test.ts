@@ -1,15 +1,18 @@
 import { expect, it, vi } from "vitest";
 import type { Check } from "./api";
 import { setHostStatus } from "./hosts";
-import { checksOn, followHostAgents, loadPlugins, pluginName, pluginsOn } from "./plugins";
+import { api } from "./api";
+import { checksOn, followHostAgents, loadHostAgents, loadPlugins, pluginName, pluginsOn } from "./plugins";
 
 vi.mock("./api", () => ({
   api: {
-    agentPlugins: async (host?: string) =>
-      host ? [{ id: "far", name: "Far", custom: true }] : [{ id: "near", name: "Near", custom: false }],
-    agentChecks: async () => [
+    agentPlugins: vi.fn(async (host?: string) => {
+      if (host === "ssh:old") throw new Error("unknown method agent_plugins");
+      return host ? [{ id: "far", name: "Far", custom: true }] : [{ id: "near", name: "Near", custom: false }];
+    }),
+    agentChecks: vi.fn(async () => [
       { kind: "agent", agent: "far", ok: false, canInstall: true, canUpdate: true, canSignIn: true } as Check,
-    ],
+    ]),
   },
 }));
 
@@ -29,4 +32,23 @@ it("loads a host's agents once it connects, and its checks offer no one-click se
   expect(pluginsOn().map((p) => p.id)).toEqual(["near"]);
   expect(pluginsOn("wsl:Ubuntu").map((p) => p.id)).toEqual(["far"]);
   expect(pluginName("far")).toBe("Far");
+});
+
+it("offers a host too old to list its agents this computer's, as before", async () => {
+  const local = [{ kind: "agent", agent: "near", ok: true } as Check];
+  await expect(loadHostAgents("ssh:old")).rejects.toThrow();
+  expect(checksOn("ssh:old", local)).toBe(local);
+});
+
+it("keeps a host's latest checks when an older one comes back later", async () => {
+  let answerFirst: (checks: Check[]) => void = () => {};
+  vi.mocked(api.agentChecks)
+    .mockImplementationOnce(() => new Promise((answer) => { answerFirst = answer; }))
+    .mockImplementationOnce(async () => [{ kind: "agent", agent: "new", ok: true } as Check]);
+  await loadHostAgents("wsl:Debian");
+  await loadHostAgents("wsl:Debian");
+  await vi.waitFor(() => expect(checksOn("wsl:Debian", null)?.map((c) => c.agent)).toEqual(["new"]));
+  answerFirst([{ kind: "agent", agent: "old", ok: true } as Check]);
+  await Promise.resolve();
+  expect(checksOn("wsl:Debian", null)?.map((c) => c.agent)).toEqual(["new"]);
 });

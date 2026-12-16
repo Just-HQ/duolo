@@ -754,9 +754,9 @@ public actor SyncEngine {
     /// Asks for an agent's icon (`AgentOption.icon`; it arrives as `.agentIcon` and is kept). False while the computer
     /// is away.
     @discardableResult
-    public func requestAgentIcon(kind: String) async -> Bool {
+    public func requestAgentIcon(kind: String, icon: String? = nil) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
-        await request(.agentIcon(kind: kind))
+        await request(.agentIcon(kind: kind, icon: icon))
         return true
     }
 

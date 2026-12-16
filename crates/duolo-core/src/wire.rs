@@ -212,8 +212,13 @@ pub enum PhoneMessage {
     /// A project's branches, for a new task's base. Answered with [`DesktopMessage::Branches`].
     Branches { project: String },
     /// The icon of an agent the phone has none of built in, whose [`AgentOption::icon`] it hasn't kept. Answered with
-    /// [`DesktopMessage::AgentIcon`], or not at all when the computer has no such icon.
-    AgentIcon { kind: String },
+    /// [`DesktopMessage::AgentIcon`], or not at all when the computer has no such icon. `icon` is the hash wanted: the
+    /// same agent may be added with another icon on this computer and on a remote host.
+    AgentIcon {
+        kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+    },
     /// The phone has the overview at `rev` (whole or patched): the computer sends the next one only then, so a phone on
     /// a slow network gets them as fast as it takes them (docs/design/push-pacing.md, P2). Only to computers with
     /// [`feature::OVERVIEW_ACK`].

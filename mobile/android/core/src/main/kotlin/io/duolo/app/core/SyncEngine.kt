@@ -777,9 +777,9 @@ class SyncEngine(
 
     /** Asks for an agent's icon ([AgentOption.icon]; it arrives as [Change.AgentIconCame] and is kept). False while the computer is
      *  away. */
-    suspend fun requestAgentIcon(kind: String): Boolean = withContext(confined) {
+    suspend fun requestAgentIcon(kind: String, icon: String? = null): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.AgentIcon(kind))
+        request(PhoneMessage.AgentIcon(kind, icon))
         true
     }
 

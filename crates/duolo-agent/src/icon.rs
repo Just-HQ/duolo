@@ -114,7 +114,8 @@ fn outline(name: &str, a: &BTreeMap<String, String>) -> Option<String> {
             format!("M{} {}L{} {}", fmt(x1), fmt(y1), fmt(x2), fmt(y2))
         }
         "circle" | "ellipse" => {
-            let (cx, cy) = (get("cx")?, get("cy")?);
+            // Turned about another point, the center moves too; the ellipse itself turns by the angle.
+            let (cx, cy) = rotate(turn, get("cx")?, get("cy")?);
             let (rx, ry) = if name == "circle" { (get("r")?, get("r")?) } else { (get("rx")?, get("ry")?) };
             let degrees = turn.map_or(0.0, |(a, _, _)| a);
             let (ux, uy) = (degrees.to_radians().cos() * rx, degrees.to_radians().sin() * rx);
@@ -340,6 +341,10 @@ mod tests {
         assert_eq!(both, [filled("M0 0L4 0L4 4", false), stroked("M0 0L4 0L4 4", 1.0, "butt")]);
         let turned = paths(r#"<ellipse cx="0" cy="0" rx="2" ry="1" transform="rotate(90)"/>"#).unwrap();
         assert_eq!(turned[0].d, "M0 2A2 1 90 1 0 0 -2A2 1 90 1 0 0 2Z");
+        let moved = paths(r#"<ellipse cx="5" cy="0" rx="2" ry="1" transform="rotate(90)"/>"#).unwrap();
+        assert_eq!(moved[0].d, "M0 7A2 1 90 1 0 0 3A2 1 90 1 0 0 7Z", "the center turns about the origin");
+        let pivot = paths(r#"<circle cx="12" cy="4" r="1" transform="rotate(180 12 12)"/>"#).unwrap();
+        assert!(pivot[0].d.starts_with("M11 20A1 1 180"), "{}", pivot[0].d);
         assert_eq!(fmt(1.23456), "1.235");
         assert_eq!(fmt(-0.0001), "0");
         assert_eq!(fmt(2.0), "2");

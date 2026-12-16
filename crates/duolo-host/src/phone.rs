@@ -874,14 +874,16 @@ impl duolo_link::Host for AppHost {
         Some(crate::accounts::phone_accounts(&self.state, force, checked, &self.known))
     }
 
-    fn agent_icon(&self, kind: &str) -> Option<duolo_core::wire::AgentIconOverview> {
+    fn agent_icon(&self, kind: &str, icon: Option<&str>) -> Option<duolo_core::wire::AgentIconOverview> {
+        // The one wanted: an agent of the same id may be added on a remote host with another icon.
+        let wanted = |found: &duolo_core::wire::AgentIconOverview| icon.is_none_or(|hash| found.icon == hash);
         let here = self.state.engine().agents().get(&AgentKind(kind.into())).ok().and_then(|p| p.phone_icon().cloned());
-        here.or_else(|| {
-            // An agent added only on a remote host.
+        here.filter(wanted).or_else(|| {
             let hosts = self.state.hosts.get()?;
             hosts.connected().iter().find_map(|h| {
                 ask::<Option<duolo_core::wire::AgentIconOverview>>(hosts, &h.id, "agent_icon", json!({ "kind": kind }))
                     .flatten()
+                    .filter(wanted)
             })
         })
     }

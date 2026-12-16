@@ -380,6 +380,11 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             launch {
                 next.link.collect {
                     if (it != link) Log.i(LOG, "link $it" + if (it == SyncEngine.Link.Waiting) ": ${next.lastDrop}" else "")
+                    // Back with the computer: the icons that didn't come are asked for again.
+                    if (it != link && it == SyncEngine.Link.Connected(true) && missingIcons.isNotEmpty()) {
+                        missingIcons.clear()
+                        iconsCame += 1
+                    }
                     link = it
                     computers = store.computers()
                     current = computers.firstOrNull { c -> c.id == computer.id } ?: current
@@ -439,7 +444,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
             is SyncEngine.Change.PlanStates -> historyStates = change.states
             is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
             is SyncEngine.Change.AgentIconCame -> {
-                askedIcons.remove(change.icon)
+                missingIcons.remove(change.icon)
                 iconsCame += 1
             }
         }
@@ -449,8 +454,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Their drawings by hash, read from the store once each (null for one that can't be drawn). */
     private val drawings = HashMap<String, IconDrawing?>()
-    /** Asked of the computer and not come yet. */
-    private val askedIcons = HashSet<String>()
+    /** Not kept: asked of the computer (or it was away), not asked again until it is back. */
+    private val missingIcons = HashSet<String>()
     /** Counts the icons that came: the marks waiting for one draw again. */
     private var iconsCame by mutableStateOf(0)
 
@@ -460,9 +465,10 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val hash = agent.icon ?: return null
         @Suppress("UNUSED_VARIABLE") val came = iconsCame
         if (hash in drawings) return drawings[hash]
+        if (hash in missingIcons) return null
         store.agentIcon(hash)?.let { icon -> return IconDrawing.of(icon).also { drawings[hash] = it } }
-        val engine = engine ?: return null
-        if (askedIcons.add(hash)) scope.launch { if (!engine.requestAgentIcon(agent.kind)) askedIcons.remove(hash) }
+        missingIcons.add(hash)
+        engine?.let { scope.launch { it.requestAgentIcon(agent.kind, hash) } }
         return null
     }
 

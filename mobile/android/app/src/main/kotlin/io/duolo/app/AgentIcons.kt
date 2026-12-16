@@ -1,8 +1,8 @@
 package io.duolo.app
 
-// 由 mobile/scripts/gen-agent-icons.mjs 生成，不要手改。
+// Made by mobile/scripts/gen-agent-icons.mjs: don't edit by hand.
 
-/** 插件自带的 Agent 图标，按 Agent 的种类找；没有的显示首字母。 */
+/** The built-in agents' icons by kind; an agent without one shows its initial. */
 val agentIcons: Map<String, Int> = mapOf(
     "aider" to R.drawable.ic_agent_aider,
     "amp" to R.drawable.ic_agent_amp,

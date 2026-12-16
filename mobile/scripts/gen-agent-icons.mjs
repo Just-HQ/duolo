@@ -34,7 +34,7 @@ const ios = ({ width, height, paths }) =>
   "</svg>\n";
 
 const android = ({ width, height, paths }) => `<?xml version="1.0" encoding="utf-8"?>
-<!-- 由 mobile/scripts/gen-agent-icons.mjs 从插件的 icon.svg 生成 -->
+<!-- Made from the plugin's icon.svg by mobile/scripts/gen-agent-icons.mjs -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="${width}dp" android:height="${height}dp" android:viewportWidth="${width}" android:viewportHeight="${height}">
 ${paths
   .map((s) =>
@@ -71,9 +71,9 @@ writeFileSync(
   kotlin,
   `package io.duolo.app
 
-// 由 mobile/scripts/gen-agent-icons.mjs 生成，不要手改。
+// Made by mobile/scripts/gen-agent-icons.mjs: don't edit by hand.
 
-/** 插件自带的 Agent 图标，按 Agent 的种类找；没有的显示首字母。 */
+/** The built-in agents' icons by kind; an agent without one shows its initial. */
 val agentIcons: Map<String, Int> = mapOf(
 ${names.join("\n")}
 )

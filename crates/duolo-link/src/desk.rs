@@ -56,8 +56,8 @@ pub trait Host: Send + Sync + 'static {
         Err(UserError::ComputerTooOld.code().into())
     }
     /// An agent's icon for phones ([`duolo_core::wire::PhoneMessage::AgentIcon`]; on a thread of its own: it may ask
-    /// a remote host). None when there is no such icon.
-    fn agent_icon(&self, _kind: &str) -> Option<duolo_core::wire::AgentIconOverview> {
+    /// a remote host). `icon` is the hash wanted, if the phone said. None when there is no such icon.
+    fn agent_icon(&self, _kind: &str, _icon: Option<&str>) -> Option<duolo_core::wire::AgentIconOverview> {
         None
     }
     /// 配好对的手机能不能打开这台电脑本机的网页（设置 → 手机）。

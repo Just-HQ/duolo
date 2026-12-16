@@ -515,6 +515,8 @@ impl Engine {
     /// reported at startup, and what Settings writes is checked before; they are not reported again.
     fn reload_agents(&mut self) {
         self.agents = Registry::load(&self.config, &self.paths.agents()).0;
+        // Phones are offered the agents in the overview.
+        self.changes.raise();
     }
 
     pub fn available_agents(&self) -> Registry {

@@ -203,6 +203,7 @@ impl Engine {
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
             changes: Some(self.changes()),
+            authenticate: self.authenticate.remove(&key),
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {
@@ -371,6 +372,38 @@ impl Engine {
     /// 正在写的话、在想、在用的工具；不在聊天模式下运行时为 None。
     pub fn chat_draft(&self, key: AgentKey) -> Option<Draft> {
         self.chats.get(&key).map(Chat::draft)
+    }
+
+    /// Chat mode was refused until the user signs in: the ways the agent offers.
+    pub fn chat_logins(&self, key: AgentKey) -> Vec<duolo_chat::Login> {
+        self.chats.get(&key).map(Chat::logins).unwrap_or_default()
+    }
+
+    /// The writer's sign-in method `method`, one it offered when it refused to work.
+    fn offered_login(&self, task: TaskId, method: &str) -> Result<duolo_chat::Login> {
+        let key = self.writer_key(task)?;
+        let found = self.chat_logins(key).into_iter().find(|l| l.id == method);
+        Ok(found.ok_or(UserError::AgentNotRunning)?)
+    }
+
+    /// Signs the writer in with a method the agent carries out itself (ACP's `authenticate`, often in the browser),
+    /// then opens its session again.
+    pub fn chat_sign_in(&mut self, task: TaskId, method: &str) -> Result<()> {
+        if self.offered_login(task, method)?.terminal.is_some() {
+            return Err(UserError::AgentNotRunning.into());
+        }
+        let key = self.writer_key(task)?;
+        self.authenticate.insert(key, method.to_string());
+        self.relaunch(key)
+    }
+
+    /// The command a sign-in method runs in a terminal, with the variables the writer's chat mode starts with.
+    pub fn chat_login_command(&self, task: TaskId, method: &str) -> Result<duolo_chat::LoginCommand> {
+        let mut command = self.offered_login(task, method)?.terminal.ok_or(UserError::AgentNotRunning)?;
+        let key = self.writer_key(task)?;
+        let started = self.launch_env.get(&key).cloned().unwrap_or_default();
+        command.env = started.into_iter().chain(command.env).collect();
+        Ok(command)
     }
 
     /// 聊天模式下出错的原因（Agent 自己说的）。
@@ -932,6 +965,32 @@ submit_delay_ms = 400
         assert_eq!(err.downcast_ref(), Some(&UserError::ChatUnsupported));
         assert!(engine.supports_chat(&AgentKind("fake".into())));
         assert!(!engine.supports_chat(&AgentKind("pi".into())));
+    }
+
+    #[test]
+    fn a_refusal_for_signing_in_offers_its_ways() {
+        let (_dir, mut engine, project) = engine("pi-acp-0.0.36-signed-out.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "hi", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while engine.chat_logins(key).is_empty() {
+            assert!(Instant::now() < deadline, "no ways to sign in: {:?}", engine.chat_error(key));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let command = engine.chat_login_command(task, "pi_terminal_login").unwrap();
+        assert_eq!(command.program, std::env::current_exe().unwrap().display().to_string());
+        assert_eq!(command.args.last().map(String::as_str), Some("--terminal-login"));
+        assert!(command.env.iter().any(|(k, _)| k == duolo_chat::testing::FIXTURE_ENV), "as its chat starts");
+        // Run in a terminal, not by the agent; and only what it offered.
+        assert!(engine.chat_sign_in(task, "pi_terminal_login").is_err());
+        assert!(engine.chat_login_command(task, "other").is_err());
+        engine.shutdown();
     }
 
     #[test]

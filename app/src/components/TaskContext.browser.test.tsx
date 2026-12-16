@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type Agent, type Task, type TaskAction } from "../lib/api";
+import { onSetupRequest, type SetupRequest } from "../lib/setup";
 import { isMac } from "../lib/platform";
 import { toggleTaskPanel } from "../lib/taskPanels";
 import type { Voice } from "../lib/voice";
@@ -105,14 +106,14 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function render(chat: boolean, status: Agent["status"] = "idle") {
+async function render(chat: boolean, status: Agent["status"] = "idle", shown: Agent = agent) {
   await act(async () =>
     root.render(
       <TaskContext task={task}>
         <div className="task-body" style={{ height: 680, width: 1080 }}>
           <div className="task-main">
             {chat ? (
-              <ChatView task={task} agent={agent} voice={voice} setVoiceTarget={() => {}} onError={onError} />
+              <ChatView task={task} agent={shown} voice={voice} setVoiceTarget={() => {}} onError={onError} />
             ) : (
               <>
                 <div className="terminal-wrap" />
@@ -142,6 +143,33 @@ const type = async (value: string, selector = ".chat-input textarea") =>
     Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+
+it("offers the agent's ways to sign in when its chat was refused for that", async () => {
+  const signIn = vi.spyOn(api, "chatSignIn").mockResolvedValue();
+  const requests: SetupRequest[] = [];
+  const stop = onSetupRequest((r) => requests.push(r));
+  const refused = {
+    ...agent,
+    status: "failed",
+    error: "Authentication required",
+    logins: [
+      { id: "pi_terminal_login", name: "Launch pi in the terminal", description: "Configure keys", terminal: true },
+      { id: "oauth", name: "Log in with Google", description: "", terminal: false },
+    ],
+  } as Agent;
+  try {
+    await render(true, "failed", refused);
+    const button = (name: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".chat-error-actions button")].find((b) => b.textContent === name)!;
+    expect(button("Sign in: Launch pi in the terminal").title).toBe("Configure keys");
+    await act(async () => button("Sign in: Launch pi in the terminal").click());
+    expect(requests).toEqual([{ agent: "toy", step: "chatLogin", chat: { task: task.id, method: "pi_terminal_login" } }]);
+    await act(async () => button("Sign in: Log in with Google").click());
+    expect(signIn).toHaveBeenCalledWith(task.id, "oauth");
+  } finally {
+    stop();
+  }
+});
 
 it("recognizes a mention at the caret without consuming an email address", () => {
   expect(mentionAt("ask @abc now", 8)).toEqual({ start: 4, caret: 8, term: "abc" });

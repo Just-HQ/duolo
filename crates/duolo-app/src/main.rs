@@ -324,6 +324,7 @@ fn main() {
             commands::add_agent,
             commands::acp_registry,
             commands::add_acp_agent,
+            commands::chat_sign_in,
             commands::remove_agent,
             commands::appearance,
             commands::set_appearance,

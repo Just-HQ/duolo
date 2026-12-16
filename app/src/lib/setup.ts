@@ -8,6 +8,8 @@ export interface SetupRequest {
   account?: string;
   /** 指定从哪一步开始（例如设置里有新版本时升级）；没给时按现状决定。 */
   step?: SetupStep;
+  /** With `chatLogin`: the task whose chat-mode writer offered the sign-in method `method`. */
+  chat?: { task: number; method: string };
 }
 
 type Listener = (agent: string) => void;
@@ -17,6 +19,10 @@ const ready = new Set<Listener>();
 
 /** 打开安装 / 登录窗口：没装的先装，装好后没登录的接着登录。给了 `account` 时只登录这个账号。 */
 export const requestSetup = (agent: string, account?: string) => request?.({ agent, account });
+
+/** Signs in, in a terminal, the way task `task`'s chat-mode writer offered. */
+export const requestChatLogin = (agent: string, task: number, method: string) =>
+  request?.({ agent, step: "chatLogin", chat: { task, method } });
 
 /** 升级到最新版本（不旧也升级）。 */
 export const requestUpdate = (agent: string) => request?.({ agent, step: "update" });

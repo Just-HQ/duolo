@@ -16,6 +16,8 @@ pub enum SetupStep {
     /// 太旧时用它自己的升级命令：照原来的安装方式（npm、Homebrew、安装脚本）升级，不会再装一份（参考 Orca）。
     Update,
     Login,
+    /// Signs in the way a chat-mode agent offered when it refused to work (see `Engine::chat_login_command`).
+    ChatLogin,
 }
 
 /// 在终端里开始安装、升级或登录，输出交给 `sink`。
@@ -43,6 +45,7 @@ pub fn start_setup(
             let args = plugin.login_args().ok_or_else(missing)?;
             (plugin.command().to_string(), args.to_vec(), plugin.start_env())
         }
+        SetupStep::ChatLogin => return Err(missing().into()),
     };
     // 登录某个账号：在它的文件夹里登录（见 `accounts.rs`）。
     let env = env.into_iter().chain(account.map(|a| plugin.account_vars(a)).unwrap_or_default()).collect();
@@ -51,6 +54,27 @@ pub fn start_setup(
         args,
         cwd: process::home_dir(),
         env,
+        env_remove: agents.env_remove(),
+        size,
+        rules: Rules::default(),
+        on_output: None,
+    })?;
+    session.attach(sink);
+    Ok(session)
+}
+
+/// Runs the command a chat-mode agent offered for signing in (`Engine::chat_login_command`), output to `sink`.
+pub fn start_login_command(
+    agents: &Registry,
+    command: duolo_chat::LoginCommand,
+    size: Size,
+    sink: OutputSink,
+) -> Result<Session> {
+    let session = Session::spawn(SessionSpec {
+        program: command.program,
+        args: command.args,
+        cwd: process::home_dir(),
+        env: command.env,
         env_remove: agents.env_remove(),
         size,
         rules: Rules::default(),

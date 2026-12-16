@@ -122,6 +122,27 @@ pub struct Spec {
     pub permission: Permission,
     /// Raised on every line the program writes, for whoever shows what the chat says (see `duolo_core::wake`).
     pub changes: Option<Arc<duolo_core::wake::Signal>>,
+    /// Signs in with this method of the agent's ([`Login::id`]) before the session opens (ACP's `authenticate`): the
+    /// agent does it itself, often in the browser.
+    pub authenticate: Option<String>,
+}
+
+/// A way the agent offers to sign in, when it refused to work until the user does (ACP's `authMethods`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Run in a terminal, where the user signs in; None: the agent does it when asked ([`Spec::authenticate`]).
+    pub terminal: Option<LoginCommand>,
+}
+
+/// The command a [`Login`] runs in a terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
 }
 
 /// An image sent with a message: what it is, and its file (see `duolo_core::Paths::image`).
@@ -342,6 +363,8 @@ struct Inner {
     permission: Permission,
     /// 最近一次出错（一轮对话失败）时 Agent 说的原因。
     error: Option<String>,
+    /// It refused to work until the user signs in: the ways it offers.
+    logins: Vec<Login>,
     stderr: VecDeque<String>,
 }
 
@@ -523,6 +546,11 @@ impl Chat {
             (!tail.is_empty()).then(|| tail[tail.len().saturating_sub(5)..].join("\n"))
         };
         inner.failed.clone().or_else(|| inner.error.clone()).or_else(|| failed.then(tail).flatten())
+    }
+
+    /// It refused to work until the user signs in: the ways it offers; empty otherwise.
+    pub fn logins(&self) -> Vec<Login> {
+        self.link.inner().logins.clone()
     }
 
     pub fn status(&mut self) -> Status {
@@ -738,6 +766,12 @@ impl Link {
 
     fn session(&self) -> Option<String> {
         self.inner().session.clone()
+    }
+
+    /// The agent wants the user to sign in first, in one of these ways.
+    fn needs_login(&self, logins: &[Login]) {
+        self.inner().logins = logins.to_vec();
+        self.changed();
     }
 
     /// 协议报的错误类型。

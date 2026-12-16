@@ -563,6 +563,36 @@ fn refused_turn_reports_why() {
     assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
 }
 
+/// pi-acp 0.0.36 with pi signed out: no session until the user signs in, which it offers to do in a terminal (its
+/// own command with `--terminal-login`).
+#[test]
+fn signed_out_offers_its_ways_to_sign_in() {
+    let mut c = chat("pi-acp-0.0.36-signed-out.txt", Spec { prompt: Some("hi".into()), ..Spec::default() });
+    until(&mut c, "the refusal", |c, _| matches!(c.status(), Status::Exited { .. }));
+    assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
+    let logins = c.logins();
+    assert_eq!(logins.len(), 1, "{logins:?}");
+    assert_eq!((logins[0].id.as_str(), logins[0].name.as_str()), ("pi_terminal_login", "Launch pi in the terminal"));
+    let terminal = logins[0].terminal.as_ref().unwrap();
+    assert_eq!(terminal.program, std::env::current_exe().unwrap().display().to_string());
+    assert_eq!(
+        terminal.args.last().map(String::as_str),
+        Some("--terminal-login"),
+        "its own command, one more argument"
+    );
+}
+
+/// Signing in with a method the agent carries out itself (`authenticate`) before the session opens.
+#[test]
+fn signs_in_before_the_session() {
+    let spec = Spec { prompt: Some("hi".into()), authenticate: Some("device-pairing".into()), ..Spec::default() };
+    let mut c = chat("login-in-the-agent.txt", spec);
+    let updates = until(&mut c, "the reply", |c, u| c.status() == Status::Idle && u.len() >= 3);
+    assert_eq!(updates[2], Update::Entry(Entry::Agent("Hello.".into())));
+    assert!(c.logins().is_empty(), "nothing refused");
+    c.stop();
+}
+
 /// 用真的 Agent 跑一遍：开会话、干活（要授权时都允许）、退出后接回同一个会话再问一句。
 /// 要装好、登录好对应的 CLI，手动运行，例如：
 /// `cargo test -p duolo-chat --test chat real_claude -- --ignored`

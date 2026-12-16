@@ -472,6 +472,13 @@ host_commands! {
         host.engine().restart_agent(TaskId(task))
     }
 
+    /// Signs the task's chat-mode writer in with a method it carries out itself (ACP's `authenticate`), then opens its
+    /// session again.
+    fn chat_sign_in(host, task: u64, method: String) -> () {
+        launches();
+        host.engine().chat_sign_in(TaskId(task), &method)
+    }
+
     /// The account the task's writer uses (an account's folder; none: the one chosen for the agent), from its next
     /// start, or now when `restart` (docs/design/task-accounts.md).
     fn set_task_account(host, task: u64, account: Option<String>, restart: bool) -> () {

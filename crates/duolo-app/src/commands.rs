@@ -768,6 +768,11 @@ pub fn restart_agent(state: State<'_, AppState>, task: u64) -> Res<()> {
 }
 
 #[tauri::command]
+pub fn chat_sign_in(state: State<'_, AppState>, task: u64, method: String) -> Res<()> {
+    Ok(host::chat_sign_in(&state.host, task, method)?)
+}
+
+#[tauri::command]
 pub fn set_task_account(state: State<'_, AppState>, task: u64, account: Option<String>, restart: bool) -> Res<()> {
     Ok(host::set_task_account(&state.host, task, account, restart)?)
 }

@@ -256,6 +256,8 @@ pub struct Engine {
     pub(crate) sessions: HashMap<AgentKey, Session>,
     /// 在聊天模式下运行的 Agent（见 `chat.rs`）。一个 Agent 只会在 `sessions`、`chats` 之一里。
     pub(crate) chats: HashMap<AgentKey, Chat>,
+    /// The sign-in method chat mode carries out at its next start (`Engine::chat_sign_in`).
+    pub(crate) authenticate: HashMap<AgentKey, String>,
     /// 每次启动进程都分配一个新编号，界面据此判断要不要重新订阅输出。
     pub(crate) session_ids: HashMap<AgentKey, u64>,
     next_session_id: u64,
@@ -387,6 +389,7 @@ impl Engine {
             notices,
             sessions: HashMap::new(),
             chats: HashMap::new(),
+            authenticate: HashMap::new(),
             session_ids: HashMap::new(),
             next_session_id: 1,
             resuming: HashSet::new(),

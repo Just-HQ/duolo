@@ -20,6 +20,7 @@ const TITLE = {
   install: "setup.installTitle",
   update: "setup.updateTitle",
   login: "setup.signInTitle",
+  chatLogin: "setup.signInTitle",
 } as const satisfies Record<SetupStep, string>;
 
 /**
@@ -31,6 +32,7 @@ export function SetupDialog({
   agent,
   account,
   step,
+  chat,
   checkEnv,
   onClose: close,
 }: {
@@ -39,6 +41,8 @@ export function SetupDialog({
   account?: string;
   /** 从哪一步开始；没给时按现状决定。 */
   step?: SetupStep;
+  /** With `chatLogin`: the task whose chat-mode writer offered the sign-in method `method`. */
+  chat?: { task: number; method: string };
   /** Checks the environment again after each step, through the app's check so a later one isn't undone (null when it failed). */
   checkEnv(): Promise<Check[] | null>;
   onClose(): void;
@@ -93,7 +97,9 @@ export function SetupDialog({
       if (e.payload.run === runId) finish(e.payload.success);
     });
     void exited
-      .then(() => api.setupStart(agent.id, step, target.current, term.rows, term.cols, (bytes) => term.write(bytes)))
+      .then(() =>
+        api.setupStart(agent.id, step, target.current, term.rows, term.cols, (bytes) => term.write(bytes), chat),
+      )
       .then((started) => {
         runId = started.run;
         if (started.account) target.current = added.current = started.account;
@@ -123,6 +129,13 @@ export function SetupDialog({
 
   /** 一步结束：重新检查环境，决定下一步。 */
   const next = async (finished: SetupStep, success: boolean) => {
+    // Signed in the way the chat offered: whether it worked shows when the chat starts again.
+    if (finished === "chatLogin") {
+      if (!success) return setPhase({ kind: "failed", why: t("setup.failed") });
+      setPhase({ kind: "done" });
+      notifySetupReady(agent.id);
+      return;
+    }
     const env = await checkEnv();
     const fresh = env && agentOptions(env).find((a) => a.id === agent.id);
     if (!success) return setPhase({ kind: "failed", why: t("setup.failed") });
@@ -169,6 +182,7 @@ export function SetupDialog({
         install: t("setup.installHint", { command: agent.install }),
         update: t("setup.updateHint", { agent: agent.name }),
         login: t("setup.signInHint", { agent: agent.name }),
+        chatLogin: t("setup.chatLoginHint", { agent: agent.name }),
       }[run.step];
 
   return (
@@ -183,7 +197,10 @@ export function SetupDialog({
         {phase.kind === "done" && (
           <p className="setup-result">
             <CircleCheck size={15} strokeWidth={1.75} className="ok" />
-            {t(account === undefined ? "setup.readyBody" : "account.addedBody", { agent: agent.name })}
+            {t(
+              run.step === "chatLogin" ? "setup.chatLoginDone" : account === undefined ? "setup.readyBody" : "account.addedBody",
+              { agent: agent.name },
+            )}
           </p>
         )}
         {phase.kind === "failed" && (

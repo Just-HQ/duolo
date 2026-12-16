@@ -4218,6 +4218,14 @@ body.is-dragging-pane * {
 .chat-error-detail {
   margin-top: 2px;
 }
+.chat-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  white-space: normal;
+  font: 12px/1.4 var(--sans, inherit);
+}
 .chat-composer {
   flex: none;
   max-width: 760px;

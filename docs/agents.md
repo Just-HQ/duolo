@@ -32,6 +32,12 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 Registry 里的 id，列表里显示"已经有了"，不再重复添加；内置的 Agent 也写了（Gemini CLI 是 `gemini`，Cursor CLI 是 `cursor`……）。
 `ACP_AGENT=<id> cargo test -p duolo-engine a_live_agent -- --ignored` 真的下载一个、让它回答 ACP 握手（vtcode、crow-cli、kilo、pi-acp 试过）。
 
+**要先登录的 ACP Agent**：开会话或者一轮对话被拒、错误码是 ACP 的 `auth_required`（-32000）时，聊天的出错框里列出它在 `initialize`
+的 `authMethods` 里给的登录方式（`duolo_chat::Login`，名字用它自己的说法）。在终端里登录的（`type: "terminal"` 是它自己的命令加
+`args`，pi-acp 这样；`_meta["terminal-auth"]` 写了命令的用那条，Copilot 这样）在安装 / 登录用的那个终端窗口里运行（`chatLogin` 这一步，
+带着聊天模式启动时的环境变量），结束后聊天重新开始；其余的由 Agent 自己登录：带着 `authenticate` 重新开始（`Engine::chat_sign_in`），
+常常是打开浏览器（Gemini 的"Log in with Google"、Droid 的配对码）。只认协议里的字段，不从说明文字里认命令。
+
 ## 两档支持
 
 学 Orca（"任何 CLI Agent"）的做法：终端本身对谁都能用，内置清单分档，加一种很便宜。

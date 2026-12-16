@@ -53,6 +53,17 @@ export interface Agent {
   earlyExit: number | null;
   /** 聊天模式下出错的原因（Agent 自己说的）。 */
   error: string | null;
+  /** Chat mode was refused until the user signs in: the ways the agent offers. Left out when none (or from an older host). */
+  logins?: AgentLogin[];
+}
+
+/** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */
+export interface AgentLogin {
+  id: string;
+  name: string;
+  description: string;
+  /** Run in a terminal (`setupStart` with `chatLogin`); else the agent does it (`chatSignIn`). */
+  terminal: boolean;
 }
 
 export type Surface = "terminal" | "chat";
@@ -593,7 +604,7 @@ export interface AppUpdate {
 }
 
 /** 一键安装、升级 Agent，或者登录它的账号。 */
-export type SetupStep = "install" | "update" | "login";
+export type SetupStep = "install" | "update" | "login" | "chatLogin";
 
 /** 一种 Agent 的一个账号。 */
 export interface AgentAccount {
@@ -1332,6 +1343,8 @@ export const api = {
   resumeEarlierSession: (task: number) => invoke<number>("resume_earlier_session", { task }),
   /** The task's agent waiting for usage, or that failed to start after switching accounts, goes on now. */
   restartAgent: (task: number) => invoke<void>("restart_agent", { task }),
+  /** Signs the task's chat-mode writer in with a method the agent carries out itself, then starts it again. */
+  chatSignIn: (task: number, method: string) => invoke<void>("chat_sign_in", { task, method }),
   /** The account the task's writer uses (null: the one chosen for the agent), from its next start, or now (`restart`). */
   setTaskAccount: (task: number, account: string | null, restart: boolean) =>
     invoke<void>("set_task_account", { task, account, restart }),
@@ -1495,6 +1508,7 @@ export const api = {
   /**
    * 在单独的终端里安装、升级 Agent 或登录账号，返回这是第几次（结束时发带着这个编号的 `setup-exit` 事件）。
    * 登录时 `account` 是要登录的账号，`new` 是新添加一个，返回里的 `account` 是新账号的文件夹。
+   * `chatLogin` runs the sign-in method `chat.method` that task `chat.task`'s chat-mode writer offered.
    */
   setupStart(
     agent: string,
@@ -1503,6 +1517,7 @@ export const api = {
     rows: number,
     cols: number,
     onData: (bytes: Uint8Array) => void,
+    chat?: { task: number; method: string },
   ) {
     const channel = new Channel<ArrayBuffer | number[]>();
     channel.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
@@ -1510,6 +1525,8 @@ export const api = {
       agent,
       step,
       account: account ?? null,
+      task: chat?.task ?? null,
+      method: chat?.method ?? null,
       rows,
       cols,
       onData: channel,

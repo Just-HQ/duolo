@@ -377,6 +377,23 @@ pub struct FindingReplyView {
     pub at: u64,
 }
 
+/// A way a chat-mode agent offers to sign in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginView {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// Run in a terminal (`api.setupStart` with `chatLogin`); else the agent does it (`api.chatSignIn`).
+    pub terminal: bool,
+}
+
+impl From<duolo_engine::Login> for LoginView {
+    fn from(login: duolo_engine::Login) -> Self {
+        Self { id: login.id, name: login.name, description: login.description, terminal: login.terminal.is_some() }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentView {
@@ -395,6 +412,10 @@ pub struct AgentView {
     pub draft: Option<DraftView>,
     /// 聊天模式下出错的原因（Agent 自己说的，不翻译）。
     pub error: Option<String>,
+    /// Chat mode was refused until the user signs in: the ways the agent offers (names in its own words). Left out
+    /// when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<LoginView>,
     /// 运行项目初始化命令的终端。
     pub setup: bool,
     /// 初始化命令还没运行（界面打开任务时打开终端面板，一挂上就运行）。
@@ -1095,6 +1116,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
                 && !engine.chat_only(&agent.kind),
             draft: engine.chat_draft(task.key(agent.id)).map(Into::into),
             error: engine.chat_error(task.key(agent.id)),
+            logins: engine.chat_logins(task.key(agent.id)).into_iter().map(Into::into).collect(),
             setup: agent.setup,
             setup_pending: agent.setup && !agent.launched,
             early_exit: engine.early_exit(task.key(agent.id)),

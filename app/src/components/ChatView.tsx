@@ -4,7 +4,8 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowUp, ChevronDown, ChevronRight, FilePen, FileText, Globe, ImagePlus, Mic, Plus, RefreshCw, Search, Square, SquareTerminal, Trash2, Wrench } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Agent, type Task, type TaskEvent } from "../lib/api";
+import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
+import { onSetupReady, requestChatLogin } from "../lib/setup";
 import { BotHome, type BotContext } from "./Bot";
 import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
@@ -115,6 +116,25 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
       setStarting(false);
     }
   }, [task.id, agent.id, t]);
+
+  // An older host (`duolo serve`) doesn't send them.
+  const logins = agent.logins ?? [];
+  // Signed in the way it offered (in the terminal of the setup window): its chat starts again.
+  useEffect(
+    () =>
+      onSetupReady((kind) => {
+        if (kind === agent.kind && logins.length > 0) void start();
+      }),
+    [agent.kind, logins.length, start],
+  );
+  const signIn = (login: AgentLogin) => {
+    if (login.terminal) return requestChatLogin(agent.kind, task.id, login.id);
+    setStarting(true);
+    api
+      .chatSignIn(task.id, login.id)
+      .catch((err: unknown) => setFailure(errorMessage(t, err)))
+      .finally(() => setStarting(false));
+  };
 
   // 别处启动了它（或者已经跑起来了），之前的失败就不算了。
   useEffect(() => {
@@ -347,6 +367,21 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onError }: P
             <div className="chat-error">
               <div className="chat-error-title">{t("chat.agentError", { agent: agent.name })}</div>
               <div className="chat-error-detail">{agent.error}</div>
+              {logins.length > 0 && (
+                <div className="chat-error-actions">
+                  {logins.map((login) => (
+                    <button
+                      key={login.id}
+                      className="btn small"
+                      title={login.description || undefined}
+                      disabled={starting}
+                      onClick={() => signIn(login)}
+                    >
+                      {t("chat.signIn", { method: login.name || login.id })}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

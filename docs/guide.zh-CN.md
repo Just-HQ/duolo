@@ -178,7 +178,7 @@ organize = false   # 让服务器整理口头语和改口（默认不整理）
 
 ### 接入别的 Agent
 
-「设置 → Agent」里的**添加 Agent**：填名字、打开它交互界面的命令、第一句话怎么给（准备好后输入、作为最后一个参数、跟在 `--prompt=` 这样的选项后面），还可以填让它什么都不问的参数，以及聊天模式用的 ACP 命令（只填这一条的话，它只能在聊天模式下运行）。加好后和内置的一样用；在那里加的也能在那里移除（文件夹移到 `~/.duolo/agents/.removed/` 留着）。**浏览 ACP Registry** 列出支持 Agent Client Protocol 的 Agent；点**添加**会把它适用于这个系统的程序下载到 `~/.duolo/acp/`（或者用 `npx`、`uvx` 运行，需要装好 Node.js 或 uv），之后它只在聊天模式下运行。Duolo 已经有的显示为"已经有了"。每种 Agent 都是一个插件：一份说明怎么启动、恢复、审阅它的 `agent.toml`，放在 `~/.duolo/agents/<id>/`，添加 Agent 写的就是它。写法见 [docs/agents.md](agents.md)。Agent 升级后 Duolo 怎么还能用（状态报告、不让启动对话框出现、版本检查、钩子）见 [docs/agent-compat.md](agent-compat.md)。
+「设置 → Agent」里的**添加 Agent**：填名字、打开它交互界面的命令、第一句话怎么给（准备好后输入、作为最后一个参数、跟在 `--prompt=` 这样的选项后面），还可以填让它什么都不问的参数，以及聊天模式用的 ACP 命令（只填这一条的话，它只能在聊天模式下运行）。加好后和内置的一样用；在那里加的也能在那里移除（文件夹移到 `~/.duolo/agents/.removed/` 留着）。**浏览 ACP Registry** 列出支持 Agent Client Protocol 的 Agent；点**添加**会把它适用于这个系统的程序下载到 `~/.duolo/acp/`（或者用 `npx`、`uvx` 运行，需要装好 Node.js 或 uv），之后它只在聊天模式下运行。Duolo 已经有的显示为"已经有了"。聊天模式下的 Agent 要你先登录时，出错的地方会列出它给的登录方式：在终端里登录的会在 Duolo 的登录窗口里打开，登录完聊天重新开始；其余的由 Agent 自己登录，常常是在浏览器里。每种 Agent 都是一个插件：一份说明怎么启动、恢复、审阅它的 `agent.toml`，放在 `~/.duolo/agents/<id>/`，添加 Agent 写的就是它。写法见 [docs/agents.md](agents.md)。Agent 升级后 Duolo 怎么还能用（状态报告、不让启动对话框出现、版本检查、钩子）见 [docs/agent-compat.md](agent-compat.md)。
 
 ## 多语言
 

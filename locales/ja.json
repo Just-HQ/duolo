@@ -2315,7 +2315,7 @@
   "feedback.tooLongForBrowser": "長すぎて GitHub のページで開けません。短くするか、gh にサインインしてそのまま送信してください。",
   "community.title": "コミュニティ",
   "community.chat": "チャット",
-  "community.headlines": "AI ヘッドライン",
+  "community.headlines": "AI Trending",
   "community.openSite": "ReadmeX で開く",
   "community.settings": "コミュニティの設定",
   "community.retry": "再試行",

@@ -2338,7 +2338,7 @@
   "community.headlinesNote": "ReadmeX 今天最热的 AI 新闻，点一条在浏览器里看。",
   "community.start": "这里是 {name} 的开头。",
   "community.notSent": "没发出去",
-  "community.signInToChat": "登录 ReadmeX 后参与讨论。",
+  "community.signInToChat": "登录后就可以参与社区讨论。",
   "community.joinToChat": "加入社区后才能发言。",
   "community.join": "加入",
   "community.readOnly": "这个社区现在只能看，不能发言。",

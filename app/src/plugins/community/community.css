@@ -120,11 +120,19 @@
 }
 
 /* Signing in */
+/* In the middle of the panel, no wider than a form reads well. */
 .community-signin {
+  flex: 1;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 10px;
+  width: 100%;
+  max-width: 340px;
+  align-self: center;
+  box-sizing: border-box;
   padding: 20px 16px;
+  text-align: center;
 }
 .community-signin h3 {
   margin: 0;
@@ -136,6 +144,9 @@
   margin: 0;
   font-size: 12px;
   line-height: 1.55;
+}
+.community-signin .community-row {
+  justify-content: center;
 }
 .community-note {
   margin-top: 4px;
@@ -340,6 +351,14 @@
   border: 1px solid var(--line-strong);
   font-size: 12.5px;
   color: var(--muted);
+}
+/* Asking a guest to sign in: the line and its button, one above the other in the middle. */
+.community-gate.is-guest {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px;
+  text-align: center;
 }
 .community-replying {
   display: flex;

@@ -2338,7 +2338,7 @@
   "community.headlinesNote": "Главные новости ИИ за сегодня на ReadmeX. Нажмите на новость, чтобы прочитать её в браузере.",
   "community.start": "Это начало {name}.",
   "community.notSent": "Не отправлено",
-  "community.signInToChat": "Войдите в ReadmeX, чтобы участвовать в обсуждении.",
+  "community.signInToChat": "Войдите, чтобы участвовать в обсуждениях сообщества.",
   "community.joinToChat": "Вступите в сообщество, чтобы отправлять сообщения.",
   "community.join": "Вступить",
   "community.readOnly": "Сейчас это сообщество только для чтения.",

@@ -428,7 +428,7 @@ export function Chat({ api, status, onTitle, onSignIn, onOutdated }: {
       )}
       <div className="community-compose">
         {!status.user ? (
-          <div className="community-gate">
+          <div className="community-gate is-guest">
             <span>{t("community.signInToChat")}</span>
             <button className="btn small primary" onClick={onSignIn}>{t("community.signIn")}</button>
           </div>

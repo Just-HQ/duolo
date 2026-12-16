@@ -33,6 +33,7 @@ import { WINDOWS } from "../plugins/views";
 import { SidebarWidgets, WidgetLauncher } from "./Widgets";
 import { useEntries, useViews } from "../lib/bundledPlugins";
 import { pluginIcon } from "../lib/pluginIcons";
+import { toggleDock, useDockOpen } from "../lib/dock";
 import { panelContext } from "../lib/pluginContext";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
@@ -129,6 +130,9 @@ export function Sidebar(props: Props) {
   const windowActions = useEntries("project.menu").filter(drawn);
   const topEntries = useEntries("sidebar.top").filter(drawn);
   const footerEntries = useEntries("sidebar.footer").filter(drawn);
+  // Buttons showing a window docked at the right of the main window, beside the tasks (components/Dock.tsx).
+  const dockEntries = useEntries("app.dock").filter(drawn);
+  const docked = useDockOpen();
   const openWindow = (entry: PluginEntry, project: string | null, task: number | null) =>
     setOpened({ view: entry.panel.native!, project, task });
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[]; host?: string }): MenuEntry[] => [
@@ -482,6 +486,21 @@ export function Sidebar(props: Props) {
           </button>
         )}
         {phone.button}
+        {dockEntries.map((entry) => {
+          const Icon = pluginIcon(entry.icon);
+          return (
+            <button
+              key={entry.id}
+              className={`icon-btn ${docked === entry.id ? "strong is-on" : ""}`}
+              title={entry.title}
+              aria-label={entry.title}
+              aria-pressed={docked === entry.id}
+              onClick={() => toggleDock(entry.id)}
+            >
+              <Icon {...ICON} />
+            </button>
+          );
+        })}
         {footerEntries.map((entry) => {
           // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
           const Icon = pluginIcon(entry.icon);

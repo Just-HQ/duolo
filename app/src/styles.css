@@ -185,7 +185,9 @@ kbd {
 
 .sidebar {
   position: relative;
-  flex: none;
+  /* Narrower than its width when a docked panel and the tasks need the room (.dock). */
+  flex: 0 1 auto;
+  min-width: 220px;
   display: flex;
   flex-direction: column;
   background: var(--side);
@@ -1995,10 +1997,40 @@ body.is-resizing * {
 
 .main {
   flex: 1;
-  min-width: 0;
+  /* Room for the tasks beside a docked panel: in a narrow window the panel gives way first (.dock). */
+  min-width: 240px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* The panel docked at the right of the main window (`app.dock` entries): beside the tasks, its width dragged at its
+   left edge. */
+.dock {
+  position: relative;
+  /* Narrower than its width when the window can't fit it beside the sidebar and the tasks. */
+  flex: 0 1 auto;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  background: var(--side);
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+}
+.dock-resizer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: 10;
+}
+.dock-resizer:hover {
+  background: rgba(var(--tint-rgb), 0.06);
+}
+.sidebar-foot .icon-btn.is-on {
+  background: var(--active);
 }
 
 /* 分屏：两个任务并排，各占一半。正在操作的那一格标题亮一些、顶栏下有一条蓝线。 */

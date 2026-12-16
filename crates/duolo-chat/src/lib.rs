@@ -365,6 +365,8 @@ struct Inner {
     error: Option<String>,
     /// It refused to work until the user signs in: the ways it offers.
     logins: Vec<Login>,
+    /// It stopped because the earlier session could not be picked up (`Spec::require_session`).
+    session_lost: bool,
     stderr: VecDeque<String>,
 }
 
@@ -551,6 +553,11 @@ impl Chat {
     /// It refused to work until the user signs in: the ways it offers; empty otherwise.
     pub fn logins(&self) -> Vec<Login> {
         self.link.inner().logins.clone()
+    }
+
+    /// It stopped because the earlier session could not be picked up, without starting a new one.
+    pub fn session_lost(&self) -> bool {
+        self.link.inner().session_lost
     }
 
     pub fn status(&mut self) -> Status {
@@ -899,6 +906,10 @@ impl Link {
                 Failure::Rejected(err) => err.message,
                 Failure::TimedOut => "timed out".into(),
                 Failure::Closed => String::new(),
+                Failure::SessionLost => {
+                    inner.session_lost = true;
+                    duolo_core::t("chat.sessionNotPickedUp")
+                }
             });
         }
         drop(inner);
@@ -934,6 +945,5 @@ impl Recorder {
 
 /// Why a chat that had to continue an earlier session stopped (see [`Spec::require_session`]).
 pub(crate) fn not_picked_up() -> rpc::Failure {
-    let message = duolo_core::t("chat.sessionNotPickedUp");
-    rpc::Failure::Rejected(rpc::RpcError { code: 0, message })
+    rpc::Failure::SessionLost
 }

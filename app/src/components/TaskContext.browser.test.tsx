@@ -172,6 +172,35 @@ it("offers the agent's ways to sign in when its chat was refused for that", asyn
   }
 });
 
+it("offers a new conversation, not starting again, once the earlier one can't be picked up", async () => {
+  const fresh = vi.spyOn(api, "chatNewSession").mockResolvedValue();
+  const start = vi.spyOn(api, "startAgent").mockResolvedValue();
+  await render(true, "failed", { ...agent, status: "failed", error: "Can't pick it up", sessionLost: true } as Agent);
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>(".chat-ended button")];
+  expect(buttons.map((b) => b.textContent)).toEqual(["New conversation"]);
+  await act(async () => buttons[0].click());
+  expect(fresh).toHaveBeenCalledWith(task.id);
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("says the agent was removed and offers handing the task on, not trying again", async () => {
+  vi.spyOn(api, "startAgent").mockRejectedValue({ code: "unknownAgent", params: { kind: "toy" }, message: "" });
+  const handoff = vi.fn();
+  const gone = { ...agent, status: "not_started" } as Agent;
+  await act(async () =>
+    root.render(
+      <TaskContext task={task}>
+        <ChatView task={task} agent={gone} voice={voice} setVoiceTarget={() => {}} onHandoff={handoff} onError={onError} />
+      </TaskContext>,
+    ),
+  );
+  expect(one(".chat-ended").textContent).toContain("Test was removed from Duolo");
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>(".chat-ended button")];
+  expect(buttons.map((b) => b.textContent)).toEqual(["Hand off…"]);
+  await act(async () => buttons[0].click());
+  expect(handoff).toHaveBeenCalled();
+});
+
 it("leaves signing in in a terminal to the computer a remote task runs on", async () => {
   const signIn = vi.spyOn(api, "chatSignIn").mockResolvedValue();
   const requests: SetupRequest[] = [];

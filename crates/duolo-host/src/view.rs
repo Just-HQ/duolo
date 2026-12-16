@@ -416,6 +416,10 @@ pub struct AgentView {
     /// when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub logins: Vec<LoginView>,
+    /// Chat mode stopped because it could not pick its earlier session up: the user may start a new conversation
+    /// (`chat_new_session`). Left out otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub session_lost: bool,
     /// 运行项目初始化命令的终端。
     pub setup: bool,
     /// 初始化命令还没运行（界面打开任务时打开终端面板，一挂上就运行）。
@@ -1117,6 +1121,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             draft: engine.chat_draft(task.key(agent.id)).map(Into::into),
             error: engine.chat_error(task.key(agent.id)),
             logins: engine.chat_logins(task.key(agent.id)).into_iter().map(Into::into).collect(),
+            session_lost: engine.chat_session_lost(task.key(agent.id)),
             setup: agent.setup,
             setup_pending: agent.setup && !agent.launched,
             early_exit: engine.early_exit(task.key(agent.id)),

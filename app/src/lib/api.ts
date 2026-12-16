@@ -55,6 +55,8 @@ export interface Agent {
   error: string | null;
   /** Chat mode was refused until the user signs in: the ways the agent offers. Left out when none (or from an older host). */
   logins?: AgentLogin[];
+  /** Chat mode stopped because it could not pick its earlier session up (`chatNewSession` starts another). */
+  sessionLost?: boolean;
 }
 
 /** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */
@@ -1347,6 +1349,8 @@ export const api = {
   restartAgent: (task: number) => invoke<void>("restart_agent", { task }),
   /** Signs the task's chat-mode writer in with a method the agent carries out itself, then starts it again. */
   chatSignIn: (task: number, method: string) => invoke<void>("chat_sign_in", { task, method }),
+  /** The task's chat-mode writer could not pick its earlier session up: starts a new one told the conversation so far. */
+  chatNewSession: (task: number) => invoke<void>("chat_new_session", { task }),
   /** The account the task's writer uses (null: the one chosen for the agent), from its next start, or now (`restart`). */
   setTaskAccount: (task: number, account: string | null, restart: boolean) =>
     invoke<void>("set_task_account", { task, account, restart }),

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorMessage, useT } from "../i18n";
+import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task } from "../lib/api";
 import { isLive } from "../lib/format";
 import { requestShell } from "../lib/shellPanel";
@@ -10,13 +10,21 @@ import { WallpaperLayer } from "./WallpaperLayer";
 /** Wait for pane resizing to settle before asking the PTY to redraw. */
 const RESIZE_SETTLE_MS = 150;
 
-export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Agent; onError(err: unknown): void }) {
+export function AgentTerminal({ task, agent, onHandoff, onError }: {
+  task: Task;
+  agent: Agent;
+  /** Hands the task to another agent (offered when this one was removed). */
+  onHandoff?(): void;
+  onError(err: unknown): void;
+}) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const ref = { task: task.id, agent: agent.id };
   const [starting, setStarting] = useState(false);
   // Keep startup failures visible until the user retries.
   const [failure, setFailure] = useState<string | null>(null);
+  // It failed to start because the user removed this agent (Settings): starting it again won't help.
+  const [gone, setGone] = useState(false);
   const live = isLive(agent.status);
   const ended = agent.status === "exited" || agent.status === "failed";
   // Quit right after starting: it most likely could not start, and what it printed may be lost (macOS).
@@ -75,6 +83,7 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
       await api.startAgent(ref);
       terminals.terminalFor(ref)?.term.focus();
     } catch (err) {
+      setGone(errorCode(err) === "unknownAgent");
       setFailure(errorMessage(t, err));
     } finally {
       setStarting(false);
@@ -104,10 +113,18 @@ export function AgentTerminal({ task, agent, onError }: { task: Task; agent: Age
       )}
       {failure && !live && !starting && (
         <div className="terminal-ended">
-          <span>{failure}</span>
-          <button className="btn primary" onClick={() => void start()}>
-            {t("task.retryStart")}
-          </button>
+          <span>{gone ? t("task.agentRemoved", { agent: agent.name }) : failure}</span>
+          {gone ? (
+            onHandoff && (
+              <button className="btn primary" onClick={onHandoff}>
+                {t("handoff.button")}
+              </button>
+            )
+          ) : (
+            <button className="btn primary" onClick={() => void start()}>
+              {t("task.retryStart")}
+            </button>
+          )}
         </div>
       )}
       {early && (

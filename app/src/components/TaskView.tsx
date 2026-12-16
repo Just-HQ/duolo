@@ -221,11 +221,18 @@ function TaskBody(props: Props) {
               voice={voice}
               setVoiceTarget={props.setVoiceTarget}
               bot={props.bot}
+              onHandoff={props.onHandoff}
               onError={onError}
             />
           ) : (
             <>
-              <AgentTerminal key={`${task.id}:${agent.id}`} task={task} agent={agent} onError={onError} />
+              <AgentTerminal
+                key={`${task.id}:${agent.id}`}
+                task={task}
+                agent={agent}
+                onHandoff={props.onHandoff}
+                onError={onError}
+              />
               {voice.enabled && <VoiceBar agent={ref} voice={voice} onError={onError} />}
             </>
           )}

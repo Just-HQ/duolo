@@ -133,6 +133,14 @@ host_commands! {
         Ok(crate::wsl::drive_mounts(&std::fs::read_to_string("/proc/mounts")?))
     }
 
+    /// The desktop's language, for a remote host: what it says for the user and the language its agents reply in
+    /// follow the desktop, not the host's own settings or system.
+    fn set_locale(host, locale: String) -> () {
+        duolo_core::i18n::set_locale(&locale);
+        host.engine().set_reply_language(duolo_core::i18n::language_name(duolo_core::i18n::locale()));
+        Ok(())
+    }
+
     fn add_project(host, path: String) -> String {
         check_project_access(Path::new(&path))?;
         Ok(host.engine().add_project(Path::new(&path))?.0)
@@ -477,6 +485,13 @@ host_commands! {
     fn chat_sign_in(host, task: u64, method: String) -> () {
         launches();
         host.engine().chat_sign_in(TaskId(task), &method)
+    }
+
+    /// The task's chat-mode writer could not pick its earlier session up: starts a new one, told the task and the
+    /// conversation so far.
+    fn chat_new_session(host, task: u64) -> () {
+        launches();
+        host.engine().chat_new_session(TaskId(task))
     }
 
     /// The account the task's writer uses (an account's folder; none: the one chosen for the agent), from its next

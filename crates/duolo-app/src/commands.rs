@@ -773,6 +773,11 @@ pub fn chat_sign_in(state: State<'_, AppState>, task: u64, method: String) -> Re
 }
 
 #[tauri::command]
+pub fn chat_new_session(state: State<'_, AppState>, task: u64) -> Res<()> {
+    Ok(host::chat_new_session(&state.host, task)?)
+}
+
+#[tauri::command]
 pub fn set_task_account(state: State<'_, AppState>, task: u64, account: Option<String>, restart: bool) -> Res<()> {
     Ok(host::set_task_account(&state.host, task, account, restart)?)
 }

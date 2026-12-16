@@ -467,6 +467,7 @@ fn a_required_session_that_cannot_be_loaded_fails() {
     );
     let updates = until(&mut c, "the failure", |c, _| matches!(c.status(), Status::Exited { success: false, .. }));
     assert_eq!(c.error(), Some(duolo_core::t("chat.sessionNotPickedUp")));
+    assert!(c.session_lost(), "the user can tell it to start a new one");
     assert!(updates.iter().chain(&c.take_updates()).all(|u| !matches!(u, Update::Session(_))), "no new session");
 }
 
@@ -601,6 +602,7 @@ fn an_expired_login_asks_for_signing_in_to_pick_the_session_up() {
     until(&mut c, "the refusal", |c, _| matches!(c.status(), Status::Exited { .. }));
     assert!(c.error().unwrap().starts_with("Authentication required"), "{:?}", c.error());
     assert_eq!(c.logins().len(), 1);
+    assert!(!c.session_lost(), "it may still be picked up once signed in");
 }
 
 /// The ways to sign in go with the turn that was refused for that: a later turn, and its other errors, don't offer

@@ -10,6 +10,7 @@ use duolo_chat::{Chat, Draft, Entry, Protocol, Spec, Update};
 use duolo_core::{AgentKey, AgentKind, AgentRole, EventKind, Settings, Speaker, Surface, TaskId, UserError};
 
 use crate::engine::Engine;
+use crate::handoff::FRESH_INTRO;
 
 impl Engine {
     /// 这个 Agent 要在聊天模式下运行：选了聊天、是写代码的、插件支持。插件不再支持时照旧在终端里运行。
@@ -417,9 +418,44 @@ impl Engine {
         Ok(command)
     }
 
-    /// 聊天模式下出错的原因（Agent 自己说的）。
+    /// Why chat mode stopped or a turn failed (mostly in the agent's own words).
     pub fn chat_error(&mut self, key: AgentKey) -> Option<String> {
+        // With no terminal to continue the earlier session in, a new conversation is the only way on.
+        let kind = self.state.task(key.task).and_then(|t| t.agent(key.agent)).map(|a| a.kind.clone());
+        if self.chat_session_lost(key) && kind.is_some_and(|kind| self.chat_only(&kind)) {
+            return Some(duolo_core::t("chat.sessionNotPickedUpChatOnly"));
+        }
         self.chats.get_mut(&key).and_then(Chat::error)
+    }
+
+    /// Chat mode stopped because it could not pick the earlier session up, and started no other
+    /// ([`Engine::chat_new_session`] does when the user says so).
+    pub fn chat_session_lost(&self, key: AgentKey) -> bool {
+        self.chats.get(&key).is_some_and(Chat::session_lost)
+    }
+
+    /// The user's "New conversation", once the writer's chat could not pick its earlier session up: a new session
+    /// told the task and the conversation so far, to go on from where the work is rather than start over.
+    pub fn chat_new_session(&mut self, task: TaskId) -> Result<()> {
+        let key = self.writer_key(task)?;
+        if !self.chat_session_lost(key) {
+            return Err(UserError::TaskChanged.into());
+        }
+        let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
+        let intro = format!(
+            "{FRESH_INTRO}. An earlier session worked on it in this git worktree; it could not be picked up, so you \
+get this handoff instead."
+        );
+        let handoff = self.handoff_text(t, &intro).map(|text| self.deliver_handoff(task, text));
+        self.update(|state| {
+            let agent = state.task_mut(task).and_then(|t| t.agent_mut(key.agent)).ok_or(UserError::AgentNotRunning)?;
+            agent.launched = false;
+            agent.session = None;
+            agent.resume_note = None;
+            agent.prompt = handoff;
+            Ok(())
+        })?;
+        self.relaunch(key)
     }
 
     /// 换了进程：上一个进程的状态、提示不算数了。
@@ -939,6 +975,40 @@ submit_delay_ms = 400
         // The task, which the terminal never took (it did not settle), and the message: kept for the terminal.
         let kept = engine.live.pending.get(&key).cloned().unwrap_or_default();
         assert_eq!(kept, ["Export orders", "also add a header"]);
+        engine.shutdown();
+    }
+
+    /// An agent that runs only in chat and cannot pick its earlier session up (after a restart): it says so without
+    /// pointing to a terminal it doesn't have, and a new conversation is the user's to start, told the task and the
+    /// conversation so far instead of being sent the task as new.
+    #[test]
+    fn a_chat_only_agent_that_lost_its_session_starts_a_new_one_when_asked() {
+        let (_dir, mut engine, project) = engine_with_protocol("load-fails-no-resume.txt", "acp", "only = true\n");
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        assert!(engine.chat_new_session(task).is_err(), "nothing lost yet");
+        engine
+            .update(|state| {
+                let agent = state.task_mut(task).unwrap().agent_mut(key.agent).unwrap();
+                (agent.launched, agent.session) = (true, Some("s-1".into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !engine.chat_session_lost(key) {
+            assert!(Instant::now() < deadline, "the chat did not stop");
+            engine.poll_events();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(engine.chat_error(key), Some(duolo_core::t("chat.sessionNotPickedUpChatOnly")));
+        engine.chat_new_session(task).unwrap();
+        let agent = engine.state().task(task).unwrap().agent(key.agent).unwrap();
+        assert!(!agent.launched && agent.session.is_none());
+        let prompt = agent.prompt.clone().unwrap_or_default();
+        assert!(prompt.starts_with(crate::handoff::FRESH_INTRO) && prompt.contains("Export orders"), "{prompt}");
+        assert!(engine.chats.contains_key(&key) && !engine.chat_session_lost(key), "started again, on a new session");
         engine.shutdown();
     }
 

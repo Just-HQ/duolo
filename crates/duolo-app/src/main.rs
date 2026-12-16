@@ -325,6 +325,7 @@ fn main() {
             commands::acp_registry,
             commands::add_acp_agent,
             commands::chat_sign_in,
+            commands::chat_new_session,
             commands::remove_agent,
             commands::appearance,
             commands::set_appearance,
@@ -779,6 +780,10 @@ pub fn apply_locale(app: &AppHandle, locale: &str) -> tauri::Result<()> {
     state.engine().set_reply_language(duolo_core::i18n::language_name(locale));
     if let Some(host) = state.plugins.get() {
         host.locale_changed(locale);
+    }
+    // Off this thread: a host that hangs mustn't hold the window up.
+    if let Some(hosts) = state.hosts.get().cloned() {
+        std::thread::spawn(move || hosts.set_locale());
     }
     Ok(())
 }

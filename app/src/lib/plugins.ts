@@ -27,16 +27,21 @@ export async function loadPlugins() {
   changed();
 }
 
-/** Fetches a remote host's agents, then checks them there (a few seconds: each one's `--version`). */
+/** Fetches a remote host's agents, then checks them there without waiting (a few seconds: each one's `--version`). */
 export async function loadHostAgents(host: string) {
   const list = await api.agentPlugins(host);
   const known = onHosts.get(host);
   onHosts.set(host, { plugins: new Map(list.map((p) => [p.id, p])), checks: known?.checks ?? null });
   changed();
-  // Setting an agent up in one click (installing, signing in) runs on this computer: there the command is shown.
-  const checks = (await api.agentChecks(host)).map((c) => ({ ...c, canInstall: false, canUpdate: false, canSignIn: false }));
-  onHosts.set(host, { plugins: onHosts.get(host)!.plugins, checks });
-  changed();
+  api.agentChecks(host).then(
+    (found) => {
+      // Setting an agent up in one click (installing, signing in) runs on this computer: there the command is shown.
+      const checks = found.map((c) => ({ ...c, canInstall: false, canUpdate: false, canSignIn: false }));
+      onHosts.set(host, { plugins: onHosts.get(host)?.plugins ?? new Map(), checks });
+      changed();
+    },
+    (err) => console.error(`${host}: agent checks`, err),
+  );
 }
 
 /** Loads each remote host's agents when it connects (again); returns how to stop. */

@@ -32,6 +32,9 @@ export interface Message {
 export interface Page { messages: Message[]; hasMore: boolean; cursor: number | null; canPost: boolean; ai: boolean }
 export interface Headline { id: string; title: string; source: string | null; url: string }
 
+/** The pictures being loaded, one after another. */
+let pictures: Promise<unknown> = Promise.resolve();
+
 export function communityApi(ctx: PanelContext) {
   return {
     status: () => ctx.command<Status>("status"),
@@ -48,8 +51,20 @@ export function communityApi(ctx: PanelContext) {
       ctx.command<{ id: string; seq: number }>("send", { room, body, clientId, replyTo }),
     remove: (id: string) => ctx.command<void>("delete", { id }),
     read: (room: string, seq: number) => ctx.command<void>("read", { room, seq }),
-    /** A `data:` address of the picture. */
-    image: (id: string) => ctx.command<{ url: string }>("attachment", { id }).then((r) => r.url),
+    /** A `data:` address of the picture. It comes in parts (a plugin's answer is at most 1 MiB), one picture at a
+     *  time: the plugin keeps only the last one it downloaded. */
+    image: (id: string) => {
+      const part = (n: number) => ctx.command<{ mime: string; parts: number; data: string }>("attachment", { id, part: n });
+      const load = async () => {
+        const first = await part(0);
+        const data = [first.data];
+        for (let n = 1; n < first.parts; n++) data.push((await part(n)).data);
+        return `data:${first.mime};base64,${data.join("")}`;
+      };
+      const loaded = pictures.then(load);
+      pictures = loaded.catch(() => {});
+      return loaded;
+    },
     headlines: () => ctx.command<{ headlines: Headline[] }>("headlines").then((r) => r.headlines),
     /** In the user's browser (`url:open`). */
     open: (url: string) => ctx.call<void>("url/open", { url }),
@@ -77,10 +92,11 @@ export function merge(list: Message[], incoming: Message[]): Message[] {
   return [...byId.values()].sort((a, b) => a.seq - b.seq);
 }
 
-/** Text with its web addresses as links: `[text, url | null]` pieces. */
+/** Text with its web addresses as links: `[text, url | null]` pieces. Only `https:` ones: those are what Duolo
+ *  opens in the browser; any other stays text, to copy. */
 export function linkify(text: string): Array<[string, string | null]> {
   const out: Array<[string, string | null]> = [];
-  const re = /https?:\/\/[^\s<>"'，。！？、）)\]]+/g;
+  const re = /https:\/\/[^\s<>"'，。！？、）)\]]+/g;
   let at = 0;
   for (const match of text.matchAll(re)) {
     const start = match.index ?? 0;

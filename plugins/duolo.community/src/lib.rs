@@ -38,6 +38,9 @@ const SESSION_KEY: &str = "session";
 const COMMUNITY_KEY: &str = "community";
 /// ReadmeX's chat messages are at most this long.
 const MAX_BODY_CHARS: usize = 4000;
+/// A picture goes to the window in parts of this many bytes: an answer is at most the host's `MAX_MESSAGE_BYTES`, and
+/// base64 makes it a third larger. A multiple of 3, so the parts' base64 put together is the whole picture's.
+const PICTURE_PART: usize = 3 * 160 * 1024;
 
 /// The plugin's code, for the host.
 pub fn entry() -> NativeEntry {
@@ -49,12 +52,24 @@ struct Community {
     shared: Arc<Shared>,
 }
 
-/// What the jobs share: the host, and the session once read from the credential store.
+/// What the jobs share: the host, the session, and the last picture downloaded.
 #[derive(Default)]
 struct Shared {
     host: OnceLock<Arc<dyn HostApi>>,
-    /// `None` until read.
-    jar: Mutex<Option<Jar>>,
+    session: Mutex<Session>,
+    /// Its id and `(mime, bytes)`: the window asks for a picture part by part.
+    picture: Mutex<Option<(String, Picture)>>,
+}
+
+/// A picture's mime type and bytes.
+type Picture = Arc<(String, Vec<u8>)>;
+
+/// The session as read from the credential store (`jar` is `None` until read). `generation` changes when the user
+/// signs in or out: an answer to a request made before that doesn't touch the session after it.
+#[derive(Default)]
+struct Session {
+    generation: u64,
+    jar: Option<Jar>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -148,7 +163,7 @@ impl Shared {
                 let room = uuid(&text("room"))?;
                 let seq = seq("seq").ok_or_else(|| invalid("no seq"))?;
                 // Only for someone signed in; reading as a guest marks nothing.
-                if self.jar()?.is_empty() {
+                if self.jar()?.1.is_empty() {
                     return Ok(Value::Null);
                 }
                 self.call(Method::Post, &format!("/api/chat/rooms/{room}/read"), Some(&json!({ "seq": seq })))?;
@@ -156,10 +171,16 @@ impl Shared {
             }
             "attachment" => {
                 let id = uuid(&text("id"))?;
-                let jar = self.jar()?;
-                let (mime, bytes) = readmex::image(&format!("/api/chat/attachments/{id}"), &jar).map_err(failed)?;
-                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-                Ok(json!({ "url": format!("data:{mime};base64,{data}") }))
+                let part = seq("part").unwrap_or(0) as usize;
+                let picture = self.picture(&id)?;
+                let (mime, bytes) = picture.as_ref();
+                let parts = bytes.len().div_ceil(PICTURE_PART).max(1);
+                if part >= parts {
+                    return Err(invalid(format!("no part {part}")));
+                }
+                let end = bytes.len().min((part + 1) * PICTURE_PART);
+                let data = base64::engine::general_purpose::STANDARD.encode(&bytes[part * PICTURE_PART..end]);
+                Ok(json!({ "mime": mime, "parts": parts, "data": data }))
             }
             "headlines" => {
                 let body = json!({ "scope": "all", "includeHeadlines": true });
@@ -173,7 +194,7 @@ impl Shared {
     /// `{ user, community, origin }`: who is signed in (`null` for no one), the community shown, ReadmeX's site.
     fn status(&self) -> Result<Value, PluginError> {
         let community = self.community()?;
-        let user = if self.jar()?.is_empty() { Value::Null } else { self.user()? };
+        let user = if self.jar()?.1.is_empty() { Value::Null } else { self.user()? };
         Ok(json!({ "user": user, "community": community, "origin": readmex::ORIGIN }))
     }
 
@@ -183,12 +204,12 @@ impl Shared {
         let boot = match self.call(Method::Get, "/api/mobile/v1/bootstrap", None) {
             Ok(boot) => boot,
             // The session ended ([`Shared::call`] forgot it): signed out now.
-            Err(_) if self.jar()?.is_empty() => return Ok(Value::Null),
+            Err(_) if self.jar()?.1.is_empty() => return Ok(Value::Null),
             Err(err) => return Err(err),
         };
         let user = boot.get("user").filter(|u| u.is_object());
         let Some(user) = user else {
-            self.forget()?;
+            self.store(None, Jar::default())?;
             return Ok(Value::Null);
         };
         Ok(json!({
@@ -203,7 +224,7 @@ impl Shared {
             return Err(invalid("no email or password"));
         }
         // A fresh session: whatever was kept before is dropped.
-        self.forget()?;
+        let generation = self.store(None, Jar::default())?;
         let body = json!({ "email": email, "password": password, "rememberMe": true });
         let answer =
             readmex::request(Method::Post, "/api/auth/sign-in/email", Some(&body), &Jar::default()).map_err(failed)?;
@@ -214,16 +235,17 @@ impl Shared {
         if jar.is_empty() {
             return Err(failed(Failure::Network("no session in the answer".into())));
         }
-        self.keep(jar)?;
+        // Not kept when the user signed out or in again meanwhile.
+        self.store(Some(generation), jar)?;
         self.status()
     }
 
     fn sign_out(&self) -> Result<Value, PluginError> {
-        if !self.jar()?.is_empty() {
+        if !self.jar()?.1.is_empty() {
             // Ended on ReadmeX too, when it can be reached; forgotten here either way.
             let _ = self.call(Method::Post, "/api/auth/sign-out", Some(&json!({})));
         }
-        self.forget()?;
+        self.store(None, Jar::default())?;
         self.status()
     }
 
@@ -277,7 +299,7 @@ impl Shared {
     }
 
     fn fetch(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value, Failure> {
-        let jar = self.jar().map_err(|e| Failure::Local(e.message))?;
+        let (generation, jar) = self.jar().map_err(|e| Failure::Local(e.message))?;
         match readmex::request(method, path, body, &jar) {
             Ok(answer) => {
                 if !answer.set_cookies.is_empty() {
@@ -288,41 +310,69 @@ impl Shared {
                     }
                     // Only a session refreshed; signed out, nothing new is kept.
                     if changed && !jar.is_empty() {
-                        self.keep(next).map_err(|e| Failure::Local(e.message))?;
+                        self.store(Some(generation), next).map_err(|e| Failure::Local(e.message))?;
                     }
                 }
                 Ok(answer.json)
             }
             Err(Failure::SignedOut) if !jar.is_empty() => {
-                self.forget().map_err(|e| Failure::Local(e.message))?;
+                self.store(Some(generation), Jar::default()).map_err(|e| Failure::Local(e.message))?;
                 Err(Failure::SignedOut)
             }
             Err(failure) => Err(failure),
         }
     }
 
-    fn jar(&self) -> Result<Jar, PluginError> {
-        let mut slot = self.jar.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(jar) = slot.as_ref() {
-            return Ok(jar.clone());
+    /// The session's cookies (empty for a guest), with its generation for [`Shared::store`].
+    fn jar(&self) -> Result<(u64, Jar), PluginError> {
+        let mut session = self.session.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(jar) = session.jar.as_ref() {
+            return Ok((session.generation, jar.clone()));
         }
         let saved: SecretValue = self.host()?.call_as(method::SECRETS_GET, StorageKey { key: SESSION_KEY.into() })?;
         let jar = Jar::parse(saved.value.as_deref().unwrap_or_default());
-        *slot = Some(jar.clone());
-        Ok(jar)
+        session.jar = Some(jar.clone());
+        Ok((session.generation, jar))
     }
 
-    fn keep(&self, jar: Jar) -> Result<(), PluginError> {
-        let params = SecretSetParams { key: SESSION_KEY.into(), value: jar.header() };
-        self.host()?.call_as::<Value>(method::SECRETS_SET, params)?;
-        *self.jar.lock().unwrap_or_else(|p| p.into_inner()) = Some(jar);
-        Ok(())
+    /// Keeps `jar` as the session (an empty one forgets it), in the credential store too. `seen`: the generation
+    /// the change comes from, an answer's; left alone when the user signed in or out since. `None`: the user
+    /// signs in or out, a new generation. Returns the generation now.
+    fn store(&self, seen: Option<u64>, jar: Jar) -> Result<u64, PluginError> {
+        // Held while the credential store is written, so changes land in order.
+        let mut session = self.session.lock().unwrap_or_else(|p| p.into_inner());
+        if seen.is_some_and(|g| g != session.generation) {
+            return Ok(session.generation);
+        }
+        let key = SESSION_KEY.to_string();
+        if jar.is_empty() {
+            self.host()?.call_as::<Value>(method::SECRETS_DELETE, StorageKey { key })?;
+        } else {
+            self.host()?.call_as::<Value>(method::SECRETS_SET, SecretSetParams { key, value: jar.header() })?;
+        }
+        session.jar = Some(jar);
+        if seen.is_none() {
+            session.generation += 1;
+            // A private picture isn't shown to whoever comes next.
+            *self.picture.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+        Ok(session.generation)
     }
 
-    fn forget(&self) -> Result<(), PluginError> {
-        self.host()?.call_as::<Value>(method::SECRETS_DELETE, StorageKey { key: SESSION_KEY.into() })?;
-        *self.jar.lock().unwrap_or_else(|p| p.into_inner()) = Some(Jar::default());
-        Ok(())
+    /// A message's picture, downloaded once for the parts the window asks for one after another.
+    fn picture(&self, id: &str) -> Result<Picture, PluginError> {
+        if let Some((last, picture)) = self.picture.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+            if last == id {
+                return Ok(picture.clone());
+            }
+        }
+        let (generation, jar) = self.jar()?;
+        let picture = Arc::new(readmex::image(&format!("/api/chat/attachments/{id}"), &jar).map_err(failed)?);
+        // Not kept for whoever signed in meanwhile.
+        if self.jar()?.0 == generation {
+            *self.picture.lock().unwrap_or_else(|p| p.into_inner()) = Some((id.to_string(), picture.clone()));
+        }
+        Ok(picture)
     }
 }
 
@@ -341,12 +391,47 @@ fn uuid(text: &str) -> Result<String, PluginError> {
     ok.then(|| text.to_ascii_lowercase()).ok_or_else(|| invalid(format!("{text:?} is not an id")))
 }
 
-/// A page of messages, for the window: the messages as ReadmeX gives them, whether there are more, where the next
-/// look for new ones starts (`cursor`), and whether the user may write here.
+/// What the window uses of a message (`Message` in its `api.ts`); ReadmeX's AI requests, badges and the like stay
+/// out, which keeps a page well within the host's `MAX_MESSAGE_BYTES`.
+const MESSAGE_FIELDS: &[&str] = &[
+    "id",
+    "seq",
+    "body",
+    "kind",
+    "author",
+    "authorName",
+    "authorAvatar",
+    "mine",
+    "deleted",
+    "replyTo",
+    "clientId",
+    "stickerId",
+    "createdAt",
+];
+const ATTACHMENT_FIELDS: &[&str] = &["id", "name", "mime", "kind", "size"];
+
+fn pick(value: &Value, fields: &[&str]) -> Value {
+    fields.iter().filter_map(|f| Some(((*f).to_string(), value.get(*f)?.clone()))).collect()
+}
+
+/// A page of messages, for the window: its messages, whether there are more, where the next look for new ones
+/// starts (`cursor`), and whether the user may write here.
 fn messages(page: &Value) -> Value {
     let cursor = page.get("syncCursor").or_else(|| page.get("head")).and_then(Value::as_u64);
+    let list: Vec<Value> = page
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let mut out = pick(m, MESSAGE_FIELDS);
+            let attachments = m.get("attachments").and_then(Value::as_array).into_iter().flatten();
+            out["attachments"] = attachments.map(|a| pick(a, ATTACHMENT_FIELDS)).collect();
+            out
+        })
+        .collect();
     json!({
-        "messages": page.get("messages").cloned().unwrap_or_else(|| json!([])),
+        "messages": list,
         "hasMore": page.get("hasMore").and_then(Value::as_bool).unwrap_or(false),
         "cursor": cursor,
         "canPost": page.get("canPost").and_then(Value::as_bool).unwrap_or(false),
@@ -376,6 +461,7 @@ fn headlines(feed: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use duolo_plugin_api::protocol::MAX_MESSAGE_BYTES;
     use std::collections::HashMap;
 
     /// Storage and the credential store, in memory.
@@ -452,6 +538,52 @@ mod tests {
     }
 
     #[test]
+    fn an_old_answer_leaves_a_new_session_alone() {
+        let shared = plugin();
+        let session = |cookie: &str| Jar::parse(cookie);
+        let first = shared.store(None, session("s=alice")).unwrap();
+        let (seen, _) = shared.jar().unwrap();
+        assert_eq!(seen, first);
+        // Alice signs out and Bob in while a request of Alice's is out.
+        shared.store(None, Jar::default()).unwrap();
+        shared.store(None, session("s=bob")).unwrap();
+        // Its answer refreshes Alice's cookie, or says her session ended: Bob's stays.
+        shared.store(Some(seen), session("s=alice2")).unwrap();
+        shared.store(Some(seen), Jar::default()).unwrap();
+        assert_eq!(shared.jar().unwrap().1.header(), "s=bob");
+        let saved: SecretValue =
+            shared.host().unwrap().call_as(method::SECRETS_GET, StorageKey { key: SESSION_KEY.into() }).unwrap();
+        assert_eq!(saved.value.as_deref(), Some("s=bob"));
+        // An answer to Bob's own request still refreshes his.
+        let now = shared.jar().unwrap().0;
+        shared.store(Some(now), session("s=bob2")).unwrap();
+        assert_eq!(shared.jar().unwrap().1.header(), "s=bob2");
+    }
+
+    #[test]
+    fn a_picture_goes_in_parts_that_fit_a_message() {
+        let shared = plugin();
+        let id = "6a2277c9-5d28-46bd-b114-f5c71f0667d8";
+        let bytes: Vec<u8> = (0..PICTURE_PART * 2 + 5).map(|i| i as u8).collect();
+        *shared.picture.lock().unwrap() = Some((id.into(), Arc::new(("image/png".into(), bytes.clone()))));
+        let mut data = String::new();
+        for part in 0..3 {
+            let answer = shared.run("attachment", &json!({ "id": id, "part": part })).unwrap();
+            assert_eq!(answer["parts"], 3);
+            assert_eq!(answer["mime"], "image/png");
+            // The whole answer as the host gets it, with room to spare.
+            let line = json!({ "jsonrpc": "2.0", "id": 1, "result": answer }).to_string();
+            assert!(line.len() < MAX_MESSAGE_BYTES * 9 / 10, "{}", line.len());
+            data.push_str(answer["data"].as_str().unwrap());
+        }
+        assert_eq!(base64::engine::general_purpose::STANDARD.decode(data).unwrap(), bytes);
+        assert!(shared.run("attachment", &json!({ "id": id, "part": 3 })).is_err());
+        // Signing out drops it.
+        shared.store(None, Jar::default()).unwrap();
+        assert!(shared.picture.lock().unwrap().is_none());
+    }
+
+    #[test]
     fn names_and_ids_are_checked() {
         assert!(valid_slug("duolo") && valid_slug("ai_products") && valid_slug("open-source"));
         assert!(!valid_slug("a") && !valid_slug("Duolo") && !valid_slug("../x") && !valid_slug("a b"));
@@ -463,11 +595,15 @@ mod tests {
 
     #[test]
     fn pages_and_headlines_keep_what_the_window_uses() {
-        let page = json!({ "messages": [{ "id": "a", "seq": 9 }], "hasMore": true, "syncCursor": 9, "head": 9,
-            "canPost": false, "ai": true, "aiRequests": [] });
+        let page = json!({ "messages": [{ "id": "a", "seq": 9, "body": "hi", "aiRequest": { "prompt": "..." },
+            "authorBadges": [{ "id": "b" }], "attachments": [{ "id": "c", "name": "x.png", "kind": "image",
+            "extraction": "none", "url": "/api/chat/attachments/c" }] }],
+            "hasMore": true, "syncCursor": 9, "head": 9, "canPost": false, "ai": true, "aiRequests": [] });
         assert_eq!(
             messages(&page),
-            json!({ "messages": [{ "id": "a", "seq": 9 }], "hasMore": true, "cursor": 9, "canPost": false, "ai": true })
+            json!({ "messages": [{ "id": "a", "seq": 9, "body": "hi",
+                "attachments": [{ "id": "c", "name": "x.png", "kind": "image" }] }],
+                "hasMore": true, "cursor": 9, "canPost": false, "ai": true })
         );
         let feed = json!({ "items": [], "headlines": [
             { "id": "1", "slug": "a-story-1", "title": "A", "rank": 1, "source_name": "TechRadar" },

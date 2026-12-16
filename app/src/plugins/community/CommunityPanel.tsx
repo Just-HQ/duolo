@@ -3,7 +3,7 @@ import { ExternalLink, MessageSquare, Newspaper, Settings, X } from "lucide-reac
 import { errorMessage, useT } from "../../i18n";
 import type { PluginWindowProps } from "../../ui";
 import { communityApi, type Status } from "./api";
-import { Chat } from "./Chat";
+import { Chat, forgetAccount } from "./Chat";
 import { Headlines } from "./Headlines";
 import { SignIn } from "./SignIn";
 import "./community.css";
@@ -11,13 +11,15 @@ import "./community.css";
 type Tab = "chat" | "news";
 /** The tab shown, kept while Duolo runs. */
 let lastTab: Tab = "chat";
+/** Who was signed in when the panel last asked (`null` for no one): what the chat keeps is theirs. */
+let account: string | null | undefined;
 
 /** ReadmeX's community, docked at the right of the main window (docs/readmex-community.md): one community's group
  *  chat, and ReadmeX's AI headlines. */
 export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
   const t = useT();
   const api = useMemo(() => communityApi(ctx), [ctx]);
-  const [status, setStatus] = useState<Status | null>(null);
+  const [status, setStatusState] = useState<Status | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTabState] = useState<Tab>(lastTab);
   const [settings, setSettings] = useState(false);
@@ -26,6 +28,11 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
   const setTab = (next: Tab) => {
     lastTab = next;
     setTabState(next);
+  };
+  const setStatus = (next: Status) => {
+    if (account !== undefined && account !== (next.user?.username ?? null)) forgetAccount();
+    account = next.user?.username ?? null;
+    setStatusState(next);
   };
 
   const load = () => {

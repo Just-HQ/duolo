@@ -22,6 +22,8 @@ it("finds web addresses in a message, without the sentence's punctuation", () =>
   expect(linkify("看这里https://a.com/x，好")).toEqual([["看这里", null], ["https://a.com/x", "https://a.com/x"], ["，好", null]]);
   expect(linkify("no links")).toEqual([["no links", null]]);
   expect(linkify("javascript:alert(1)")).toEqual([["javascript:alert(1)", null]]);
+  // Duolo opens only https addresses: a plain http one stays text.
+  expect(linkify("old site http://a.com/x")).toEqual([["old site http://a.com/x", null]]);
 });
 
 it("makes ids ReadmeX takes", () => {

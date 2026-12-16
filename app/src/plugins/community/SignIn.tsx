@@ -58,7 +58,8 @@ export function SignIn({ api, origin, onDone, onCancel }: {
         <button type="submit" className="btn primary" disabled={busy || !email.trim() || !password}>
           {busy ? t("community.signingIn") : t("community.signIn")}
         </button>
-        <button type="button" className="btn" onClick={onCancel}>{t("common.cancel")}</button>
+        {/* Once asked, ReadmeX signs in whether or not the answer is still wanted: wait for it. */}
+        <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t("common.cancel")}</button>
       </div>
       <p className="community-note dim">
         {t("community.noPassword")}{" "}

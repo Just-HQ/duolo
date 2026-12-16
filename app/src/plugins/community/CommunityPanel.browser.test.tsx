@@ -29,11 +29,65 @@ function message(seq: number, body: string, extra: Partial<Message> = {}): Messa
 }
 
 /** The plugin's side: a community with a few messages, signed in as `user` (joined) or as a guest. Records what
- *  was sent and opened; a sent message comes back on the next look for new ones. */
-function plugin(user: Status["user"]) {
+ *  was sent, read and opened; a sent message comes back on the next look for new ones. `on` changes how a command
+ *  answers, for a test. */
+function plugin(user: Status["user"], on: Record<string, (args: Record<string, unknown>) => unknown> = {}) {
   const sent: Record<string, string>[] = [];
+  const read: number[] = [];
   const opened: string[] = [];
-  let incoming: Message[] = [];
+  const state = { user, community: "duolo", incoming: [] as Message[], latest: [] as Message[] };
+  state.latest = [
+    message(1, "Welcome to Duolo's community 👋"),
+    message(2, "Docs are at https://github.com/OtterMind/duolo, have a look."),
+    message(3, "@Readmex what's new today?", { author: "sam", authorName: "Sam" }),
+    message(4, "Three things stood out today: a new open model, an agent SDK and a coding benchmark.", { kind: "ai", author: null, authorName: "Readmex", replyTo: message(3, "").id }),
+  ];
+  const status = () => ({ user: state.user, community: state.community, origin: "https://readmex.ai" });
+  const answer = async (name: string, a: Record<string, unknown>): Promise<unknown> => {
+    switch (name) {
+      case "status":
+        return status();
+      case "signIn":
+        state.user = { username: String(a.email).split("@")[0], displayName: null, avatarUrl: null };
+        return status();
+      case "signOut":
+        state.user = null;
+        return status();
+      case "setCommunity":
+        state.community = String(a.community);
+        return status();
+      case "room": {
+        const name = state.community[0].toUpperCase() + state.community.slice(1);
+        return {
+          room: { id: ROOM, title: name },
+          community: { slug: state.community, name, iconUrl: null, members: 3, joined: !!state.user },
+        };
+      }
+      case "messages": {
+        if (a.after === undefined) {
+          const last = state.latest[state.latest.length - 1]?.seq ?? 0;
+          return { messages: state.latest, hasMore: false, cursor: last, canPost: !!state.user, ai: true };
+        }
+        const page = { messages: state.incoming, hasMore: false, cursor: Number(a.after) + state.incoming.length, canPost: !!state.user, ai: true };
+        state.incoming = [];
+        return page;
+      }
+      case "send":
+        sent.push(a as Record<string, string>);
+        state.incoming = [message(5, String(a.body), { mine: true, clientId: String(a.clientId), author: state.user?.username ?? "", authorName: state.user?.displayName ?? "" })];
+        return { id: state.incoming[0].id, seq: 5 };
+      case "read":
+        read.push(Number(a.seq));
+        return null;
+      case "headlines":
+        return { headlines: [
+          { id: "1", title: "A new open model tops the coding charts", source: "TechRadar", url: "https://readmex.ai/story/a-new-open-model" },
+          { id: "2", title: "Agents get a shared tool protocol", source: null, url: "https://readmex.ai/story/agents-protocol" },
+        ] };
+      default:
+        return undefined;
+    }
+  };
   const ctx: PanelContext = {
     plugin: "duolo.community",
     call: async (method: string, params: unknown) => {
@@ -42,48 +96,15 @@ function plugin(user: Status["user"]) {
     },
     run: async () => undefined as never,
     command: async (name: string, args?: unknown) => {
-      const a = (args ?? {}) as Record<string, string>;
-      switch (name) {
-        case "status":
-          return { user, community: "duolo", origin: "https://readmex.ai" } as never;
-        case "room":
-          return {
-            room: { id: ROOM, title: "Duolo" },
-            community: { slug: "duolo", name: "Duolo", iconUrl: null, members: 3, joined: !!user },
-          } as never;
-        case "messages":
-          if (a.after === undefined) {
-            return {
-              messages: [
-                message(1, "Welcome to Duolo's community 👋"),
-                message(2, "Docs are at https://github.com/OtterMind/duolo, have a look."),
-                message(3, "@Readmex what's new today?", { author: "sam", authorName: "Sam" }),
-                message(4, "Three things stood out today: a new open model, an agent SDK and a coding benchmark.", { kind: "ai", author: null, authorName: "Readmex", replyTo: message(3, "").id }),
-              ],
-              hasMore: false, cursor: 4, canPost: !!user, ai: true,
-            } as never;
-          }
-          {
-            const page = { messages: incoming, hasMore: false, cursor: 4 + incoming.length, canPost: !!user, ai: true };
-            incoming = [];
-            return page as never;
-          }
-        case "send":
-          sent.push(a);
-          incoming = [message(5, a.body, { mine: true, clientId: a.clientId, author: user?.username ?? "", authorName: user?.displayName ?? "" })];
-          return { id: incoming[0].id, seq: 5 } as never;
-        case "headlines":
-          return { headlines: [
-            { id: "1", title: "A new open model tops the coding charts", source: "TechRadar", url: "https://readmex.ai/story/a-new-open-model" },
-            { id: "2", title: "Agents get a shared tool protocol", source: null, url: "https://readmex.ai/story/agents-protocol" },
-          ] } as never;
-        default:
-          return undefined as never;
-      }
+      const a = (args ?? {}) as Record<string, unknown>;
+      return ((await on[name]?.(a)) ?? (await answer(name, a))) as never;
     },
   };
-  return { ctx, sent, opened };
+  return { ctx, sent, read, opened, state };
 }
+
+/** What the plugin answers when ReadmeX no longer knows the session. */
+const signedOut = { code: "plain", message: "Your ReadmeX sign-in has ended. Sign in again." };
 
 async function show(ctx: PanelContext) {
   const host = document.body.appendChild(document.createElement("div"));
@@ -91,9 +112,27 @@ async function show(ctx: PanelContext) {
   host.style.cssText = "width: 380px; height: 640px; display: flex;";
   root = createRoot(host);
   await act(async () => root!.render(<CommunityPanel ctx={ctx} onDone={() => {}} />));
+  // The panel opens on the tab it showed last, in an earlier test too.
+  const chat = document.querySelector<HTMLButtonElement>(".community-tabs button")!;
+  if (chat.getAttribute("aria-selected") !== "true") await userEvent.click(chat);
 }
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const buttons = (selector: string) => [...document.querySelectorAll<HTMLButtonElement>(selector)];
+/** Looks for new messages now, as when the window comes back to the front. */
+const lookNow = async () => {
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  await settle();
+};
+const openSettings = () => userEvent.click(buttons(".community-head-actions button").find((b) => b.getAttribute("aria-expanded") !== null)!);
+async function signIn(email: string) {
+  await userEvent.click(buttons(".community-settings .btn").find((b) => b.textContent === "Sign in") ?? $<HTMLButtonElement>(".community-gate .btn")!);
+  await userEvent.type($("input[type=email]")!, email);
+  await userEvent.type($("input[type=password]")!, "secret");
+  await userEvent.click($<HTMLButtonElement>(".community-signin button[type=submit]")!);
+  await settle();
+}
 
 it("lets a guest read the group and asks them to sign in to write", async () => {
   const { ctx, opened } = plugin(null);
@@ -140,4 +179,93 @@ it("lists the AI headlines and opens one on ReadmeX", async () => {
   expect(items).toHaveLength(2);
   await userEvent.click(items[0]);
   expect(opened).toEqual(["https://readmex.ai/story/a-new-open-model"]);
+});
+
+it("keeps a draft and an unsent message to their account", async () => {
+  const fake = plugin({ username: "alice", displayName: "Alice", avatarUrl: null }, {
+    send: () => Promise.reject({ code: "plain", message: "ReadmeX couldn't do that" }),
+  });
+  await show(fake.ctx);
+  await settle();
+  await userEvent.type($("textarea")!, "Not ready yet{Enter}");
+  await settle();
+  expect($(".community-msg.is-failed")?.textContent).toContain("Not ready yet");
+  await userEvent.type($("textarea")!, "Alice's private draft");
+
+  // To the headlines and back: the failed one is still there to try again, and the draft.
+  await userEvent.click(buttons(".community-tabs button")[1]);
+  await settle();
+  await userEvent.click(buttons(".community-tabs button")[0]);
+  await settle();
+  expect($(".community-msg.is-failed")?.textContent).toContain("Not ready yet");
+  expect($<HTMLTextAreaElement>("textarea")!.value).toBe("Alice's private draft");
+
+  // Alice signs out and Bob in: none of it is his.
+  await openSettings();
+  await userEvent.click(buttons(".community-settings .btn").find((b) => b.textContent === "Sign out")!);
+  await settle();
+  expect($(".community-gate")).not.toBeNull();
+  await signIn("bob@example.com");
+  expect($<HTMLTextAreaElement>("textarea")!.value).toBe("");
+  expect($(".community-msg.is-pending")).toBeNull();
+});
+
+it("shows the sign-in again when the session ends while looking for messages", async () => {
+  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null });
+  await show(fake.ctx);
+  await settle();
+  expect($("textarea")).not.toBeNull();
+  // ReadmeX forgot the session: the plugin dropped it and says so once; as a guest, reading works again.
+  fake.state.user = null;
+  let told = false;
+  fake.ctx.command = ((orig) => async (name: string, args?: unknown) => {
+    if (name === "messages" && !told) {
+      told = true;
+      throw signedOut;
+    }
+    return orig(name, args);
+  })(fake.ctx.command) as PanelContext["command"];
+  await lookNow();
+  await settle();
+  expect($("textarea")).toBeNull();
+  expect($(".community-gate")?.textContent).toContain("Sign in");
+});
+
+it("reads new messages only once the list is back at the bottom", async () => {
+  const fake = plugin({ username: "bob", displayName: "Bob", avatarUrl: null });
+  fake.state.latest = Array.from({ length: 40 }, (_, i) => message(i + 1, `Message ${i + 1}`, { author: `u${i}` }));
+  await show(fake.ctx);
+  await settle();
+  expect(fake.read).toEqual([40]);
+  const list = $(".community-list")!;
+  list.scrollTop = 0;
+  await act(async () => list.dispatchEvent(new Event("scroll")));
+  fake.state.incoming = [message(41, "While you were reading")];
+  await lookNow();
+  expect(document.body.textContent).toContain("While you were reading");
+  expect(fake.read).toEqual([40]);
+  list.scrollTop = list.scrollHeight;
+  await act(async () => list.dispatchEvent(new Event("scroll")));
+  await settle();
+  expect(fake.read).toEqual([40, 41]);
+});
+
+it("names the community shown, not one it moved away from", async () => {
+  let release = () => {};
+  const late = new Promise<void>((resolve) => (release = resolve));
+  const fake = plugin(null, {
+    // The first community's messages come late.
+    messages: async (a) => (a.after === undefined && fake.state.community === "duolo" ? late.then(() => undefined) : undefined),
+  });
+  await show(fake.ctx);
+  await settle();
+  await openSettings();
+  const input = $<HTMLInputElement>(".community-settings input")!;
+  await userEvent.clear(input);
+  await userEvent.type(input, "agents{Enter}");
+  await settle();
+  expect($(".community-tab-name")?.textContent).toBe("Agents");
+  await act(async () => release());
+  await settle();
+  expect($(".community-tab-name")?.textContent).toBe("Agents");
 });

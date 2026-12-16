@@ -1978,7 +1978,8 @@ body.is-resizing * {
 
 .main {
   flex: 1;
-  min-width: 0;
+  /* Room for the tasks beside a docked panel: in a narrow window the panel gives way first (.dock). */
+  min-width: 240px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1988,8 +1989,9 @@ body.is-resizing * {
    left edge. */
 .dock {
   position: relative;
-  flex: none;
-  min-width: 0;
+  /* Narrower than its width when the window can't fit it beside the sidebar and the tasks. */
+  flex: 0 1 auto;
+  min-width: 240px;
   display: flex;
   flex-direction: column;
   background: var(--side);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, CornerUpLeft, RotateCw, Send, Trash2, X } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n";
 import { linkify, merge, newClientId, type CommunityApi, type Message, type Room, type Status } from "./api";
@@ -13,13 +13,42 @@ const QUIET_AFTER = 20;
 const GROUP_MS = 5 * 60 * 1000;
 const MAX_CHARS = 4000;
 
-/** What was written and not sent, per community, kept while Duolo runs. */
-const drafts = new Map<string, string>();
-/** Pictures of messages, downloaded once while Duolo runs. */
-const images = new Map<string, Promise<string>>();
-
 /** A message being sent: shown until it comes back from ReadmeX, or marked failed with a retry. */
 interface Pending { clientId: string; body: string; replyTo: string | null; failed: boolean }
+
+/** Kept while Duolo runs, per account and community (`account:community`), so closing the panel or looking at the
+ *  headlines loses nothing: what was written and not sent, and the messages sent and not yet back. */
+const drafts = new Map<string, string>();
+const unsent = new Map<string, Pending[]>();
+const NOTHING: Pending[] = [];
+const unsentListeners = new Set<() => void>();
+/** Pictures of messages, downloaded once. */
+const images = new Map<string, Promise<string>>();
+
+function changeUnsent(key: string, change: (list: Pending[]) => Pending[]) {
+  const next = change(unsent.get(key) ?? NOTHING);
+  if (next.length) unsent.set(key, next);
+  else unsent.delete(key);
+  unsentListeners.forEach((notify) => notify());
+}
+
+function useUnsent(key: string): Pending[] {
+  return useSyncExternalStore(
+    (notify) => {
+      unsentListeners.add(notify);
+      return () => unsentListeners.delete(notify);
+    },
+    () => unsent.get(key) ?? NOTHING,
+  );
+}
+
+/** Someone else signs in, or no one: nothing of the last account's is left to show. */
+export function forgetAccount() {
+  drafts.clear();
+  unsent.clear();
+  images.clear();
+  unsentListeners.forEach((notify) => notify());
+}
 
 export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
   api: CommunityApi;
@@ -35,9 +64,11 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
   const [messages, setMessages] = useState<Message[]>([]);
   const [hasOlder, setHasOlder] = useState(false);
   const [canPost, setCanPost] = useState(false);
-  const [pending, setPending] = useState<Pending[]>([]);
+  const key = `${status.user?.username ?? ""}:${status.community}`;
+  const pending = useUnsent(key);
+  const setPending = (change: (list: Pending[]) => Pending[]) => changeUnsent(key, change);
   const [replyTo, setReplyTo] = useState<Message | null>(null);
-  const [text, setTextState] = useState(drafts.get(status.community) ?? "");
+  const [text, setTextState] = useState(drafts.get(key) ?? "");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -51,20 +82,39 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
   const loadingOlder = useRef(false);
   /** Looks for new messages now. */
   const wake = useRef<() => void>(() => {});
+  /** Read up to here on ReadmeX, or being marked so. */
   const readSeq = useRef(0);
+  /** Still showing: an answer that comes after the panel closed, or after it moved to another community or
+   *  account, is dropped. */
+  const alive = useRef(true);
   const roomId = room?.room.id;
 
   const setText = (value: string) => {
     setTextState(value);
-    if (value) drafts.set(status.community, value);
-    else drafts.delete(status.community);
+    if (value) drafts.set(key, value);
+    else drafts.delete(key);
   };
 
-  const fail = (e: unknown) => {
-    const message = errorMessage(t, e);
-    if (message === t("community.error.signedOut")) onSignedOut();
-    else setNotice(message);
+  /** ReadmeX no longer knows the session: true, and the panel reads who is signed in again. */
+  const sessionEnded = (e: unknown) => {
+    if (errorMessage(t, e) !== t("community.error.signedOut")) return false;
+    onSignedOut();
+    return true;
   };
+  const ended = useRef(sessionEnded);
+  ended.current = sessionEnded;
+
+  const fail = (e: unknown) => {
+    if (!sessionEnded(e)) setNotice(errorMessage(t, e));
+  };
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      onTitle(null);
+    };
+  }, []);
 
   const open = useCallback(() => {
     setError(null);
@@ -72,20 +122,27 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
     api
       .room()
       .then(async (opened) => {
+        if (!alive.current) return;
         const page = await api.latest(opened.room.id);
+        if (!alive.current) return;
         cursor.current = page.cursor;
         stick.current = true;
         setMessages(merge([], page.messages));
+        // Sent while the panel was closed, and back already.
+        const arrived = new Set(page.messages.map((m) => m.clientId).filter(Boolean));
+        changeUnsent(key, (list) => list.filter((p) => !arrived.has(p.clientId)));
         setHasOlder(page.hasMore);
         setCanPost(page.canPost);
         setRoom(opened);
         onTitle(opened.community.name || opened.room.title || opened.community.slug);
       })
-      .catch((e) => setError(errorMessage(t, e)));
-    // `t` changes with the language, which doesn't need the room opened again.
+      .catch((e) => {
+        if (alive.current && !ended.current(e)) setError(errorMessage(t, e));
+      });
+    // `t` changes with the language, which doesn't need the room opened again; `key` is fixed (the panel keys
+    // the chat by it).
   }, [api]);
   useEffect(open, [open]);
-  useEffect(() => () => onTitle(null), []);
 
   // New messages: looked for while the panel shows and the window can be seen, sooner after the user wrote.
   useEffect(() => {
@@ -116,11 +173,12 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
           quiet = 0;
           setMessages((list) => merge(list, page.messages));
           const arrived = new Set(page.messages.map((m) => m.clientId).filter(Boolean));
-          setPending((list) => list.filter((p) => !arrived.has(p.clientId)));
+          changeUnsent(key, (list) => list.filter((p) => !arrived.has(p.clientId)));
           if (!page.hasMore) break;
         }
         failing = false;
-      } catch {
+      } catch (e) {
+        if (!stopped && ended.current(e)) stopped = true;
         failing = true;
       } finally {
         running = false;
@@ -143,13 +201,19 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
     };
   }, [api, roomId]);
 
-  // Read up to the last message shown, for someone signed in.
+  // Read up to the last message, for someone signed in, once it can be seen: the list is at the bottom and the
+  // window in front. Scrolled up, the newer ones stay unread until the list comes back down.
   const lastSeq = messages.length ? messages[messages.length - 1].seq : 0;
-  useEffect(() => {
-    if (!roomId || !status.user || lastSeq <= readSeq.current || document.hidden) return;
-    readSeq.current = lastSeq;
-    void api.read(roomId, lastSeq).catch(() => {});
-  }, [api, roomId, lastSeq, status.user]);
+  const markRead = () => {
+    const seq = lastSeq;
+    if (!roomId || !status.user || seq <= readSeq.current || document.hidden || !stick.current) return;
+    const before = readSeq.current;
+    readSeq.current = seq;
+    api.read(roomId, seq).catch(() => {
+      if (readSeq.current === seq) readSeq.current = before;
+    });
+  };
+  useEffect(markRead, [api, roomId, lastSeq, status.user]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -182,6 +246,7 @@ export function Chat({ api, status, onTitle, onSignIn, onSignedOut }: {
     const el = scroller.current;
     if (!el) return;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (stick.current) markRead();
     if (el.scrollTop < 80) loadOlder();
   };
 

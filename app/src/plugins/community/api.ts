@@ -4,8 +4,13 @@ import type { PanelContext } from "../../ui";
 
 /** `id` tells accounts apart; a `username` is freed when its account is renamed or deleted. */
 export interface User { id: string; username: string; displayName: string | null; avatarUrl: string | null }
-/** `community`: the slug of the community shown. `origin`: ReadmeX's site. */
-export interface Status { user: User | null; community: string; origin: string }
+/** `community`: the slug of the community shown. `origin`: ReadmeX's site. `email`: the one last sent a sign-in
+ *  code, to fill in. */
+export interface Status { user: User | null; community: string; origin: string; email: string | null }
+/** Signing in in the browser: ReadmeX's page, with GitHub or Google. */
+export type Provider = "github" | "google";
+/** `done`: the session is kept; `idle`: none was started, or it was cancelled. */
+export interface BrowserState { state: "idle" | "waiting" | "done" | "failed"; error?: string }
 export interface Room {
   room: { id: string; title: string | null };
   community: { slug: string; name: string | null; iconUrl: string | null; members: number | null; joined: boolean };
@@ -39,7 +44,14 @@ let pictures: Promise<unknown> = Promise.resolve();
 export function communityApi(ctx: PanelContext) {
   return {
     status: () => ctx.command<Status>("status"),
-    signIn: (email: string, password: string) => ctx.command<Status>("signIn", { email, password }),
+    /** ReadmeX mails a code when it has an account with that email; it answers the same either way. */
+    sendCode: (email: string) => ctx.command<void>("sendCode", { email }),
+    signInWithCode: (email: string, code: string) => ctx.command<Status>("signInWithCode", { email, code }),
+    /** Starts a sign-in in the browser; `url` is ReadmeX's page to open. The plugin keeps the session once the
+     *  browser comes back: `browserState` says when. */
+    browserSignIn: (provider: Provider) => ctx.command<{ url: string }>("browserSignIn", { provider }),
+    browserState: () => ctx.command<BrowserState>("browserState"),
+    cancelSignIn: () => ctx.command<void>("cancelSignIn"),
     signOut: () => ctx.command<Status>("signOut"),
     setCommunity: (community: string) => ctx.command<Status>("setCommunity", { community }),
     room: () => ctx.command<Room>("room"),

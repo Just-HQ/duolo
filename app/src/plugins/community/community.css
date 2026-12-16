@@ -148,8 +148,31 @@
 .community-signin .community-row {
   justify-content: center;
 }
-.community-note {
-  margin-top: 4px;
+.community-providers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.community-providers .btn {
+  justify-content: center;
+  gap: 6px;
+}
+.community-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+}
+.community-or::before,
+.community-or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+.community-code {
+  text-align: center;
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
 }
 .community-link {
   padding: 0;

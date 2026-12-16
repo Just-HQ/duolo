@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, MessageSquare, Newspaper, Settings, X } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import type { PluginWindowProps } from "../../ui";
-import { communityApi, type Status } from "./api";
+import { communityApi, type Provider, type Status } from "./api";
 import { Chat, forgetAccount, forgetPictures } from "./Chat";
 import { Headlines } from "./Headlines";
-import { SignIn } from "./SignIn";
+import { NO_SIGN_IN, SignIn, type SignInState } from "./SignIn";
 import "./community.css";
 
 type Tab = "chat" | "news";
@@ -13,6 +13,8 @@ type Tab = "chat" | "news";
 let lastTab: Tab = "chat";
 /** Who was signed in when the panel last heard (an id, `null` for no one): the pictures downloaded are theirs. */
 let account: string | null | undefined;
+/** How often a panel asks whether the browser came back, while it waits (the plugin answers from memory). */
+const BROWSER_LOOK_MS = 1000;
 /** The panels showing, each reading who is signed in again: told when a sign-in, sign-out or community change ends
  *  too late for the panel that asked to show it (it closed, or asked something newer meanwhile), or fails, which
  *  may be after part of it was done (a community is saved before the account is read). */
@@ -28,15 +30,18 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
   const [tab, setTabState] = useState<Tab>(lastTab);
   const [settings, setSettings] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
-  /** A sign-in sent and not answered yet, and why the last one failed: kept here, not in the form, which goes
-   *  while the headlines show. */
-  const [signIn, setSignIn] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  /** Kept here, not in the form, which goes while the headlines show. */
+  const [signIn, setSignIn] = useState<SignInState>(NO_SIGN_IN);
+  /** The sign-in in the browser this panel waits on; a newer one, or none, ends the wait. */
+  const browserFlow = useRef(0);
+  const browserTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [title, setTitle] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      clearTimeout(browserTimer.current);
     };
   }, []);
   /** Answers about who is signed in, in the order asked: an older one that comes after a newer was asked is dropped,
@@ -65,7 +70,8 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
         // Signed in, by this panel's form or not: the form has done its job.
         if (next.user) {
           setSigningIn(false);
-          setSignIn({ busy: false, error: null });
+          setSignIn(NO_SIGN_IN);
+          browserFlow.current++;
         }
         return next;
       },
@@ -83,6 +89,18 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
     track(api.status()).catch((e) => alive.current && setError(errorMessage(t, e)));
   };
   useEffect(load, [api]);
+  // A sign-in started in the browser before this panel opened is still waited on.
+  useEffect(() => {
+    api.browserState().then(
+      (s) => {
+        if (!alive.current || s.state !== "waiting" || signInBusy.current) return;
+        setSigningIn(true);
+        waitForBrowser();
+      },
+      () => {},
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
   const reload = useRef(load);
   reload.current = load;
   useEffect(() => {
@@ -90,15 +108,66 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
     return () => void panels.delete(reload);
   }, []);
 
-  const submitSignIn = (email: string, password: string) => {
-    setSignIn({ busy: true, error: null });
-    const answer = api.signIn(email, password);
+  const signInBusy = useRef(false);
+  signInBusy.current = signIn.busy || signIn.browser;
+  const sendCode = (email: string) => {
+    setSignIn({ ...NO_SIGN_IN, busy: true });
+    api.sendCode(email).then(
+      () => alive.current && setSignIn({ ...NO_SIGN_IN, sentTo: email }),
+      (e) => alive.current && setSignIn({ ...NO_SIGN_IN, error: errorMessage(t, e) }),
+    );
+  };
+  const submitCode = (email: string, code: string) => {
+    setSignIn({ ...NO_SIGN_IN, busy: true, sentTo: email });
+    const answer = api.signInWithCode(email, code);
     track(answer, true).catch(() => {});
     // Signed in, the form goes once the panel shows who (`track`); here only why not.
-    answer.then(
-      (next) => alive.current && !next.user && setSignIn({ busy: false, error: t("community.error.signedOut") }),
-      (e) => alive.current && setSignIn({ busy: false, error: errorMessage(t, e) }),
-    );
+    const failed = (error: string) => alive.current && setSignIn({ ...NO_SIGN_IN, sentTo: email, error });
+    answer.then((next) => !next.user && failed(t("community.error.signedOut")), (e) => failed(errorMessage(t, e)));
+  };
+  /** Asks whether the browser came back, until it did, failed, or the wait ends here. */
+  const waitForBrowser = () => {
+    const flow = ++browserFlow.current;
+    setSignIn({ ...NO_SIGN_IN, browser: true });
+    const current = () => alive.current && flow === browserFlow.current;
+    const look = () => {
+      if (!current()) return;
+      api.browserState().then(
+        (s) => {
+          if (!current()) return;
+          if (s.state === "waiting") browserTimer.current = setTimeout(look, BROWSER_LOOK_MS);
+          else if (s.state === "done") {
+            track(api.status(), true).then(
+              (next) => next && !next.user && current() && setSignIn({ ...NO_SIGN_IN, error: t("community.error.signedOut") }),
+              (e) => current() && setSignIn({ ...NO_SIGN_IN, error: errorMessage(t, e) }),
+            );
+          } else setSignIn({ ...NO_SIGN_IN, error: s.error ?? null });
+        },
+        (e) => current() && setSignIn({ ...NO_SIGN_IN, error: errorMessage(t, e) }),
+      );
+    };
+    browserTimer.current = setTimeout(look, BROWSER_LOOK_MS);
+  };
+  const startBrowser = (provider: Provider) => {
+    const flow = ++browserFlow.current;
+    setSignIn({ ...NO_SIGN_IN, browser: true });
+    api.browserSignIn(provider)
+      .then(({ url }) => api.open(url))
+      .then(
+        () => alive.current && flow === browserFlow.current && waitForBrowser(),
+        (e) => alive.current && flow === browserFlow.current && setSignIn({ ...NO_SIGN_IN, error: errorMessage(t, e) }),
+      );
+  };
+  const cancelSignIn = () => {
+    if (signIn.browser) {
+      browserFlow.current++;
+      clearTimeout(browserTimer.current);
+      api.cancelSignIn().catch(() => {});
+      setSignIn(NO_SIGN_IN);
+      return;
+    }
+    setSigningIn(false);
+    setSignIn(NO_SIGN_IN);
   };
 
   return (
@@ -163,15 +232,12 @@ export function CommunityPanel({ ctx, onDone }: PluginWindowProps) {
         <Headlines api={api} />
       ) : signingIn ? (
         <SignIn
-          api={api}
-          origin={status.origin}
-          busy={signIn.busy}
-          error={signIn.error}
-          onSubmit={submitSignIn}
-          onCancel={() => {
-            setSigningIn(false);
-            setSignIn({ busy: false, error: null });
-          }}
+          state={signIn}
+          email={status.email}
+          onBrowser={startBrowser}
+          onSendCode={sendCode}
+          onCode={submitCode}
+          onCancel={cancelSignIn}
         />
       ) : (
         <Chat

@@ -40,21 +40,35 @@ function plugin(user: Status["user"], on: Record<string, (args: Record<string, u
   const sent: Record<string, string>[] = [];
   const read: number[] = [];
   const opened: string[] = [];
-  const state = { user, community: "duolo", incoming: [] as Message[], latest: [] as Message[] };
+  const state = {
+    user, community: "duolo", email: null as string | null, incoming: [] as Message[], latest: [] as Message[],
+    browser: { state: "idle" } as { state: string; error?: string },
+  };
   state.latest = [
     message(1, "Welcome to Duolo's community 👋"),
     message(2, "Docs are at https://github.com/OtterMind/duolo, have a look."),
     message(3, "@Readmex what's new today?", { author: "sam", authorName: "Sam" }),
     message(4, "Three things stood out today: a new open model, an agent SDK and a coding benchmark.", { kind: "ai", author: null, authorName: "Readmex", replyTo: message(3, "").id }),
   ];
-  const status = () => ({ user: state.user, community: state.community, origin: "https://readmex.ai" });
+  const status = () => ({ user: state.user, community: state.community, origin: "https://readmex.ai", email: state.email });
   const answer = async (name: string, a: Record<string, unknown>): Promise<unknown> => {
     switch (name) {
       case "status":
         return status();
-      case "signIn":
+      case "sendCode":
+        state.email = String(a.email);
+        return null;
+      case "signInWithCode":
         state.user = person(String(a.email).split("@")[0]);
         return status();
+      case "browserSignIn":
+        state.browser = { state: "waiting" };
+        return { url: `https://readmex.ai/native-auth?platform=duolo&provider=${a.provider}` };
+      case "browserState":
+        return state.browser;
+      case "cancelSignIn":
+        state.browser = { state: "idle" };
+        return null;
       case "signOut":
         state.user = null;
         return status();
@@ -133,13 +147,21 @@ const lookNow = async () => {
   await settle();
 };
 const openSettings = () => userEvent.click(buttons(".community-head-actions button").find((b) => b.getAttribute("aria-expanded") !== null)!);
+const openSignIn = () =>
+  userEvent.click(buttons(".community-settings .btn").find((b) => b.textContent === "Sign in") ?? $<HTMLButtonElement>(".community-gate .btn")!);
+/** Signs in with a code mailed to `email`. */
 async function signIn(email: string) {
-  await userEvent.click(buttons(".community-settings .btn").find((b) => b.textContent === "Sign in") ?? $<HTMLButtonElement>(".community-gate .btn")!);
+  await openSignIn();
+  await userEvent.clear($("input[type=email]")!);
   await userEvent.type($("input[type=email]")!, email);
-  await userEvent.type($("input[type=password]")!, "secret");
   await userEvent.click($<HTMLButtonElement>(".community-signin button[type=submit]")!);
   await settle();
+  // Six digits sign in by themselves.
+  await userEvent.type($("input[autocomplete=one-time-code]")!, "123456");
+  await settle();
 }
+/** Waits for the panel to ask whether the browser came back. */
+const browserLook = () => act(() => new Promise((resolve) => setTimeout(resolve, 1100)));
 
 it("lets a guest read the group and asks them to sign in to write", async () => {
   const { ctx, opened } = plugin(null);
@@ -300,7 +322,7 @@ it("shows the sign-in again when marking read finds the session ended", async ()
 it("keeps a sign-in being answered while the headlines show", async () => {
   let release = () => {};
   const answered = new Promise<void>((resolve) => (release = resolve));
-  const fake = plugin(null, { signIn: () => answered.then(() => undefined) });
+  const fake = plugin(null, { signInWithCode: () => answered.then(() => undefined) });
   await show(fake.ctx);
   await settle();
   await signIn("bob@example.com");
@@ -458,7 +480,7 @@ it("drops a message sent once ReadmeX says where it is, when that is in the list
 it("shows a sign-in that ends after the panel closed and opened again", async () => {
   let release = () => {};
   const answered = new Promise<void>((resolve) => (release = resolve));
-  const fake = plugin(null, { signIn: () => answered.then(() => undefined) });
+  const fake = plugin(null, { signInWithCode: () => answered.then(() => undefined) });
   await show(fake.ctx);
   await settle();
   await signIn("bob@example.com");
@@ -476,7 +498,7 @@ it("shows a sign-in that ends after the panel closed and opened again", async ()
 it("shows a sign-in that ends after the community changed", async () => {
   let release = () => {};
   const answered = new Promise<void>((resolve) => (release = resolve));
-  const fake = plugin(null, { signIn: () => answered.then(() => undefined) });
+  const fake = plugin(null, { signInWithCode: () => answered.then(() => undefined) });
   await show(fake.ctx);
   await settle();
   await signIn("bob@example.com");
@@ -533,7 +555,7 @@ it("keeps what one account wrote from another with the same name", async () => {
       throw signedOut;
     },
     // That account was deleted, and someone else took the name.
-    signIn: () => {
+    signInWithCode: () => {
       fake.state.user = person("bob", "New user", "second");
       return { user: fake.state.user, community: "duolo", origin: "https://readmex.ai" };
     },
@@ -591,7 +613,7 @@ it("drops a message sent and deleted before it was seen", async () => {
 it("closes the sign-in form once someone is signed in, from an earlier panel's form", async () => {
   let release = () => {};
   const answered = new Promise<void>((resolve) => (release = resolve));
-  const fake = plugin(null, { signIn: (a) => (String(a.email).startsWith("bob") ? answered.then(() => undefined) : undefined) });
+  const fake = plugin(null, { signInWithCode: (a) => (String(a.email).startsWith("bob") ? answered.then(() => undefined) : undefined) });
   await show(fake.ctx);
   await settle();
   await signIn("bob@example.com");
@@ -662,7 +684,7 @@ it("doesn't keep the old community's draft when changing it fails after it was s
 
 it("shows who is signed in when a sign-in fails after the session was kept", async () => {
   const fake = plugin(null, {
-    signIn: (a) => {
+    signInWithCode: (a) => {
       fake.state.user = person(String(a.email).split("@")[0]);
       throw { code: "plain", message: "ReadmeX didn't answer in time" };
     },
@@ -672,5 +694,90 @@ it("shows who is signed in when a sign-in fails after the session was kept", asy
   await signIn("gus@example.com");
   await settle();
   expect($(".community-signin")).toBeNull();
+  expect($("textarea")).not.toBeNull();
+});
+
+it("fills in the last email, mails a code and signs in with it", async () => {
+  const fake = plugin(null, {
+    signInWithCode: (a) => {
+      if (a.code !== "246810") throw { code: "plain", message: "That code isn't right." };
+      return undefined;
+    },
+  });
+  fake.state.email = "hana@example.com";
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  expect($(".community-signin h3")?.textContent).toBe("Duolo community, powered by ReadmeX");
+  expect($<HTMLInputElement>("input[type=email]")!.value).toBe("hana@example.com");
+  expect($("input[type=password]")).toBeNull();
+  await userEvent.click($<HTMLButtonElement>(".community-signin button[type=submit]")!);
+  await settle();
+  expect($(".community-signin")?.textContent).toContain("Code sent to hana@example.com");
+  const code = () => $<HTMLInputElement>("input[autocomplete=one-time-code]")!;
+  await userEvent.type(code(), "13579x1");
+  await settle();
+  expect($(".community-error")?.textContent).toBe("That code isn't right.");
+  expect(code().value).toBe("");
+  await userEvent.type(code(), "246810");
+  await settle();
+  expect($(".community-signin")).toBeNull();
+  expect($("textarea")).not.toBeNull();
+});
+
+it("signs in with GitHub in the browser", async () => {
+  const fake = plugin(null);
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  await userEvent.click(buttons(".community-providers .btn").find((b) => b.textContent === "GitHub")!);
+  await settle();
+  expect(fake.opened).toEqual(["https://readmex.ai/native-auth?platform=duolo&provider=github"]);
+  expect($(".community-signin")?.textContent).toContain("Continue in your browser");
+  await browserLook();
+  expect($(".community-signin")).not.toBeNull();
+  // The browser comes back: the plugin kept the session.
+  fake.state.user = person("ivy", "Ivy");
+  fake.state.browser = { state: "done" };
+  await browserLook();
+  expect($(".community-signin")).toBeNull();
+  expect($("textarea")).not.toBeNull();
+});
+
+it("goes back to the choices when the browser sign-in is cancelled or fails", async () => {
+  const fake = plugin(null);
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  await userEvent.click(buttons(".community-providers .btn").find((b) => b.textContent === "Google")!);
+  await settle();
+  await userEvent.click(buttons(".community-signin .btn").find((b) => b.textContent === "Cancel")!);
+  await settle();
+  expect(fake.state.browser).toEqual({ state: "idle" });
+  expect($(".community-providers")).not.toBeNull();
+  await userEvent.click(buttons(".community-providers .btn").find((b) => b.textContent === "Google")!);
+  await settle();
+  fake.state.browser = { state: "failed", error: "Signing in in the browser wasn't finished. Try again." };
+  await browserLook();
+  expect($(".community-error")?.textContent).toBe("Signing in in the browser wasn't finished. Try again.");
+  expect($(".community-providers")).not.toBeNull();
+});
+
+it("keeps waiting on the browser after the panel closed and opened again", async () => {
+  const fake = plugin(null);
+  await show(fake.ctx);
+  await settle();
+  await openSignIn();
+  await userEvent.click(buttons(".community-providers .btn").find((b) => b.textContent === "GitHub")!);
+  await settle();
+  act(() => root?.unmount());
+  root = null;
+  document.body.innerHTML = "";
+  await show(fake.ctx);
+  await settle();
+  expect($(".community-signin")?.textContent).toContain("Continue in your browser");
+  fake.state.user = person("jo", "Jo");
+  fake.state.browser = { state: "done" };
+  await browserLook();
   expect($("textarea")).not.toBeNull();
 });

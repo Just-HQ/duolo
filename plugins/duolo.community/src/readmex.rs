@@ -44,7 +44,7 @@ pub enum Failure {
     SignedOut,
     /// No community by that name.
     NoCommunity,
-    /// ReadmeX's own code (`error.joinTheCommunityToChat`, `INVALID_EMAIL_OR_PASSWORD`) and its sentence, in
+    /// ReadmeX's own code (`error.joinTheCommunityToChat`, `INVALID_OTP`) and its sentence, in
     /// [`lang`].
     Refused { status: u16, code: String, text: String },
     /// ReadmeX couldn't be reached, or answered with something else than it should.
@@ -61,10 +61,9 @@ impl Failure {
             Self::SignedOut => duolo_core::t("community.error.signedOut"),
             Self::NoCommunity => duolo_core::t("community.error.noCommunity"),
             Self::Refused { status, code, text } => match (code.as_str(), *status) {
-                ("INVALID_EMAIL_OR_PASSWORD" | "INVALID_EMAIL" | "INVALID_PASSWORD", _) => {
-                    duolo_core::t("community.error.wrongPassword")
-                }
-                ("EMAIL_NOT_VERIFIED", _) => duolo_core::t("community.error.notVerified"),
+                ("INVALID_OTP", _) => duolo_core::t("community.error.wrongCode"),
+                ("OTP_EXPIRED" | "TOO_MANY_ATTEMPTS", _) => duolo_core::t("community.error.codeExpired"),
+                ("INVALID_EMAIL", _) => duolo_core::t("community.error.badEmail"),
                 ("error.joinTheCommunityToChat", _) => duolo_core::t("community.error.joinFirst"),
                 (_, 429) => duolo_core::t("community.error.tooMany"),
                 _ if text.is_empty() => duolo_core::tf("community.error.failed", &[("detail", &status)]),
@@ -265,12 +264,11 @@ mod tests {
         assert_eq!(refusal(404, &json!({"code": "error.communityNotFound", "error": "x"})), Failure::NoCommunity);
         assert_eq!(refusal(401, &json!({"code": "error.signIn"})), Failure::SignedOut);
         assert_eq!(refusal(401, &Value::Null), Failure::SignedOut);
-        let wrong = refusal(401, &json!({"code": "INVALID_EMAIL_OR_PASSWORD", "message": "Invalid"}));
-        assert_eq!(
-            wrong,
-            Failure::Refused { status: 401, code: "INVALID_EMAIL_OR_PASSWORD".into(), text: "Invalid".into() }
-        );
-        assert_eq!(wrong.message(), duolo_core::t("community.error.wrongPassword"));
+        let wrong = refusal(400, &json!({"code": "INVALID_OTP", "message": "Invalid OTP"}));
+        assert_eq!(wrong, Failure::Refused { status: 400, code: "INVALID_OTP".into(), text: "Invalid OTP".into() });
+        assert_eq!(wrong.message(), duolo_core::t("community.error.wrongCode"));
+        let expired = refusal(403, &json!({"code": "TOO_MANY_ATTEMPTS", "message": "Too many attempts"}));
+        assert_eq!(expired.message(), duolo_core::t("community.error.codeExpired"));
         let other = refusal(400, &json!({"code": "error.bodyTooLong", "error": "Too long"}));
         assert!(other.message().contains("Too long"));
     }

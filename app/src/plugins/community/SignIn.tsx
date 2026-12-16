@@ -1,69 +1,115 @@
 import { useEffect, useRef, useState } from "react";
+import { Github } from "lucide-react";
 import { useT } from "../../i18n";
-import type { CommunityApi } from "./api";
+import type { Provider } from "./api";
 
-/** Signing in with a ReadmeX account's email and password (ReadmeX's in-app email sign-in). Accounts made with
- *  GitHub or Google, and new ones, are sent to ReadmeX's site. The panel sends it (`onSubmit`) and keeps whether
- *  it is being answered (`busy`). */
-export function SignIn({ api, origin, busy, error, onSubmit, onCancel }: {
-  api: CommunityApi;
-  origin: string;
-  busy: boolean;
-  error: string | null;
-  onSubmit(email: string, password: string): void;
+/** What the panel keeps of a sign-in (the form goes while the headlines show): a request being answered (`busy`),
+ *  a sign-in waiting on the browser, the email a code went to, and why the last try failed. */
+export interface SignInState { busy: boolean; browser: boolean; sentTo: string | null; error: string | null }
+export const NO_SIGN_IN: SignInState = { busy: false, browser: false, sentTo: null, error: null };
+
+/** Signing in to ReadmeX: in the browser with GitHub or Google, or with a code ReadmeX mails. `email`: the one to
+ *  fill in, the last one used. */
+export function SignIn({ state, email: remembered, onBrowser, onSendCode, onCode, onCancel }: {
+  state: SignInState;
+  email: string | null;
+  onBrowser(provider: Provider): void;
+  onSendCode(email: string): void;
+  onCode(email: string, code: string): void;
   onCancel(): void;
 }) {
   const t = useT();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => first.current?.focus(), []);
+  const [email, setEmail] = useState(state.sentTo ?? remembered ?? "");
+  const [code, setCode] = useState("");
+  const emailInput = useRef<HTMLInputElement>(null);
+  const codeInput = useRef<HTMLInputElement>(null);
+  const { busy, browser, sentTo, error } = state;
+  /** The code goes with the email it was sent to; typing another one asks for a new code. */
+  const sent = sentTo !== null && sentTo === email.trim();
+  useEffect(() => {
+    if (sent) codeInput.current?.focus();
+    else if (!browser) emailInput.current?.focus();
+  }, [sent, browser]);
+  // A wrong code is typed again.
+  useEffect(() => {
+    if (error) setCode("");
+  }, [error]);
 
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim() || !password || busy) return;
-    onSubmit(email.trim(), password);
+  const send = () => {
+    if (!email.trim() || busy) return;
+    setCode("");
+    onSendCode(email.trim());
+  };
+  const typeCode = (value: string) => {
+    const digits = value.replace(/\D/g, "").slice(0, 6);
+    setCode(digits);
+    // Six digits are the whole code: signing in needs no more clicks.
+    if (digits.length === 6 && sent && sentTo && !busy) onCode(sentTo, digits);
   };
 
+  if (browser) {
+    return (
+      <div className="community-signin">
+        <h3>{t("community.byReadmex")}</h3>
+        <p className="dim">{t("community.inBrowser")}</p>
+        <div className="community-row">
+          <button type="button" className="btn" onClick={onCancel}>{t("common.cancel")}</button>
+        </div>
+      </div>
+    );
+  }
   return (
-    <form className="community-signin" onSubmit={submit}>
-      <h3>{t("community.signInTitle")}</h3>
-      <p className="dim">{t("community.signInWhy")}</p>
-      <input
-        ref={first}
-        className="text-input"
-        type="email"
-        autoComplete="email"
-        placeholder={t("community.email")}
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-      />
-      <input
-        className="text-input"
-        type="password"
-        autoComplete="current-password"
-        placeholder={t("community.password")}
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
+    <div className="community-signin">
+      <h3>{t("community.byReadmex")}</h3>
+      <div className="community-providers">
+        <button type="button" className="btn" disabled={busy} onClick={() => onBrowser("github")}>
+          <Github size={14} strokeWidth={1.75} />
+          GitHub
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={() => onBrowser("google")}>Google</button>
+      </div>
+      <div className="community-or dim">{t("community.or")}</div>
+      <form
+        className="community-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+      >
+        <input
+          ref={emailInput}
+          className="text-input"
+          type="email"
+          autoComplete="email"
+          placeholder={t("community.email")}
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <button type="submit" className={`btn ${sent ? "" : "primary"}`} disabled={busy || !email.trim()}>
+          {sent ? t("community.resend") : t("community.sendCode")}
+        </button>
+      </form>
+      {sent && (
+        <>
+          <p className="dim">{t("community.codeSent", { email: sentTo })}</p>
+          <input
+            ref={codeInput}
+            className="text-input community-code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            placeholder={t("community.code")}
+            value={code}
+            disabled={busy}
+            onChange={(e) => typeCode(e.target.value)}
+          />
+        </>
+      )}
+      {busy && sent && code.length === 6 && <p className="dim">{t("community.signingIn")}</p>}
       {error && <p className="community-error">{error}</p>}
       <div className="community-row">
-        <button type="submit" className="btn primary" disabled={busy || !email.trim() || !password}>
-          {busy ? t("community.signingIn") : t("community.signIn")}
-        </button>
         {/* Once asked, ReadmeX signs in whether or not the answer is still wanted: wait for it. */}
         <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t("common.cancel")}</button>
       </div>
-      <p className="community-note dim">
-        {t("community.noPassword")}{" "}
-        <button type="button" className="community-link" onClick={() => void api.open(`${origin}/settings`).catch(() => {})}>
-          {t("community.openSettings")}
-        </button>
-        {" · "}
-        <button type="button" className="community-link" onClick={() => void api.open(origin).catch(() => {})}>
-          {t("community.signUp")}
-        </button>
-      </p>
-    </form>
+    </div>
   );
 }

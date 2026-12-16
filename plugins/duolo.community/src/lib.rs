@@ -2,9 +2,13 @@
 //! (`app/src/plugins/community/`) is docked at the right of the main window and shows one community's group chat
 //! and ReadmeX's AI headlines; this side talks to ReadmeX ([`readmex`]) and keeps the sign-in: the session cookie
 //! in the system's credential store, never shown to the window. Every command is a job: it waits on the network.
+//!
+//! Signing in is with a code ReadmeX mails, or in the browser with GitHub or Google ([`browser`]): ReadmeX hands
+//! the session back to this computer only.
 
 pub const PLUGIN_ID: &str = "duolo.community";
 
+mod browser;
 mod readmex;
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -20,7 +24,11 @@ use serde_json::{json, Value};
 
 const COMMANDS: &[&str] = &[
     "status",
-    "signIn",
+    "sendCode",
+    "signInWithCode",
+    "browserSignIn",
+    "browserState",
+    "cancelSignIn",
     "signOut",
     "setCommunity",
     "room",
@@ -36,6 +44,8 @@ const COMMANDS: &[&str] = &[
 const DEFAULT_COMMUNITY: &str = "duolo";
 const SESSION_KEY: &str = "session";
 const COMMUNITY_KEY: &str = "community";
+/// The email last sent a code, filled in next time.
+const EMAIL_KEY: &str = "email";
 /// ReadmeX's chat messages are at most this long.
 const MAX_BODY_CHARS: usize = 4000;
 /// How many of ReadmeX's top stories the headlines show.
@@ -61,6 +71,8 @@ struct Shared {
     session: Mutex<Session>,
     /// The session's generation, the picture's id, and `(mime, bytes)`: the window asks for a picture part by part.
     picture: Mutex<Option<(u64, String, Picture)>>,
+    /// The sign-in in the browser.
+    browser: Mutex<browser::Flow>,
 }
 
 /// A picture's mime type and bytes.
@@ -97,7 +109,7 @@ impl NativePlugin for Community {
         let args = params.args.first().cloned().unwrap_or_else(|| "{}".into());
         Some(Box::new(move || {
             let args: Value = serde_json::from_str(&args).map_err(|e| invalid(e.to_string()))?;
-            shared.run(&command, &args)
+            Shared::run(&shared, &command, &args)
         }))
     }
 }
@@ -115,12 +127,19 @@ impl Shared {
         self.host.get().ok_or_else(|| PluginError::new(ErrorCode::Busy, "not started"))
     }
 
-    fn run(&self, command: &str, args: &Value) -> Result<Value, PluginError> {
+    fn run(self: &Arc<Self>, command: &str, args: &Value) -> Result<Value, PluginError> {
         let text = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or_default().trim().to_string();
         let seq = |name: &str| args.get(name).and_then(Value::as_u64);
         match command {
             "status" => self.status(),
-            "signIn" => self.sign_in(&text("email"), args.get("password").and_then(Value::as_str).unwrap_or_default()),
+            "sendCode" => self.send_code(&text("email")),
+            "signInWithCode" => self.sign_in_with_code(&text("email"), &text("code")),
+            "browserSignIn" => browser::start(self, &text("provider")),
+            "browserState" => Ok(self.browser.lock().unwrap_or_else(|p| p.into_inner()).state()),
+            "cancelSignIn" => {
+                self.browser.lock().unwrap_or_else(|p| p.into_inner()).cancel();
+                Ok(Value::Null)
+            }
             "signOut" => self.sign_out(),
             "setCommunity" => self.set_community(&text("community")),
             "room" => self.room(),
@@ -195,11 +214,14 @@ impl Shared {
         }
     }
 
-    /// `{ user, community, origin }`: who is signed in (`null` for no one), the community shown, ReadmeX's site.
+    /// `{ user, community, origin, email }`: who is signed in (`null` for no one), the community shown, ReadmeX's
+    /// site, and the email last sent a code (`null` for none).
     fn status(&self) -> Result<Value, PluginError> {
         let community = self.community()?;
         let user = if self.jar()?.1.is_empty() { Value::Null } else { self.user()? };
-        Ok(json!({ "user": user, "community": community, "origin": readmex::ORIGIN }))
+        let email: StorageValue = self.host()?.call_as(method::STORAGE_GET, StorageKey { key: EMAIL_KEY.into() })?;
+        let email = email.value.as_str().filter(|e| valid_email(e)).map(str::to_string);
+        Ok(json!({ "user": user, "community": community, "origin": readmex::ORIGIN, "email": email }))
     }
 
     /// The signed-in user as the window shows them; `null`, and the session forgotten, when ReadmeX doesn't know
@@ -227,31 +249,50 @@ impl Shared {
         }))
     }
 
-    fn sign_in(&self, email: &str, password: &str) -> Result<Value, PluginError> {
-        if email.is_empty() || password.is_empty() {
-            return Err(invalid("no email or password"));
+    /// ReadmeX mails a sign-in code to `email`, when it has an account with it (it answers the same either way).
+    /// The email is kept to fill in next time.
+    fn send_code(&self, email: &str) -> Result<Value, PluginError> {
+        if !valid_email(email) {
+            return Err(PluginError::new(ErrorCode::CommandFailed, duolo_core::t("community.error.badEmail")));
         }
-        // A fresh session: whatever was kept before is dropped.
-        let generation = self.store(None, Jar::default())?;
-        let body = json!({ "email": email, "password": password, "rememberMe": true });
+        let params = StorageSetParams { key: EMAIL_KEY.into(), value: json!(email) };
+        self.host()?.call_as::<Value>(method::STORAGE_SET, params)?;
+        let body = json!({ "action": "sendSignInCode", "email": email });
+        readmex::request(Method::Post, "/api/auth/native/email", Some(&body), &Jar::default()).map_err(failed)?;
+        Ok(Value::Null)
+    }
+
+    fn sign_in_with_code(&self, email: &str, code: &str) -> Result<Value, PluginError> {
+        if !valid_email(email) || code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid("no email or code"));
+        }
+        let body = json!({ "action": "signInWithCode", "email": email, "otp": code });
         let answer =
-            readmex::request(Method::Post, "/api/auth/sign-in/email", Some(&body), &Jar::default()).map_err(failed)?;
+            readmex::request(Method::Post, "/api/auth/native/email", Some(&body), &Jar::default()).map_err(failed)?;
+        let status = self.begin(&answer.set_cookies)?;
+        // Signed in: a sign-in still waiting in the browser isn't wanted.
+        self.browser.lock().unwrap_or_else(|p| p.into_inner()).cancel();
+        Ok(status)
+    }
+
+    /// Keeps the session ReadmeX set as a new one, in place of whatever was kept, and returns the status. Not kept
+    /// when who signed in can't be told: the window would show no one while the session is used.
+    fn begin(&self, set_cookies: &[String]) -> Result<Value, PluginError> {
         let mut jar = Jar::default();
-        for cookie in &answer.set_cookies {
+        for cookie in set_cookies {
             jar.set(cookie);
         }
         if jar.is_empty() {
             return Err(failed(Failure::Network("no session in the answer".into())));
         }
-        // Not kept when the user signed out or in again meanwhile, nor when who signed in can't be told: the
-        // window would show no one while the session is used.
-        self.store(Some(generation), jar)?;
+        let generation = self.store(None, jar)?;
         self.status().inspect_err(|_| {
             let _ = self.store(Some(generation), Jar::default());
         })
     }
 
     fn sign_out(&self) -> Result<Value, PluginError> {
+        self.browser.lock().unwrap_or_else(|p| p.into_inner()).cancel();
         if !self.jar()?.1.is_empty() {
             // Ended on ReadmeX too, when it can be reached; forgotten here either way.
             let _ = self.call(Method::Post, "/api/auth/sign-out", Some(&json!({})));
@@ -392,6 +433,13 @@ fn valid_slug(slug: &str) -> bool {
         && slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
+/// Looks like an email address: ReadmeX checks it properly.
+fn valid_email(email: &str) -> bool {
+    (3..=320).contains(&email.len())
+        && email.split_once('@').is_some_and(|(name, domain)| !name.is_empty() && domain.contains('.'))
+        && !email.chars().any(char::is_whitespace)
+}
+
 /// ReadmeX's ids, which go into paths: checked to be just that.
 fn uuid(text: &str) -> Result<String, PluginError> {
     let ok = text.len() == 36
@@ -501,7 +549,7 @@ fn headlines(page: &Value) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use duolo_plugin_api::protocol::MAX_MESSAGE_BYTES;
     use std::collections::HashMap;
@@ -536,10 +584,29 @@ mod tests {
         }
     }
 
-    fn plugin() -> Shared {
-        let shared = Shared::default();
+    pub(crate) fn plugin() -> Arc<Shared> {
+        let shared = Arc::new(Shared::default());
         let _ = shared.host.set(Arc::new(FakeHost::default()));
         shared
+    }
+
+    #[test]
+    fn the_last_email_is_filled_in() {
+        let shared = plugin();
+        assert!(shared.run("status", &json!({})).unwrap()["email"].is_null());
+        // Not an email: nothing is sent, nor kept.
+        let bad = shared.run("sendCode", &json!({ "email": "ada" })).unwrap_err();
+        assert_eq!(bad.message, duolo_core::t("community.error.badEmail"));
+        assert!(shared.run("status", &json!({})).unwrap()["email"].is_null());
+        let params = StorageSetParams { key: EMAIL_KEY.into(), value: json!("ada@example.com") };
+        shared.host().unwrap().call_as::<Value>(method::STORAGE_SET, params).unwrap();
+        assert_eq!(shared.run("status", &json!({})).unwrap()["email"], "ada@example.com");
+        // A code is six digits.
+        for code in ["12345", "1234567", "12345a", ""] {
+            assert!(shared.run("signInWithCode", &json!({ "email": "ada@example.com", "code": code })).is_err());
+        }
+        assert!(valid_email("a.b+c@mail.example.org"));
+        assert!(!valid_email("a b@example.com") && !valid_email("@example.com") && !valid_email("ada@local"));
     }
 
     #[test]
@@ -575,8 +642,10 @@ mod tests {
         shared.run("setCommunity", &json!({ "community": "no_such_community_xyz" })).unwrap();
         let missing = shared.run("room", &json!({})).unwrap_err();
         assert_eq!(missing.message, duolo_core::t("community.error.noCommunity"));
-        let wrong = shared.run("signIn", &json!({ "email": "nobody@example.invalid", "password": "not-the-password" }));
-        assert_eq!(wrong.unwrap_err().message, duolo_core::t("community.error.wrongPassword"));
+        // An unknown email gets a code like any other (none is sent), and no code signs it in.
+        shared.run("sendCode", &json!({ "email": "nobody@example.invalid" })).unwrap();
+        let wrong = shared.run("signInWithCode", &json!({ "email": "nobody@example.invalid", "code": "000000" }));
+        assert_eq!(wrong.unwrap_err().message, duolo_core::t("community.error.wrongCode"));
     }
 
     #[test]

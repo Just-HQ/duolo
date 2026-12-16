@@ -236,6 +236,8 @@
   "access.diskHint": "Periksa akses disk penuh Duolo di Pengaturan Sistem. Disarankan untuk proyek yang dilindungi. Ini juga memberi akses ke file pribadi dan data aplikasi lain.",
   "access.files": "File dan Folder",
   "access.microphone": "Mikrofon",
+  "access.accessibility": "Aksesibilitas",
+  "access.accessibilityHint": "Memungkinkan agen yang Anda jalankan mengendalikan aplikasi lain untuk Anda, misalnya mengeklik aplikasi Anda untuk mengujinya.",
   "access.camera": "Kamera",
   "access.off": "Nonaktif",
   "access.alerts": "Dapatkan pemberitahuan saat tugas memerlukan perhatian Anda atau selesai.",

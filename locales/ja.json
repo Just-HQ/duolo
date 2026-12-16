@@ -236,6 +236,8 @@
   "access.diskHint": "システム設定で Duolo のフルディスクアクセスを確認してください。保護されたプロジェクトでは有効にすることをおすすめします。個人ファイルやほかのアプリのデータにもアクセスできるようになります。",
   "access.files": "ファイルとフォルダ",
   "access.microphone": "マイク",
+  "access.accessibility": "アクセシビリティ",
+  "access.accessibilityHint": "実行中のエージェントがほかのアプリを操作できるようになります。たとえば、あなたのアプリをクリックして画面をテストできます。",
   "access.camera": "カメラ",
   "access.off": "オフ",
   "access.alerts": "タスクに対応が必要なときや完了したときに通知します。",

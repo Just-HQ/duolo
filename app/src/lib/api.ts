@@ -1186,7 +1186,7 @@ export interface VoiceKeyStatus {
   shortcut: string;
 }
 
-export type SettingsPane = "disk" | "files" | "microphone" | "speech" | "sound" | "notifications";
+export type SettingsPane = "disk" | "files" | "microphone" | "accessibility" | "speech" | "sound" | "notifications";
 
 /** 系统通知的开关（设置 → 通用），和 `commands.rs` 的 `NotificationSettings` 一致。 */
 export interface NotificationPrefs {
@@ -1200,6 +1200,8 @@ export interface NotificationSettings extends NotificationPrefs {
   /** 系统的通知权限；`unknown` 是这个系统上查不到。 */
   permission: "granted" | "denied" | "notDetermined" | "unknown";
   microphone: NotificationSettings["permission"];
+  /** Whether Duolo, and the agents it runs, may control other apps (macOS Accessibility). */
+  accessibility: NotificationSettings["permission"];
 }
 
 export interface VoiceResult {
@@ -1464,7 +1466,7 @@ export const api = {
   voiceKeyStatus: () => invoke<VoiceKeyStatus>("voice_key_status"),
   openSystemSettings: (pane: SettingsPane) => invoke<void>("open_system_settings", { pane }),
   pathReadable: (path: string) => invokeLocal<boolean>("path_readable", { path }),
-  requestSystemPermission: (pane: "microphone" | "notifications") =>
+  requestSystemPermission: (pane: "microphone" | "notifications" | "accessibility") =>
     invoke<NotificationSettings["permission"]>("request_system_permission", { pane }),
   notificationSettings: () => invoke<NotificationSettings>("notification_settings"),
   setNotificationSettings: (prefs: NotificationPrefs) => invoke<void>("set_notification_settings", { prefs }),

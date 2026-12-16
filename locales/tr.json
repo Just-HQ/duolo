@@ -236,6 +236,8 @@
   "access.diskHint": "Sistem Ayarları’nda Duolo’nun tam disk erişimini kontrol edin. Korunan projeler için önerilir. Kişisel dosyalara ve diğer uygulamaların verilerine de erişim sağlar.",
   "access.files": "Dosyalar ve Klasörler",
   "access.microphone": "Mikrofon",
+  "access.accessibility": "Erişilebilirlik",
+  "access.accessibilityHint": "Çalıştırdığın ajanların diğer uygulamaları senin yerine kullanmasını sağlar; örneğin uygulamanı tıklayarak test edebilirler.",
   "access.camera": "Kamera",
   "access.off": "Kapalı",
   "access.alerts": "Görev ilginizi gerektirdiğinde veya tamamlandığında bildirim alın.",

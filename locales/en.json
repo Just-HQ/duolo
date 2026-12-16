@@ -236,6 +236,8 @@
   "access.diskHint": "Check Full Disk Access for Duolo in System Settings. Recommended for protected projects. It also allows access to private files and other apps’ data.",
   "access.files": "Files and Folders",
   "access.microphone": "Microphone",
+  "access.accessibility": "Accessibility",
+  "access.accessibilityHint": "Lets the agents you run control other apps for you, such as clicking through your app to test it.",
   "access.camera": "Camera",
   "access.off": "Off",
   "access.alerts": "Get notified when a task needs you or finishes.",

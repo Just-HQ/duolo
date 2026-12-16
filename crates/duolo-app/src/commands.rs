@@ -1267,6 +1267,7 @@ pub async fn request_system_permission(pane: String) -> Res<&'static str> {
     let permission = tauri::async_runtime::spawn_blocking(move || match pane.as_str() {
         "microphone" => crate::platform::microphone_permission(true),
         "notifications" => crate::platform::request_notification_permission(),
+        "accessibility" => crate::platform::accessibility_permission(true),
         _ => crate::platform::SystemPermission::Unknown,
     })
     .await
@@ -1664,6 +1665,7 @@ pub struct NotificationSettings {
     /// `granted`、`denied`、`notDetermined` 或 `unknown`（这个系统上查不到）。
     permission: &'static str,
     microphone: &'static str,
+    accessibility: &'static str,
 }
 
 #[tauri::command]
@@ -1677,6 +1679,7 @@ pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> 
         prefs,
         permission: permission.code(),
         microphone: crate::platform::microphone_permission(false).code(),
+        accessibility: crate::platform::accessibility_permission(false).code(),
     })
 }
 

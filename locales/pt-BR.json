@@ -236,6 +236,8 @@
   "access.diskHint": "Verifique o acesso total ao disco do Duolo nos Ajustes do Sistema. Recomendado para projetos protegidos, ele também permite acessar arquivos privados e dados de outros apps.",
   "access.files": "Arquivos e Pastas",
   "access.microphone": "Microfone",
+  "access.accessibility": "Acessibilidade",
+  "access.accessibilityHint": "Permite que os agentes que você executa controlem outros apps por você, por exemplo, clicando no seu app para testá-lo.",
   "access.camera": "Câmera",
   "access.off": "Desativado",
   "access.alerts": "Receba um aviso quando uma tarefa precisar de você ou terminar.",

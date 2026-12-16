@@ -236,6 +236,8 @@
   "access.diskHint": "Kiểm tra quyền truy cập toàn bộ ổ đĩa của Duolo trong Cài đặt hệ thống. Nên bật cho dự án được bảo vệ. Quyền này cũng cho phép truy cập tệp riêng tư và dữ liệu của ứng dụng khác.",
   "access.files": "Tệp và thư mục",
   "access.microphone": "Micrô",
+  "access.accessibility": "Trợ năng",
+  "access.accessibilityHint": "Cho phép các agent bạn chạy điều khiển ứng dụng khác thay bạn, ví dụ bấm qua ứng dụng của bạn để kiểm thử.",
   "access.camera": "Camera",
   "access.off": "Đã tắt",
   "access.alerts": "Nhận thông báo khi tác vụ cần bạn xử lý hoặc đã hoàn tất.",

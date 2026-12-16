@@ -236,6 +236,8 @@
   "access.diskHint": "請在系統設定中確認 Duolo 的完整磁碟取用權限。處理受保護的專案時建議開啟。此權限也允許存取私人檔案和其他 App 的資料。",
   "access.files": "檔案與檔案夾",
   "access.microphone": "麥克風",
+  "access.accessibility": "輔助使用",
+  "access.accessibilityHint": "讓你執行的 Agent 能替你操作其他 App，例如點開你的 App 測試介面。",
   "access.camera": "相機",
   "access.off": "未開啟",
   "access.alerts": "工作需要你處理或完成時通知你。",

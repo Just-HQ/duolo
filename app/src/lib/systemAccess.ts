@@ -26,7 +26,8 @@ export function needsNotificationReminder(settings: NotificationSettings) {
 export function accessPanes(mac: boolean, prompt: AccessPrompt): AccessPane[] {
   if (prompt === "microphone" || prompt === "notifications") return [prompt];
   const files: AccessPane[] = mac ? ["disk", "files"] : [];
-  return prompt === "intro" ? [...files, "notifications", "microphone"] : files;
+  const control: AccessPane[] = mac ? ["accessibility"] : [];
+  return prompt === "intro" ? [...files, "notifications", "microphone", ...control] : files;
 }
 
 // Keep the guide usable even if the webview cannot persist preferences.

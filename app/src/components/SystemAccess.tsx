@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Folder, HardDrive, Mic } from "lucide-react";
+import { Accessibility, Bell, Folder, HardDrive, Mic } from "lucide-react";
 
 import { useT } from "../i18n";
 import { api, type NotificationSettings } from "../lib/api";
@@ -22,7 +22,14 @@ const entries = {
   files: [Folder, "access.files", "macos.appDataUsage"],
   notifications: [Bell, "settings.notifications", "access.alerts"],
   microphone: [Mic, "access.microphone", "macos.microphoneUsage"],
+  accessibility: [Accessibility, "access.accessibility", "access.accessibilityHint"],
 } as const;
+
+/** The permissions the OS reports, and Duolo can ask for itself. */
+function statusOf(settings: NotificationSettings | undefined, pane: AccessPane) {
+  if (pane === "notifications") return settings?.permission;
+  return pane === "microphone" || pane === "accessibility" ? settings?.[pane] : undefined;
+}
 
 interface Props {
   onError(err: unknown): void;
@@ -85,7 +92,7 @@ export function AccessRows({ prompt = "intro", onError, onInitialSettings, acces
   const manage = async (pane: AccessPane, request: boolean) => {
     setBusy(pane);
     try {
-      if (request && (pane === "notifications" || pane === "microphone")) {
+      if (request && (pane === "notifications" || pane === "microphone" || pane === "accessibility")) {
         await api.requestSystemPermission(pane);
         await refresh();
       } else {
@@ -103,7 +110,7 @@ export function AccessRows({ prompt = "intro", onError, onInitialSettings, acces
     <div className="settings-card access-rows">
       {accessPanes(isMac, prompt).map((pane) => {
         const [Icon, title, hint] = entries[pane];
-        const status = pane === "notifications" ? settings?.permission : pane === "microphone" ? settings?.microphone : undefined;
+        const status = statusOf(settings, pane);
         const request = permissionAction(status) === "request";
         return (
           <div className="settings-row" key={pane}>
@@ -127,7 +134,7 @@ export function AccessRows({ prompt = "intro", onError, onInitialSettings, acces
             <button
               aria-describedby={`access-${pane}`}
               className={pane === "disk" || request ? "btn primary small" : "btn small"}
-              disabled={!!busy || (isMac && !failed && !settings && (pane === "notifications" || pane === "microphone"))}
+              disabled={!!busy || (isMac && !failed && !settings && pane !== "disk" && pane !== "files")}
               onClick={() => void manage(pane, request)}>
               {t(busy === pane ? "common.pleaseWait" : request ? "settings.notifyTurnOn" : "voice.openSettings")}
             </button>

@@ -236,6 +236,8 @@
   "access.diskHint": "Prüfe den Festplattenvollzugriff für Duolo in den Systemeinstellungen. Er wird für geschützte Projekte empfohlen und erlaubt auch den Zugriff auf private Dateien und Daten anderer Apps.",
   "access.files": "Dateien und Ordner",
   "access.microphone": "Mikrofon",
+  "access.accessibility": "Bedienungshilfen",
+  "access.accessibilityHint": "Erlaubt den Agenten, die du ausführst, andere Apps für dich zu bedienen, etwa um deine App durchzuklicken und zu testen.",
   "access.camera": "Kamera",
   "access.off": "Aus",
   "access.alerts": "Erhalte eine Nachricht, wenn eine Aufgabe deine Aufmerksamkeit braucht oder fertig ist.",

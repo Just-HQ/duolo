@@ -236,6 +236,8 @@
   "access.diskHint": "Controlla l’accesso completo al disco di Duolo in Impostazioni di Sistema. Consigliato per i progetti protetti, consente anche di accedere ai file privati e ai dati delle altre app.",
   "access.files": "File e cartelle",
   "access.microphone": "Microfono",
+  "access.accessibility": "Accessibilità",
+  "access.accessibilityHint": "Consente agli agenti che avvii di controllare altre app per te, ad esempio per cliccare nella tua app e testarla.",
   "access.camera": "Fotocamera",
   "access.off": "Disattivato",
   "access.alerts": "Ricevi avvisi quando un’attività richiede la tua attenzione o termina.",

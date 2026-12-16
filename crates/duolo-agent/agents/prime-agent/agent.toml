@@ -1,0 +1,18 @@
+# Prime Intellect's Prime Agent (`prime-agent`).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "prime-agent"
+name = "Prime Agent"
+command = "prime-agent"
+
+[install]
+default = "curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh"
+
+[start]
+prompt = "argument"
+# Everything after it is a message, not a subcommand or option.
+separator = "--"

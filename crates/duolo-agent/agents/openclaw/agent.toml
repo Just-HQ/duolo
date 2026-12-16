@@ -1,0 +1,20 @@
+# OpenClaw (`openclaw tui`), its terminal UI connected to its own gateway.
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# Checked against 2026.3.2 (`openclaw tui --help`).
+schema = 1
+id = "openclaw"
+name = "OpenClaw"
+command = "openclaw"
+icon_color = "#ff5a4f"
+
+[install]
+default = "npm install -g openclaw@latest"
+npm = "openclaw"
+
+[start]
+args = ["tui"]
+# Sent once it is connected.
+prompt = "flag"
+prompt_flag = "--message="

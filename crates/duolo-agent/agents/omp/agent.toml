@@ -1,0 +1,19 @@
+# oh-my-pi (`omp`), built on Pi.
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "omp"
+name = "oh-my-pi"
+command = "omp"
+
+[install]
+default = "npm install -g @oh-my-pi/pi-coding-agent"
+update_args = ["update"]
+npm = "@oh-my-pi/pi-coding-agent"
+
+[start]
+prompt = "argument"
+separator = "--"

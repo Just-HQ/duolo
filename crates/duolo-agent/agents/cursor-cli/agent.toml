@@ -1,0 +1,35 @@
+# Cursor's CLI (`cursor-agent`, also installed as `agent`).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# Checked against 2026.12.04 (`cursor-agent --help`, signed out).
+#
+# No resume_args: where it keeps chats (and so whether --continue is per folder) has not been seen yet.
+schema = 1
+id = "cursor-cli"
+name = "Cursor CLI"
+command = "cursor-agent"
+
+[install]
+default = "curl https://cursor.com/install -fsS | bash"
+windows = "irm 'https://cursor.com/install?win32=true' | iex"
+bin_dirs = ["~/.local/bin"]
+update_args = ["update"]
+
+[account]
+login_args = ["login"]
+
+[start]
+# Trusts the task's folder instead of asking first (the question would take the first message).
+always_args = ["--trust"]
+prompt = "argument"
+separator = "--"
+resume_session_args = ["--resume", "{session}"]
+# Plan mode: read-only, proposes instead of editing.
+review_args = ["--plan"]
+
+[permissions]
+# A server classifier runs safe tool calls and asks for the rest.
+auto = ["--auto-review"]
+full = ["--yolo"]
+flags = ["--force", "-f"]

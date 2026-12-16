@@ -1,0 +1,25 @@
+# Augment's CLI (`auggie`).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# Checked against 1.2.3 (`auggie --help`, `auggie auth status`, signed out).
+schema = 1
+id = "auggie"
+name = "Auggie"
+command = "auggie"
+icon_color = "#4b8ef1"
+
+[install]
+default = "npm install -g @augmentcode/auggie"
+update_args = ["upgrade"]
+npm = "@augmentcode/auggie"
+
+[account]
+status_args = ["auth", "status"]
+login_args = ["auth", "login"]
+
+[start]
+prompt = "paste"
+# The previous session of this workspace (the git root it detects, which is the task's worktree).
+resume_args = ["--continue"]
+instructions_args = ["--append-system-prompt", "{instructions}"]

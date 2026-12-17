@@ -23,7 +23,7 @@ function modelName(m: ModelInfo) {
  * The agent's models with an account (`account` null: the one chosen for the agent), as cached; looked up again in the
  * background when that may be out of date. `listed` false: none are looked up (a remote host's project).
  */
-function useModels(agent: string, account: string | null, listed: boolean) {
+function useModels(agent: string, account: string | null, listed: boolean, onAutoAccount?: (id: string | null) => void) {
   const [models, setModels] = useState<AgentModels | null>(null);
   const [loading, setLoading] = useState(false);
   const asked = useRef(0);
@@ -34,11 +34,16 @@ function useModels(agent: string, account: string | null, listed: boolean) {
       .agentModels(agent, account, refresh)
       .then((found) => {
         if (request !== asked.current) return;
+        if (account === null) onAutoAccount?.(found.account);
         setModels(found);
         if (refresh === "never" && found.stale) void load("stale");
         else setLoading(false);
       })
-      .catch(() => request === asked.current && setLoading(false));
+      .catch(() => {
+        if (request !== asked.current) return;
+        if (refresh === "never" && account === null) onAutoAccount?.(null);
+        setLoading(false);
+      });
   };
   useEffect(() => {
     setModels(null);
@@ -70,17 +75,14 @@ export function ModelMenu({
   surface: Surface;
   listed: boolean;
   signedOut?: boolean;
-  onAutoAccount?(id: string): void;
+  onAutoAccount?(id: string | null): void;
   value: ModelChoice | null;
   onPick(model: ModelChoice | null): void;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const { models, loading, refresh } = useModels(agent, account, listed);
-  useEffect(() => {
-    if (models && account === null) onAutoAccount?.(models.account);
-  }, [models, account, onAutoAccount]);
+  const { models, loading, refresh } = useModels(agent, account, listed, onAutoAccount);
   const list = models && (surface === "chat" || models.terminal) ? models.models : [];
   // A refreshed catalog may be partial. Only a change to an incompatible mode invalidates a pick.
   useEffect(() => {

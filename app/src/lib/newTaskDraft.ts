@@ -1,6 +1,35 @@
 // Fallback for a fresh window. A temporary dismissal keeps the full form and its attachments mounted.
 // Only the latest text and its linked issue are written to local storage.
-import type { IssueDraft } from "./api";
+import type { IssueDraft, NewTaskOptions, Project } from "./api";
+import { writerOf } from "./format";
+
+/** An empty prompt does not make a task with pinned launch settings interchangeable with a fresh one. */
+export function reusableTask(project: Project | undefined, prompt: string, opts: NewTaskOptions) {
+  if (!project || prompt || opts.images?.length || opts.issue || opts.base || opts.branch ||
+      opts.model || opts.account != null || opts.permission) return;
+  const norm = (path: string) => path.replace(/\\/g, "/");
+  return project.tasks.find((task) => {
+    if (!task.untitled || task.model || task.account != null || task.permission) return false;
+    const repo = task.repo ? `${project.root}/${task.repo}` : project.root;
+    const writer = writerOf(task);
+    return (!opts.repo || norm(opts.repo) === norm(repo)) &&
+      (!opts.writer || writer?.kind === opts.writer) &&
+      (!opts.surface || writer?.surface === opts.surface);
+  });
+}
+
+export interface TaskPanelState {
+  project: string;
+  root: string;
+  visible: boolean;
+  key: number;
+}
+
+/** Apply a completed project addition only to the draft that requested it, preserving its React key. */
+export function selectAddedProject(panel: TaskPanelState | null, key: number, project: Project) {
+  if (!panel?.visible || panel.key !== key) return panel;
+  return { ...panel, project: project.id, root: project.root };
+}
 
 export interface NewTaskDraft {
   /** The project it's for (`newTaskDraftKey`). */

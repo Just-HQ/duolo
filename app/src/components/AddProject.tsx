@@ -44,6 +44,8 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
   };
 
   if (!visible) return null;
+  // The welcome page may remount while a clone is still running. Keep its cancel action reachable.
+  const activeMode = adder.cloning ? "clone" : mode;
   const form = (
     <div
       ref={formRef}
@@ -53,7 +55,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
           if (e.key === "Enter") e.preventDefault();
           return;
         }
-        if (!onClose && e.key === "Escape" && mode !== "list") {
+        if (!onClose && !adder.busy && e.key === "Escape" && mode !== "list") {
           e.stopPropagation();
           setMode("list");
         }
@@ -83,9 +85,9 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
           <span>{t("addProject.open")}</span>
         </button>
         <button
-          className={`add-option ${mode === "create" ? "is-active" : ""}`}
+          className={`add-option ${activeMode === "create" ? "is-active" : ""}`}
           disabled={adder.busy}
-          onClick={() => setMode(mode === "create" ? "list" : "create")}
+          onClick={() => setMode(activeMode === "create" ? "list" : "create")}
         >
           <FolderPlus {...ICON} />
           <span>{t("addProject.create")}</span>
@@ -93,9 +95,9 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
         {/* Cloning shows its progress from this computer; on a remote host, use New Folder and git there. */}
         {!adder.host && (
           <button
-            className={`add-option ${mode === "clone" ? "is-active" : ""}`}
+            className={`add-option ${activeMode === "clone" ? "is-active" : ""}`}
             disabled={adder.busy}
-            onClick={() => setMode(mode === "clone" ? "list" : "clone")}
+            onClick={() => setMode(activeMode === "clone" ? "list" : "clone")}
           >
             <Github {...ICON} />
             <span>{t("addProject.clone")}</span>
@@ -103,7 +105,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
         )}
       </div>
 
-      {mode === "create" && (
+      {activeMode === "create" && (
         <CreateFolder
           adder={adder}
           name={name}
@@ -113,8 +115,8 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
           onDone={done}
         />
       )}
-      {mode === "clone" && !adder.host && <CloneRepo adder={adder} url={url} setUrl={setUrl} onDone={done} />}
-      {mode === "list" && adder.repos.length > 0 && (
+      {activeMode === "clone" && !adder.host && <CloneRepo adder={adder} url={url} setUrl={setUrl} onDone={done} />}
+      {activeMode === "list" && adder.repos.length > 0 && (
         <div className="repo-list">
           <div className="repo-list-head">{t("addProject.found")}</div>
           {adder.repos.slice(0, 6).map((r) => (

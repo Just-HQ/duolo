@@ -194,6 +194,9 @@ pub struct TaskView {
     /// The account chosen for this task's writer ([`AccountView::id`]): only it is used. None: the one chosen for the
     /// agent, switching when one runs out.
     pub account: Option<String>,
+    /// A launch override, even on an untitled task that has not received its first prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The writer was last started without the model chosen for the task, on its own default (said at the top of the
     /// task, until closed).
     pub model_note: Option<ModelNoteView>,
@@ -1242,6 +1245,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .map(|f| FreshSessionView { seq: f.seq, tokens: f.tokens, window: f.window }),
         account_note,
         account: engine.chosen_task_account(task.id),
+        model: task.model.as_ref().map(|model| model.id.clone()),
         model_note: digest.model_unavailable.as_ref().and_then(|(seq, agent, model)| {
             let agent = task.agent(*agent).filter(|a| a.role == AgentRole::Writer)?;
             Some(ModelNoteView { seq: *seq, agent: agent.kind.0.clone(), model: model.clone() })
@@ -1766,6 +1770,22 @@ mod tests {
         };
         assert_eq!(view.state, TaskState::NeedsYou);
         assert_eq!(view.agents[0].logins[0].id, "pi_terminal_login");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn an_untitled_task_exposes_its_model_before_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::open(duolo_core::Paths::at(dir.path().join("home"))).unwrap();
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let project = engine.add_project(&folder).unwrap();
+        let opts = duolo_engine::TaskOptions { model: Some("custom".into()), ..Default::default() };
+        let id = engine.create_task_with(&project, "", &opts).unwrap();
+        let view =
+            snapshot(&mut engine, false).projects.into_iter().flat_map(|p| p.tasks).find(|t| t.id == id.0).unwrap();
+        assert!(view.untitled);
+        assert_eq!(view.model.as_deref(), Some("custom"));
         engine.shutdown();
     }
 

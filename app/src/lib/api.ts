@@ -153,6 +153,8 @@ export interface Task {
   accountNote: AccountNote | null;
   /** The account chosen for this task's writer (`AgentAccount.id`): only it is used. null: the one chosen for the agent. */
   account: string | null;
+  /** A model explicitly selected for the task, even before its writer starts. */
+  model?: string;
   /** The writer was last started without the model chosen for the task, on its own default: said at the top until closed. */
   modelNote: ModelNote | null;
 }

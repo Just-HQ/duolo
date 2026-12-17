@@ -39,6 +39,7 @@ import { AutomationsPage } from "./components/AutomationsPage";
 import { TokenPage } from "./components/TokenPage";
 import { useAccountPlugins } from "./lib/accountPlugins";
 import { Notice } from "./components/Notice";
+import { reusableTask, selectAddedProject, type TaskPanelState } from "./lib/newTaskDraft";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
 import { PaneDragGhost } from "./components/PaneDragGhost";
@@ -132,7 +133,8 @@ export function App() {
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);
   // Keep the composer mounted between visits. Only a successful submission consumes its draft.
-  const [panel, setPanel] = useState<{ project: string; root: string; visible: boolean; key: number } | null>(null);
+  const nextPanelKey = useRef(0);
+  const [panel, setPanel] = useState<TaskPanelState | null>(null);
   /** 正在把文件夹拖进窗口。 */
   const [dragging, setDragging] = useState(false);
   /** ⌘K：每次加一，侧边栏把焦点放到搜索框。 */
@@ -311,18 +313,8 @@ export function App() {
   const createTask = useCallback(
     async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
-      // Windows 上 git 给的路径用 /，其他的用 \\，统一了再比。
-      const norm = (path?: string) => path?.replace(/\\/g, "/");
-      const sameRepo = (repo: string) => !opts.repo || norm(opts.repo) === norm(repo ? `${p?.root}/${repo}` : p?.root);
-      const blank = p?.tasks.find(
-        (t) =>
-          t.untitled &&
-          sameRepo(t.repo) &&
-          (!opts.writer || writerOf(t)?.kind === opts.writer) &&
-          (!opts.surface || writerOf(t)?.surface === opts.surface),
-      );
-      const overrides = opts.base || opts.branch || opts.model || opts.account != null || opts.permission;
-      if (!prompt && !opts.images?.length && !overrides && blank) {
+      const blank = reusableTask(p, prompt, opts);
+      if (blank) {
         openTask(blank.id);
         return true;
       }
@@ -352,13 +344,14 @@ export function App() {
     (project?: string) => {
       const projects = userProjects(snapRef.current);
       const initial = project ?? currentProject();
+      const key = ++nextPanelKey.current;
       setPanel((previous) => {
         if (previous && (!project || previous.project === project) &&
             projects.some((p) => p.id === previous.project && p.root === previous.root)) {
           return { ...previous, visible: true };
         }
         const target = projects.find((p) => p.id === initial);
-        return target ? { project: target.id, root: target.root, visible: true, key: (previous?.key ?? 0) + 1 } : previous;
+        return target ? { project: target.id, root: target.root, visible: true, key } : previous;
       });
     },
     [currentProject],
@@ -401,9 +394,14 @@ export function App() {
     },
     [adder, projectAdded],
   );
-  /** "添加项目"弹窗（侧边栏顶部的按钮、⌘O）。打开时记下已有的项目，添加后据此决定下一步。 */
-  const [addingProject, setAddingProject] = useState<string[] | null>(null);
-  const openAddProject = useCallback(() => setAddingProject(knownProjects()), []);
+  // Remember which draft opened Add Project. A late clone must never replace a newer draft.
+  const [addingProject, setAddingProject] = useState<{ known: string[]; draft?: number } | null>(null);
+  const activeAddition = useRef(addingProject);
+  activeAddition.current = addingProject;
+  const openAddProject = useCallback(() => {
+    const opening = { known: knownProjects(), draft: panel?.visible ? panel.key : undefined };
+    setAddingProject((current) => current ?? opening);
+  }, [panel]);
 
   // ---- 启动 ----
 
@@ -986,7 +984,7 @@ export function App() {
     };
   }, []);
 
-  const addDialogProjects = addingProject ?? (adder.wslOffer ? knownProjects() : null);
+  const addDialogProjects = addingProject?.known ?? (adder.wslOffer ? knownProjects() : null);
   return (
     <div className="app">
       <Sidebar
@@ -1176,8 +1174,16 @@ export function App() {
         adder={adder}
         visible={addDialogProjects !== null}
         onAdded={(id) => {
+          // A dismissed operation has already refreshed the project list. Leave the current form alone.
+          if (activeAddition.current !== addingProject) return;
           setAddingProject(null);
-          if (addDialogProjects) projectAdded(id, addDialogProjects);
+          const draft = addingProject?.draft;
+          if (draft != null) {
+            const next = userProjects(snapRef.current).find((p) => p.id === id);
+            if (next) setPanel((current) => selectAddedProject(current, draft, next));
+          } else if (addDialogProjects) {
+            projectAdded(id, addDialogProjects);
+          }
         }}
         onClose={() => {
           adder.dismissWslOffer();

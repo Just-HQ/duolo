@@ -129,3 +129,19 @@ it("keeps each form when switching tabs and preserves the clone URL after an out
   expect(clone).toHaveBeenCalledWith(url);
   expect(input().value).toBe(url);
 });
+
+it("keeps clone cancellation accessible on Escape and when the welcome page remounts", async () => {
+  const draw = async (busy: boolean, key = 1) => {
+    const cloning = busy ? { phase: "connecting" as const, percent: null, detail: "" } : null;
+    await act(async () => root.render(<AddProject key={key} adder={{ ...adder, busy, cloning }} onAdded={added} />));
+  };
+  await draw(false);
+  await click(github);
+  type("https://example.org/team/repo.git");
+  await draw(true);
+  key("Escape");
+  expect(host.querySelector(".clone-progress button")).toBeTruthy();
+  await draw(true, 2);
+  await click(".clone-progress button");
+  expect(adder.cancelClone).toHaveBeenCalledOnce();
+});

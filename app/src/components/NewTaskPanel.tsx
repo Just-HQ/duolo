@@ -68,7 +68,7 @@ import { composing } from "../lib/platform";
 
 interface Props {
   visible?: boolean;
-  onProjectChange?(id: string, root: string): void;
+  onProjectChange(id: string, root: string): void;
   snap: Snapshot;
   project: string | null;
   voice: Voice;
@@ -124,7 +124,7 @@ export function NewTaskPanel(props: Props) {
   const { snap, voice, setVoiceTarget, defaults, onCreate, onClose } = props;
   const t = useT();
   const talkKey = useTalkKey();
-  const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
+  const project = props.project ?? userProjects(snap)[0]?.id ?? null;
   usePluginsRevision();
   // A remote project's agents are those on its host, checked there.
   const host = project ? projectOn(project)?.host : undefined;
@@ -148,7 +148,7 @@ export function NewTaskPanel(props: Props) {
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
 
-  const { repos, repo, setRepo, reload: reloadRepos } = useRepos(project, props.onError);
+  const { repos, repo, setRepo, reload: reloadRepos } = useRepos(project, visible, props.onError);
   const [base, setBase] = useState<string | null>(null);
   useEffect(() => setBase(null), [repo]);
 
@@ -236,16 +236,23 @@ export function NewTaskPanel(props: Props) {
   };
   // The account is for one kind of agent, and chosen each time: not remembered, so one choice doesn't pin every task.
   const [account, setAccount] = useState<string | null>(null);
-  useEffect(() => setAccount(null), [choice.writer, project]);
+  useEffect(() => setAccount(null), [choice.writer, host]);
   // The model too: a model id means something to one kind of agent (and one account may not have another's models).
   // The cache read resolves Auto immediately, before the slower sign-in checks finish.
-  const [automatic, setAutomatic] = useState<{ agent: string; id: string } | null>(null);
-  const onAutoAccount = useCallback((id: string) => setAutomatic({ agent: choice.writer, id }), [choice.writer]);
+  const [automatic, setAutomatic] = useState<{ agent: string; id: string | null } | null>(null);
+  const onAutoAccount = useCallback((id: string | null) => setAutomatic({ agent: choice.writer, id }), [choice.writer]);
   const [loaded, setLoaded] = useState<{ agent: string; accounts: AgentAccount[] } | null>(null);
   const onAccounts = useCallback((accounts: AgentAccount[]) => {
     setLoaded({ agent: choice.writer, accounts });
     setAccount((id) => accounts.some((a) => a.id === id) ? id : null);
   }, [choice.writer]);
+  // The pickers unsubscribe while hidden. Resolve Auto again before using account-specific choices.
+  useEffect(() => {
+    if (!visible) {
+      setLoaded(null);
+      setAutomatic(null);
+    }
+  }, [visible]);
   const accounts = loaded?.agent === choice.writer ? loaded.accounts : null;
   const checkedAuto = accounts?.find((a) => a.chosen)?.id ?? null;
   const listedAuto = automatic?.agent === choice.writer ? automatic.id : null;
@@ -256,13 +263,14 @@ export function NewTaskPanel(props: Props) {
     (account === null ? agents.find((a) => a.id === choice.writer)?.signedIn : null);
   const modelKey = owner === null ? null : "duolo.lastModel." + JSON.stringify([choice.writer, owner]);
   const remembered = useMemo(() => lastModel(modelKey), [modelKey]);
-  const [picked, setPicked] = useState<ModelChoice | null | undefined>();
-  const previousOwner = useRef(owner);
+  const [selection, setSelection] = useState<{ owner: string | null; model: ModelChoice | null }>();
+  const picked = selection && (selection.owner === null || selection.owner === owner) ? selection.model : undefined;
   useEffect(() => {
-    if (previousOwner.current !== null && previousOwner.current !== owner) setPicked(undefined);
-    previousOwner.current = owner;
+    if (owner !== null) {
+      setSelection((s) => s?.owner === null ? { ...s, owner } : s?.owner === owner ? s : undefined);
+    }
   }, [owner]);
-  useEffect(() => setPicked(undefined), [choice.writer, project, account]);
+  useEffect(() => setSelection(undefined), [choice.writer, host, account]);
   // 一键装好、登录好的 Agent 顺手选上。
   useEffect(() => visible ? onSetupReady(pickWriter) : undefined, [visible]);
   /** 在输入框里按 ⇥ / ⇧⇥ 轮换写代码的 Agent（只在装了的里面换）。 */
@@ -273,12 +281,17 @@ export function NewTaskPanel(props: Props) {
     pickWriter(installed[(at + delta + installed.length) % installed.length].id);
   };
 
-  // 在终端里还是聊天模式下运行：默认和上次一样（任务里切换过也算）。
+  // Defaults can change in another task while this draft is hidden. Explicit choices stay with the draft.
   const [surface, setSurface] = useState<Surface>("terminal");
   const pickedSurface = useRef(false);
   useEffect(() => {
-    void api.agentDefaults().then((d) => pickedSurface.current || setSurface(d.surface), () => {});
-  }, []);
+    if (!visible || pickedSurface.current) return;
+    let active = true;
+    void api.agentDefaults().then((d) => {
+      if (active && !pickedSurface.current) setSurface(d.surface);
+    }, () => {});
+    return () => { active = false; };
+  }, [visible]);
   const chatCapable = pluginOf(choice.writer)?.chat === true;
   // An ACP agent without a terminal interface: always chat mode, nothing to switch.
   const chatOnly = pluginOf(choice.writer)?.chatOnly === true;
@@ -339,7 +352,9 @@ export function NewTaskPanel(props: Props) {
   // Over everything while open: images dropped anywhere come here, unless the task is a plain terminal.
   const pics = useImageDraft(props.onError, { modal: true, enabled: !shell, hidden: !visible });
   // 项目里没有 git 仓库时也能建：任务直接在项目文件夹里运行（git 是可选的）。
-  const canStart = !!current && (!!repo || repos?.length === 0) && (shell || (!noAgent && !!choice.writer && writerEnabled)) && !creating;
+  const resolvingAuto = picksModel && !host && owner === null && automatic?.agent !== choice.writer;
+  const canStart = !!current && repos !== null && !resolvingAuto &&
+    (shell || (!noAgent && !!choice.writer && writerEnabled)) && !creating;
   const submit = async () => {
     if (!canStart || !project || !pics.ready) return;
     setCreating(true);
@@ -347,8 +362,8 @@ export function NewTaskPanel(props: Props) {
     const images = shell ? [] : pics.take();
     let created = false;
     try {
-      // 没动过就交给后端按上次的定；动过的记下来，下次照着用。
-      const chosen = pickedSurface.current && chatCapable ? surface : undefined;
+      // Match the mode shown in the picker, including when the global default changed.
+      const chosen = chatCapable && !chatOnly ? runSurface : undefined;
       // Back unless the task was made, whatever went wrong. Another project's draft isn't this one's to take.
       if (draftKey && owns.current) restore = takeNewTaskDraft(draft(draftKey));
       created = await onCreate(project, prompt.trim(), {
@@ -495,8 +510,7 @@ export function NewTaskPanel(props: Props) {
                 selected={project}
                 onPick={(id) => {
                   const next = snap.projects.find((p) => p.id === id);
-                  if (next) props.onProjectChange?.(id, next.root);
-                  setProject(id);
+                  if (next) props.onProjectChange(id, next.root);
                   refocus();
                 }}
                 onAddProject={() => {
@@ -543,7 +557,7 @@ export function NewTaskPanel(props: Props) {
             </div>
           )}
 
-          {repo && (
+          {repos && repo && (
             <>
               <div className="dropdown-anchor">
                 <button
@@ -636,7 +650,7 @@ export function NewTaskPanel(props: Props) {
               value={model}
               onPick={(m) => {
                 pickedAgents.current = true;
-                setPicked(m);
+                setSelection({ owner, model: m });
                 refocus();
               }}
             />
@@ -711,13 +725,13 @@ export function NewTaskPanel(props: Props) {
 }
 
 /** 项目里的仓库，记住每个项目上次选的那个。 */
-function useRepos(project: string | null, onError: (err: unknown) => void) {
+function useRepos(project: string | null, visible: boolean, onError: (err: unknown) => void) {
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [repo, setRepoState] = useState<string | null>(null);
   // Only the latest answer counts: one for a project picked before arriving late would put its repo here.
   const request = useRef(0);
   /** Reads the project's repos; `select` (one just added) is picked once they're in. */
-  const load = async (select?: string) => {
+  const load = async (select?: string, keep?: string | null) => {
     if (!project) return;
     const mine = ++request.current;
     try {
@@ -725,24 +739,31 @@ function useRepos(project: string | null, onError: (err: unknown) => void) {
       if (mine !== request.current) return;
       setRepos(list);
       if (select) writeLastRepo(project, select);
-      const last = readLastRepo(project);
+      const last = keep ?? readLastRepo(project);
       setRepoState(list.find((r) => r.path === last)?.path ?? list[0]?.path ?? null);
     } catch (err) {
       if (mine !== request.current) return;
       onError(err);
+      setRepoState(null);
       setRepos([]);
     }
   };
+  const previousProject = useRef(project);
   useEffect(() => {
+    const changed = previousProject.current !== project;
+    previousProject.current = project;
+    if (changed) setRepoState(null);
+    // Invalidate the old list, keeping the base and issue if the selected repo is still present.
     setRepos(null);
-    setRepoState(null);
-    void load();
-  }, [project]);
+    if (visible) void load(undefined, changed ? null : repo);
+    return () => { request.current++; };
+  }, [project, visible]);
   const setRepo = (path: string) => {
     setRepoState(path);
     if (project) writeLastRepo(project, path);
   };
-  return { repos, repo, setRepo, reload: load };
+  const sameProject = previousProject.current === project;
+  return { repos: sameProject ? repos : null, repo: sameProject ? repo : null, setRepo, reload: load };
 }
 
 function readLastRepo(project: string): string | null {

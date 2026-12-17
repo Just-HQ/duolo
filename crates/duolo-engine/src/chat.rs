@@ -221,6 +221,7 @@ impl Engine {
             permission: prefs.permission,
             changes: Some(self.changes()),
             authenticate: self.authenticate.remove(&key),
+            model: self.chosen_model(key),
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {
@@ -345,6 +346,8 @@ impl Engine {
                         self.record(key.task, event_of(key, entry));
                     }
                     Update::Failed(error) => self.agent_failed(key, &error),
+                    Update::Models(models) => self.chat_models(key, models),
+                    Update::ModelRefused(model) => self.model_unavailable(key, model),
                 }
             }
         }

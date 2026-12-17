@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
+use duolo_core::models::ModelInfo;
 use duolo_core::process;
 use duolo_core::proctree::ProcessTree;
 use duolo_core::{Image, Permission};
@@ -125,6 +126,9 @@ pub struct Spec {
     /// Signs in with this method of the agent's ([`Login::id`]) before the session opens (ACP's `authenticate`): the
     /// agent does it itself, often in the browser.
     pub authenticate: Option<String>,
+    /// The model to work on, set through the protocol once it is open; None: the agent's own default. One the agent
+    /// refuses or doesn't offer leaves it on its default, with [`Update::ModelRefused`].
+    pub model: Option<String>,
 }
 
 /// A way the agent offers to sign in, when it refused to work until the user does (ACP's `authMethods`).
@@ -278,6 +282,10 @@ pub enum Update {
     Entry(Entry),
     /// 这一轮因为出错停了：协议里的错误类型（例如额度用完了）。
     Failed(String),
+    /// The models it offers, as it listed them when the session opened.
+    Models(Vec<ModelInfo>),
+    /// It didn't take the model asked for ([`Spec::model`]): it works on its own default.
+    ModelRefused(String),
 }
 
 /// 现在在做什么。
@@ -369,6 +377,8 @@ struct Inner {
     session_lost: bool,
     /// Signing in on this process ([`Chat::sign_in`]): messages wait until it is done.
     signing_in: bool,
+    /// What [`Chat::list_models`] waits for: the models, or why there are none.
+    listed: Option<Result<Vec<ModelInfo>, String>>,
     stderr: VecDeque<String>,
 }
 
@@ -397,6 +407,33 @@ impl Chat {
         spec: Spec,
         deliver: impl Fn(&[ContextReference]) + Send + Sync + 'static,
     ) -> Result<Self> {
+        Self::start(spec, Box::new(deliver), false)
+    }
+
+    /// The models the agent offers, from its handshake alone (no session opened: nothing left in its history), then
+    /// it is stopped. An empty list when its protocol lists none that way (ACP lists them on a new session only).
+    /// Waits for it, up to `timeout`: not with a lock held.
+    pub fn list_models(spec: Spec, timeout: Duration) -> Result<Vec<ModelInfo>> {
+        let mut chat = Self::start(spec, Box::new(|_| {}), true)?;
+        let deadline = Instant::now() + timeout;
+        let listed = {
+            let mut inner = chat.link.inner();
+            loop {
+                if let Some(listed) = inner.listed.take() {
+                    break listed;
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                if inner.closed || left.is_zero() {
+                    break Err(inner.failed.clone().unwrap_or_else(|| "no models listed".into()));
+                }
+                inner = chat.link.shared.wake.wait_timeout(inner, left).unwrap_or_else(|p| p.into_inner()).0;
+            }
+        };
+        chat.stop();
+        listed.map_err(anyhow::Error::msg)
+    }
+
+    fn start(spec: Spec, deliver: Box<ContextDelivery>, list_only: bool) -> Result<Self> {
         let mut args = spec.args.clone();
         match &spec.session {
             Some(id) => args.extend(spec.resume_session_args.iter().map(|a| a.replace("{session}", id))),
@@ -433,7 +470,7 @@ impl Chat {
             inner.conversation = Conversation::new(&spec.cwd);
             inner.permission = spec.permission;
         }
-        let link = Arc::new(Link { shared: shared.clone(), rpc, deliver: Box::new(deliver) });
+        let link = Arc::new(Link { shared: shared.clone(), rpc, deliver });
         let driver = spec.protocol.driver();
         let record = Recorder::open(&spec);
 
@@ -469,9 +506,10 @@ impl Chat {
             }
         })?;
         let (driver_link, driver_driver) = (link.clone(), driver.clone());
-        thread::Builder::new()
-            .name("duolo-chat-driver".into())
-            .spawn(move || drive(&driver_link, driver_driver.as_ref(), &spec))?;
+        thread::Builder::new().name("duolo-chat-driver".into()).spawn(move || match list_only {
+            true => list(&driver_link, driver_driver.as_ref()),
+            false => drive(&driver_link, driver_driver.as_ref(), &spec),
+        })?;
 
         Ok(Self { link, driver, child: Some(child), tree, exit: None, started: Instant::now() })
     }
@@ -731,6 +769,17 @@ fn collect(inner: &mut Inner) {
     }
 }
 
+/// Only the handshake, for the models it lists ([`Chat::list_models`]).
+fn list(link: &Link, driver: &dyn Driver) {
+    let listed = driver.list_models(link).map_err(|failure| match failure {
+        Failure::Rejected(err) => err.message,
+        Failure::TimedOut => "timed out".into(),
+        Failure::Closed | Failure::SessionLost => String::new(),
+    });
+    link.inner().listed = Some(listed);
+    link.shared.wake.notify_all();
+}
+
 /// 按顺序走流程：握手、接回或新开会话，然后一句句发。
 fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
     if let Err(failure) = driver.open(link, spec) {
@@ -804,6 +853,10 @@ trait Driver: Send + Sync {
     fn picks_up(&self) -> bool {
         true
     }
+    /// Handshakes and lists the models it offers, opening no session; empty when it can't that way.
+    fn list_models(&self, _link: &Link) -> Result<Vec<ModelInfo>, Failure> {
+        Ok(Vec::new())
+    }
 }
 
 /// 协议和共享的状态之间：读线程、流程线程、调用方都通过它改状态。
@@ -843,6 +896,18 @@ impl Link {
     fn needs_login(&self, logins: &[Login]) {
         self.inner().logins = logins.to_vec();
         self.changed();
+    }
+
+    /// The models it offers; an empty list says nothing.
+    fn models(&self, models: Vec<ModelInfo>) {
+        if !models.is_empty() {
+            self.inner().updates.push(Update::Models(models));
+        }
+    }
+
+    /// It didn't take the model asked for.
+    fn model_refused(&self, model: &str) {
+        self.inner().updates.push(Update::ModelRefused(model.to_string()));
     }
 
     /// 协议报的错误类型。

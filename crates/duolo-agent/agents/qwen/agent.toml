@@ -84,3 +84,9 @@ home_env = "QWEN_HOME"
 # Runtime data (sessions included) can be kept apart from the configuration; it wins over QWEN_HOME. Its
 # `advanced.runtimeOutputDir` setting, between the two, is not read.
 data_env = "QWEN_RUNTIME_DIR"
+
+# Choosing the model a task runs on (docs/agents.md). Listed only by a chat session, by ids of its own (`$runtime|openai|…`) that `--model` doesn't take.
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]
+chat_ids = false

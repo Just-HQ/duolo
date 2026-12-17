@@ -3,6 +3,7 @@
 //! 运行命令、改文件前的授权是它发来的请求。权限（什么时候问、沙箱）开会话和每一轮开始时都带上，中途换了下一轮生效。
 //! 只认用得到的字段，不认识的通知忽略。
 
+use duolo_core::models::ModelInfo;
 use duolo_core::{t, Permission};
 use serde_json::{json, Value};
 
@@ -73,6 +74,16 @@ impl Driver for Codex {
         let init = json!({"clientInfo": {"name": "duolo", "title": "Duolo", "version": env!("CARGO_PKG_VERSION")}});
         wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
         link.rpc.notify("initialized", Value::Null);
+        // It takes any model it is given, also one it doesn't have: only one it lists is asked for.
+        let model = spec.model.as_ref().and_then(|model| {
+            let offered = models_of(link).unwrap_or_default();
+            let known = offered.iter().any(|m| &m.id == model);
+            link.models(offered);
+            if !known {
+                link.model_refused(model);
+            }
+            known.then(|| model.clone())
+        });
         let cwd = spec.cwd.display().to_string();
         let earlier = match &spec.session {
             Some(id) => Some(id.clone()),
@@ -92,7 +103,10 @@ impl Driver for Codex {
             params
         };
         if let Some(id) = earlier {
-            let resume = policy(json!({"threadId": id, "cwd": cwd}));
+            let mut resume = policy(json!({"threadId": id, "cwd": cwd}));
+            if let Some(model) = &model {
+                resume["model"] = json!(model);
+            }
             let resumed = wait(&link.rpc.request("thread/resume", resume), Some(SETUP_TIMEOUT)).ok();
             // Only that thread counts as picked up: an answer without its id does not say which one it took.
             if let Some(resumed) = resumed.filter(|r| r["thread"]["id"].as_str() == Some(id.as_str())) {
@@ -104,7 +118,11 @@ impl Driver for Codex {
         if spec.require_session {
             return Err(crate::not_picked_up());
         }
-        let started = wait(&link.rpc.request("thread/start", policy(json!({"cwd": cwd}))), Some(SETUP_TIMEOUT))?;
+        let mut start = policy(json!({"cwd": cwd}));
+        if let Some(model) = &model {
+            start["model"] = json!(model);
+        }
+        let started = wait(&link.rpc.request("thread/start", start), Some(SETUP_TIMEOUT))?;
         let id = started["thread"]["id"]
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no thread id".into() }))?;
@@ -129,11 +147,46 @@ impl Driver for Codex {
         link.wait_turn()
     }
 
+    fn list_models(&self, link: &Link) -> Result<Vec<ModelInfo>, Failure> {
+        let init = json!({"clientInfo": {"name": "duolo", "title": "Duolo", "version": env!("CARGO_PKG_VERSION")}});
+        wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
+        link.rpc.notify("initialized", Value::Null);
+        models_of(link)
+    }
+
     fn interrupt(&self, link: &Link) {
         if let (Some(thread), Some(turn)) = (link.session(), link.turn()) {
             drop(link.rpc.request("turn/interrupt", json!({"threadId": thread, "turnId": turn})));
         }
     }
+}
+
+/// The models it offers (`model/list`), every page of them.
+fn models_of(link: &Link) -> Result<Vec<ModelInfo>, Failure> {
+    let mut models = Vec::new();
+    let mut cursor = Value::Null;
+    // A few pages at most: a cursor that never ends must not keep the session from opening.
+    for _ in 0..10 {
+        let mut params = json!({});
+        if !cursor.is_null() {
+            params["cursor"] = cursor;
+        }
+        let page = wait(&link.rpc.request("model/list", params), Some(SETUP_TIMEOUT))?;
+        let data = page["data"].as_array().map(Vec::as_slice).unwrap_or_default();
+        models.extend(data.iter().filter(|m| m["hidden"] != true).filter_map(|m| {
+            Some(ModelInfo {
+                id: m["id"].as_str().or_else(|| m["model"].as_str())?.to_string(),
+                name: m["displayName"].as_str().unwrap_or_default().to_string(),
+                description: m["description"].as_str().unwrap_or_default().to_string(),
+                default: m["isDefault"] == true,
+            })
+        }));
+        cursor = page["nextCursor"].clone();
+        if !cursor.is_string() {
+            break;
+        }
+    }
+    Ok(models)
 }
 
 /// What the user says; Codex reads the images from their files.

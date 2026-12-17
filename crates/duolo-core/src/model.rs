@@ -299,6 +299,9 @@ pub struct Task {
     /// when it runs out. None: the account chosen for its kind of agent, switching to the next when one runs out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<TaskAccount>,
+    /// The model its writer uses, chosen for this task (docs/design/task-models.md). None: the agent's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<TaskModel>,
 }
 
 /// An account chosen for a task's writer: for agents of `agent` only (an account belongs to a kind of agent; the
@@ -307,6 +310,14 @@ pub struct Task {
 pub struct TaskAccount {
     pub agent: AgentKind,
     /// The account's folder (`Account::id` in duolo-agent), empty for the default account.
+    pub id: String,
+}
+
+/// A model chosen for a task's writer: for agents of `agent` only (a model id means something to one kind of agent).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskModel {
+    pub agent: AgentKind,
+    /// As the user picked or typed it, passed to the agent as is (an alias such as `opus` follows the agent's updates).
     pub id: String,
 }
 

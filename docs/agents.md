@@ -210,6 +210,13 @@ scope = "worktree"         # worktree：任务的目录（关任务、目录删�
 [env]
 remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变量
 
+[models]                   # 新建任务时能选模型（见下面"选模型"）。不写时在终端里不能选，聊天模式下照样能选
+args = ["--model", "{model}"]  # 在终端里启动写代码的 Agent 时加上，{model} 换成模型编号；接回会话时也带
+flags = ["-m"]             # 也是选模型的参数（别名）：用户在设置里多带的参数里有了 args 或 flags 里的，Duolo 就不加
+list = ["models"]          # 列出模型的命令，在一个空的临时目录里带着账号的环境变量运行；没有就不写
+format = "lines"           # list 输出的格式：lines（每行一个编号）或 tsv（编号、Tab、名字）
+chat_ids = false           # 聊天协议给的编号不能用在 args 里（Qwen 的 `$runtime|…`）：那份列表只在聊天模式下用；默认 true
+
 [chat]                     # 聊天模式：不开终端，Duolo 通过协议和它对话、自己画界面；没有就只能在终端里用
 protocol = "acp"           # acp（Agent Client Protocol）、claude（Claude Code 的 stream-json）、codex（Codex 的 app-server）
 # command = "toy-acp"      # 聊天模式的程序不是上面的 command 时写（Mistral Vibe 的 vibe-acp）
@@ -242,6 +249,21 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
 - 在终端里换了权限要重新启动才生效（界面上会问要不要接着同一次会话重新启动）；聊天模式下马上生效：
   claude 协议用 `set_permission_mode`，codex 协议每一轮带上 `approvalPolicy` / `sandboxPolicy`，
   ACP 各家的模式叫法不一样，只支持"什么都不问"（问能不能做时 Duolo 直接回答允许）。
+
+选模型的规则（在 `crates/duolo-engine/src/models.rs`，设计见 docs/design/task-models.md）：
+
+- 新建任务时选的模型记在任务上（`Task.model`，带着 Agent 种类），只给写代码的 Agent 用；换成别的种类的 Agent 就不再用，
+  分出的任务是同一种 Agent 时接着用。审阅者不受影响。没选时是「默认」：不传任何参数，用 Agent 自己的默认模型。
+- 模型列表按"Agent 种类 + 账号"缓存在 `~/.duolo/models.json`。来源：`[models].list` 的命令；claude、codex 协议的握手
+  （`initialize`、`model/list`，不建会话）；聊天会话打开时顺手记下（ACP 只有这一种，因为为了查列表去建会话会在 Agent 的历史里留下空会话）。
+  不轮询：Agent 的版本变了或者超过 24 小时才算过时，新建任务的模型菜单打开时在后台重新查；查失败了 1 小时内不再查。
+- 在终端里启动：列表新鲜、而且列表里没有选的模型时，不带模型参数（用默认模型），在任务顶部提示；列表过时了照样带上
+  （可能是比列表新的模型），并在后台重新查。没有列表时照用户输入的传过去，对不对由 Agent 自己报告。
+  建任务时选的模型不在缓存的列表里，先重新查一次（在引擎的锁外面）。
+- 聊天模式下启动时不带模型参数，握手以后用协议设：claude 发 `set_model`；codex 先 `model/list`，在列表里才在
+  `thread/start` / `thread/resume` 里带上 `model`（它什么模型名都收）；ACP 在 `configOptions` 里是选项的用
+  `session/set_config_option`，在 `models.availableModels` 里的用 `session/set_model`。被拒绝或者不在列表里时留在默认模型，
+  记一条 `model_unavailable` 事件，任务顶部提示。
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。
@@ -369,3 +391,5 @@ id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plu
   `item/tool/requestUserInput`、MCP 的表单请求也还不支持。
 - 聊天模式下的审阅者：后台审阅照旧用 `[review]`，在终端里打开的审阅者也照旧在终端里。
 - 没有编号的确认框不能在手机上回答。
+- 模型只能在新建任务时选（桌面、`duolo new --model`）：已有任务改模型、设置里每种 Agent 的默认模型、定时任务、
+  手机新建任务、推理强度、远程主机上的列表都还没做（docs/design/task-models.md 的第二阶段）。

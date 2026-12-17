@@ -7,6 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use duolo_core::models::ModelInfo;
 use duolo_core::{t, Permission};
 use serde_json::{json, Value};
 
@@ -80,7 +81,15 @@ impl Driver for Claude {
         if spec.require_session && !continues {
             return Err(crate::not_picked_up());
         }
-        wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
+        let init = wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
+        link.models(models(&init["models"]));
+        if let Some(model) = &spec.model {
+            // It refuses one it doesn't know, staying on the one it was on.
+            let set = link.rpc.request("set_model", json!({"model": model}));
+            if let Err(Failure::Rejected(_)) = wait(&set, Some(SETUP_TIMEOUT)) {
+                link.model_refused(model);
+            }
+        }
         // The permission as it is now: the user may have changed it while it started (then that change was sent
         // too, and this one must not undo it). Sent again if it changes in between.
         loop {
@@ -113,6 +122,11 @@ impl Driver for Claude {
         link.wait_turn()
     }
 
+    fn list_models(&self, link: &Link) -> Result<Vec<ModelInfo>, Failure> {
+        let init = wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
+        Ok(models(&init["models"]))
+    }
+
     fn interrupt(&self, link: &Link) {
         self.interrupted.store(true, Ordering::Relaxed);
         // 不等回复：这一轮结束时会有 `result`。
@@ -125,6 +139,27 @@ impl Driver for Claude {
             drop(link.rpc.request("set_permission_mode", json!({"mode": mode})));
         }
     }
+}
+
+/// The models `initialize` lists. Its `default` entry is left out (Duolo offers the default itself): the one it
+/// stands for is marked instead.
+fn models(list: &Value) -> Vec<ModelInfo> {
+    let list = list.as_array().map(Vec::as_slice).unwrap_or_default();
+    let default = list.iter().find(|m| m["value"] == "default").and_then(|m| m["resolvedModel"].as_str());
+    let mut marked = false;
+    list.iter()
+        .filter(|m| m["value"] != "default")
+        .filter_map(|m| {
+            let is_default = !marked && default.is_some() && m["resolvedModel"].as_str() == default;
+            marked |= is_default;
+            Some(ModelInfo {
+                id: m["value"].as_str()?.to_string(),
+                name: m["displayName"].as_str().unwrap_or_default().to_string(),
+                description: m["description"].as_str().unwrap_or_default().to_string(),
+                default: is_default,
+            })
+        })
+        .collect()
 }
 
 /// What the user says: images first, as the Messages API suggests; an empty text block is refused.

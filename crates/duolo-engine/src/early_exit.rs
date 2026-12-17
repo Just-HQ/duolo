@@ -41,6 +41,7 @@ impl Engine {
             instructions: None,
             permission: prefs.permission,
             args: &prefs.args,
+            model: None,
         });
         let env: Vec<(String, String)> =
             launch.env.into_iter().chain(prefs.env).chain(self.account_vars(key)).collect();

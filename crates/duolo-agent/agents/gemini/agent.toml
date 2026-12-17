@@ -60,3 +60,8 @@ protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "gemini"
 args = ["--acp"]
+
+# Choosing the model a task runs on (docs/agents.md). `gemini --list-models` prints for people, not one id a line: not read yet.
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]

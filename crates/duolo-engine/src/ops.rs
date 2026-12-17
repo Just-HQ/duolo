@@ -174,6 +174,7 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
         Err(err) if hooked.branch != opts.branch && branch_refused(&err) => local_base(engine, project, &own(&hooked))?,
         other => other?,
     };
+    confirm_model(engine, opts);
     // Bound first: a guard in the `match` head would live through the arms, which lock again.
     let prepared = lock(engine).prepare_task(project, &prompt, &ready);
     let new = match prepared {
@@ -183,6 +184,21 @@ pub fn create_task(engine: &Mutex<Engine>, project: &ProjectId, prompt: &str, op
         other => other?,
     };
     make(engine, new)
+}
+
+/// A model chosen for a new task that its agent's list doesn't have: the list is looked up again first (outside the
+/// lock), so a model newer than the list isn't left out at the start.
+fn confirm_model(engine: &Mutex<Engine>, opts: &TaskOptions) {
+    let Some(model) = opts.model.as_deref() else { return };
+    let found = {
+        let engine = lock(engine);
+        let kind = opts.writer.clone().unwrap_or_else(|| engine.default_writer());
+        let target = engine.model_target(&kind, opts.account.as_deref()).ok();
+        target.map(|target| (engine.model_cache().clone(), target))
+    };
+    if let Some((cache, target)) = found {
+        cache.confirm(&target, model);
+    }
 }
 
 /// Takes away the worktree and branch just made for a task that couldn't be added, unless something else wrote to them
@@ -537,6 +553,7 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                     origin: origin.map(str::to_string),
                     images,
                     account,
+                    model: None,
                 };
                 // Before the task is made: one without the images it was asked with is not what the user sent.
                 let images = lock(engine).image_files(&opts.images).map(|_| ());

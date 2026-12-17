@@ -74,3 +74,8 @@ args = ["agent", "stdio"]
 format = "grok"
 home = ".grok"
 home_env = "GROK_HOME"
+
+# Choosing the model a task runs on (docs/agents.md). Its `models` command prints for people: not read yet.
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]

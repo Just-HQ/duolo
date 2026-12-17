@@ -1,0 +1,6 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}
+<< {"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-1","configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"}]},{"id":"model","name":"Model","category":"model","type":"select","currentValue":"anthropic/opus","options":[{"group":"anthropic","name":"Anthropic","options":[{"value":"anthropic/opus","name":"Opus"},{"value":"anthropic/haiku","name":"Haiku"}]},{"value":"openai/gpt","name":"GPT","description":"OpenAI's"}]}]}}
+>> {"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{}}
+<< {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Invalid model"}}

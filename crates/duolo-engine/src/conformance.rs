@@ -79,6 +79,7 @@ fn prompt_arrives_whole_and_is_never_an_option() {
                 instructions: None,
                 permission: Permission::Own,
                 args: &[],
+                model: None,
             });
             match launch.paste {
                 Some(paste) => assert_eq!(paste, prompt),
@@ -99,6 +100,7 @@ fn prompt_arrives_whole_and_is_never_an_option() {
             instructions: None,
             permission: Permission::Own,
             args: &[],
+            model: None,
         });
         assert!(blank.paste.is_none() && !blank.args.iter().any(|a| a == "--"), "{}: {:?}", p.id(), blank.args);
         let resumed = p.launch(Start {
@@ -110,6 +112,7 @@ fn prompt_arrives_whole_and_is_never_an_option() {
             instructions: None,
             permission: Permission::Own,
             args: &[],
+            model: None,
         });
         if p.can_resume(None) {
             assert_ne!(resumed.args, blank.args, "{} 不能恢复会话", p.id());
@@ -126,6 +129,7 @@ fn prompt_arrives_whole_and_is_never_an_option() {
                 instructions: None,
                 permission: Permission::Own,
                 args: &[],
+                model: None,
             });
             assert!(by_id.args.iter().any(|a| a.contains(SESSION)), "{} cannot resume a session by id", p.id());
         }
@@ -139,6 +143,7 @@ fn prompt_arrives_whole_and_is_never_an_option() {
                 instructions: None,
                 permission: Permission::Own,
                 args: &[],
+                model: None,
             };
             let launch = p.launch(start);
             let at = launch.args.iter().position(|a| a.contains(SESSION)).expect("定好的会话编号要交给它");

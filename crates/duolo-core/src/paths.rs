@@ -60,6 +60,11 @@ impl Paths {
         self.root.join("settings.json")
     }
 
+    /// The models each agent offers, by account (docs/design/task-models.md): a cache, safe to delete.
+    pub fn models_file(&self) -> PathBuf {
+        self.root.join("models.json")
+    }
+
     /// 在 Duolo 服务器上的登录凭据，见 [`crate::account`]。
     pub fn account_file(&self) -> PathBuf {
         self.root.join("account.json")

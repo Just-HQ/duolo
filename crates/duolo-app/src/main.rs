@@ -425,6 +425,7 @@ fn main() {
             setup::setup_stop,
             setup::setup_signed_in,
             commands::agent_accounts,
+            commands::agent_models,
             commands::choose_account,
             commands::remove_account,
             commands::reset_usage_limit,

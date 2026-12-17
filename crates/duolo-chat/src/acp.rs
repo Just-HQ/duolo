@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use duolo_core::models::ModelInfo;
 use serde_json::{json, Value};
 
 use crate::conversation::{tool_name, Conversation};
@@ -192,8 +193,9 @@ impl Acp {
             let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT));
             link.end_history(loaded.is_ok());
             match loaded {
-                Ok(_) => {
+                Ok(loaded) => {
                     link.set_session(id);
+                    pick_model(link, spec, id, &loaded);
                     return Ok(());
                 }
                 // Signing in comes first: the session is picked up after.
@@ -206,8 +208,9 @@ impl Acp {
         if let Some(id) = earlier.as_deref().filter(|_| resumes) {
             let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
             match wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)) {
-                Ok(_) => {
+                Ok(resumed) => {
                     link.set_session(id);
+                    pick_model(link, spec, id, &resumed);
                     return Ok(());
                 }
                 Err(failure) if wants_login(&failure) => return Err(failure),
@@ -223,8 +226,68 @@ impl Acp {
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no sessionId".into() }))?;
         link.set_session(id);
+        pick_model(link, spec, id, &created);
         link.first_prompt(spec);
         Ok(())
+    }
+}
+
+/// The models a session offers, as the reply opening it lists them: the session's `models` (the ids some agents also
+/// take in the terminal, as Antigravity), or else its `configOptions` of the model category.
+fn session_models(session: &Value) -> Vec<ModelInfo> {
+    let info = |id: &Value, name: &Value, description: &Value, current: &Value| {
+        Some(ModelInfo {
+            id: id.as_str()?.to_string(),
+            name: name.as_str().unwrap_or_default().to_string(),
+            description: description.as_str().unwrap_or_default().to_string(),
+            default: !current.is_null() && id == current,
+        })
+    };
+    let models = &session["models"];
+    let available = models["availableModels"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !available.is_empty() {
+        let current = &models["currentModelId"];
+        return available.iter().filter_map(|m| info(&m["modelId"], &m["name"], &m["description"], current)).collect();
+    }
+    let Some(option) = model_option(session) else { return Vec::new() };
+    let current = &option["currentValue"];
+    select_options(option).filter_map(|o| info(&o["value"], &o["name"], &o["description"], current)).collect()
+}
+
+/// The session's config option choosing the model.
+fn model_option(session: &Value) -> Option<&Value> {
+    let options = session["configOptions"].as_array()?;
+    options.iter().find(|o| o["category"] == "model" && o["type"] == "select")
+}
+
+/// A select option's values, also those in groups.
+fn select_options(option: &Value) -> impl Iterator<Item = &Value> {
+    let options = option["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+    options.iter().flat_map(|o| match o["options"].as_array() {
+        Some(group) => group.iter().collect::<Vec<_>>(),
+        None => vec![o],
+    })
+}
+
+/// Lists the models the session offers, then sets the one asked for: as a config option where it is one, or as the
+/// session's model. One it doesn't offer, or refuses, leaves it on its own.
+fn pick_model(link: &Link, spec: &Spec, session: &str, reply: &Value) {
+    link.models(session_models(reply));
+    let Some(model) = &spec.model else { return };
+    let option = model_option(reply).filter(|o| select_options(o).any(|v| v["value"] == model.as_str()));
+    let in_models = reply["models"]["availableModels"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|m| m["modelId"] == model.as_str()));
+    let request = match option {
+        Some(option) => link.rpc.request(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": option["id"], "value": model}),
+        ),
+        None if in_models => link.rpc.request("session/set_model", json!({"sessionId": session, "modelId": model})),
+        None => return link.model_refused(model),
+    };
+    if wait(&request, Some(SETUP_TIMEOUT)).is_err() {
+        link.model_refused(model);
     }
 }
 

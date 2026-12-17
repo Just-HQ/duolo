@@ -42,7 +42,8 @@
           "waiting": null,
           "freshSession": null,
           "accountNote": null,
-          "account": null
+          "account": null,
+          "modelNote": null
         },
         {
           "id": 1,
@@ -96,7 +97,8 @@
           "waiting": null,
           "freshSession": null,
           "accountNote": null,
-          "account": null
+          "account": null,
+          "modelNote": null
         }
       ]
     }

@@ -1,0 +1,6 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{}}
+<< {"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-1","models":{"currentModelId":"fable-5","availableModels":[{"modelId":"fable-5","name":"Fable 5"},{"modelId":"haiku","name":"Haiku 5.5","description":"Fast"}]}}}
+>> {"jsonrpc":"2.0","id":3,"method":"session/set_model","params":{}}
+<< {"jsonrpc":"2.0","id":3,"result":{}}

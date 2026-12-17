@@ -64,3 +64,7 @@ registry = "goose"
 args = ["acp"]
 # `goose acp` takes no --system (1.62.0), so the extra instructions stay in the terminal.
 instructions_args = []
+
+# Choosing the model a task runs on (docs/agents.md). No list: its ACP session offers the provider only.
+[models]
+args = ["--model", "{model}"]

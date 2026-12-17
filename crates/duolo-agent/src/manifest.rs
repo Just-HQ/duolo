@@ -16,6 +16,8 @@ pub(crate) const SESSION: &str = "{session}";
 pub(crate) const SETTINGS: &str = "{settings}";
 /// `instructions_args` 里换成给 Agent 的补充说明。
 pub(crate) const INSTRUCTIONS: &str = "{instructions}";
+/// Replaced by the model's id in `models.args`.
+pub(crate) const MODEL: &str = "{model}";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +69,9 @@ pub struct Manifest {
     /// 账号：查有没有登录、怎么登录，以及用同一个账号的桌面客户端。
     #[serde(default)]
     pub account: Option<AccountSpec>,
+    /// Picking the model a task runs on (docs/design/task-models.md). None: it can't be picked in the terminal.
+    #[serde(default)]
+    pub models: Option<ModelsSpec>,
     /// Written by Settings → Agents (or its ACP Registry list), so it can be removed there.
     #[serde(default)]
     pub added_in_settings: bool,
@@ -259,6 +264,49 @@ pub struct PermissionEnv {
     pub edits: std::collections::BTreeMap<String, String>,
     pub auto: std::collections::BTreeMap<String, String>,
     pub full: std::collections::BTreeMap<String, String>,
+}
+
+/// How a model is picked in the terminal, and where the models it offers are listed.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelsSpec {
+    /// Added when started in the terminal, `{model}` replaced by the model's id; on every start, resuming too.
+    pub args: Vec<String>,
+    /// Other options that pick the model (aliases): when the user's own arguments have one, Duolo adds none.
+    pub flags: Vec<String>,
+    /// The command listing the models, run with the account's environment in an empty folder; empty: none.
+    pub list: Vec<String>,
+    /// What `list` prints: `lines` (an id per line) or `tsv` (id, a tab, its name).
+    pub format: ListFormat,
+    /// The ids the chat protocol reports can go in `args`. False when they are the protocol's own (Qwen Code's
+    /// `$runtime|…`): that list is then for chat mode only.
+    pub chat_ids: Option<bool>,
+}
+
+/// How a model list command prints its models.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListFormat {
+    #[default]
+    Lines,
+    Tsv,
+}
+
+/// The models in a list command's output. Lines that can't be an id (blank, a heading ending in `:`, with spaces
+/// before a tab) are skipped; ids are kept once, in order.
+pub(crate) fn parse_models(format: ListFormat, output: &str) -> Vec<duolo_core::models::ModelInfo> {
+    let mut models: Vec<duolo_core::models::ModelInfo> = Vec::new();
+    for line in output.lines().map(str::trim_end) {
+        let (id, name) = match format {
+            ListFormat::Lines => (line.trim(), ""),
+            ListFormat::Tsv => line.split_once('\t').map_or((line.trim(), ""), |(id, name)| (id.trim(), name.trim())),
+        };
+        if id.is_empty() || id.ends_with(':') || id.contains(char::is_whitespace) || models.iter().any(|m| m.id == id) {
+            continue;
+        }
+        models.push(duolo_core::models::ModelInfo { name: name.into(), ..duolo_core::models::ModelInfo::new(id) });
+    }
+    models
 }
 
 /// 运行一次就退出的命令。
@@ -543,6 +591,7 @@ impl Manifest {
             minimum_version: None,
             install: Install::default(),
             account: None,
+            models: None,
             added_in_settings: false,
             start: StartSpec::default(),
             permissions: PermissionsSpec::default(),
@@ -668,6 +717,9 @@ impl Manifest {
             };
             ensure!(inside(&trust.file), "trust file must be a path inside the home directory");
             ensure!(trust.env_file.as_deref().is_none_or(inside), "trust env_file must be a relative path");
+        }
+        if let Some(models) = &self.models {
+            ensure!(models.args.iter().any(|a| a.contains(MODEL)), "models.args must contain {MODEL}");
         }
         if let Some(chat) = &self.chat {
             ensure!(CHAT_PROTOCOLS.contains(&chat.protocol.as_str()), "unknown chat protocol {:?}", chat.protocol);

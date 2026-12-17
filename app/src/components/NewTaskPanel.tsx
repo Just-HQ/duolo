@@ -61,6 +61,7 @@ import { useTalkKey } from "../lib/voiceSwitch";
 import { userProjects } from "../lib/format";
 import { projectOn } from "../lib/hosts";
 import { AccountPicker } from "./AccountPicker";
+import { ModelMenu, type ModelChoice } from "./ModelMenu";
 import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
 
 interface Props {
@@ -206,6 +207,9 @@ export function NewTaskPanel(props: Props) {
   // The account is for one kind of agent, and chosen each time: not remembered, so one choice doesn't pin every task.
   const [account, setAccount] = useState<string | null>(null);
   useEffect(() => setAccount(null), [choice.writer, project]);
+  // The model too: a model id means something to one kind of agent (and one account may not have another's models).
+  const [model, setModel] = useState<ModelChoice | null>(null);
+  useEffect(() => setModel(null), [choice.writer, project]);
   // 一键装好、登录好的 Agent 顺手选上。
   useEffect(() => onSetupReady(pickWriter), []);
   /** 在输入框里按 ⇥ / ⇧⇥ 轮换写代码的 Agent（只在装了的里面换）。 */
@@ -225,6 +229,8 @@ export function NewTaskPanel(props: Props) {
   const chatCapable = pluginOf(choice.writer)?.chat === true;
   // An ACP agent without a terminal interface: always chat mode, nothing to switch.
   const chatOnly = pluginOf(choice.writer)?.chatOnly === true;
+  // Where the writer will run, as far as the panel can tell.
+  const runSurface: Surface = chatOnly ? "chat" : chatCapable ? surface : "terminal";
   // 这个任务的权限，null 时按设置。
   const [permission, setPermission] = useState<Permission | null>(null);
   const launchSettings = useLaunchSettings();
@@ -297,6 +303,7 @@ export function NewTaskPanel(props: Props) {
         permission: shell ? null : permission,
         // A remote host's accounts are its own: this computer's folder means nothing there.
         account: shell || projectOn(project) ? null : account,
+        model: shell ? null : model?.id ?? null,
         // Taken off the draft: the panel closing doesn't delete them.
         images: shell ? [] : pics.take(),
       });
@@ -536,11 +543,25 @@ export function NewTaskPanel(props: Props) {
           {!shell && launchSettings && (
             <PermissionMenu
               agent={choice.writer}
-              surface={chatOnly ? "chat" : chatCapable ? surface : "terminal"}
+              surface={runSurface}
               chosen={permission}
               settings={launchSettings}
               onPick={(p) => {
                 setPermission(p);
+                refocus();
+              }}
+            />
+          )}
+          {!shell && project && (runSurface === "chat" || pluginOf(choice.writer)?.models) && (
+            <ModelMenu
+              agent={choice.writer}
+              account={account}
+              surface={runSurface}
+              // A remote host lists its agents' models there: typed in only.
+              listed={!projectOn(project)}
+              value={model}
+              onPick={(m) => {
+                setModel(m);
                 refocus();
               }}
             />

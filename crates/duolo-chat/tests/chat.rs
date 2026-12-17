@@ -41,6 +41,11 @@ fn until(chat: &mut Chat, what: &str, mut done: impl FnMut(&mut Chat, &[Update])
     }
 }
 
+/// The updates but the models it offers (said as a session opens, by recordings that have them).
+fn without_models(updates: Vec<Update>) -> Vec<Update> {
+    updates.into_iter().filter(|u| !matches!(u, Update::Models(_))).collect()
+}
+
 /// Messages sent while it is busy wait in the chat; another process can take them back, each once.
 #[test]
 fn messages_waiting_for_the_turn_can_be_taken_back() {
@@ -127,6 +132,7 @@ fn earlier_session_is_loaded_with_its_history() {
         Spec { session: Some("ses_1".into()), prompt: Some("unused".into()), ..Spec::default() },
     );
     let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    let updates = without_models(updates);
     let Update::History(history) = &updates[0] else { panic!("{updates:?}") };
     assert_eq!(history.len(), 4, "{history:?}");
     assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")));
@@ -138,6 +144,7 @@ fn earlier_session_is_loaded_with_its_history() {
 fn opencode_turn_matches_the_recording() {
     let mut c = chat("opencode-1.19.6.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
     let updates = until(&mut c, "the turn", |c, u| c.status() == Status::Idle && u.len() >= 5);
+    let updates = without_models(updates);
     assert_eq!(updates[0], Update::Session("ses_def92169effeTIBq4PNH9LCzj9".into()));
     assert_eq!(updates[4], Update::Entry(Entry::Agent("`ls` lists `hello.txt` and `README.md`.".into())));
 }
@@ -874,4 +881,96 @@ fn real_full_access(agent: &str) {
 #[ignore = "needs gemini signed in or with an API key"]
 fn real_gemini() {
     real_agent("gemini");
+}
+
+/// The models a chat offers, as it lists them when it opens.
+fn models_of(updates: &[Update]) -> Vec<(String, bool)> {
+    let listed = updates.iter().find_map(|u| match u {
+        Update::Models(models) => Some(models.clone()),
+        _ => None,
+    });
+    listed.unwrap_or_default().into_iter().map(|m| (m.id, m.default)).collect()
+}
+
+fn refused(updates: &[Update]) -> Vec<&str> {
+    updates
+        .iter()
+        .filter_map(|u| match u {
+            Update::ModelRefused(model) => Some(model.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn claude_lists_its_models_and_refuses_one_it_does_not_have() {
+    let spec = Spec { protocol: Protocol::Claude, model: Some("nope".into()), ..Spec::default() };
+    let mut c = chat("models-claude.txt", spec);
+    let updates = until(&mut c, "the refusal", |_, u| !refused(u).is_empty());
+    // Its own "default" entry is left out: the one it stands for is marked.
+    assert_eq!(models_of(&updates), [("opus".into(), true), ("haiku".into(), false)]);
+    assert_eq!(refused(&updates), ["nope"]);
+    c.stop();
+}
+
+#[test]
+fn codex_is_given_only_a_model_it_lists() {
+    let spec = |model: &str| Spec { protocol: Protocol::Codex, model: Some(model.into()), ..Spec::default() };
+    let mut c = chat("models-codex.txt", spec("gpt-b"));
+    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    // Hidden ones are not offered.
+    assert_eq!(models_of(&updates), [("gpt-a".into(), true), ("gpt-b".into(), false)]);
+    assert!(refused(&updates).is_empty());
+    c.stop();
+    // It would take any: one it doesn't list is not asked for.
+    let mut c = chat("models-codex.txt", spec("gpt-9"));
+    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    assert_eq!(refused(&updates), ["gpt-9"]);
+    c.stop();
+}
+
+#[test]
+fn acp_sets_the_model_by_its_config_option_or_as_the_session_model() {
+    let spec = |model: &str| Spec { model: Some(model.into()), ..Spec::default() };
+    // In groups too; refused by the agent: left on its own.
+    let mut c = chat("models-acp.txt", spec("openai/gpt"));
+    let updates = until(&mut c, "the refusal", |_, u| !refused(u).is_empty());
+    assert_eq!(
+        models_of(&updates),
+        [("anthropic/opus".into(), true), ("anthropic/haiku".into(), false), ("openai/gpt".into(), false)]
+    );
+    assert_eq!(refused(&updates), ["openai/gpt"]);
+    c.stop();
+    // Not among them: not asked for.
+    let mut c = chat("models-acp.txt", spec("gemini/pro"));
+    assert_eq!(refused(&until(&mut c, "the refusal", |_, u| !refused(u).is_empty())), ["gemini/pro"]);
+    c.stop();
+    // The session's `models`: set as the session model, and taken.
+    let mut c = chat("models-acp-models.txt", spec("haiku"));
+    let updates = until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    assert_eq!(models_of(&updates), [("fable-5".into(), true), ("haiku".into(), false)]);
+    assert!(refused(&updates).is_empty());
+    c.stop();
+}
+
+#[test]
+fn models_are_listed_from_the_handshake_alone() {
+    let fixture = |name: &str| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+    let spec = |protocol, name: &str| Spec {
+        protocol,
+        program: std::env::current_exe().unwrap().display().to_string(),
+        args: vec!["fake_agent".into(), "--exact".into(), "--nocapture".into(), "--test-threads=1".into()],
+        env: vec![(FIXTURE_ENV.into(), fixture(name).display().to_string())],
+        cwd: Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf(),
+        ..Spec::default()
+    };
+    let ids = |models: Vec<duolo_core::models::ModelInfo>| models.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    let timeout = Duration::from_secs(60);
+    assert_eq!(
+        ids(Chat::list_models(spec(Protocol::Claude, "models-claude.txt"), timeout).unwrap()),
+        ["opus", "haiku"]
+    );
+    assert_eq!(ids(Chat::list_models(spec(Protocol::Codex, "models-codex.txt"), timeout).unwrap()), ["gpt-a", "gpt-b"]);
+    // ACP lists them on a new session only: none without one.
+    assert!(Chat::list_models(spec(Protocol::Acp, "models-acp.txt"), timeout).unwrap().is_empty());
 }

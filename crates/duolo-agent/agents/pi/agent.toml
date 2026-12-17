@@ -65,3 +65,7 @@ home_env = "PI_CODING_AGENT_DIR"
 # pi 给自己的子进程设置的标记；从 pi 里启动 Duolo 时不传下去。
 [env]
 remove = ["PI_CODING_AGENT"]
+
+# Choosing the model a task runs on (docs/agents.md). `pi --list-models` prints for people: not read yet.
+[models]
+args = ["--model", "{model}"]

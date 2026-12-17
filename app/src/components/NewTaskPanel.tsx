@@ -1007,7 +1007,7 @@ function SetupHint({ agents, writer }: { agents: AgentOption[]; writer: string }
           : t("setup.appFound", { app: agent.app, agent: agent.name })}
       </span>
       <button className="btn small primary" onClick={() => requestSetup(agent.id)}>
-        {t(selected ? "setup.signIn" : "setup.installAndSignIn")}
+        {t(selected ? "setup.signIn" : agent.canSignIn ? "setup.installAndSignIn" : "setup.install")}
       </button>
       <button
         className="icon-btn"

@@ -18,6 +18,10 @@ update_args = ["update"]
 
 [account]
 login_args = ["login"]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "Cursor", macos = ["/Applications/Cursor.app", "~/Applications/Cursor.app"], windows = ["{LOCALAPPDATA}/Programs/cursor/Cursor.exe"] },
+]
 
 [start]
 # Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
@@ -41,6 +45,12 @@ review_args = ["--plan"]
 auto = ["--auto-review"]
 full = ["--yolo"]
 flags = ["--force", "-f"]
+
+# Ask mode answers questions about the code and has no tools that change it. `--trust` is needed to run without a
+# terminal, and only trusts the review's copy. Its options come from `--help` of 2026.12.04 and later.
+[review]
+args = ["-p", "--trust", "--mode", "ask", "--output-format", "text"]
+separator = "--"
 
 [chat]
 # Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).

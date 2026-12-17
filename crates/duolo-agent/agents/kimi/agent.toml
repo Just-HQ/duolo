@@ -3,8 +3,7 @@
 # Checked against 2.9.0 (`kimi --help`, real launches, `kimi session list --json` and an ACP turn, using a DeepSeek
 # key imported with `kimi provider catalog add deepseek`); Orca's integration was the reference.
 #
-# No background review or quick jobs yet: `kimi -p` has no read-only mode short of plan mode, which still waits for
-# a plan review.
+# Reviews in the background with an agent that only reads ([review]); no quick jobs yet.
 schema = 1
 id = "kimi"
 name = "Kimi Code"
@@ -42,6 +41,24 @@ auto = ["--yolo"]
 # "Never ask".
 full = ["--auto"]
 flags = ["--yolo", "-y", "--auto"]
+
+# Background review: an agent of its own (--agent-file) that has only the tools that read. Checked on 2.9.0 with a
+# prompt asking it to run a command, write a file and fix the bug: it said it had no such tools and only reviewed.
+# Its session is kept under the review copy's folder, so the task's --continue doesn't pick it up.
+[review]
+args = ["--agent-file", "{files}/review.md"]
+prompt_flag = "--prompt="
+env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }
+
+[review.files]
+"review.md" = '''
+---
+name: duolo-review
+description: Duolo read-only code review
+tools: Read, Grep, Glob
+---
+You review code changes and report problems. You only read files; you never change anything.
+'''
 
 # "Trust this project?": one record per folder in ~/.kimi-code/workspace-trust (KIMI_CODE_HOME when set),
 # removed when the task is closed.

@@ -21,3 +21,11 @@ login_args = ["login"]
 [start]
 prompt = "argument"
 separator = "--"
+
+# Background review: `mcode exec` runs one prompt without its terminal UI. Its default "smart" policy runs routine
+# steps and can't ask anyone here; leaving the copy as it is rests on the review prompt. From `mcode exec --help`;
+# not yet run with an account.
+[review]
+may_write = true
+args = ["exec", "--permission", "smart"]
+separator = "--"

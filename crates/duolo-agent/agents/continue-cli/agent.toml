@@ -15,6 +15,14 @@ npm = "@continuedev/cli"
 
 [start]
 prompt = "paste"
+# Plan mode: only the tools that read.
+review_args = ["--readonly"]
 
 [permissions]
 full = ["--allow", "*"]
+
+# Background review: print mode in its plan mode, which only has the tools that read. From `cn --help`; not yet run
+# with an account.
+[review]
+args = ["-p", "--readonly", "--silent"]
+separator = "--"

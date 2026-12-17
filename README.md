@@ -28,7 +28,7 @@ Duolo is a desktop app for running coding agents in parallel. Every task gets it
 
 ### One writes, another reviews
 
-You don't have to read every diff yourself. Any agent can review another's work, read-only, in a throwaway copy that includes uncommitted changes. Findings come numbered, P0 (breaks once merged) to P2, and go back to the writer in one click. The writer answers each one: fixed, or not changing and why. You decide the ones it declined. The next round checks the fixes and what changed since, without reopening what was settled. When you're happy, merge or open a pull request from the same window.
+You don't have to read every diff yourself. Any agent can review another's work in a throwaway copy that includes uncommitted changes. Findings come numbered, P0 (breaks once merged) to P2, and go back to the writer in one click. The writer answers each one: fixed, or not changing and why. You decide the ones it declined. The next round checks the fixes and what changed since, without reopening what was settled. When you're happy, merge or open a pull request from the same window.
 
 ### One bot for all your tasks
 

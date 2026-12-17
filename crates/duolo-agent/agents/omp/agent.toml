@@ -10,7 +10,10 @@ name = "oh-my-pi"
 command = "omp"
 
 [install]
-default = "npm install -g @oh-my-pi/pi-coding-agent"
+# The official scripts install its native build (checked against its SHA-256), no Node or Bun needed.
+default = "curl -fsSL https://omp.sh/install | sh"
+windows = "irm https://omp.sh/install.ps1 | iex"
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/omp"]
 update_args = ["update"]
 npm = "@oh-my-pi/pi-coding-agent"
 
@@ -18,4 +21,10 @@ npm = "@oh-my-pi/pi-coding-agent"
 # Pi's option (OMP is built on Pi). Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
 instructions_args = ["--append-system-prompt", "{instructions}"]
 prompt = "argument"
+separator = "--"
+
+# Background review: print mode with only the tools that read (it is built on Pi), none of its extensions, skills or
+# rules, and no session saved. From its documentation (CLI reference); not yet run here.
+[review]
+args = ["-p", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--tools", "read,grep,glob"]
 separator = "--"

@@ -104,6 +104,11 @@ impl Registry {
         }
         // 官方安装脚本放命令的目录不一定在 PATH 里（脚本不一定改 shell 配置），也去那里找。
         duolo_core::process::add_search_dirs(found.iter().flat_map(|p| p.bin_dirs()));
+        // What a desktop app carries, only when found nowhere else; looked for when asked (the app may come later).
+        for plugin in found.iter().filter(|p| p.has_app_commands()) {
+            let owned = plugin.clone();
+            duolo_core::process::set_fallback(plugin.command(), move || owned.app_commands());
+        }
         (found, problems)
     }
 
@@ -179,12 +184,6 @@ impl Registry {
         self.iter().flat_map(|p| p.env_remove().iter().cloned()).collect()
     }
 
-    /// 后台审阅用的命令。
-    pub fn review(&self, kind: &AgentKind) -> Result<OneShot> {
-        let command = self.get(kind)?.review().ok_or(UserError::ReviewNotConfigured)?;
-        Ok(self.clean(command))
-    }
-
     /// 做小事用的命令：第一个装了的。和谁写代码无关，要的是快，内置的按快慢排。
     pub fn quick(&self) -> Option<OneShot> {
         let command = self.iter().filter(|p| p.is_installed()).find_map(Plugin::quick)?;
@@ -234,6 +233,17 @@ mod tests {
 
     fn ids(registry: &Registry) -> Vec<&str> {
         registry.iter().map(Plugin::id).collect()
+    }
+
+    /// On a computer with the Codex (or ChatGPT) desktop app: the Codex CLI inside it is found, a Store app's too.
+    #[test]
+    #[ignore = "needs the Codex desktop app installed"]
+    fn finds_codex_inside_its_desktop_app() {
+        let registry = Registry::builtin();
+        let codex = registry.get(&AgentKind("codex".into())).unwrap();
+        let found: Vec<_> = codex.app_commands().into_iter().filter(|p| p.is_file()).collect();
+        assert!(!found.is_empty(), "{:?}", codex.app_commands());
+        println!("found {found:?}");
     }
 
     /// Built-in plugins in the order they are registered.

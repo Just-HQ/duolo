@@ -18,3 +18,12 @@ args = ["tui"]
 # Sent once it is connected.
 prompt = "flag"
 prompt_flag = "--message="
+
+# One turn of its embedded agent in the review's copy: its terminal UI works in the gateway's own workspace instead.
+# It has no read-only mode (may_write): it is told not to change anything and checked afterwards (docs/agents.md).
+# Checked against 2026.10.9 (`openclaw agent exec --help`). 2026.3.2 has no `agent exec`: there the review fails with
+# its error, which says so.
+[review]
+args = ["agent", "exec", "--timeout", "1800"]
+separator = "--"
+may_write = true

@@ -835,7 +835,7 @@ pub struct AutomationOverview {
     pub task: Option<TaskId>,
     #[serde(default)]
     pub prompt: String,
-    /// 最近几次，新的在前。
+    /// Every run the desktop keeps (20), newest first; only the newest 5 carry their `summary`.
     #[serde(default)]
     pub runs: Vec<AutomationRunOverview>,
 }
@@ -850,12 +850,14 @@ pub struct AutomationRunOverview {
     /// 建的（发进的）任务。
     #[serde(default)]
     pub task: Option<TaskId>,
-    /// `ok`、`attention`、`failed`、`waiting`（见 `automation.result.*`），还在做的 `running`，
-    /// 没执行的 `skipped`（原因在 `reason`，见 `automation.skip.*`），没建成任务的 `error`。不认识的当作 `running`。
+    /// `ok`, `attention`, `failed`, `waiting` (see `automation.result.*`); `running` while its agent works on it;
+    /// `stopped` when it will get no result (its task closed first, or a later run went into it); `skipped` when it
+    /// did not run (why in `reason`, see `automation.skip.*`); `error` when no task was started. Unknown ones read as
+    /// `running`.
     pub status: String,
     #[serde(default)]
     pub reason: Option<String>,
-    /// Agent 报告的（或最后一句话）总结。
+    /// What its agent reported (or its last message); empty on all but the newest 5 runs.
     #[serde(default)]
     pub summary: String,
 }

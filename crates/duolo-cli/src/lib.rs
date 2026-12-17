@@ -697,6 +697,10 @@ fn review_and_print(engine: &mut Engine, id: TaskId, reason: Option<String>) -> 
     if !review.ok {
         bail!(Plain(review.output));
     }
+    // What a reviewer that may write changed comes first, so that a `[PASS]` it gave isn't read as the verdict.
+    for overstepped in &review.overstepped {
+        println!("{overstepped}\n");
+    }
     println!("{}", review.output.trim_end());
     if review.findings.iter().any(|f| f.open()) {
         println!("\n{}", t("cli.reviewReplyHint"));

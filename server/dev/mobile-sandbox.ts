@@ -5,7 +5,8 @@
 //
 // Phones sign in first: with sandbox@example.com and the code 123456 (no mail is sent). Google, GitHub and Apple are
 // offered too where they are set in the environment (GOOGLE_CLIENT_ID and _SECRET, GITHUB_…, APPLE_APP_BUNDLE_ID), to
-// see their buttons; signing in with them needs their callback at this address.
+// see their buttons; signing in with them needs their callback at this address. AUTH_REQUIRED=false lets phones pair
+// without signing in, for automated checks.
 //
 // GET http://localhost:8788/link   换一个新的配对链接（配对码只能用一次）
 // GET http://localhost:8788/state  模拟电脑现在的状态和收到过的命令（自动化测试用）
@@ -64,7 +65,7 @@ const mailer = new MemoryMailer();
 const config = {
   ...loadConfig({
     ...Object.fromEntries(
-      ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "APPLE_APP_BUNDLE_ID"]
+      ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "APPLE_APP_BUNDLE_ID", "AUTH_REQUIRED"]
         .filter((name) => process.env[name])
         .map((name) => [name, process.env[name]]),
     ),

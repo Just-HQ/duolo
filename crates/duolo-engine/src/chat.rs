@@ -590,6 +590,47 @@ mod tests {
             .any(|e| matches!(&e.kind, EventKind::Message { speaker: s, text: t, .. } if *s == speaker && t == text))
     }
 
+    /// Really reviews a small bug with an installed agent, and prints the conclusion. Uses its quota:
+    /// `DUOLO_REVIEWER=<id> cargo test -p duolo-engine a_real_agent_reviews -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs an installed, signed-in agent"]
+    fn a_real_agent_reviews() {
+        let kind = AgentKind(std::env::var("DUOLO_REVIEWER").expect("DUOLO_REVIEWER=<agent id>"));
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("shop");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        let file = "total.py";
+        std::fs::write(
+            repo.join(file),
+            "def average(prices):\n    return sum(prices) / len(prices) if prices else 0\n",
+        )
+        .unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(home.join("config.toml"), "[agents.claude]\ncommand = \"cat\"\nargs = []\n").unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let project = engine.add_project(&repo).unwrap();
+        let task = engine.create_task(&project, "Simplify average()").unwrap();
+        let worktree = engine.state().task(task).unwrap().worktree.clone();
+        let changed = "def average(prices):\n    return sum(prices) / len(prices)\n";
+        std::fs::write(worktree.join(file), changed).unwrap();
+        engine.set_reviewer(task, kind).unwrap();
+        engine.start_review(task).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(600);
+        while engine.poll_reviews().is_empty() {
+            assert!(Instant::now() < deadline, "the review did not finish: {:#?}", engine.review_progress(task));
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let review = engine.state().task(task).unwrap().review.clone().unwrap();
+        println!("{}", review.output);
+        assert!(review.ok);
+        assert_eq!(std::fs::read_to_string(worktree.join(file)).unwrap(), changed, "the task's file is untouched");
+        assert!(!review.findings.is_empty(), "it should see the division by zero");
+    }
+
     #[test]
     fn a_saved_startup_id_without_a_transcript_recovers_only_an_empty_chat() {
         let (dir, mut engine, project) =

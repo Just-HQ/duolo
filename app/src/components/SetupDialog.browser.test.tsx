@@ -159,4 +159,76 @@ describe("SetupDialog", () => {
       stop();
     }
   });
+  // An npm agent the user's Node is too old for: the dialog says which Node it needs, and another agent on this
+  // computer installs it in the same window, or the user copies what happened for their own AI.
+  it("hands a failed install to another agent, or to the user's AI", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const start = vi.spyOn(api, "setupStart").mockResolvedValueOnce({ run: 5, account: null });
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    vi.spyOn(api, "setupAiPrompt").mockResolvedValue("Please help me install Reviewer A");
+    const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const env = [agent("writer-agent", "Writer", true), { ...agent("reviewer-a", "Reviewer A", false), app: "Reviewer Desktop", appOpens: true }];
+    const option = agentOptions(env)[1];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root!.render(<SetupDialog agent={option} step="install" checkEnv={async () => env} onClose={() => {}} />));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await act(() =>
+      emit("setup-exit", { run: 5, success: false, cause: "nodeNeeded", detail: ">=30", helpers: ["writer-agent"] }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Reviewer A needs Node.js >=30"));
+    const button = (text: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".setup-help button")].find((b) => b.textContent === text);
+    expect(button("Open Reviewer Desktop"), "its desktop app can be asked too").toBeDefined();
+
+    // Fetched once it failed: the click writes it at once, as WebKit only allows within the click.
+    await vi.waitFor(() => expect(button("Copy for your AI")!.disabled).toBe(false));
+    act(() => button("Copy for your AI")!.click());
+    expect(copied).toHaveBeenCalledWith("Please help me install Reviewer A");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Paste it into Reviewer Desktop"));
+
+    start.mockResolvedValueOnce({ run: 6, account: null });
+    act(() => button("Let Writer install it")!.click());
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(start.mock.calls[1][1]).toBe("fix");
+    expect(start.mock.calls[1][7]).toBe("writer-agent");
+    expect(document.querySelector(".setup-title")?.textContent).toContain("Writer is installing Reviewer A");
+
+    // Writer couldn't either: why is said, and Writer isn't offered again.
+    await act(() => emit("setup-exit", { run: 6, success: false, cause: "network", helpers: ["writer-agent"] }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't reach the download server."));
+    expect(button("Let Writer install it"), "each helper is asked once").toBeUndefined();
+    expect(document.body.textContent, "copied before the retry").not.toContain("Paste it into Reviewer Desktop");
+    // Closed while events are still mocked: it stops listening.
+    act(() => root!.unmount());
+    root = null;
+    await settle();
+  });
+
+  // The old version still runs: an update that failed, and a helper that failed too, didn't make it ready.
+  it("doesn't call a failed update done while the old version is there", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const start = vi.spyOn(api, "setupStart").mockResolvedValueOnce({ run: 8, account: null });
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    vi.spyOn(api, "setupAiPrompt").mockResolvedValue("help");
+    const old = { ...agent("reviewer-a", "Reviewer A", true), minimum: "2.0.0", canUpdate: true, updatable: true };
+    const env = [agent("writer-agent", "Writer", true), old];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root!.render(<SetupDialog agent={agentOptions(env)[1]} step="update" checkEnv={async () => env} onClose={() => {}} />));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await act(() => emit("setup-exit", { run: 8, success: false, helpers: ["writer-agent"] }));
+    const help = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".setup-help button")].find((b) => b.textContent === "Let Writer install it");
+    await vi.waitFor(() => expect(help()).toBeDefined());
+    start.mockResolvedValueOnce({ run: 9, account: null });
+    act(() => help()!.click());
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    await act(() => emit("setup-exit", { run: 9, success: false, helpers: [] }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Didn't finish."));
+    expect(document.body.textContent).not.toContain("Reviewer A is installed.");
+    act(() => root!.unmount());
+    root = null;
+    await settle();
+  });
 });

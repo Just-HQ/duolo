@@ -15,6 +15,14 @@ windows = "irm https://autohand.ai/install.ps1 | iex"
 
 [start]
 prompt = "paste"
+# Its read-only mode: dangerous operations are denied.
+review_args = ["--restricted"]
 
 [permissions]
 full = ["--unrestricted"]
+
+# Background review: headless (-p takes the prompt) in its read-only mode (--restricted), without hooks, plugins or
+# AGENTS.md (--bare) and kept out of its session history. From its documentation (headless mode, CLI); not yet run here.
+[review]
+args = ["--restricted", "--bare", "--ephemeral"]
+prompt_flag = "--prompt="

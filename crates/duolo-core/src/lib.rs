@@ -23,6 +23,9 @@ pub mod text;
 pub mod tokens;
 pub mod tools;
 pub mod wake;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod win_registry;
 pub mod wire;
 
 pub use account::Account;

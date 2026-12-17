@@ -229,6 +229,8 @@ export interface Review {
   /** The base branch this round compared with, when the task has been based on another since: its verdict is not
    * about the current change. */
   staleBase: string | null;
+  /** What a reviewer that isn't read-only was found to have done though told not to. */
+  overstepped: string[];
 }
 
 /** 调度 bot 拆出来、等你批准的方案。 */
@@ -445,6 +447,8 @@ export interface AutomationRun {
   params: Record<string, string>;
   /** 建的任务停下来后的结果：Agent 自己报告的（reported），或 Duolo 按状态记的。 */
   result: RunResult | null;
+  /** Started a task but will get no result: the task was closed first, or a later run went into it. */
+  stopped: boolean;
 }
 
 export interface RunResult {
@@ -526,6 +530,8 @@ export interface Check {
   minimum: string;
   /** 本机装了的、用同一个账号的桌面客户端，没有时为空。 */
   app: string;
+  /** That desktop app can be opened from Duolo; missing from older hosts. */
+  appOpens?: boolean;
   /** 有没有登录；不知道时为 null。 */
   signedIn: boolean | null;
   /** 能一键安装、太旧时能一键升级、能一键登录。 */
@@ -610,8 +616,20 @@ export interface AppUpdate {
   ready: boolean;
 }
 
-/** 一键安装、升级 Agent，或者登录它的账号。 */
-export type SetupStep = "install" | "update" | "login" | "chatLogin";
+/** Installing or updating an agent, or signing in to its account; `fix` is another agent on this computer installing it. */
+export type SetupStep = "install" | "update" | "login" | "chatLogin" | "fix";
+
+/** How a setup run ended (the `setup-exit` event). */
+export interface SetupExit {
+  run: number;
+  success: boolean;
+  /** Why it failed, when Duolo knows. */
+  cause?: "nodeNeeded" | "nodeMissing" | "nodeTooOld" | "permission" | "network";
+  /** The Node it needs (`nodeNeeded`). */
+  detail?: string;
+  /** Agents on this computer that could install it instead, the default writer first. */
+  helpers?: string[];
+}
 
 /** 一种 Agent 的一个账号。 */
 export interface AgentAccount {
@@ -954,6 +972,8 @@ export interface AgentPlugin {
   reviews: boolean;
   /** 能不能在聊天模式下运行。 */
   chat: boolean;
+  /** It reviews with read-only tools; otherwise it is told not to change anything and checked afterwards. */
+  reviewsReadOnly: boolean;
   /** 能不能用多个账号。 */
   accounts: boolean;
   /** 在终端里能选的权限。 */
@@ -1525,9 +1545,11 @@ export const api = {
   },
 
   /**
-   * 在单独的终端里安装、升级 Agent 或登录账号，返回这是第几次（结束时发带着这个编号的 `setup-exit` 事件）。
-   * 登录时 `account` 是要登录的账号，`new` 是新添加一个，返回里的 `account` 是新账号的文件夹。
-   * `chatLogin` runs the sign-in method `chat.method` that task `chat.task`'s chat-mode writer offered.
+   * Installs or updates an agent, or signs in to an account, in a terminal of its own; returns which run this is
+   * (it ends with a `setup-exit` event carrying that number). Signing in, `account` is the account to sign in to, or
+   * `new` to add one, and the `account` returned is the new account's folder.
+   * `chatLogin` runs the sign-in method `chat.method` that task `chat.task`'s chat-mode writer offered; `fix` has
+   * agent `helper` install it.
    */
   setupStart(
     agent: string,
@@ -1537,6 +1559,7 @@ export const api = {
     cols: number,
     onData: (bytes: Uint8Array) => void,
     chat?: { task: number; method: string },
+    helper?: string,
   ) {
     const channel = new Channel<ArrayBuffer | number[]>();
     channel.onmessage = (data) => onData(data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data));
@@ -1546,6 +1569,7 @@ export const api = {
       account: account ?? null,
       task: chat?.task ?? null,
       method: chat?.method ?? null,
+      helper: helper ?? null,
       rows,
       cols,
       onData: channel,
@@ -1581,5 +1605,9 @@ export const api = {
   setupWrite: (data: string) => invoke<void>("setup_write", { data }),
   setupResize: (rows: number, cols: number) => invoke<void>("setup_resize", { rows, cols }),
   setupStop: () => invoke<void>("setup_stop"),
+  /** What to paste into the user's own AI so it can help install `agent` (what failed, this computer). */
+  setupAiPrompt: (agent: string) => invoke<string>("setup_ai_prompt", { agent }),
+  /** Opens the desktop app that shares `agent`'s account (`Check.app`). */
+  openAgentApp: (agent: string) => invoke<void>("open_agent_app", { agent }),
 };
 

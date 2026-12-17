@@ -5,6 +5,7 @@
 //! docs/design/wsl-host.md) runs the same commands in `duolo serve`. Nothing here depends on Tauri.
 
 pub mod accounts;
+pub mod agent_path;
 pub mod bot_tools;
 pub mod client;
 pub mod commands;

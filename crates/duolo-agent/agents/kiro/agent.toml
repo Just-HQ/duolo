@@ -17,6 +17,10 @@ update_args = ["update"]
 [account]
 status_args = ["whoami"]
 login_args = ["login"]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "Kiro", macos = ["/Applications/Kiro.app", "~/Applications/Kiro.app"], windows = ["{LOCALAPPDATA}/Programs/Kiro/Kiro.exe"] },
+]
 
 [start]
 # Its trust flags belong to `chat`, not to the top-level command.
@@ -33,6 +37,12 @@ resume_session_args = ["--resume-id", "{session}"]
 ask = ["--trust-tools="]
 full = ["--trust-all-tools"]
 flags = ["-a", "--trust-tools"]
+
+# Background review: one answer without a terminal, trusting only file reads; other tools would need an approval
+# nobody can give. From `kiro-cli chat --help` (3.8.2); not yet run with an account.
+[review]
+args = ["chat", "--no-interactive", "--trust-tools=fs_read"]
+separator = "--"
 
 [chat]
 # Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.

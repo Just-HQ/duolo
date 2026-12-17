@@ -132,6 +132,8 @@ pub struct RunView {
     pub params: std::collections::BTreeMap<String, String>,
     /// 建的任务停下来后的结果（Agent 报告的，或 Duolo 按状态记的）。
     pub result: Option<duolo_core::RunResult>,
+    /// Started a task but will get no result: the task was closed first, or a later run went into it.
+    pub stopped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -345,6 +347,8 @@ pub struct ReviewView {
     /// The base branch this round compared with, when the task has been based on another since: its verdict is
     /// not about the current change.
     pub stale_base: Option<String>,
+    /// What a reviewer that isn't read-only was found to have done though told not to.
+    pub overstepped: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -742,6 +746,9 @@ pub struct PluginView {
     pub reviews: bool,
     /// 能不能在聊天模式下运行。
     pub chat: bool,
+    /// It reviews with read-only tools (`Engine::reviews_read_only`); otherwise it is told not to change anything and
+    /// checked afterwards.
+    pub reviews_read_only: bool,
     /// 能不能用多个账号。
     pub accounts: bool,
     /// 在终端里能选的权限。
@@ -757,16 +764,18 @@ pub struct PluginView {
     pub bot_by_message: bool,
 }
 
-impl From<&Plugin> for PluginView {
-    fn from(plugin: &Plugin) -> Self {
+impl PluginView {
+    /// `plugin` as `engine` runs it: whether and how it reviews also depends on a `review_command` in config.toml.
+    pub fn new(plugin: &Plugin, engine: &Engine) -> Self {
         Self {
             id: plugin.id().into(),
             package: plugin.package(),
             name: plugin.name().into(),
             icon: plugin.icon().map(Into::into),
             color: plugin.icon_color().map(Into::into),
-            reviews: plugin.review().is_some(),
+            reviews: engine.reviews_in_background(&plugin.kind()),
             chat: plugin.chat().is_some(),
+            reviews_read_only: engine.reviews_read_only(&plugin.kind()),
             accounts: plugin.account_env().is_some(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),
@@ -818,6 +827,8 @@ pub struct CheckView {
     pub minimum: String,
     /// 本机装了的、用同一个账号的桌面客户端，没有时为空。
     pub app: String,
+    /// That desktop app can be opened from Duolo.
+    pub app_opens: bool,
     /// 有没有登录；不知道时为 null。
     pub signed_in: Option<bool>,
     /// 能一键安装、太旧时能一键升级、能一键登录。
@@ -845,6 +856,7 @@ impl From<Check> for CheckView {
             version: check.version,
             minimum: check.minimum,
             app: check.app,
+            app_opens: check.app_opens,
             signed_in: check.signed_in,
             can_install: check.can_install,
             can_update: check.can_update,
@@ -938,7 +950,10 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     Snapshot {
         projects,
         projects_by_recent: by_recent,
-        automations: state.automations.iter().map(automation_view).collect(),
+        automations: {
+            let latest = duolo_engine::automation::LatestRuns::new(&state);
+            state.automations.iter().map(|a| automation_view(&state, &latest, a)).collect()
+        },
         automations_project: state.automations_project.clone().map(|p| p.0),
         bot: state.bot.filter(|id| dispatch && state.task(*id).is_some()).map(|id| id.0),
         dispatch,
@@ -1065,7 +1080,11 @@ fn projects_by_touch(mut projects: Vec<(Option<u64>, ProjectView)>) -> Vec<Proje
     projects.into_iter().map(|(_, project)| project).collect()
 }
 
-fn automation_view(automation: &Automation) -> AutomationView {
+fn automation_view(
+    state: &State,
+    latest: &duolo_engine::automation::LatestRuns,
+    automation: &Automation,
+) -> AutomationView {
     let runs = automation
         .runs
         .iter()
@@ -1079,7 +1098,18 @@ fn automation_view(automation: &Automation) -> AutomationView {
             };
             let manual = run.trigger == RunTrigger::Manual;
             let result = run.result.clone();
-            RunView { scheduled_for: run.scheduled_for, at: run.at, manual, outcome, task, code, params, result }
+            let stopped = latest.stopped(state, automation.id, run);
+            RunView {
+                scheduled_for: run.scheduled_for,
+                at: run.at,
+                manual,
+                outcome,
+                task,
+                code,
+                params,
+                result,
+                stopped,
+            }
         })
         .collect();
     AutomationView {
@@ -1276,6 +1306,7 @@ pub(crate) fn review_view(engine: &Engine, r: &Review, base: &str) -> ReviewView
         reason: r.reason.clone(),
         focus: r.focus.clone(),
         findings: r.findings.iter().map(finding_view).collect(),
+        overstepped: r.overstepped.clone(),
     }
 }
 

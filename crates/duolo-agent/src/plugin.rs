@@ -397,9 +397,13 @@ impl Plugin {
     }
 
     /// The option that carries the extra instructions (e.g. `--append-system-prompt`), to recognize an agent that
-    /// does not know it.
+    /// does not know it. A setting passed through a general option (Codex's `-c developer_instructions=…`) is named
+    /// by its key: the general option is refused for other reasons too.
     pub fn instructions_option(&self) -> Option<&str> {
-        self.manifest.start.instructions_args.iter().find(|a| a.starts_with('-')).map(String::as_str)
+        let args = &self.manifest.start.instructions_args;
+        let at = args.iter().position(|a| a.contains("{instructions"))?;
+        let name = args[at].split_once('=').map(|(name, _)| name).filter(|name| !name.contains('{'));
+        name.or_else(|| args[..at].iter().rev().find(|a| a.starts_with('-')).map(String::as_str))
     }
 
     /// 本机找得到它的命令（不保证能运行）。
@@ -819,9 +823,6 @@ impl Plugin {
     }
 }
 
-/// 客户端的路径：`~` 换成家目录，`{变量名}` 换成环境变量（没有这个变量时整个路径不算）。
-/// The window of a context `found` answered by `model` (see [`Plugin::context`]): the record's own, else the declared
-/// one while the context isn't past it. `capped`: the agent's `context_window_cap_env` is on.
 /// How Duolo's instructions reach an agent, the surest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum InstructionsVia {
@@ -842,6 +843,8 @@ fn fill_instructions(args: &[String], text: &str) -> Vec<String> {
     args.iter().map(|a| a.replace(INSTRUCTIONS_JSON, &json).replace(INSTRUCTIONS, text)).collect()
 }
 
+/// The window of a context `found` answered by `model` (see [`Plugin::context`]): the record's own, else the declared
+/// one while the context isn't past it. `capped`: the agent's `context_window_cap_env` is on.
 fn window_for(
     spec: &crate::manifest::TranscriptSpec,
     found: transcript::Context,
@@ -1138,6 +1141,18 @@ mod tests {
             plugin.instructions_args("say \"hi\"\nthen go"),
             ["-c", r#"developer_instructions="say \"hi\"\nthen go""#]
         );
+        // Its other settings go through `-c` too: a refused one is not the instructions'.
+        assert_eq!(plugin.instructions_option(), Some("developer_instructions"));
+        let claude =
+            Plugin::new(
+                Manifest::parse(&text.replace(
+                    "\"-c\", \"developer_instructions={instructions_json}\"",
+                    "\"--append\", \"{instructions}\"",
+                ))
+                .unwrap(),
+                None,
+            );
+        assert_eq!(claude.instructions_option(), Some("--append"));
         assert!(Manifest::parse(
             "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\ninstructions_args = [\"-c\"]\n"
         )

@@ -579,10 +579,11 @@ function BotSettings({ env, onError }: { env: Check[] | null; onError(err: unkno
             {t("settings.botAgent")}
             <span className="settings-hint">{t("settings.botAgentHint")}</span>
           </span>
-          <select value={agent ?? ""} disabled={!agent} onChange={(e) => pickAgent(e.target.value)}>
+          {/* Until the environment check is back, only the one it runs on, not yet known to be missing. */}
+          <select value={agent ?? ""} disabled={!agent || env === null} onChange={(e) => pickAgent(e.target.value)}>
             {agent && !agents.some((a) => a.id === agent) && (
               <option value={agent} disabled>
-                {t("settings.notInstalled", { agent: pluginName(agent) })}
+                {env === null ? pluginName(agent) : t("settings.notInstalled", { agent: pluginName(agent) })}
               </option>
             )}
             {agents.map((a) => (

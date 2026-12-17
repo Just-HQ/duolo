@@ -303,8 +303,8 @@ pub struct Engine {
     /// The git files [`Engine::outside_stamp`] looks at for each task, and what it saw there last.
     refs_paths: std::sync::Mutex<HashMap<TaskId, RefsLook>>,
     pub(crate) diffs: Diffs,
-    /// 正在关闭的任务：不再启动它的 Agent。
-    closing: HashSet<TaskId>,
+    /// Tasks being closed: their agents start no more.
+    pub(crate) closing: HashSet<TaskId>,
     /// 事件流和远程命令用到的状态，见 `live.rs`。
     pub(crate) live: LiveState,
     /// Hooks that may change a new task's request or a message before it is used (see `hooks.rs`).
@@ -2175,7 +2175,7 @@ impl Engine {
         let passed = instructions.is_some()
             && !plugin.instructions_args("").is_empty()
             && !duolo_core::process::runs_through_cmd(plugin.command());
-        let brief = self.prepare_bot_instructions(task.id, plugin, false, text.as_deref(), passed);
+        let brief = self.prepare_bot_instructions(task.id, plugin, false, text.as_deref(), passed)?;
         let prompt = if resume { prompt } else { Self::with_bot_brief(brief, prompt) };
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();

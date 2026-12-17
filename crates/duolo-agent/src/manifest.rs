@@ -217,9 +217,9 @@ pub struct StartSpec {
     pub review_args: Vec<String>,
     /// Environment variables set when started as a reviewer, for agents whose read-only mode is set that way.
     pub review_env: std::collections::BTreeMap<String, String>,
-    /// 写代码时给 Agent 补充说明的参数（追加到它的系统提示里，不替换），`{instructions}` 换成说明。
-    /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
-    /// `{instructions_json}` is the same text quoted as a JSON string.
+    /// Options that give a writing agent Duolo's instructions, added to its system prompt rather than replacing it:
+    /// `{instructions}` is the text, `{instructions_json}` the same text quoted as a JSON string. Passed at every
+    /// start, resuming too. Left empty for an agent without such options, which then gets them another way.
     pub instructions_args: Vec<String>,
     /// An instructions file the agent reads from its working directory on its own (e.g. `AGENTS.md`, or a path
     /// under it like `.kimi-code/AGENTS.md`). Where `instructions_args` can't carry them and the folder is Duolo's

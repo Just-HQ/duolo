@@ -175,7 +175,7 @@ impl Engine {
         let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
         let instructions = text.as_deref().map(|text| plugin.chat_instructions_args(text)).unwrap_or_default();
         let session_meta = text.as_deref().and_then(|text| plugin.chat_instructions_meta(text));
-        let brief = self.prepare_bot_instructions(task.id, plugin, true, text.as_deref(), !instructions.is_empty());
+        let brief = self.prepare_bot_instructions(task.id, plugin, true, text.as_deref(), !instructions.is_empty())?;
         launch.args.extend(instructions);
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         if protocol != Protocol::Acp {

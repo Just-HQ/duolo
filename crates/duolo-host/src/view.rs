@@ -1812,7 +1812,9 @@ mod tests {
     #[test]
     fn local_snapshot_is_unchanged() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/local-snapshot.json");
-        let now = golden_snapshot();
+        // Normalize the localized name before both checking and regenerating the English fixture.
+        let name = serde_json::to_string(&duolo_core::t("agent.shell")).unwrap();
+        let now = golden_snapshot().replace(&format!(r#""name": {name}"#), r#""name": "Terminal""#);
         if std::env::var_os("DUOLO_UPDATE_GOLDEN").is_some() {
             std::fs::write(path, &now).unwrap();
         }

@@ -149,7 +149,7 @@ fn claude_turn_with_permission() {
     let mut updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
     let ask = c.ask().unwrap();
     assert!(ask.tool == "Write" && ask.target.ends_with("hello.txt"), "{ask:?}");
-    assert_eq!(ask.options.first().map(String::as_str), Some("Allow"));
+    assert_eq!(ask.options.first(), Some(&duolo_core::t("chat.allow")));
     assert!(c.answer(ask.id, 0));
     updates.extend(until(&mut c, "the reply", |c, u| {
         c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))

@@ -1,35 +1,72 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Folder, FolderOpen, FolderPlus, Github, Plus } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import { useT } from "../i18n";
 import { useModalFocus } from "../lib/modal";
+import { composing } from "../lib/platform";
 import type { CloneProgress } from "../lib/api";
 import { cloneOverall, tildify, useProjectsHome, type ProjectAdder } from "../lib/projects";
 
 const ICON = { size: 15, strokeWidth: 1.75 } as const;
 
-/**
- * 添加项目：打开现有文件夹、新建文件夹、从 GitHub 克隆，下面列出这台 Mac 上找到的仓库。
- * 新建和克隆默认放在 ~/DuoloProjects。在侧边栏"添加项目"（⌘O）的弹窗里和首次打开页里共用。
- */
-export function AddProject({ adder, onAdded }: { adder: ProjectAdder; onAdded(id: string): void }) {
+interface Props {
+  adder: ProjectAdder;
+  onAdded(id: string): void;
+  /** The sidebar dialog stays mounted while hidden. The welcome page uses the same form inline. */
+  visible?: boolean;
+  onClose?(): void;
+}
+
+export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
   const t = useT();
   const [mode, setMode] = useState<"list" | "create" | "clone">("list");
-  const done = (id: string | null) => id && onAdded(id);
+  const [name, setName] = useState("");
+  const [parent, setParent] = useState<string | null>(null);
+  const [url, setUrl] = useState("");
+  const dialog = useRef<HTMLDivElement>(null);
+  const outside = useRef(false);
+  const formRef = useRef<HTMLDivElement>(null);
+  useModalFocus(dialog, visible && !!onClose);
+  // A disconnected remote host must not silently redirect a pending creation to this computer.
+  useEffect(() => setMode("list"), [adder.host]);
+  useEffect(() => {
+    if (visible) formRef.current?.querySelector("input")?.focus();
+  }, [visible, mode, adder.wslOffer]);
 
-  return (
-    <div className="add-project">
+  const done = (id: string | null) => {
+    if (!id) return;
+    setMode("list");
+    setName("");
+    setParent(null);
+    setUrl("");
+    onAdded(id);
+  };
+
+  if (!visible) return null;
+  const form = (
+    <div
+      ref={formRef}
+      className="add-project"
+      onKeyDown={(e) => {
+        if (composing(e.nativeEvent)) {
+          if (e.key === "Enter") e.preventDefault();
+          return;
+        }
+        if (!onClose && e.key === "Escape" && mode !== "list") {
+          e.stopPropagation();
+          setMode("list");
+        }
+      }}
+    >
       {adder.hostChoices.length > 0 && (
         <label className="add-form-row add-host">
           <span className="meta">{t("addProject.runsOn")}</span>
           <select
             className="text-input"
             value={adder.host ?? ""}
-            onChange={(e) => {
-              adder.setHost(e.target.value || null);
-              setMode("list");
-            }}
+            disabled={adder.busy}
+            onChange={(e) => adder.setHost(e.target.value || null)}
           >
             <option value="">{t("addProject.thisComputer")}</option>
             {adder.hostChoices.map((h) => (
@@ -47,6 +84,7 @@ export function AddProject({ adder, onAdded }: { adder: ProjectAdder; onAdded(id
         </button>
         <button
           className={`add-option ${mode === "create" ? "is-active" : ""}`}
+          disabled={adder.busy}
           onClick={() => setMode(mode === "create" ? "list" : "create")}
         >
           <FolderPlus {...ICON} />
@@ -56,6 +94,7 @@ export function AddProject({ adder, onAdded }: { adder: ProjectAdder; onAdded(id
         {!adder.host && (
           <button
             className={`add-option ${mode === "clone" ? "is-active" : ""}`}
+            disabled={adder.busy}
             onClick={() => setMode(mode === "clone" ? "list" : "clone")}
           >
             <Github {...ICON} />
@@ -64,8 +103,17 @@ export function AddProject({ adder, onAdded }: { adder: ProjectAdder; onAdded(id
         )}
       </div>
 
-      {mode === "create" && <CreateFolder adder={adder} onDone={done} onCancel={() => setMode("list")} />}
-      {mode === "clone" && <CloneRepo adder={adder} onDone={done} onCancel={() => setMode("list")} />}
+      {mode === "create" && (
+        <CreateFolder
+          adder={adder}
+          name={name}
+          setName={setName}
+          parent={adder.host ? null : parent}
+          setParent={setParent}
+          onDone={done}
+        />
+      )}
+      {mode === "clone" && !adder.host && <CloneRepo adder={adder} url={url} setUrl={setUrl} onDone={done} />}
       {mode === "list" && adder.repos.length > 0 && (
         <div className="repo-list">
           <div className="repo-list-head">{t("addProject.found")}</div>
@@ -82,22 +130,34 @@ export function AddProject({ adder, onAdded }: { adder: ProjectAdder; onAdded(id
       )}
     </div>
   );
+  if (!onClose) return form;
+  return (
+    <div
+      className="scrim panel-scrim"
+      onMouseDown={(e) => { outside.current = e.target === e.currentTarget; }}
+      onClick={(e) => outside.current && e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && onClose()}
+    >
+      <div ref={dialog} tabIndex={-1} className="dialog add-project-dialog" role="dialog" aria-label={t("addProject.title")}>
+        <h2>{t("addProject.title")}</h2>
+        {adder.wslOffer ? <WslOffer adder={adder} distro={adder.wslOffer.distro} onAdded={done} /> : form}
+      </div>
+    </div>
+  );
 }
 
-/** 新建文件夹：输入名字，默认放在 ~/DuoloProjects，可以换位置。 */
 function CreateFolder({
-  adder,
-  onDone,
-  onCancel,
+  adder, name, setName, parent, setParent, onDone,
 }: {
   adder: ProjectAdder;
+  name: string;
+  setName(name: string): void;
+  parent: string | null;
+  setParent(parent: string): void;
   onDone(id: string | null): void;
-  onCancel(): void;
 }) {
   const t = useT();
   const home = useProjectsHome(adder.host);
-  const [name, setName] = useState("");
-  const [parent, setParent] = useState<string | null>(null);
   const where = tildify(parent ?? home);
   // A Windows folder is joined with `\`, a folder in WSL or on macOS / Linux with `/`.
   const sep = where.includes("\\") && !where.includes("/") ? "\\" : "/";
@@ -106,17 +166,16 @@ function CreateFolder({
       className="add-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (name.trim()) void adder.create(name.trim(), parent).then(onDone);
+        if (!adder.busy && name.trim()) void adder.create(name.trim(), parent).then(onDone);
       }}
     >
       <input
-        autoFocus
+        readOnly={adder.busy}
         className="text-input"
         value={name}
         placeholder={t("addProject.folderName")}
         aria-label={t("addProject.folderName")}
         onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}
       />
       <div className="add-form-row">
         <span className="meta ellipsis grow">
@@ -127,6 +186,7 @@ function CreateFolder({
           <button
             type="button"
             className="link-btn"
+            disabled={adder.busy}
             onClick={() =>
               void openDialog({ directory: true, title: t("addProject.chooseLocation") }).then(
                 (dir) => typeof dir === "string" && setParent(dir),
@@ -144,35 +204,29 @@ function CreateFolder({
   );
 }
 
-/** 从 GitHub（或任何 git 地址）克隆到 ~/DuoloProjects。 */
-function CloneRepo({
-  adder,
-  onDone,
-  onCancel,
-}: {
+function CloneRepo({ adder, url, setUrl, onDone }: {
   adder: ProjectAdder;
+  url: string;
+  setUrl(url: string): void;
   onDone(id: string | null): void;
-  onCancel(): void;
 }) {
   const t = useT();
   const home = useProjectsHome();
-  const [url, setUrl] = useState("");
   return (
     <form
       className="add-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (url.trim()) void adder.clone(url.trim()).then(onDone);
+        if (!adder.busy && url.trim()) void adder.clone(url.trim()).then(onDone);
       }}
     >
       <input
-        autoFocus
+        readOnly={adder.busy}
         className="text-input mono"
         value={url}
         placeholder="https://github.com/owner/repo.git"
         aria-label={t("addProject.clone")}
         onChange={(e) => setUrl(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}
       />
       {adder.cloning ? (
         <CloneProgressRow progress={adder.cloning} onCancel={adder.cancelClone} />
@@ -247,37 +301,6 @@ function WslOffer({ adder, distro, onAdded }: { adder: ProjectAdder; distro: str
             {t("addProject.runInWsl")}
           </button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-/** 侧边栏"添加项目"（⌘O）打开的弹窗。 */
-export function AddProjectDialog({
-  adder,
-  onAdded,
-  onClose,
-}: {
-  adder: ProjectAdder;
-  onAdded(id: string): void;
-  onClose(): void;
-}) {
-  const t = useT();
-  const dialog = useRef<HTMLDivElement>(null);
-  useModalFocus(dialog);
-  return (
-    <div
-      className="scrim panel-scrim"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
-    >
-      <div ref={dialog} tabIndex={-1} className="dialog add-project-dialog" role="dialog" aria-label={t("addProject.title")}>
-        <h2>{t("addProject.title")}</h2>
-        {adder.wslOffer ? (
-          <WslOffer adder={adder} distro={adder.wslOffer.distro} onAdded={onAdded} />
-        ) : (
-          <AddProject adder={adder} onAdded={onAdded} />
-        )}
       </div>
     </div>
   );

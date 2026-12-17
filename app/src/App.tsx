@@ -22,7 +22,7 @@ import { rememberPluginNames } from "./lib/pluginNames";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
-import { AddProjectDialog } from "./components/AddProject";
+import { AddProject } from "./components/AddProject";
 import { agentOptions, type AgentChoice, type AgentOption } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type SearchCommand } from "./components/Sidebar";
@@ -1172,19 +1172,18 @@ export function App() {
           onClose={() => setPanel({ ...panel, visible: false })}
         />
       )}
-      {addDialogProjects && (
-        <AddProjectDialog
-          adder={adder}
-          onAdded={(id) => {
-            setAddingProject(null);
-            projectAdded(id, addDialogProjects);
-          }}
-          onClose={() => {
-            adder.dismissWslOffer();
-            setAddingProject(null);
-          }}
-        />
-      )}
+      <AddProject
+        adder={adder}
+        visible={addDialogProjects !== null}
+        onAdded={(id) => {
+          setAddingProject(null);
+          if (addDialogProjects) projectAdded(id, addDialogProjects);
+        }}
+        onClose={() => {
+          adder.dismissWslOffer();
+          setAddingProject(null);
+        }}
+      />
       <PaneDragGhost />
       {handoffTask && (
         <HandoffDialog

@@ -157,7 +157,7 @@ struct AutomationsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(a.name).font(.app(16, .semibold)).foregroundStyle(a.enabled ? Palette.text : Palette.muted).lineLimit(1)
                     Text(a.when(model)).font(.app(13, relativeTo: .footnote))
-                        .foregroundStyle(!a.enabled && a.autoPaused ? Palette.bad : Palette.muted).lineLimit(1)
+                        .foregroundStyle(!a.enabled && a.autoPaused ? Palette.bad : Palette.muted).lineLimit(2)
                     if !a.runs.isEmpty { RunDots(runs: Array(a.runs.prefix(5))).padding(.top, 2) }
                 }
                 Spacer(minLength: 4)

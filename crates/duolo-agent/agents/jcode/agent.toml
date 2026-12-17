@@ -19,5 +19,6 @@ prompt = "paste"
 # Background review: `jcode run` answers one prompt and exits; leaving the copy as it is rests on the review prompt.
 # From its documentation; not yet run here.
 [review]
+may_write = true
 args = ["run"]
 separator = "--"

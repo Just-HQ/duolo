@@ -26,5 +26,6 @@ separator = "--"
 # steps and can't ask anyone here; leaving the copy as it is rests on the review prompt. From `mcode exec --help`;
 # not yet run with an account.
 [review]
+may_write = true
 args = ["exec", "--permission", "smart"]
 separator = "--"

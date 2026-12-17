@@ -29,5 +29,6 @@ flags = ["--permission-mode"]
 # Background review: print mode, which otherwise refuses to run in a folder nobody trusted (the copy). From its
 # documentation (commands, permissions); not yet run here.
 [review]
+may_write = true  # Nothing in these options keeps it from writing, so treat it as a reviewer that may.
 args = ["--respect-workspace-trust", "false", "-p"]
 separator = "--"

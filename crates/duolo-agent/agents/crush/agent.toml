@@ -26,5 +26,6 @@ flags = ["-y"]
 # leaving the copy as it is rests on the review prompt. Checked on 1.0.0 with a DeepSeek key: with the review prompt it
 # reviewed, verified the bugs and changed nothing.
 [review]
+may_write = true
 args = ["run", "--quiet"]
 separator = "--"

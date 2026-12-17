@@ -25,5 +25,6 @@ review_args = ["--permission-mode", "plan"]
 # the review prompt, and it can run tests to verify what it finds. Checked with a DeepSeek key: it reviewed, verified
 # both bugs by running them and changed nothing.
 [review]
+may_write = true
 args = ["-p", "--permission-mode", "auto"]
 separator = "--"

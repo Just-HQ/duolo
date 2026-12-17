@@ -964,8 +964,8 @@ export interface AgentPlugin {
   custom: boolean;
   /** Runs only in chat mode: an ACP agent without a terminal interface. */
   chatOnly: boolean;
-  /** It can be Duolo Bot: it takes the bot's instructions. */
-  bot: boolean;
+  /** As Duolo Bot it gets the bot's instructions only in the conversation (it takes them in none of its ways). */
+  botByMessage: boolean;
 }
 
 /** An agent of the user's own, as filled in under Settings → Agents. */

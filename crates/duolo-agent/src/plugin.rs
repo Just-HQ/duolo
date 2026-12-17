@@ -552,21 +552,45 @@ impl Plugin {
         self.manifest.start.instructions_file.as_deref()
     }
 
-    /// How it runs as Duolo Bot, which works only from the instructions it is given: in chat mode when that
-    /// takes them, else in its terminal. None when neither does (an instructions file counts, the bot's folder
-    /// being Duolo's own).
-    pub fn bot_surface(&self) -> Option<Surface> {
-        let file = self.instructions_file().is_some();
-        let chat = self
-            .manifest
-            .chat
-            .as_ref()
-            .map(|c| c.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args));
-        match chat {
-            Some(args) if file || !args.is_empty() => Some(Surface::Chat),
-            _ if self.chat_only() => None,
-            _ if file || !self.manifest.start.instructions_args.is_empty() => Some(Surface::Terminal),
-            _ => None,
+    /// How Duolo's instructions reach it in chat mode (`chat`) or in its terminal, by what it declares. An
+    /// instructions file counts only where the folder is Duolo's own (Duolo Bot's).
+    pub fn instructions_via(&self, chat: bool) -> InstructionsVia {
+        let args = match (&self.manifest.chat, chat) {
+            (Some(spec), true) => spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args),
+            _ => &self.manifest.start.instructions_args,
+        };
+        let meta = chat && self.manifest.chat.as_ref().is_some_and(|c| c.instructions_meta.is_some());
+        match () {
+            _ if !args.is_empty() => InstructionsVia::Options,
+            _ if meta => InstructionsVia::Meta,
+            _ if self.instructions_file().is_some() => InstructionsVia::File,
+            _ => InstructionsVia::Message,
+        }
+    }
+
+    /// How it runs as Duolo Bot, which works from the instructions it is given: where they reach it best (chat
+    /// mode on a tie), and how they do.
+    pub fn bot_surface(&self) -> (Surface, InstructionsVia) {
+        let chat = self.chat().is_some().then(|| (Surface::Chat, self.instructions_via(true)));
+        let terminal = (!self.chat_only()).then(|| (Surface::Terminal, self.instructions_via(false)));
+        match (chat, terminal) {
+            (Some(chat), Some(terminal)) if terminal.1 < chat.1 => terminal,
+            (Some(chat), _) => chat,
+            (None, terminal) => terminal.unwrap_or((Surface::Terminal, InstructionsVia::Message)),
+        }
+    }
+
+    /// The `_meta` that opens an ACP session with the instructions (`[chat].instructions_meta`).
+    pub fn chat_instructions_meta(&self, text: &str) -> Option<serde_json::Value> {
+        let meta = self.manifest.chat.as_ref()?.instructions_meta.as_ref()?;
+        serde_json::from_str(&meta.replace(INSTRUCTIONS_JSON, &serde_json::Value::from(text).to_string())).ok()
+    }
+
+    /// What Duolo writes in [`Plugin::instructions_file`]: `text` in `instructions_file_text`, or alone.
+    pub fn instructions_file_text(&self, text: &str) -> String {
+        match &self.manifest.start.instructions_file_text {
+            Some(template) => template.replace(INSTRUCTIONS, text),
+            None => text.to_string(),
         }
     }
 
@@ -798,6 +822,19 @@ impl Plugin {
 /// 客户端的路径：`~` 换成家目录，`{变量名}` 换成环境变量（没有这个变量时整个路径不算）。
 /// The window of a context `found` answered by `model` (see [`Plugin::context`]): the record's own, else the declared
 /// one while the context isn't past it. `capped`: the agent's `context_window_cap_env` is on.
+/// How Duolo's instructions reach an agent, the surest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InstructionsVia {
+    /// Options that add them to its system prompt (`instructions_args`).
+    Options,
+    /// The `_meta` of the ACP session (`[chat].instructions_meta`).
+    Meta,
+    /// A file it reads from its working directory (`instructions_file`).
+    File,
+    /// None of these: Duolo Bot is asked to read them in the conversation.
+    Message,
+}
+
 /// `args` with the instructions in place of `{instructions}`, and quoted as a JSON string in place of
 /// `{instructions_json}`.
 fn fill_instructions(args: &[String], text: &str) -> Vec<String> {
@@ -1107,26 +1144,50 @@ mod tests {
         .is_err());
     }
 
-    /// Duolo Bot runs where the agent gets its instructions: chat mode first, then the terminal; an instructions
-    /// file serves both.
+    /// Duolo Bot runs where the agent gets its instructions best: options, then the session's `_meta`, then an
+    /// instructions file, then the conversation; chat mode on a tie.
     #[test]
-    fn bot_surface_is_where_the_instructions_get_through() {
+    fn bot_surface_is_where_the_instructions_get_through_best() {
+        use InstructionsVia::*;
         let surface = |start: &str, chat: &str| {
             let text = format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n{start}\n{chat}");
             Plugin::new(Manifest::parse(&text).unwrap(), None).bot_surface()
         };
         let args = "instructions_args = [\"--system\", \"{instructions}\"]";
         let acp = "[chat]\nprotocol = \"acp\"";
-        assert_eq!(surface(args, acp), Some(Surface::Chat));
-        assert_eq!(surface(args, &format!("{acp}\ninstructions_args = []")), Some(Surface::Terminal));
-        assert_eq!(surface(args, ""), Some(Surface::Terminal));
-        assert_eq!(surface("instructions_file = \"AGENTS.md\"", acp), Some(Surface::Chat));
-        assert_eq!(surface("", acp), None);
-        assert_eq!(surface("", ""), None);
-        assert!(Manifest::parse(
-            "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\ninstructions_file = \"../x\"\n"
-        )
-        .is_err());
+        let meta = format!("{acp}\ninstructions_meta = '{{\"rules\":{{instructions_json}}}}'");
+        assert_eq!(surface(args, acp), (Surface::Chat, Options));
+        assert_eq!(surface(args, &format!("{acp}\ninstructions_args = []")), (Surface::Terminal, Options));
+        assert_eq!(surface(args, ""), (Surface::Terminal, Options));
+        assert_eq!(surface("instructions_file = \"AGENTS.md\"", acp), (Surface::Chat, File));
+        assert_eq!(surface("instructions_file = \"AGENTS.md\"", &meta), (Surface::Chat, Meta));
+        assert_eq!(surface("", acp), (Surface::Chat, Message));
+        assert_eq!(surface("", ""), (Surface::Terminal, Message));
+        assert_eq!(surface("", &format!("{acp}\nonly = true")), (Surface::Chat, Message));
+    }
+
+    #[test]
+    fn instructions_meta_and_file_text_carry_the_instructions() {
+        let plugin = |start: &str, chat: &str| {
+            let text = format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n{start}\n[chat]\nprotocol = \"acp\"\n{chat}"
+            );
+            Manifest::parse(&text).map(|m| Plugin::new(m, None))
+        };
+        let meta = plugin("", "instructions_meta = '{\"a\":{\"append\":{instructions_json}}}'").unwrap();
+        assert_eq!(meta.chat_instructions_meta("say \"hi\""), Some(serde_json::json!({"a": {"append": "say \"hi\""}})));
+        assert!(plugin("", "instructions_meta = '{\"a\":1}'").is_err(), "no instructions in it");
+        assert!(plugin("", "instructions_meta = '[{instructions_json}]'").is_err(), "not an object");
+
+        let file = "instructions_file = \".cursor/rules/bot.mdc\"\ninstructions_file_text = \"---\\nalwaysApply: true\\n---\\n{instructions}\"";
+        let cursor = plugin(file, "").unwrap();
+        assert_eq!(cursor.instructions_file(), Some(".cursor/rules/bot.mdc"));
+        assert_eq!(cursor.instructions_file_text("Hi"), "---\nalwaysApply: true\n---\nHi");
+        assert_eq!(plugin("instructions_file = \"AGENTS.md\"", "").unwrap().instructions_file_text("Hi"), "Hi");
+        for outside in ["../x", "/x", "a/../x", "a//x", "C:x", "a\\\\x"] {
+            assert!(plugin(&format!("instructions_file = \"{outside}\""), "").is_err(), "{outside}");
+        }
+        assert!(plugin("instructions_file = \"x\"\ninstructions_file_text = \"no\"", "").is_err());
     }
 
     /// Its ACP Registry entry: one id, or several.

@@ -17,6 +17,8 @@ update_args = ["update"]
 login_args = ["login"]
 
 [start]
+# Extra rules appended to its system prompt (`grok --help`, 1.0.104).
+instructions_args = ["--rules", "{instructions}"]
 prompt = "argument"
 separator = "--"
 resume_args = ["--continue"]
@@ -64,6 +66,9 @@ newline = "\n"
 
 # 聊天模式：`grok agent stdio` 用 ACP 对话，会话和终端里是同一套（--resume 用的编号）。
 [chat]
+# `grok agent stdio` has no --rules; the session's _meta carries them. Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_args = []
+instructions_meta = '{"rules":{instructions_json}}'
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "grok-build"

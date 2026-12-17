@@ -19,6 +19,8 @@ npm = "@github/copilot"
 login_args = ["login"]
 
 [start]
+# Over ACP it read this from a working directory outside a git repository and followed it (checked on 1.0.121).
+instructions_file = "AGENTS.md"
 # Do not swap itself for a newer download in the middle of a conversation; too old is handled by the upgrade button.
 always_args = ["--no-auto-update"]
 prompt = "flag"

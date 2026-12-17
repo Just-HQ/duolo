@@ -527,8 +527,8 @@ function BotSettings({ env, onError }: { env: Check[] | null; onError(err: unkno
     api.botAgent().then(setAgent, onError);
     api.botHome().then(setHome, onError);
   }, [onError]);
-  // Only agents that take the bot's instructions; the one it runs on stays listed even when it doesn't.
-  const agents = agentOptions(env).filter((a) => a.installed && pluginOf(a.id)?.bot);
+  // The installed agents; the one it runs on stays listed even when it isn't.
+  const agents = agentOptions(env).filter((a) => a.installed);
   const pickAgent = (kind: string) => {
     const before = agent;
     setAgent(kind);
@@ -582,12 +582,12 @@ function BotSettings({ env, onError }: { env: Check[] | null; onError(err: unkno
           <select value={agent ?? ""} disabled={!agent} onChange={(e) => pickAgent(e.target.value)}>
             {agent && !agents.some((a) => a.id === agent) && (
               <option value={agent} disabled>
-                {t("settings.botAgentCannot", { agent: pluginName(agent) })}
+                {t("settings.notInstalled", { agent: pluginName(agent) })}
               </option>
             )}
             {agents.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name}
+                {pluginOf(a.id)?.botByMessage ? t("settings.botAgentByMessage", { agent: a.name }) : a.name}
               </option>
             ))}
           </select>

@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::Result;
-use duolo_agent::Plugin;
+use duolo_agent::{InstructionsVia, Plugin};
 use duolo_core::text::{now_secs, truncate_chars};
 
 use duolo_core::{
@@ -41,6 +41,13 @@ const PREVIOUS_MESSAGE_CHARS: usize = 2000;
 
 /// The first line of an instructions file Duolo writes in the bot's folder, by which it knows the file for its own.
 pub(crate) const BOT_FILE_MARK: &str = "<!-- Written by Duolo each time Duolo Bot starts: changes here are lost. -->";
+/// The file with Duolo Bot's instructions for an agent that takes them in none of its declared ways
+/// ([`InstructionsVia::Message`]): the first message of each new session asks it to read them ([`BOT_BRIEF`]).
+pub(crate) const BOT_BRIEF_FILE: &str = "duolo-bot.md";
+/// That first message. It also opens a request the user sent along (after [`crate::handoff::REQUEST_INTRO`]).
+pub(crate) const BOT_BRIEF: &str = "Read duolo-bot.md in this folder before anything else: it says who you are here \
+and how you work (Duolo writes it at each start; don't edit it), and read it again whenever you are unsure what to do. \
+Then reply with one short line that you are ready";
 
 /// 告诉 bot 任务做完时，带上它最后一句话的前多少个字。
 const LAST_MESSAGE_CHARS: usize = 800;
@@ -187,31 +194,31 @@ impl Engine {
             return kind;
         }
         let writer = self.default_writer();
-        if self.available_agent(&writer).is_ok_and(|p| p.bot_surface().is_some()) {
+        let sure = |p: &Plugin| p.bot_surface().1 != InstructionsVia::Message;
+        if self.available_agent(&writer).is_ok_and(sure) {
             return writer;
         }
         let available = self.available_agents();
-        let found = available.iter().find(|p| p.bot_surface().is_some() && p.is_installed()).map(|p| p.kind());
+        let found = available.iter().find(|p| sure(p) && p.is_installed()).map(|p| p.kind());
         found.unwrap_or(writer)
     }
 
-    /// How Duolo Bot runs on `kind`: where its instructions get through, else as any task would.
+    /// How Duolo Bot runs on `kind`: where its instructions get through best ([`Plugin::bot_surface`]).
     fn bot_surface(&self, kind: &AgentKind) -> Surface {
         let plugin = self.agents.get(kind).ok();
-        plugin.and_then(|p| p.bot_surface()).unwrap_or_else(|| self.surface_for(kind, Surface::Chat))
+        plugin.map_or_else(|| self.surface_for(kind, Surface::Chat), |p| self.surface_for(kind, p.bot_surface().0))
     }
 
     /// Runs Duolo Bot on `kind` from now on (Settings → Duolo Bot). A bot already there starts a new conversation
     /// on it, as [`Engine::new_bot_conversation`] does: the one so far goes to [`PREVIOUS_CONVERSATION`] and the
-    /// agent before is retired. Plans, follow-ups and its notes carry on. An agent that can't take the bot's
-    /// instructions is refused ([`UserError::BotAgentUnsupported`]).
+    /// agent before is retired. Plans, follow-ups and its notes carry on.
     pub fn set_bot_agent(&mut self, kind: AgentKind) -> Result<()> {
         self.require_dispatch()?;
         let plugin = self.available_agent(&kind)?;
-        let surface = plugin.bot_surface().ok_or(UserError::BotAgentUnsupported)?;
         if !plugin.is_installed() {
             return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
         }
+        let surface = self.bot_surface(&kind);
         Settings::update(&self.paths().settings_file(), |s| s.bot_agent = Some(kind.clone()))?;
         let Some(bot) = self.state().bot.filter(|id| self.state().task(*id).is_some()) else { return Ok(()) };
         let old = self.writer_key(bot)?;
@@ -235,26 +242,57 @@ impl Engine {
         Ok(())
     }
 
-    /// Duolo Bot's folder is Duolo's own: an agent its options can't give the bot's instructions to (`passed` is
-    /// false) but that reads an instructions file from its working directory (`instructions_file`) finds them
-    /// written there. Files written there for another agent before are removed, so none reads them stale or twice.
-    pub(crate) fn write_bot_file(&self, task: TaskId, plugin: &Plugin, text: Option<&str>, passed: bool) {
+    /// Duolo Bot's folder is Duolo's own, so the bot's instructions (`text`) go there for an agent that gets them
+    /// neither by its options (`passed`) nor by the session's `_meta` (in `chat` mode): into the file it reads
+    /// (`instructions_file`), else into [`BOT_BRIEF_FILE`], which a new session is then asked to read first
+    /// (returns true: the caller sends [`BOT_BRIEF`]). Files written there for another agent before are removed, so
+    /// none reads them stale or twice. Nothing for another task.
+    pub(crate) fn prepare_bot_instructions(
+        &self,
+        task: TaskId,
+        plugin: &Plugin,
+        chat: bool,
+        text: Option<&str>,
+        passed: bool,
+    ) -> bool {
         if !self.is_bot(task) {
-            return;
+            return false;
         }
-        let Some(folder) = self.state().task(task).map(|t| t.worktree.clone()) else { return };
-        let ours = plugin.instructions_file().filter(|_| !passed).zip(text);
-        if let Some((name, text)) = ours {
-            if let Err(err) = std::fs::write(folder.join(name), format!("{BOT_FILE_MARK}\n\n{text}\n")) {
+        let Some(folder) = self.state().task(task).map(|t| t.worktree.clone()) else { return false };
+        let via = match () {
+            _ if passed || text.is_none() => None,
+            _ if chat && plugin.instructions_via(true) == InstructionsVia::Meta => None,
+            _ => Some(plugin.instructions_file().map_or((BOT_BRIEF_FILE, true), |name| (name, false))),
+        };
+        if let (Some((name, _)), Some(text)) = (via, text) {
+            let marked = format!("{BOT_FILE_MARK}\n\n{text}");
+            let body = if name == BOT_BRIEF_FILE { marked } else { plugin.instructions_file_text(&marked) };
+            let path = folder.join(name);
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&path, format!("{}\n", body.trim_end())));
+            if let Err(err) = written {
                 eprintln!("cannot write Duolo Bot's {name}: {err}");
             }
         }
-        let names: BTreeSet<&str> = self.agents.iter().filter_map(Plugin::instructions_file).collect();
-        for name in names.into_iter().filter(|name| ours.is_none_or(|(ours, _)| ours != *name)) {
+        let mut names: BTreeSet<&str> = self.agents.iter().filter_map(Plugin::instructions_file).collect();
+        names.insert(BOT_BRIEF_FILE);
+        for name in names.into_iter().filter(|name| via.is_none_or(|(ours, _)| ours != *name)) {
             let path = folder.join(name);
-            if std::fs::read_to_string(&path).is_ok_and(|s| s.starts_with(BOT_FILE_MARK)) {
+            if std::fs::read_to_string(&path).is_ok_and(|s| s.contains(BOT_FILE_MARK)) {
                 let _ = std::fs::remove_file(&path);
             }
+        }
+        via.is_some_and(|(_, brief)| brief)
+    }
+
+    /// The first message of a new session of Duolo Bot's: [`BOT_BRIEF`] when `brief`, with the request the user
+    /// sent along (`prompt`) after it.
+    pub(crate) fn with_bot_brief(brief: bool, prompt: Option<String>) -> Option<String> {
+        match brief {
+            true => crate::switch::with_request(Some(BOT_BRIEF.into()), prompt.as_deref().unwrap_or_default()),
+            false => prompt,
         }
     }
 
@@ -1161,8 +1199,6 @@ mod tests {
             },
         );
 
-        let refused = engine.set_bot_agent(AgentKind("aider".into())).unwrap_err();
-        assert_eq!(refused.downcast_ref::<UserError>(), Some(&UserError::BotAgentUnsupported));
         engine.set_bot_agent(AgentKind("codex".into())).unwrap();
         let key = engine.writer_key(bot).unwrap();
         let task = engine.state().task(bot).unwrap();
@@ -1182,32 +1218,96 @@ mod tests {
         engine.shutdown();
     }
 
-    /// An agent that reads its instructions from a file finds them in the bot's folder; the file goes when another
-    /// agent takes them by its options, and a file of the user's own stays.
+    /// The bot's instructions go into its folder only for an agent that gets them neither by its options nor by
+    /// the session's `_meta`: into the file the agent reads, else into the one a first message points it to.
+    /// What was written for another agent goes; a file of the user's own stays; another task gets nothing.
     #[test]
     fn the_bot_gets_its_instructions_file_only_where_needed() {
         let (dir, mut engine, project) = engine_with_repo();
         let bot = engine.open_bot_in(dir.path()).unwrap();
         let folder = engine.state().task(bot).unwrap().worktree.clone();
-        let dsh = engine.agents.get(&AgentKind("dsh".into())).unwrap().clone();
-        let claude = engine.agents.get(&AgentKind("claude".into())).unwrap().clone();
-        let file = folder.join("AGENTS.md");
+        let agent = |kind: &str| engine.agents.get(&AgentKind(kind.into())).unwrap().clone();
+        let (dsh, claude, cursor, aider, antigravity) =
+            (agent("dsh"), agent("claude"), agent("cursor-cli"), agent("aider"), agent("antigravity"));
+        let text = Some("You are Duolo Bot.");
+        let read = |name: &str| std::fs::read_to_string(folder.join(name)).ok();
 
-        engine.write_bot_file(bot, &dsh, Some("You are Duolo Bot."), false);
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.starts_with(BOT_FILE_MARK) && text.contains("You are Duolo Bot."), "{text}");
-        engine.write_bot_file(bot, &claude, Some("You are Duolo Bot."), true);
-        assert!(!file.exists());
+        assert!(!engine.prepare_bot_instructions(bot, &dsh, true, text, false));
+        let agents_md = read("AGENTS.md").unwrap();
+        assert!(agents_md.starts_with(BOT_FILE_MARK) && agents_md.contains("You are Duolo Bot."), "{agents_md}");
+        assert!(!engine.prepare_bot_instructions(bot, &claude, true, text, true));
+        assert_eq!(read("AGENTS.md"), None);
 
-        std::fs::write(&file, "My own notes").unwrap();
-        engine.write_bot_file(bot, &claude, Some("You are Duolo Bot."), true);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "My own notes");
+        // A file under the folder, with the header its agent wants.
+        assert!(!engine.prepare_bot_instructions(bot, &cursor, false, text, false));
+        let rule = read(".cursor/rules/duolo-bot.mdc").unwrap();
+        assert!(
+            rule.starts_with("---\n") && rule.contains("alwaysApply: true") && rule.contains(BOT_FILE_MARK),
+            "{rule}"
+        );
 
-        // Not in a task's own folder.
+        // None of its ways: the first message points it to the file.
+        assert!(engine.prepare_bot_instructions(bot, &aider, false, text, false));
+        assert!(read(BOT_BRIEF_FILE).is_some_and(|t| t.contains("You are Duolo Bot.")));
+        assert_eq!(read(".cursor/rules/duolo-bot.mdc"), None);
+        // The session's _meta carries them in chat mode; in its terminal, its file does.
+        assert!(!engine.prepare_bot_instructions(bot, &antigravity, true, text, false));
+        assert_eq!(read(BOT_BRIEF_FILE), None);
+        assert_eq!(read("AGENTS.md"), None);
+        assert!(!engine.prepare_bot_instructions(bot, &antigravity, false, text, false));
+        assert!(read("AGENTS.md").is_some());
+
+        std::fs::write(folder.join("AGENTS.md"), "My own notes").unwrap();
+        engine.prepare_bot_instructions(bot, &claude, true, text, true);
+        assert_eq!(read("AGENTS.md").as_deref(), Some("My own notes"));
+
         let task = engine.create_task(&project, "Fix it").unwrap();
         let worktree = engine.state().task(task).unwrap().worktree.clone();
-        engine.write_bot_file(task, &dsh, Some("You are Duolo Bot."), false);
-        assert!(!worktree.join("AGENTS.md").exists());
+        assert!(!engine.prepare_bot_instructions(task, &aider, false, text, false));
+        assert!(!worktree.join(BOT_BRIEF_FILE).exists() && !worktree.join("AGENTS.md").exists());
+        engine.shutdown();
+    }
+
+    /// An agent that takes the instructions in none of its ways can be the bot too: each new session starts by
+    /// asking it to read them, with what the user sent along after that; a resumed one doesn't.
+    #[test]
+    fn a_bot_without_a_way_for_instructions_reads_them_first() {
+        let (dir, mut engine, _project) = engine_with_repo();
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        let config = dir.path().join("aider.toml");
+        std::fs::write(&config, "[agents.aider]\ncommand = \"sh\"\nargs = [\"-c\", \"cat\", \"agent\"]\n").unwrap();
+        engine.agents = duolo_agent::Registry::load(&duolo_core::Config::load(&config).unwrap(), dir.path()).0;
+        // Instructions exist where agents can run `duolo`.
+        engine.set_cli_dir(dir.path().to_path_buf());
+        engine.set_bot_agent(AgentKind("aider".into())).unwrap();
+        let key = engine.writer_key(bot).unwrap();
+        let first = |engine: &Engine, fresh| {
+            let (spec, paste) = engine.session_spec(key, fresh, None).unwrap();
+            paste.or_else(|| spec.args.last().cloned()).unwrap_or_default()
+        };
+        assert!(first(&engine, true).starts_with(BOT_BRIEF), "{}", first(&engine, true));
+        assert!(crate::handoff::user_words(BOT_BRIEF).is_none(), "not the user's words");
+        let folder = engine.state().task(bot).unwrap().worktree.clone();
+        assert!(folder.join(BOT_BRIEF_FILE).exists());
+
+        engine
+            .update(|state| {
+                let agent = state.task_mut(bot).unwrap().agent_mut(key.agent).unwrap();
+                agent.prompt = Some("Split the export".into());
+                Ok(())
+            })
+            .unwrap();
+        let both = first(&engine, true);
+        assert!(both.starts_with(BOT_BRIEF) && both.ends_with("Split the export"), "{both}");
+        assert_eq!(crate::handoff::user_words(&both), Some("Split the export"));
+
+        engine
+            .update(|state| {
+                state.task_mut(bot).unwrap().agent_mut(key.agent).unwrap().launched = true;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!first(&engine, false).contains(BOT_BRIEF), "resumed: it has read them");
         engine.shutdown();
     }
 

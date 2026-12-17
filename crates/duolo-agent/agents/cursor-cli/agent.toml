@@ -20,6 +20,14 @@ update_args = ["update"]
 login_args = ["login"]
 
 [start]
+# Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_file = ".cursor/rules/duolo-bot.mdc"
+instructions_file_text = """---
+description: Duolo Bot's instructions
+alwaysApply: true
+---
+{instructions}
+"""
 # Trusts the task's folder instead of asking first (the question would take the first message).
 always_args = ["--trust"]
 prompt = "argument"

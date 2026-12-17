@@ -15,5 +15,7 @@ update_args = ["update"]
 npm = "@oh-my-pi/pi-coding-agent"
 
 [start]
+# Pi's option (OMP is built on Pi). Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_args = ["--append-system-prompt", "{instructions}"]
 prompt = "argument"
 separator = "--"

@@ -2175,7 +2175,8 @@ impl Engine {
         let passed = instructions.is_some()
             && !plugin.instructions_args("").is_empty()
             && !duolo_core::process::runs_through_cmd(plugin.command());
-        self.write_bot_file(task.id, plugin, text.as_deref(), passed);
+        let brief = self.prepare_bot_instructions(task.id, plugin, false, text.as_deref(), passed);
+        let prompt = if resume { prompt } else { Self::with_bot_brief(brief, prompt) };
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));

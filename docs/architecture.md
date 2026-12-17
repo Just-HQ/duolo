@@ -228,8 +228,9 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   cmd.exe 和 PowerShell 先找 `.exe`，它把输入输出交给 `应用 __cli 参数…`，等它结束、返回它的退出码。
   插件用 `instructions_args` 把怎么用这个命令追加到 Agent 的系统提示里（Claude 是 `--append-system-prompt`，
   Codex 是 `-c developer_instructions=…`）；没有"追加"这种参数的 Agent 不写，免得换掉用户自己的设置。
-  它会自己读工作目录里某个说明文件的，写 `instructions_file`（DeepSeek Harness 读 `AGENTS.md`）：只在 Duolo 自己的
-  文件夹（Duolo Bot 的）里，Duolo 每次启动时把说明写进这个文件，第一行带标记；换成别的 Agent 时删掉带标记的旧文件。
+  它会自己读工作目录里某个说明文件的，写 `instructions_file`（DeepSeek Harness、OpenCode 读 `AGENTS.md`）：只在 Duolo
+  自己的文件夹（Duolo Bot 的）里，Duolo 每次启动时把说明写进这个文件，带标记；换成别的 Agent 时删掉带标记的旧文件。
+  聊天模式能在 ACP 会话的 `_meta` 里收说明的（Antigravity、Grok、Kiro）写 `[chat].instructions_meta`，每个任务都带。
 
 - **存在 `state.json`**：`State.automations`，每个记最近 20 次执行（时间、手动还是按时、结果：建了哪个任务 / 跳过的原因 / 失败的错误码）。
   时间表是 5 段 cron，按电脑的时区，用 `croner` 计算。任务上的 `automation` 记着是哪个定时任务建的。
@@ -261,10 +262,13 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 
 一个全局的 Agent 任务，替你拆需求、派活、跟进、归档（`crates/duolo-engine/src/dispatch.rs`，开关在 设置 → 通用）。它不写代码，只用 `duolo` 命令：
 
-- **用哪个 Agent**：bot 全靠说明（`bot_instructions`）干活，只有收得到说明的 Agent 能当 bot（`Plugin::bot_surface`：
-  聊天模式收得到就用聊天模式，否则用终端；`instructions_args` 或 `instructions_file` 都算）。设置 → 通用 → Duolo Bot 里选
-  （`Settings.bot_agent`），没选时用默认写代码的 Agent，它收不到时用第一个装了、收得到的。换 Agent（`Engine::set_bot_agent`）
-  和"新对话"一样：上一段对话存进 `previous-conversation.md`，原来的 Agent 记进 `retired`，新的不带交接说明，等你下一句话。
+- **用哪个 Agent**：bot 全靠说明（`bot_instructions`）干活。说明按 Agent 的声明交过去，越靠前越可靠（`InstructionsVia`）：
+  启动参数（`instructions_args`）、ACP 会话的 `_meta`（`[chat].instructions_meta`）、它自己会读的文件（`instructions_file`，
+  只写在 bot 的文件夹里），都没有时写进 `duolo-bot.md`，每次新会话的第一句话请它先读（`BOT_BRIEF`，算 Duolo 说的，不记成你的话）。
+  `Plugin::bot_surface` 选说明最可靠的方式运行，一样时用聊天模式；所有装了的 Agent 都能选，只能靠对话的在设置里标出来。
+  设置 → 通用 → Duolo Bot 里选（`Settings.bot_agent`），没选时用默认写代码的 Agent，它只能靠对话时用第一个装了、更可靠的。
+  换 Agent（`Engine::set_bot_agent`）和"新对话"一样：上一段对话存进 `previous-conversation.md`，原来的 Agent 记进 `retired`，
+  新的不带交接说明，等你下一句话。每次启动时删掉之前给别的 Agent 写的、带标记的说明文件。
 - **方案**：`duolo plan propose` 记一份方案等你批准（`"replaces"` 撤回还没批准的旧版本）；批准后由桌面应用建任务、启动 Agent。
   bot 提的按自主程度可以直接开工；不是在 bot 的任务里提的（普通任务里的 Agent、用户的终端）一律等你批准，记成
   `Plan.by_others`，批准、取消都不告诉 bot，bot 也不跟进它建的任务。命令行认 bot 用 `run_by_bot`：`DUOLO_TASK_ID`，

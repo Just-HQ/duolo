@@ -25,7 +25,7 @@ const mine: AgentPlugin = {
   chatPermissions: [],
   custom: true,
   chatOnly: false,
-  bot: false,
+  botByMessage: false,
 };
 
 const click = (element: Element) => act(async () => (element as HTMLButtonElement).click());

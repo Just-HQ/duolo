@@ -221,10 +221,13 @@ pub struct StartSpec {
     /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
     /// `{instructions_json}` is the same text quoted as a JSON string.
     pub instructions_args: Vec<String>,
-    /// An instructions file the agent reads from its working directory on its own (e.g. `AGENTS.md`). Where
-    /// `instructions_args` can't carry them and the folder is Duolo's own (Duolo Bot's), Duolo writes the
-    /// instructions there instead.
+    /// An instructions file the agent reads from its working directory on its own (e.g. `AGENTS.md`, or a path
+    /// under it like `.kimi-code/AGENTS.md`). Where `instructions_args` can't carry them and the folder is Duolo's
+    /// own (Duolo Bot's), Duolo writes the instructions there instead.
     pub instructions_file: Option<String>,
+    /// What goes in `instructions_file`, `{instructions}` being the instructions; unset is them alone. For a file
+    /// that needs a header of its own (a Cursor rule's front matter).
+    pub instructions_file_text: Option<String>,
     /// No longer used: the database is a plugin, its tools reach agents through `mcp_server_args`. Still read,
     /// so declarations written for older versions load.
     pub database_args: Vec<String>,
@@ -499,6 +502,11 @@ pub struct ChatSpec {
     /// chat command does not take them (`goose acp` rejects the terminal's --system).
     #[serde(default)]
     pub instructions_args: Option<Vec<String>>,
+    /// ACP: the `_meta` that opens a session with the instructions, as JSON with `{instructions_json}` in place of
+    /// them (Antigravity's `{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}`). Sent when opening,
+    /// loading and resuming a session.
+    #[serde(default)]
+    pub instructions_meta: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -625,8 +633,21 @@ impl Manifest {
             );
         }
         if let Some(name) = &self.start.instructions_file {
-            let plain = !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':']);
-            ensure!(plain, "instructions_file: {name:?} must be a plain file name");
+            let relative = !name.starts_with('/')
+                && !name.contains(['\\', ':'])
+                && name.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+            ensure!(relative, "instructions_file: {name:?} must be a path inside the working directory");
+        }
+        if let Some(text) = &self.start.instructions_file_text {
+            ensure!(text.contains(INSTRUCTIONS), "instructions_file_text must contain {INSTRUCTIONS}");
+        }
+        if let Some(meta) = self.chat.as_ref().and_then(|c| c.instructions_meta.as_ref()) {
+            let filled: Option<serde_json::Value> =
+                serde_json::from_str(&meta.replace(INSTRUCTIONS_JSON, "\"x\"")).ok();
+            ensure!(
+                meta.contains(INSTRUCTIONS_JSON) && filled.is_some_and(|m| m.is_object()),
+                "chat.instructions_meta must be a JSON object containing {INSTRUCTIONS_JSON}"
+            );
         }
         for files in [&self.review, &self.quick].into_iter().flatten().map(|h| &h.files) {
             for name in files.keys() {

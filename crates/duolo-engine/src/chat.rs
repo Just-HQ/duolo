@@ -174,7 +174,8 @@ impl Engine {
         let mut launch = plugin.chat().ok_or(UserError::ChatUnsupported)?;
         let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
         let instructions = text.as_deref().map(|text| plugin.chat_instructions_args(text)).unwrap_or_default();
-        self.write_bot_file(task.id, plugin, text.as_deref(), !instructions.is_empty());
+        let session_meta = text.as_deref().and_then(|text| plugin.chat_instructions_meta(text));
+        let brief = self.prepare_bot_instructions(task.id, plugin, true, text.as_deref(), !instructions.is_empty());
         launch.args.extend(instructions);
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         if protocol != Protocol::Acp {
@@ -217,7 +218,8 @@ impl Engine {
             // task works there (then it is not picked up, see `require_session`).
             resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, key),
             require_session: resumed,
-            prompt: prompt.clone(),
+            session_meta,
+            prompt: if resumed { prompt.clone() } else { Self::with_bot_brief(brief, prompt.clone()) },
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
             changes: Some(self.changes()),

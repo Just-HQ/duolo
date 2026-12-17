@@ -17,6 +17,8 @@ npm = "opencode-ai"
 login_args = ["auth", "login"]
 
 [start]
+# Over ACP it read this from a working directory outside a git repository and followed it (checked on 1.19.6).
+instructions_file = "AGENTS.md"
 # 第一句话用 --prompt 交给它，它自己会提交。
 prompt = "flag"
 prompt_flag = "--prompt="

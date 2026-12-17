@@ -59,6 +59,8 @@ choosing = []
 
 # 聊天模式：`agy acp` 用 ACP 对话。
 [chat]
+# It says it takes this in initialize's _meta (antigravity.systemPrompt.append, 1.5.32), as Orca and T3 Code use.
+instructions_meta = '{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}'
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "antigravity-acp"

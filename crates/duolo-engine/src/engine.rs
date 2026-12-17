@@ -1253,13 +1253,18 @@ impl Engine {
     }
 
     /// Starts `kind` in the terminal to review the task, read-only (its `review_args` / `review_env`); an agent
-    /// that has no read-only way to start is refused. It becomes the task's reviewer, for background reviews too.
+    /// that has no read-only way to start is refused. It becomes the task's reviewer only when its background review
+    /// is read-only too: the task's reviewer runs those as well, and one that only read here mustn't turn into one
+    /// that may write there.
     pub fn start_reviewer_with(&mut self, task: TaskId, kind: AgentKind) -> Result<AgentKey> {
         self.needs_git(task)?;
-        if !self.available_agent(&kind)?.reviews_in_terminal() {
+        let plugin = self.available_agent(&kind)?;
+        if !plugin.reviews_in_terminal() {
             return Err(UserError::ReviewNotConfigured.into());
         }
-        self.set_reviewer(task, kind.clone())?;
+        if !self.config.review_command.is_empty() || plugin.reviews_read_only() {
+            self.set_reviewer(task, kind.clone())?;
+        }
         let agent_id = self.update(|state| {
             let t = state.task_mut(task).ok_or(UserError::TaskNotFound)?;
             if let Some(existing) = t.agents.iter().find(|a| a.role == AgentRole::Reviewer && a.kind == kind) {

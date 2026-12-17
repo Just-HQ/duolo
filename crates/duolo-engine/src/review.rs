@@ -7,7 +7,7 @@
 //! reaches the worktree the writer and the user see, and what the writer changes meanwhile doesn't reach the review.
 //! It takes no agent window; its conclusion is kept on the task, to hand to the writer in one click.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -208,12 +208,12 @@ impl ReviewJob {
             account: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
-            let mut started = None;
+            let mut before = None;
             let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
                 Ok((snapshot, known)) => {
                     *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
                     let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
-                    started = Some(std::time::SystemTime::now());
+                    before = reviewer.may_write().then(|| files_in(&copy));
                     match &reviewer {
                         Reviewer::Command { command, stream, .. } => {
                             // Here, as it is first asked which features are on (see `FeatureGate`): in the copy, as
@@ -229,8 +229,8 @@ impl ReviewJob {
                 }
                 Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
             };
-            if let Some(started) = started.filter(|_| reviewer.may_write()) {
-                let changed = changed_in_copy(&copy, started);
+            if let Some(before) = &before {
+                let changed = changed_in_copy(&copy, before);
                 if !changed.is_empty() {
                     let found = tf("review.changedCopy", &[("files", &changed.join(", "))]);
                     *overstepped.lock().unwrap_or_else(|p| p.into_inner()) = vec![found];
@@ -328,32 +328,47 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str, since: Option<&str>) -> Res
 /// At most this many of the files a reviewer changed are named.
 const CHANGED_SHOWN: usize = 10;
 
-/// Files in the copy written after `since` (when the reviewer started): changes it was told not to make. Without
-/// running git there, where a reviewer that may write could have set it to run something. Left out: what Duolo
-/// writes for it, and folders and files whose name starts with a dot at the top, where agents keep their own records
-/// (Aider's `.aider*`) and `.git`.
-fn changed_in_copy(copy: &Path, since: std::time::SystemTime) -> Vec<String> {
-    let mut changed = Vec::new();
+/// Each file in the copy, by its path there: its size and when it was written. Not followed: a link may lead out of
+/// the copy. Left out: `.git` and what Duolo writes for the reviewer.
+type Files = BTreeMap<String, (u64, Option<std::time::SystemTime>)>;
+
+fn files_in(copy: &Path) -> Files {
+    let mut files = Files::new();
     let mut folders = vec![copy.to_path_buf()];
     while let Some(folder) = folders.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else { continue };
         for entry in entries.flatten() {
             let path = entry.path();
-            let top = folder == copy;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if top && (name.starts_with('.') || [REVIEW_FILE, CONCLUSION_FILE].contains(&name.as_str())) {
+            if folder == copy && [".git", REVIEW_FILE, CONCLUSION_FILE].contains(&name.as_str()) {
                 continue;
             }
-            // Not followed: a link may lead out of the copy.
-            let Ok(meta) = entry.path().symlink_metadata() else { continue };
+            let Ok(meta) = path.symlink_metadata() else { continue };
             if meta.is_dir() {
                 folders.push(path);
-            } else if meta.modified().is_ok_and(|at| at > since) {
+            } else {
                 let relative = path.strip_prefix(copy).unwrap_or(&path);
-                changed.push(relative.to_string_lossy().replace('\\', "/"));
+                files.insert(relative.to_string_lossy().replace('\\', "/"), (meta.len(), meta.modified().ok()));
             }
         }
     }
+    files
+}
+
+/// What a reviewer that may write changed in the copy since `before` (as it started): files added, changed or
+/// removed (a rename is both). Without running git there, where it could have set git to run something. Left out:
+/// what is in a folder or file whose name starts with a dot at the top and that it created, where agents keep their
+/// own records (Aider's `.aider*`); one that came with the code (`.github`, `.env`) counts.
+fn changed_in_copy(copy: &Path, before: &Files) -> Vec<String> {
+    let after = files_in(copy);
+    let top = |path: &str| path.split('/').next().unwrap_or_default().to_string();
+    let came = |path: &str| !path.starts_with('.') || before.keys().any(|p| top(p) == top(path));
+    let mut changed: Vec<String> = after
+        .iter()
+        .filter(|(path, file)| before.get(*path) != Some(*file) && came(path))
+        .map(|(path, _)| path.clone())
+        .chain(before.keys().filter(|path| !after.contains_key(*path)).cloned())
+        .collect();
     changed.sort();
     if changed.len() > CHANGED_SHOWN {
         let more = changed.len() - CHANGED_SHOWN;
@@ -647,6 +662,30 @@ pub(crate) fn remove_leftovers(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Added, changed, removed and renamed files count, also in a dot folder that came with the code; not what an
+    /// agent keeps in one it created, nor `.git` or what Duolo writes.
+    #[test]
+    fn what_a_reviewer_changed_in_its_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path();
+        for path in ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", ".github/ci.yml", ".git/config"] {
+            std::fs::create_dir_all(copy.join(path).parent().unwrap()).unwrap();
+            std::fs::write(copy.join(path), "old").unwrap();
+        }
+        let before = files_in(copy);
+        std::fs::write(copy.join("src/a.rs"), "changed").unwrap();
+        std::fs::remove_file(copy.join("src/b.rs")).unwrap();
+        std::fs::rename(copy.join("src/c.rs"), copy.join("src/e.rs")).unwrap();
+        std::fs::write(copy.join("new.rs"), "").unwrap();
+        std::fs::write(copy.join(".github/ci.yml"), "changed").unwrap();
+        std::fs::create_dir(copy.join(".aider")).unwrap();
+        std::fs::write(copy.join(".aider/history"), "").unwrap();
+        std::fs::write(copy.join(".git/config"), "changed").unwrap();
+        std::fs::write(copy.join(CONCLUSION_FILE), "[PASS]").unwrap();
+        let changed = changed_in_copy(copy, &before);
+        assert_eq!(changed, [".github/ci.yml", "new.rs", "src/a.rs", "src/b.rs", "src/c.rs", "src/e.rs"]);
+    }
 
     #[test]
     fn failed_preparation_stops_counting_without_consuming_the_error() {

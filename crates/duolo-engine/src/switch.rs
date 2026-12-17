@@ -333,7 +333,7 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// 两种 Agent 都是 sh：把第一句话（最后一个参数）写进 worktree 里的文件，然后等着。
+    /// Both agents are sh: they write the first message (the last argument) to a file in the worktree, then wait.
     /// And `toy`, only written in the config, without a review command.
     fn engine() -> (tempfile::TempDir, Engine, ProjectId) {
         let dir = tempfile::tempdir().unwrap();

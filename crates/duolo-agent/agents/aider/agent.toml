@@ -29,11 +29,12 @@ review_args = ["--chat-mode", "ask"]
 full = ["--yes-always"]
 
 # Background review: one message and exit, in ask mode (answers questions, edits nothing). Files the review names are
-# added without asking. From its documentation (scripting, options and chat modes); not yet run here.
+# added without asking; shell commands aren't suggested, which --yes-always would run. From its documentation
+# (scripting, options and chat modes); not yet run here.
 [review]
 args = [
-  "--chat-mode", "ask", "--yes-always", "--no-auto-commits", "--no-gitignore", "--no-check-update",
-  "--no-show-release-notes", "--no-pretty", "--no-stream",
+  "--chat-mode", "ask", "--yes-always", "--no-suggest-shell-commands", "--no-auto-commits", "--no-gitignore",
+  "--no-check-update", "--no-show-release-notes", "--no-pretty", "--no-stream",
 ]
 prompt_flag = "--message="
 

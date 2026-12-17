@@ -12,7 +12,7 @@ use anyhow::Result;
 use duolo_agent::{Entry, Home, HookEvent, Sessions, Watch};
 use duolo_chat::{Attachment, Outgoing};
 use duolo_core::{AgentKey, AgentRole, EventKind, Image, Speaker, State, TaskEvent, TaskId, UserError};
-use duolo_pty::{AgentState, Reported};
+use duolo_pty::{AgentState, Reported, Session};
 
 use crate::diffs::Need;
 use crate::engine::Engine;
@@ -26,6 +26,19 @@ const STATUS_SETTLE: Duration = Duration::from_millis(1500);
 const SCREEN_LINES: usize = 16;
 /// The bottom rows where an agent's dialogs are (as `duolo_pty` looks for them).
 const DIALOG_ROWS: usize = 14;
+
+/// [`Engine::waits_for_user`] for a session whose agent declares `screen`; also for one nobody sees (a reviewer in a
+/// hidden terminal), which an Enter mustn't answer for either.
+pub(crate) fn session_waits_for_user(session: &mut Session, screen: &duolo_agent::Screen) -> bool {
+    if session.reported() == Some(Reported::Blocked)
+        || session.state() == AgentState::NeedsInput
+        || session.shows_dialog()
+        || session.with_screen(|s| shows_choosing_words(&s.contents(), screen, DIALOG_ROWS))
+    {
+        return true;
+    }
+    session.reported().is_none() && session.with_screen(|s| shows_declared_choice(&s.contents(), &screen.cursor))
+}
 
 /// 已经记下来、Agent 正在等的提示。
 #[derive(Debug)]
@@ -1013,14 +1026,7 @@ impl Engine {
     pub(crate) fn waits_for_user(&mut self, key: AgentKey) -> bool {
         let screen = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
         let Some(session) = self.sessions.get_mut(&key) else { return false };
-        if session.reported() == Some(Reported::Blocked)
-            || session.state() == AgentState::NeedsInput
-            || session.shows_dialog()
-            || session.with_screen(|s| shows_choosing_words(&s.contents(), &screen, DIALOG_ROWS))
-        {
-            return true;
-        }
-        session.reported().is_none() && session.with_screen(|s| shows_declared_choice(&s.contents(), &screen.cursor))
+        session_waits_for_user(session, &screen)
     }
 
     /// 替用户发一句话（粘贴并回车）。Agent 停在要选的列表上（信任目录、是否升级、是否允许）时，
@@ -2352,12 +2358,54 @@ mod tests {
         engine.shutdown();
     }
 
-    /// Reviewing in the terminal needs a read-only way to start; the agent becomes the task's reviewer.
+    /// One that starts on a choice, shown with the cursor it declares, gets neither the prompt nor an Enter, which
+    /// would pick an option for it: as for a message sent for the user (`Engine::submit`).
+    #[test]
+    fn a_hidden_reviewer_on_a_choice_is_not_answered() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let answered = dir.path().join("answered");
+        let script = format!(
+            "printf '\\033[?2004hTrust this folder?\\n\\342\\227\\217 1. Yes\\n  2. No\\n'; read a; touch {}; cat",
+            answered.display()
+        );
+        let plugin = dir.path().join("home/agents/asker");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"asker\"\nname = \"Asker\"\ncommand = \"sh\"\n\
+             [start]\nargs = [\"-c\", {script:?}, \"x\"]\nprompt = \"paste\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\ncursor = [\"\u{25cf}\"]\n"
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        engine.set_reviewer(task, duolo_core::AgentKind("asker".into())).unwrap();
+        let review = reviewed(&mut engine, task);
+        assert!(!review.ok, "{}", review.output);
+        assert!(review.output.ends_with(&duolo_core::t("review.askedNobody")), "{}", review.output);
+        assert!(!answered.exists(), "nothing was typed into the choice");
+        engine.shutdown();
+    }
+
+    /// One that wrote its conclusion but got the last line wrong, then sits at its prompt: what it wrote is taken.
+    #[test]
+    fn a_hidden_reviewer_that_goes_quiet_after_writing_is_taken() {
+        let (_dir, mut engine, task) = scribe("printf '[PASS] Fine\\n`[END]`\\n' > DUOLO_CONCLUSION.md; cat");
+        let review = reviewed(&mut engine, task);
+        assert!(review.ok, "{}", review.output);
+        assert_eq!(review.verdict(), duolo_core::Verdict::Pass, "{}", review.output);
+        engine.shutdown();
+    }
+
+    /// Reviewing in the terminal needs a read-only way to start. The agent becomes the task's reviewer only when its
+    /// background review is read-only too (`reader`'s `[review]`): `toy` would review in a hidden terminal there.
     #[test]
     fn terminal_reviewers_need_a_read_only_start() {
         let (dir, engine, project) = engine("cat");
         drop(engine);
-        for (id, start) in [("toy", "review_env = { MODE = \"read-only\" }\n"), ("loose", "")] {
+        let read_only = "review_env = { MODE = \"read-only\" }\n";
+        let reader = format!("{read_only}[review]\nargs = [\"-c\", \"cat\", \"x\"]\n");
+        for (id, start) in [("toy", read_only.to_string()), ("loose", String::new()), ("reader", reader)] {
             let plugin = dir.path().join("home/agents").join(id);
             std::fs::create_dir_all(&plugin).unwrap();
             let manifest = format!(
@@ -2371,9 +2419,13 @@ mod tests {
         let task = engine.create_task(&project, "Export orders").unwrap();
         let err = engine.start_reviewer_with(task, duolo_core::AgentKind("loose".into())).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::ReviewNotConfigured));
+        let before = engine.reviewer_of(task).unwrap();
         let key = engine.start_reviewer_with(task, duolo_core::AgentKind("toy".into())).unwrap();
         wait_screen(&mut engine, key, "MODE=read-only");
-        assert_eq!(engine.reviewer_of(task).unwrap().0, "toy");
+        assert_eq!(engine.reviewer_of(task).unwrap(), before);
+        let key = engine.start_reviewer_with(task, duolo_core::AgentKind("reader".into())).unwrap();
+        wait_screen(&mut engine, key, "MODE=read-only");
+        assert_eq!(engine.reviewer_of(task).unwrap().0, "reader");
         engine.shutdown();
     }
 

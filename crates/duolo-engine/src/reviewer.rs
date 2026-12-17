@@ -3,14 +3,14 @@
 //!
 //! It works in the review's throwaway copy. What it changes there is thrown away with the copy, but unlike a read-only
 //! `[review]` its tools are its own, so (as for a `[review]` that `may_write`) it is told not to change anything
-//! ([`RULES`]), it gets no credentials for pushing or publishing ([`withhold`]), and what it changed is checked
-//! afterwards (`review::changed_in_copy`): see the section on reviews in docs/agents.md.
+//! ([`RULES`]), the credentials for pushing or publishing in its environment are left out ([`withhold`]), and what it
+//! changed is checked afterwards (`review::changed_in_copy`): see the section on reviews in docs/agents.md.
 
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use duolo_agent::{Home, Plugin, Start};
+use duolo_agent::{Home, Plugin, Screen, Start};
 use duolo_core::{t, AgentRole, Permission};
 use duolo_pty::{AgentState, Rules, Session, SessionSpec, Size};
 
@@ -31,12 +31,12 @@ to the file `DUOLO_CONCLUSION.md` in the current folder. It is the only file you
 you are done, and make `{end}` its last line. Don't ask questions: nobody can answer.";
 
 /// Waiting this long for an answer, the reviewer gets none: nobody sees its terminal.
-const ASKING: Duration = Duration::from_secs(20);
-/// Quiet this long after it got the prompt, with no conclusion written, it has stopped without one.
+const ASKING: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 20 });
+/// Quiet this long after it got the prompt, without the conclusion's last line, it has stopped: with what it wrote.
 const QUIET: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 90 });
 
-/// What a reviewer that may write has no use for: ways to push, publish or sign in elsewhere. Kept when the agent's
-/// own settings set one (Settings → Agents, its plugin or account).
+/// What a reviewer that may write has no use for: ways to push, publish or sign in elsewhere, as far as they are in its
+/// environment. Kept when the agent's own settings set one (Settings → Agents, its plugin or account).
 const WITHHELD: [&str; 9] = [
     "SSH_AUTH_SOCK",
     "SSH_ASKPASS",
@@ -49,8 +49,9 @@ const WITHHELD: [&str; 9] = [
     "CARGO_REGISTRY_TOKEN",
 ];
 
-/// Leaves out [`WITHHELD`] and keeps git to local repositories (`GIT_ALLOW_PROTOCOL`), for a reviewer that may write:
-/// no pushing, whatever it is talked into.
+/// Leaves out [`WITHHELD`] and keeps git to local repositories (`GIT_ALLOW_PROTOCOL`), for a reviewer that may write.
+/// One way fewer, not a wall: logins saved on the computer (gh's, `~/.npmrc`, an SSH key without a passphrase) still
+/// work, and it can unset the variable; only a sandbox would stop them (a read-only `[review]`).
 pub(crate) fn withhold(env: &mut Vec<(String, String)>, env_remove: &mut Vec<String>) {
     let unset = WITHHELD.iter().filter(|name| !env.iter().any(|(k, _)| k == *name));
     env_remove.extend(unset.map(|name| name.to_string()));
@@ -78,6 +79,8 @@ pub(crate) struct Interactive {
 /// One that is running.
 pub(crate) struct Live {
     session: Box<Session>,
+    /// How it shows it waits for an answer, which an Enter would give for it.
+    screen: Screen,
     paste: Option<String>,
     pasted: Option<Instant>,
     asking: Option<Instant>,
@@ -146,6 +149,7 @@ impl Interactive {
         let prompted = launch.paste.is_none();
         Ok(Live {
             session: Box::new(session),
+            screen: screen.clone(),
             paste: launch.paste,
             pasted: None,
             asking: None,
@@ -165,7 +169,7 @@ impl Interactive {
 impl Live {
     /// Looks at how far it is.
     pub(crate) fn step(&mut self) -> Step {
-        let Self { session, paste, pasted, asking, prompted, quiet, file, end } = self;
+        let Self { session, screen, paste, pasted, asking, prompted, quiet, file, end } = self;
         let written = std::fs::read_to_string(&*file).unwrap_or_default();
         if let Some(conclusion) = written.trim_end().strip_suffix(end.as_str()) {
             return Step::Done(conclusion.trim().to_string());
@@ -178,7 +182,9 @@ impl Live {
             }
             return Step::Failed(last_lines(&session.tail(40)));
         }
-        if state == AgentState::NeedsInput || session.shows_dialog() {
+        // Checked as before a message is sent for the user (`Engine::submit`): the prompt isn't pasted, nor Enter
+        // pressed, into a choice.
+        if crate::live::session_waits_for_user(session, screen) {
             if asking.get_or_insert_with(Instant::now).elapsed() >= ASKING {
                 return Step::Failed(t("review.askedNobody"));
             }
@@ -193,9 +199,13 @@ impl Live {
         } else if pasted.take_if(|at| at.elapsed() >= ENTER_DELAY).is_some() {
             *prompted = session.write(b"\r").is_ok();
         }
-        // Done with its turn, the conclusion not written: it answered on the screen instead, or gave up.
+        // Done with its turn. A conclusion written without the last line is taken, as when it exits; none written, it
+        // answered on the screen instead, or gave up.
         if *prompted && state == AgentState::Idle {
             if quiet.get_or_insert_with(Instant::now).elapsed() >= QUIET {
+                if !written.trim().is_empty() {
+                    return Step::Done(written.trim().to_string());
+                }
                 let said = format!("{}\n{}", t("review.quietWithoutConclusion"), last_lines(&session.tail(40)));
                 return Step::Failed(said.trim_end().to_string());
             }

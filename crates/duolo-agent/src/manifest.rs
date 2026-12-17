@@ -42,7 +42,7 @@ pub struct Manifest {
     #[serde(default)]
     pub permissions: PermissionsSpec,
     /// Background reviews: run read-only in a copy of the worktree, the conclusion read from stdout. Without it the
-    /// agent reviews over its chat mode or in a hidden terminal, with its own tools.
+    /// agent reviews in a hidden terminal, with its own tools; a chat-only one can't review.
     #[serde(default)]
     pub review: Option<HeadlessSpec>,
     /// 起分支名、整理口述这样的小事：快、便宜，不读写文件。

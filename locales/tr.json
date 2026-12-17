@@ -1,5 +1,13 @@
 {
   "widgets.title": "Araçlar",
+  "history.title": "Geçmiş oturumları içe aktar",
+  "history.search": "Başlığa veya oturum kimliğine göre ara",
+  "history.empty": "Bu klasörde içe aktarılacak oturum yok. Başka bir ajan veya klasör deneyin.",
+  "history.noAgents": "Oturum geçmişini destekleyen bir ajan kurun veya etkinleştirin.",
+  "history.inPlace": "Değişiklikler doğrudan bu klasörde yapılacak. Yeni bir çalışma ağacı oluşturulmayacak.",
+  "history.resume": "İçe aktar ve devam et",
+  "error.historyUnavailable": "Oturum geçmişi okunamadı. Ajan ayarlarını kontrol edip tekrar deneyin.",
+  "error.sessionUnavailable": "Bu oturum bu klasörde kullanılamıyor. Listeyi yenileyip başka bir oturum seçin.",
   "common.cancel": "Vazgeç",
   "common.pleaseWait": "Lütfen bekleyin…",
   "common.more": "Diğer",

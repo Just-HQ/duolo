@@ -582,7 +582,9 @@ impl Engine {
     pub(crate) fn watch_transcript(&mut self, key: AgentKey, resumed: bool) {
         let Some(task) = self.state.task(key.task) else { return };
         let own = task.agent(key.agent).and_then(|a| a.session.clone()).filter(|_| resumed);
-        let sessions = Sessions { own, others: folder_sessions(&self.state, key).map(str::to_string).collect() };
+        let pinned = task.agent(key.agent).is_some_and(|a| a.imported);
+        let sessions =
+            Sessions { own, pinned, others: folder_sessions(&self.state, key).map(str::to_string).collect() };
         match self
             .plugin_of(key)
             .ok()
@@ -656,7 +658,7 @@ impl Engine {
         }
     }
 
-    /// Agent 亲口说的会话编号（钩子）：直接记下，告诉同一个任务里的其他 Agent。
+    /// Record a session id reported explicitly by an agent hook, rebind its watcher, and notify sibling agents.
     pub(crate) fn set_session(&mut self, key: AgentKey, id: String) {
         let known = self.state.task(key.task).and_then(|t| t.agent(key.agent)).and_then(|a| a.session.clone());
         if known.as_deref() == Some(id.as_str()) {
@@ -668,6 +670,9 @@ impl Engine {
             }
             Ok(())
         });
+        if let Some(watch) = self.live.watchers.get(&key) {
+            watch.set_session(id);
+        }
         self.share_sessions(key.task);
     }
 
@@ -1204,12 +1209,9 @@ impl Engine {
 
         let key = self.writer_key(task)?;
         let t = self.state.task(task).ok_or(UserError::TaskNotFound)?;
-        // 还没启动过的空白任务：这句话成为它的需求，随启动交给 Agent，不用再发一遍。
-        // 调度 bot 没有需求（见 `name_task`），它的第一句话照常发。
-        let becomes_prompt = t.prompt.is_empty()
-            && t.images.is_empty()
-            && t.agent(key.agent).is_some_and(|a| !a.launched)
-            && self.state.bot != Some(task);
+        // First message of an unlaunched blank task becomes its prompt and is passed on start instead of queued.
+        // The bot and imported tasks already have an identity, so their messages are queued normally.
+        let becomes_prompt = self.can_name(t) && t.images.is_empty() && t.agent(key.agent).is_some_and(|a| !a.launched);
         // Started now for the first time, it is given its request with the start: the same words sent (`duolo send`
         // repeating it to start a task made on the command line) aren't sent a second time.
         let is_request = !becomes_prompt

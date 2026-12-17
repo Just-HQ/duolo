@@ -21,6 +21,11 @@ apps = [
   { name = "CodeBuddy", macos = ["/Applications/CodeBuddy.app", "~/Applications/CodeBuddy.app"], windows = ["{LOCALAPPDATA}/Programs/CodeBuddy/CodeBuddy.exe"] },
 ]
 
+[history]
+format = "codebuddy"
+home = ".codebuddy"
+home_env = "CODEBUDDY_CONFIG_DIR"
+
 [start]
 # Do not update itself while a conversation is open; too old is handled by the upgrade button.
 env = { DISABLE_AUTOUPDATER = "1" }

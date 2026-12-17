@@ -6753,3 +6753,72 @@ html[data-page-hidden] :is(
   flex: none;
   color: var(--text);
 }
+
+.dialog.session-history {
+  display: flex;
+  flex-direction: column;
+  width: min(580px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  gap: 12px;
+  overflow: auto;
+}
+.session-history h2,
+.session-history .dialog-actions,
+.dialog.session-history p + p {
+  margin: 0;
+}
+.history-bar,
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.history-bar select {
+  flex: 1;
+  min-width: 0;
+}
+.history-list {
+  height: min(40vh, 350px);
+  min-height: 84px;
+  overflow: auto;
+  border-block: 1px solid var(--border);
+  padding: 5px 0;
+}
+.history-list p {
+  padding: 20px;
+  text-align: center;
+}
+.history-row {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: none;
+  color: var(--text);
+}
+.history-row:hover {
+  background: var(--hover);
+}
+.history-row[aria-pressed="true"] {
+  background: var(--active);
+  box-shadow: inset 3px 0 var(--focus);
+}
+.history-row .grow {
+  min-width: 0;
+}
+.history-row .ellipsis {
+  display: block;
+}
+.history-row time,
+.history-note,
+.history-row small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.history-row small {
+  font: 11px var(--mono);
+  margin-top: 3px;
+}
+.history-row time {
+  flex: none;
+}

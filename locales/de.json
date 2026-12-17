@@ -1,5 +1,13 @@
 {
   "widgets.title": "Widgets",
+  "history.title": "Frühere Sitzung importieren",
+  "history.search": "Nach Titel oder Sitzungs-ID suchen",
+  "history.empty": "In diesem Ordner gibt es keine Sitzungen zum Importieren. Wähle einen anderen Agenten oder Ordner.",
+  "history.noAgents": "Installiere oder aktiviere einen Agenten mit Sitzungsverlauf.",
+  "history.inPlace": "Änderungen werden direkt in diesem Ordner vorgenommen. Es wird kein neuer Worktree erstellt.",
+  "history.resume": "Importieren und fortsetzen",
+  "error.historyUnavailable": "Der Sitzungsverlauf konnte nicht gelesen werden. Prüfe die Einstellungen des Agenten und versuche es erneut.",
+  "error.sessionUnavailable": "Diese Sitzung ist in diesem Ordner nicht verfügbar. Aktualisiere die Liste und wähle eine andere Sitzung.",
   "common.cancel": "Abbrechen",
   "common.pleaseWait": "Einen Moment …",
   "common.more": "Mehr",

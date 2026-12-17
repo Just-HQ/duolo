@@ -1,5 +1,13 @@
 {
   "widgets.title": "ウィジェット",
+  "history.title": "過去のセッションをインポート",
+  "history.search": "タイトルまたはセッション ID で検索",
+  "history.empty": "このフォルダにインポートできるセッションはありません。別のエージェントかフォルダを選んでください。",
+  "history.noAgents": "セッション履歴に対応するエージェントをインストールするか、有効にしてください。",
+  "history.inPlace": "このフォルダに直接変更を加えます。新しいワークツリーは作成しません。",
+  "history.resume": "インポートして再開",
+  "error.historyUnavailable": "セッション履歴を読み取れません。エージェントの設定を確認して再試行してください。",
+  "error.sessionUnavailable": "このフォルダではセッションを再開できません。一覧を更新して選び直してください。",
   "common.cancel": "キャンセル",
   "common.pleaseWait": "お待ちください…",
   "common.more": "その他",

@@ -1,5 +1,13 @@
 {
   "widgets.title": "小工具",
+  "history.title": "匯入歷史對話",
+  "history.search": "搜尋標題或對話 ID",
+  "history.empty": "這個資料夾沒有可匯入的對話。請換個 Agent 或資料夾。",
+  "history.noAgents": "請安裝或啟用支援匯入歷史對話的 Agent。",
+  "history.inPlace": "變更會直接寫入這個資料夾，不會建立新的工作樹。",
+  "history.resume": "匯入並繼續",
+  "error.historyUnavailable": "無法讀取歷史對話。請檢查 Agent 設定後再試。",
+  "error.sessionUnavailable": "無法在這個資料夾中繼續此對話。請重新整理清單後再選擇。",
   "common.cancel": "取消",
   "common.pleaseWait": "請稍候…",
   "common.more": "更多",

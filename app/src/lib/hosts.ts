@@ -198,7 +198,7 @@ export function hostCall<T>(host: string, method: string, args: Record<string, u
   return invoke<T>("host_call", { host, method, args });
 }
 
-const RESULT_TASK = new Set(["fork_task", "save_automation", "create_task"]);
+const RESULT_TASK = new Set(["fork_task", "save_automation", "create_task", "import_session"]);
 /** The last message sent to each remote task (`host:task`): the next goes once it has, images and all. */
 const messageLanes = new Map<string, Promise<unknown>>();
 /** Commands whose `id` is an automation's. */

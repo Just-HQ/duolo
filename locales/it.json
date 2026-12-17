@@ -1,5 +1,13 @@
 {
   "widgets.title": "Widget",
+  "history.title": "Importa sessioni precedenti",
+  "history.search": "Cerca per titolo o ID sessione",
+  "history.empty": "Nessuna sessione da importare in questa cartella. Prova un altro agente o un’altra cartella.",
+  "history.noAgents": "Installa o attiva un agente che supporti la cronologia delle sessioni.",
+  "history.inPlace": "Le modifiche saranno applicate direttamente a questa cartella. Non verrà creato un nuovo albero di lavoro.",
+  "history.resume": "Importa e riprendi",
+  "error.historyUnavailable": "Impossibile leggere la cronologia delle sessioni. Controlla le impostazioni dell’agente e riprova.",
+  "error.sessionUnavailable": "Questa sessione non è disponibile in questa cartella. Aggiorna l’elenco e scegli un’altra sessione.",
   "common.cancel": "Annulla",
   "common.pleaseWait": "Attendi…",
   "common.more": "Altro",

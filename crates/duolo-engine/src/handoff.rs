@@ -101,9 +101,13 @@ impl Engine {
             );
             text.push_str(&self.history(task.id, &lines, budget.saturating_sub(tokens(&prompt))));
         }
-        // Run in the project folder itself (not a git repository): no branch to compare with.
         if task.in_place {
-            text.push_str("\nThis folder is not a git repository: look at its files to see how far the work got.");
+            if task.agents.iter().chain(&task.retired).any(|a| a.imported) {
+                text.push_str("\nContinue in the existing folder and preserve any unrelated changes.");
+            } else {
+                // Run in the project folder itself (not a git repository): no branch to compare with.
+                text.push_str("\nThis folder is not a git repository: look at its files to see how far the work got.");
+            }
         } else {
             text.push_str(&format!(
                 "\nRun `git merge-base HEAD {base}` to find where the task branched off {base}, then `git status` and \

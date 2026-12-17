@@ -58,6 +58,7 @@ newline = "\n"
 
 [session_list]
 args = ["session", "list", "--format", "json", "-n", "20"]
+history_args = ["session", "list", "--format", "json", "-n", "1000"]
 id = "id"
 directory = "directory"
 created = "created"

@@ -580,6 +580,25 @@ host_commands! {
         Ok(ops::create_task(&host.engine, &ProjectId(project), &prompt, &opts)?.0)
     }
 
+    fn history_agents(host, project: String) -> Vec<(String, String)> {
+        check_project_access(&project_root(host, &project)?)?;
+        launches();
+        Ok(ops::history_agents(&host.engine))
+    }
+
+    fn session_history(host, project: String, repo: Option<String>, kind: String) -> Vec<view::SessionView> {
+        check_project_access(&project_root(host, &project)?)?;
+        launches();
+        Ok(ops::session_history(&host.engine, &ProjectId(project), repo.map(PathBuf::from), &AgentKind(kind))?
+            .into_iter().map(|s| view::SessionView { id: s.id, title: s.title, updated: s.updated }).collect())
+    }
+
+    fn import_session(host, project: String, repo: Option<String>, kind: String, session: String) -> u64 {
+        check_project_access(&project_root(host, &project)?)?;
+        launches();
+        Ok(ops::import_session(&host.engine, &ProjectId(project), repo.map(PathBuf::from), &AgentKind(kind), &session)?.0)
+    }
+
     fn fork_task(host, task: u64, kind: String, request: String) -> u64 {
         launches();
         Ok(ops::fork_task(&host.engine, TaskId(task), AgentKind(kind), &request)?.0)

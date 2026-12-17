@@ -165,6 +165,9 @@ pub struct AgentSpec {
     /// Agent 自己的会话编号（从它的会话记录里读到的），恢复时按它找回这一次会话。
     #[serde(default)]
     pub session: Option<String>,
+    /// A session explicitly picked from history must never fall back to a fresh conversation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
     /// 第一次启动时交给它的话；没有时用任务的需求。中途接手的 Agent 用它拿到交接说明。
     #[serde(default)]
     pub prompt: Option<String>,
@@ -196,6 +199,7 @@ impl AgentSpec {
             role,
             launched: false,
             session: None,
+            imported: false,
             prompt: None,
             left: None,
             resume_note: None,

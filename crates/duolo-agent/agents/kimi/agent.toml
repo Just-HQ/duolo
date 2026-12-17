@@ -81,6 +81,7 @@ interrupt = "\u001B"
 
 [session_list]
 args = ["session", "list", "--json", "--limit", "20"]
+history_args = ["session", "list", "--json", "--limit", "1000"]
 id = "id"
 directory = "workDir"
 created = "createdAt"

@@ -119,6 +119,7 @@ separator = "--"           # 放在第一句话前面。不写时，以 - 开头
 image_ref = "@{path}"      # 消息带的图片在终端里怎么写，{path} 换成图片文件的路径。不写时就是路径本身（能认出粘贴、拖进来的图片文件的 Agent 会当成附件）
 resume_args = ["--continue"]     # 恢复这个目录里上一次会话（还不知道会话编号时用）。"最近一次"不分 worktree 的不要写
 resume_session_args = ["--resume", "{session}"]  # 按编号恢复，{session} 换成会话编号
+resume_creates_session = false                   # 恢复参数在会话不存在时会静默新建会话时设为 true，导入任务启动前会校验原记录还在
 session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定编号（UUID）。没有这个参数的，从会话记录里认
 review_args = []           # 作为审阅者在终端里启动时追加
 review_env = { TOY_MODE = "read-only" }  # 作为审阅者启动时设置的环境变量（只读模式靠环境变量选的 Agent）
@@ -188,6 +189,7 @@ submit_delay_ms = 300      # 粘贴后等这么久再按回车（和文字一起
 
 [session_list]             # 会话存在数据库里、没有会话记录文件的：用它的命令列出会话，认出这次的编号
 args = ["session", "list", "--format", "json"]   # 在任务目录里运行，输出 JSON 数组
+history_args = ["session", "list", "--format", "json", "-n", "1000"]  # Optional arguments for manual imports only
 id = "id"                  # 每一项里会话编号、工作目录、创建时间（Unix 毫秒）的字段名
 directory = "directory"
 created = "created"

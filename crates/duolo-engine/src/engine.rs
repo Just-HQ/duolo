@@ -997,8 +997,8 @@ impl Engine {
         Ok(NewTask { task, repo, like: None })
     }
 
-    /// 新建一个直接在 `folder` 里运行的任务（项目不是 git 仓库，或者仓库还没有提交）：没有分支和工作目录。
-    fn prepare_in_place(
+    /// Work directly in an existing folder, including imported sessions in a Git repository.
+    pub(crate) fn prepare_in_place(
         &mut self,
         folder: PathBuf,
         project: &Project,
@@ -1081,6 +1081,14 @@ impl Engine {
         self.name_task_with_prompt(id, prompt, branch, None)
     }
 
+    /// Whether a blank task may still take its first message as its initial prompt and name.
+    /// The bot and imported sessions already have an identity without an initial prompt.
+    pub(crate) fn can_name(&self, task: &Task) -> bool {
+        task.prompt.is_empty()
+            && self.state.bot != Some(task.id)
+            && !task.agents.iter().chain(&task.retired).any(|a| a.imported)
+    }
+
     pub(crate) fn name_task_with_prompt(
         &mut self,
         id: TaskId,
@@ -1090,8 +1098,7 @@ impl Engine {
     ) -> Result<()> {
         let prompt = prompt.trim();
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
-        // 调度 bot 的名字是固定的，说什么都不改。
-        if prompt.is_empty() || !task.prompt.is_empty() || self.state.bot == Some(id) {
+        if prompt.is_empty() || !self.can_name(task) {
             return Ok(());
         }
         let title = derive_title(prompt);
@@ -1862,7 +1869,18 @@ impl Engine {
         self.check_open(key.task)?;
         let spec = self.state.task(key.task).and_then(|task| task.agent(key.agent)).cloned();
         if let Some(agent) = &spec {
-            self.available_agent(&agent.kind)?;
+            let plugin = self.available_agent(&agent.kind)?;
+            if agent.imported {
+                let Some(id) = agent.session.as_deref().filter(|_| !fresh && plugin.supports_history()) else {
+                    return Err(UserError::SessionUnavailable.into());
+                };
+                if plugin.resume_creates_session() {
+                    let worktree = self.state.task(key.task).ok_or(UserError::TaskNotFound)?.worktree.clone();
+                    if !plugin.session_exists(&worktree, &self.home_of(key), id) {
+                        return Err(UserError::SessionUnavailable.into());
+                    }
+                }
+            }
         }
         if self.runs_in_chat(key) {
             return self.spawn_chat(key, fresh);

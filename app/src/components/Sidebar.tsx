@@ -62,6 +62,7 @@ interface Props {
   /** 每次变化时把焦点放到搜索框（⌘K）。 */
   focusSearch: number;
   onNewTask(project?: string): void;
+  onHistory(project: string): void;
   onOpenTask(task: number): void;
   /** 并排在右侧的任务（不并排时为空）。 */
   panes: number[];
@@ -137,6 +138,7 @@ export function Sidebar(props: Props) {
     setOpened({ view: entry.panel.native!, project, task });
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[]; host?: string }): MenuEntry[] => [
     { label: t("sidebar.newTaskIn", { project: project.name }), kbd: "⌘N", run: () => onNewTask(project.id) },
+    { label: t("history.title"), run: () => props.onHistory(project.id) },
     ...(project.tasks.length >= 2 ? [{ label: t("sidebar.showProject"), run: () => props.onShowProject(project.id) }] : []),
     { label: t("automation.menu"), run: () => props.onAutomations(project.id) },
     ...windowActions.map((action) => ({ label: action.title, run: () => openWindow(action, project.id, null) })),

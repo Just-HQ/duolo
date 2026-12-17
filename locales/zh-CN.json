@@ -1,5 +1,13 @@
 {
   "widgets.title": "小部件",
+  "history.title": "导入历史会话",
+  "history.search": "搜索标题或会话 ID",
+  "history.empty": "此文件夹中没有可导入的会话。请换个 Agent 或文件夹。",
+  "history.noAgents": "请安装或启用支持导入历史会话的 Agent。",
+  "history.inPlace": "改动会直接写入这个文件夹，不会新建工作树。",
+  "history.resume": "导入并继续",
+  "error.historyUnavailable": "无法读取历史会话。请检查 Agent 设置后重试。",
+  "error.sessionUnavailable": "无法在这个文件夹中恢复该会话。请刷新列表后重新选择。",
   "common.cancel": "取消",
   "common.pleaseWait": "请稍候…",
   "common.more": "更多",

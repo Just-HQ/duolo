@@ -9,6 +9,7 @@ import {
   FolderGit2,
   FolderPlus,
   GitBranch,
+  History,
   MessagesSquare,
   Mic,
   Paperclip,
@@ -80,6 +81,7 @@ interface Props {
   onCreate(project: string, prompt: string, opts: NewTaskOptions): Promise<boolean>;
   /** 打开"添加项目"弹窗。 */
   onAddProject(): void;
+  onHistory?(project: string, kind: string, repo: string | null): void;
   onError(err: unknown): void;
   onClose(): void;
 }
@@ -579,6 +581,16 @@ export function NewTaskPanel(props: Props) {
                 />
               )}
             </div>
+          )}
+          {project && props.onHistory && (
+            <button
+              className="icon-btn"
+              title={t("history.title")}
+              disabled={listening}
+              onClick={() => props.onHistory?.(project, choice.writer, repo)}
+            >
+              <History {...ICON} />
+            </button>
           )}
           <button className="icon-btn" title={t("newTask.attach")} onClick={() => void attach()}>
             <Paperclip {...ICON} />

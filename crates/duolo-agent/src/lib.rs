@@ -22,7 +22,7 @@ pub use hooks::HookEvent;
 pub use manifest::{Keys, Manifest, PromptVia, Screen, SubmitRetry, CHAT_PROTOCOLS};
 pub use plugin::{ChatLaunch, InstructionsVia, Launch, Plugin, Start};
 pub use registry::Registry;
-pub use transcript::{Context, Entry, Home, Sessions, Stream, StreamLine, Watch};
+pub use transcript::{Context, Entry, HistoricalSession, Home, Sessions, Stream, StreamLine, Watch};
 pub use usage::{
     Extra, NoQuery, ResetOutcome, ResetQuery, UsageLocation, UsageQuery, UsageReport, UsageSource, UsageWindow,
 };

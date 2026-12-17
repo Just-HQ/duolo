@@ -63,6 +63,7 @@ interrupt = "\u001B"
 
 [session_list]
 args = ["history", "--json", "--limit", "20"]
+history_args = ["history", "--json", "--limit", "1000"]
 id = "sessionId"
 directory = "cwd"
 created = "startedAt"

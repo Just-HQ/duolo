@@ -35,6 +35,13 @@ pub struct Snapshot {
     pub needs_input: usize,
 }
 
+#[derive(Debug, Serialize)]
+pub struct SessionView {
+    pub id: String,
+    pub title: String,
+    pub updated: u64,
+}
+
 /// Starting at login and staying awake (Settings → General).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

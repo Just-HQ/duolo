@@ -18,6 +18,11 @@ windows = "irm https://hermes-agent.nousresearch.com/install.ps1 | iex"
 bin_dirs = ["~/.local/bin"]
 update_args = ["update"]
 
+[history]
+format = "hermes"
+home = ".hermes"
+home_env = "HERMES_HOME"
+
 [start]
 # Over ACP it read this from a working directory outside a git repository and followed it (checked on 0.23.6).
 instructions_file = "AGENTS.md"

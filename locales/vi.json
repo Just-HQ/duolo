@@ -1,5 +1,13 @@
 {
   "widgets.title": "Tiện ích",
+  "history.title": "Nhập phiên trước đây",
+  "history.search": "Tìm theo tiêu đề hoặc ID phiên",
+  "history.empty": "Không có phiên nào để nhập trong thư mục này. Hãy thử tác nhân hoặc thư mục khác.",
+  "history.noAgents": "Cài đặt hoặc bật tác nhân hỗ trợ lịch sử phiên.",
+  "history.inPlace": "Các thay đổi sẽ được thực hiện ngay trong thư mục này. Sẽ không tạo cây làm việc mới.",
+  "history.resume": "Nhập và tiếp tục",
+  "error.historyUnavailable": "Không đọc được lịch sử phiên. Hãy kiểm tra cài đặt tác nhân rồi thử lại.",
+  "error.sessionUnavailable": "Phiên này không khả dụng trong thư mục này. Hãy làm mới danh sách và chọn phiên khác.",
   "common.cancel": "Hủy",
   "common.pleaseWait": "Vui lòng chờ…",
   "common.more": "Thêm",

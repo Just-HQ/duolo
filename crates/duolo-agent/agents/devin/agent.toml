@@ -19,6 +19,8 @@ update_args = ["update"]
 login_args = ["auth", "login"]
 
 [start]
+# Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_file = "AGENTS.local.md"
 prompt = "argument"
 separator = "--"
 

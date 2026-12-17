@@ -39,7 +39,9 @@ pub(crate) const REQUEST_INTRO: &str = "\n\nWhat the user wants you to do now:\n
 fn said_by_duolo(text: &str) -> bool {
     let text = text.trim();
     let continues = ["account.continue", "account.moved", "account.resume"];
-    [TAKEOVER_INTRO, FRESH_INTRO, WELCOME_INTRO, POINTER_INTRO].iter().any(|intro| text.starts_with(intro))
+    [TAKEOVER_INTRO, FRESH_INTRO, WELCOME_INTRO, POINTER_INTRO, crate::dispatch::BOT_BRIEF]
+        .iter()
+        .any(|intro| text.starts_with(intro))
         || duolo_core::i18n::locales()
             .any(|locale| continues.iter().any(|key| text == duolo_core::i18n::translate(locale, key).trim()))
 }

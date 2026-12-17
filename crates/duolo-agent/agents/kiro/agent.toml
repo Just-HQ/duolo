@@ -45,6 +45,8 @@ args = ["chat", "--no-interactive", "--trust-tools=fs_read"]
 separator = "--"
 
 [chat]
+# Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_meta = '{"kiro":{"steering":[{"name":"duolo","inclusion":"always","content":{instructions_json}}]}}'
 # Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
 protocol = "acp"
 args = ["acp"]

@@ -1271,6 +1271,19 @@ impl Engine {
         self.live.pending.entry(key).or_default().push(message);
     }
 
+    /// Like [`Engine::queue_message`], but ahead of messages already waiting (a new session's prompt or resume note).
+    pub(crate) fn queue_first(&mut self, key: AgentKey, message: impl Into<Outgoing>) {
+        self.note_turn(key);
+        self.live.pending.entry(key).or_default().insert(0, message.into());
+        let ready = self
+            .chats
+            .get_mut(&key)
+            .is_some_and(|c| !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }));
+        if ready {
+            self.chat_ready(key);
+        }
+    }
+
     /// 回答 Agent 正在等的选择（`option` 从 0 开始），等于在终端里按这个选项的编号（画面上写的，不一定连续）。
     /// `prompt` 有值时只回答那一条提示，Agent 已经不在等它时报 `promptChanged`。
     pub fn answer(&mut self, task: TaskId, option: usize, prompt: Option<u64>) -> Result<()> {
@@ -3491,6 +3504,9 @@ mod tests {
             "error: unknown option '--append-system-prompt'",
             "--append-system-prompt"
         ));
+        // A short option is not found inside a word.
+        assert!(!crate::engine::refuses_option("error: unknown model gpt-5-codex", "-c"));
+        assert!(crate::engine::refuses_option("error: unexpected argument '-c' found", "-c"));
     }
 
     /// Resuming with a version that refuses the extra instructions: started again once, still resuming the same

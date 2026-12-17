@@ -23,6 +23,8 @@ update_args = ["update"]
 login_args = ["auth"]
 
 [start]
+# Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_file = ".cline/rules/duolo-bot.md"
 # It updates itself to npm's latest in the background by default (which on a Mac was the broken 3.0.76): not
 # while a conversation is open, and not past the version installed on purpose.
 env = { CLINE_NO_AUTO_UPDATE = "1" }

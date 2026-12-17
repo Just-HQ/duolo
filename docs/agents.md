@@ -122,7 +122,9 @@ resume_session_args = ["--resume", "{session}"]  # 按编号恢复，{session} �
 session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定编号（UUID）。没有这个参数的，从会话记录里认
 review_args = []           # 作为审阅者在终端里启动时追加
 review_env = { TOY_MODE = "read-only" }  # 作为审阅者启动时设置的环境变量（只读模式靠环境变量选的 Agent）
-instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明；没有"追加"这种参数的不写
+instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明，{instructions_json} 换成加了引号的 JSON 字符串（Codex 的 -c 要 TOML 值）；没有"追加"这种参数的不写
+instructions_file = "AGENTS.md"  # 它自己会读的工作目录里的说明文件（可以带子目录，如 .kimi-code/AGENTS.md）。没有 instructions_args 时，Duolo 只在自己的文件夹（Duolo Bot 的）里把说明写进去
+instructions_file_text = "---\nalwaysApply: true\n---\n{instructions}"  # 文件要自己的开头时（Cursor 规则的 front matter）；不写就是说明本身
 # Optional, once per tool plugin. Prefer HTTP when the agent can read the bearer token from its environment.
 # {name} is the server name and {url_json} is the quoted loopback URL. Never put the token value in arguments.
 mcp_http_args = ["--mcp-config", '{"mcpServers":{"{name}":{"type":"http","url":{url_json},"headers":{"Authorization":"Bearer ${DUOLO_TOOLS_SESSION}"}}}}']
@@ -229,6 +231,7 @@ args = ["acp"]             # 跟在命令后面
 env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
 # instructions_args = []                         # 聊天模式追加说明的参数；不写时用 [start] 的，命令不认的写成 []（例如 goose acp）
+# instructions_meta = '{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}'  # ACP：开会话（新开、接回）时带的 _meta，说明换进 {instructions_json}
 # continues_terminal = false                    # 聊天模式接不上终端里开的会话（只知道 Duolo 起的名字）：开始过的对话不切到聊天模式
 # ACP 接回会话：支持 session/load 的用它（带历史记录）；只支持 session/resume 的用它（不回放历史，接着对话）
 # resume_args = ["--continue"]                     # 同上，接回这个目录里最近的一次

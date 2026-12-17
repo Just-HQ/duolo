@@ -412,6 +412,8 @@ fn main() {
             commands::cancel_wake,
             commands::bot_autonomy,
             commands::set_bot_autonomy,
+            commands::bot_agent,
+            commands::set_bot_agent,
             commands::discard_plan,
             commands::attach,
             commands::write,

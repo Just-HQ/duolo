@@ -170,6 +170,14 @@ impl Driver for Acp {
     }
 }
 
+/// `params` of a session request with the spec's `_meta`.
+fn with_meta(mut params: Value, spec: &Spec) -> Value {
+    if let Some(meta) = &spec.session_meta {
+        params["_meta"] = meta.clone();
+    }
+    params
+}
+
 impl Acp {
     /// Picks the earlier session up, or opens a new one.
     fn open_session(&self, link: &Link, spec: &Spec, caps: &Value) -> Result<(), Failure> {
@@ -188,7 +196,7 @@ impl Acp {
         self.picks_up.store(loads || resumes, Ordering::Relaxed);
         if let Some(id) = earlier.as_deref().filter(|_| loads) {
             link.begin_history();
-            let load = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
+            let load = with_meta(json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp}), spec);
             let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT));
             link.end_history(loaded.is_ok());
             match loaded {
@@ -204,7 +212,7 @@ impl Acp {
         // Picks the session up without replaying it: the only way some agents offer (DeepSeek Harness), and the
         // next try when replaying it failed.
         if let Some(id) = earlier.as_deref().filter(|_| resumes) {
-            let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
+            let resume = with_meta(json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp}), spec);
             match wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)) {
                 Ok(_) => {
                     link.set_session(id);
@@ -217,8 +225,8 @@ impl Acp {
         if spec.require_session {
             return Err(crate::not_picked_up());
         }
-        let created =
-            wait(&link.rpc.request("session/new", json!({"cwd": cwd, "mcpServers": mcp})), Some(SETUP_TIMEOUT))?;
+        let new = with_meta(json!({"cwd": cwd, "mcpServers": mcp}), spec);
+        let created = wait(&link.rpc.request("session/new", new), Some(SETUP_TIMEOUT))?;
         let id = created["sessionId"]
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no sessionId".into() }))?;
@@ -306,6 +314,16 @@ fn permission(c: &mut Conversation, tool_call: &Value) -> (String, String) {
 mod tests {
     use super::*;
     use crate::Entry;
+
+    /// Duolo's instructions go with every way of opening a session; without them the params stay as they were.
+    #[test]
+    fn sessions_open_with_the_specs_meta() {
+        let params = json!({"cwd": "/w", "mcpServers": []});
+        assert_eq!(with_meta(params.clone(), &Spec::default()), params);
+        let meta = json!({"antigravity": {"systemPrompt": {"append": "You are Duolo Bot."}}});
+        let spec = Spec { session_meta: Some(meta.clone()), ..Spec::default() };
+        assert_eq!(with_meta(params, &spec)["_meta"], meta);
+    }
 
     #[test]
     fn session_servers_use_only_the_writer_bridge_environment() {

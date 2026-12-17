@@ -19,6 +19,8 @@ npm = "@kilocode/cli"
 login_args = ["auth", "login"]
 
 [start]
+# Over ACP it read this from a working directory outside a git repository and followed it (checked on 7.8.40).
+instructions_file = "AGENTS.md"
 prompt = "flag"
 prompt_flag = "--prompt="
 # No resume_args: like OpenCode, --continue takes the newest session of the repository, which may be another

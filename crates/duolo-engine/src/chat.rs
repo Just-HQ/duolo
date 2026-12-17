@@ -172,9 +172,12 @@ impl Engine {
         let agent = task.agent(key.agent).context("agent not found")?.clone();
         let plugin = self.agents.get(&agent.kind)?;
         let mut launch = plugin.chat().ok_or(UserError::ChatUnsupported)?;
-        if let Some(text) = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer) {
-            launch.args.extend(plugin.chat_instructions_args(&text));
-        }
+        let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
+        let instructions = text.as_deref().map(|text| plugin.chat_instructions_args(text)).unwrap_or_default();
+        let session_meta = text.as_deref().and_then(|text| plugin.chat_instructions_meta(text));
+        let brief = self.prepare_bot_instructions(key, plugin, true, text.as_deref(), !instructions.is_empty())?;
+        let rebrief = Self::with_bot_brief(brief, None);
+        launch.args.extend(instructions);
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         if protocol != Protocol::Acp {
             launch.args.extend(self.tool_args(key, plugin));
@@ -216,7 +219,8 @@ impl Engine {
             // task works there (then it is not picked up, see `require_session`).
             resume_latest: resumed && agent.session.is_none() && !crate::live::shares_folder(&self.state, key),
             require_session: resumed,
-            prompt: prompt.clone(),
+            session_meta,
+            prompt: if resumed { prompt.clone() } else { Self::with_bot_brief(brief, prompt.clone()) },
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
             changes: Some(self.changes()),
@@ -241,6 +245,10 @@ impl Engine {
         }
         self.chats.insert(key, chat);
         self.changes.raise();
+        // Kept until the chat is ready, as the first message after the session's own note.
+        if let Some(brief) = rebrief.filter(|_| resumed) {
+            self.queue_first(key, brief);
+        }
         // A new session: it is the agent's once the chat has made it (see `chat_session`), so a first start that fails
         // is started over, not resumed.
         if !resumed && (agent.launched || agent.session.is_some() || agent.resume_note.is_some()) {
@@ -456,9 +464,10 @@ impl Engine {
         // Duolo Bot starts a new conversation its own way, from its notes rather than a handoff of this one.
         if self.state.bot == Some(task) {
             // Sent while it tried to pick the session up: they go to the new conversation.
-            let waiting = self.live.pending.remove(&key);
+            // Not the old session's request to read its instructions: the new one starts with its own.
+            let waiting = self.live.pending.remove(&key).map(crate::dispatch::without_bot_brief);
             self.new_bot_conversation()?;
-            if let Some(waiting) = waiting {
+            if let Some(waiting) = waiting.filter(|w| !w.is_empty()) {
                 self.live.pending.insert(key, waiting);
             }
             return self.start_agent(key);
@@ -1396,5 +1405,107 @@ submit_delay_ms = 400
         let before = engine.events_since(task, 0).unwrap().len();
         engine.record_history(key, vec![Entry::User("#94 stopped".into())]);
         assert_eq!(engine.events_since(task, 0).unwrap().len(), before);
+    }
+
+    #[test]
+    fn switching_a_busy_chat_hands_over_its_queued_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../duolo-chat/tests/fixtures");
+        for (id, fixture) in [("fake", "permission.txt"), ("fake2", "three-turns.txt")] {
+            let plugin = dir.path().join("home/agents").join(id);
+            std::fs::create_dir_all(&plugin).unwrap();
+            let manifest = format!(
+                "schema = 1\nid = {id:?}\nname = {id:?}\ncommand = {:?}\n\
+                 [start]\ninstructions_file = \"AGENTS.md\"\n\
+                 [chat]\nprotocol = \"acp\"\nargs = [\"chat::tests::fake_agent\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
+                 env = {{ {} = {:?} }}\n",
+                exe.display().to_string(),
+                duolo_chat::testing::FIXTURE_ENV,
+                fixtures.join(fixture).display().to_string(),
+            );
+            std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        }
+        crate::engine::tests::own_permissions(&dir.path().join("home"));
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        engine.set_bot_agent(AgentKind("fake".into())).unwrap();
+        let old = engine.writer_key(bot).unwrap();
+        engine.start_agent(old).unwrap();
+        engine.submit(old, "Run the tests").unwrap();
+
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the old chat to be busy on its turn", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+        });
+
+        let next = {
+            let mut e = engine.lock().unwrap();
+            e.submit(old, "And the import").unwrap();
+            assert!(!e.live.pending.contains_key(&old), "queued inside Chat, not live.pending");
+            e.set_bot_agent(AgentKind("fake2".into())).unwrap();
+            e.writer_key(bot).unwrap()
+        };
+        assert_ne!(next, old);
+
+        let events = wait_for(&engine, "the new chat to answer the handed-over message", |events| {
+            events.iter().any(|e| {
+                matches!(&e.kind, EventKind::Message { speaker: Speaker::Agent, agent, text, .. }
+                    if *agent == next.agent && text == "One.")
+            })
+        });
+        let sent = events
+            .iter()
+            .filter(|e| {
+                matches!(&e.kind, EventKind::Message { speaker: Speaker::User, agent, text, .. }
+                    if *agent == next.agent && text == "And the import")
+            })
+            .count();
+        assert_eq!(sent, 1, "the queued message reaches the new chat exactly once: {events:#?}");
+        engine.lock().unwrap().shutdown();
+    }
+
+    #[test]
+    fn switching_a_busy_chat_to_a_paste_terminal_sends_the_handoff_first() {
+        let (dir, engine, project) = engine("permission.txt");
+        let exe = std::env::current_exe().unwrap();
+        let paste_plugin = dir.path().join("home/agents/paste");
+        std::fs::create_dir_all(&paste_plugin).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"paste\"\nname = \"Paste\"\ncommand = {:?}\n\
+             [start]\nprompt = \"paste\"\n\
+             args = [\"chat::tests::idle_terminal_fixture\", \"--exact\", \"--ignored\", \"--nocapture\"]\n",
+            exe.display().to_string(),
+        );
+        std::fs::write(paste_plugin.join("agent.toml"), manifest).unwrap();
+        // Reload registry so the new plugin is visible.
+        drop(engine);
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let old = engine.writer_key(task).unwrap();
+        engine.start_agent(old).unwrap();
+
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the old chat to be busy on its turn", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+        });
+
+        let mut engine = engine.into_inner().unwrap();
+        engine.submit(old, "And the import").unwrap();
+        assert!(!engine.live.pending.contains_key(&old), "queued inside Chat, not live.pending");
+        let next = engine.switch_writer(task, AgentKind("paste".into())).unwrap();
+        let queued = engine.queued_texts(next).expect("handoff and follow-up queued");
+        assert_eq!(queued.len(), 2, "{queued:#?}");
+        assert!(queued[0].contains("Run the tests"), "handoff goes first: {queued:#?}");
+        assert_eq!(queued[1], "And the import", "queued follow-up goes after the handoff: {queued:#?}");
+        engine.shutdown();
     }
 }

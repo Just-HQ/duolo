@@ -22,6 +22,8 @@ update_args = ["upgrade"]
 login_args = ["login"]
 
 [start]
+# Over ACP it read this (not a plain AGENTS.md) outside a git repository and followed it (checked on 2.9.0).
+instructions_file = ".kimi-code/AGENTS.md"
 # Do not swap itself for a newer download in the middle of a conversation (Orca does the same).
 env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }
 # `-p` runs one prompt and exits, so the first message is pasted once it says it is idle.

@@ -9,7 +9,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::dispatch::{Autonomy, Risk};
-use crate::model::Permission;
+use crate::model::{AgentKind, Permission};
 use crate::store::{load_json, save_json};
 
 /// 跟随系统语言。
@@ -107,6 +107,10 @@ pub struct Settings {
     /// How much the bot may do on its own; unset means [`Autonomy::Auto`].
     #[serde(default)]
     pub bot_autonomy: Option<Autonomy>,
+    /// The agent Duolo Bot runs on; unset means the default writing agent when it can take the bot's
+    /// instructions.
+    #[serde(default)]
+    pub bot_agent: Option<AgentKind>,
     /// Whether each patrol is on, by patrol id; missing ones are on.
     #[serde(default)]
     pub patrols: BTreeMap<String, bool>,
@@ -221,6 +225,7 @@ impl Default for Settings {
             dispatch_enabled: None,
             bot_approval: BTreeMap::new(),
             bot_autonomy: None,
+            bot_agent: None,
             patrols: BTreeMap::new(),
             patrols_asked: None,
             patrol_hour: None,

@@ -36,6 +36,9 @@ resume_args = ["--continue"]
 resume_session_args = ["--conversation", "{session}"]
 # 当审阅者时用计划模式：只看、只写计划，不改文件。
 review_args = ["--mode", "plan"]
+# No option adds to its system prompt, but it loads GEMINI.md / AGENTS.md walking up from the working directory
+# (its built-in rules guide, 1.5.32), in the terminal and over ACP alike. Not yet seen in a live turn.
+instructions_file = "AGENTS.md"
 
 # Background review, read-only whatever the user's settings.json says (checked against 1.5.32's `agy --help`,
 # its docs on permissions and headless mode, and `--settings` validation; not yet run to the end with an eligible
@@ -84,6 +87,9 @@ choosing = []
 
 # 聊天模式：`agy acp` 用 ACP 对话。
 [chat]
+# Its initialize reply says it takes antigravity.systemPrompt.append (1.5.32); it goes in the _meta of opening,
+# loading and resuming a session, as Orca and T3 Code send it.
+instructions_meta = '{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}'
 protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "antigravity-acp"

@@ -904,6 +904,19 @@ pub fn set_bot_autonomy(state: State<'_, AppState>, level: duolo_core::Autonomy)
     })?)
 }
 
+/// The agent Duolo Bot runs on (Settings → Duolo Bot): the bot's own, or the one a new bot would get.
+#[tauri::command]
+pub fn bot_agent(state: State<'_, AppState>) -> String {
+    let engine = state.engine();
+    let current = engine.state().bot.and_then(|bot| engine.writer_kind(bot));
+    current.unwrap_or_else(|| engine.bot_agent()).0
+}
+
+#[tauri::command]
+pub fn set_bot_agent(state: State<'_, AppState>, kind: String) -> Res<()> {
+    Ok(state.engine().set_bot_agent(duolo_core::AgentKind(kind))?)
+}
+
 #[tauri::command]
 pub fn discard_plan(state: State<'_, AppState>, plan: u64) -> Res<()> {
     Ok(state.engine().discard_plan(plan)?)

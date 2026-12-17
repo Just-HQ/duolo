@@ -304,8 +304,8 @@ pub struct Engine {
     /// The git files [`Engine::outside_stamp`] looks at for each task, and what it saw there last.
     refs_paths: std::sync::Mutex<HashMap<TaskId, RefsLook>>,
     pub(crate) diffs: Diffs,
-    /// 正在关闭的任务：不再启动它的 Agent。
-    closing: HashSet<TaskId>,
+    /// Tasks being closed: their agents start no more.
+    pub(crate) closing: HashSet<TaskId>,
     /// 事件流和远程命令用到的状态，见 `live.rs`。
     pub(crate) live: LiveState,
     /// Hooks that may change a new task's request or a message before it is used (see `hooks.rs`).
@@ -685,12 +685,13 @@ impl Engine {
             .copied()
             .collect();
         for key in gone {
+            // Hand over before dropping the chat so messages still queued inside it are not lost.
+            let successor = self.writer_key(key.task).ok();
+            self.hand_over(key, successor);
             self.sessions.remove(&key);
             self.chats.remove(&key);
             self.resuming.remove(&key);
             self.session_ids.remove(&key);
-            let successor = self.writer_key(key.task).ok();
-            self.hand_over(key, successor);
         }
     }
 
@@ -1895,7 +1896,7 @@ impl Engine {
             self.took_request(key, paste_later.is_some());
         }
         if let Some(text) = paste_later {
-            self.queue_message(key, text);
+            self.queue_first(key, text);
         }
         self.unsettle(key);
         self.session_ids.insert(key, self.next_session_id);
@@ -1920,7 +1921,7 @@ impl Engine {
         // 换回来的 Agent 接回了原来的会话：准备好之后先告诉它这期间发生了什么。重新开始的话交接说明里都有了。
         let spec = self.state.task(key.task).and_then(|t| t.agent(key.agent));
         if let Some(note) = spec.and_then(|a| a.resume_note.clone()).filter(|_| resumed) {
-            self.queue_message(key, note);
+            self.queue_first(key, note);
         }
         // 重新开始的不再是以前那次会话：记下定好的编号，定不了的等读到新的会话记录再记。
         let stale = self
@@ -2225,10 +2226,16 @@ impl Engine {
         let prompt = prompt.map(|p| if images.is_empty() { p } else { plugin.with_image_refs(&p, &images) });
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
-        let instructions = self.instructions(task.id).filter(|_| {
-            agent.role == AgentRole::Writer
-                && !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o))
-        });
+        let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
+        let instructions =
+            text.clone().filter(|_| !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o)));
+        // Through a Windows batch file the options carry none (see `Plugin::launch`).
+        let passed = instructions.is_some()
+            && !plugin.instructions_args("").is_empty()
+            && !duolo_core::process::runs_through_cmd(plugin.command());
+        let brief = self.prepare_bot_instructions(key, plugin, false, text.as_deref(), passed)?;
+        let rebrief = Self::with_bot_brief(brief, None).filter(|_| resume);
+        let prompt = if resume { prompt } else { Self::with_bot_brief(brief, prompt) };
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));
@@ -2264,7 +2271,7 @@ impl Engine {
             rules: Rules { approval: screen.approval.clone(), busy: screen.busy.clone() },
             on_output: Some(self.output_hook()),
         };
-        Ok((spec, launch.paste))
+        Ok((spec, launch.paste.or(rebrief)))
     }
 
     /// 启动前替用户信任任务的目录，Agent 就不会先停在"信任这个文件夹吗"上。用户添加项目就是信任它。
@@ -2489,12 +2496,18 @@ fn follow_up(task: &Task) -> Option<String> {
 }
 
 /// The screen of an agent that exited right away says it does not take `option`: a line names it next to an
-/// "unknown option" kind of complaint (not a usage text that merely lists it).
+/// "unknown option" kind of complaint (not a usage text that merely lists it). The option stands on its own there,
+/// so a short one (`-c`) is not found inside a word ("gpt-5-codex").
 pub(crate) fn refuses_option(screen: &str, option: &str) -> bool {
     const SIGNS: [&str; 5] = ["unknown", "unexpected", "unrecognized", "not recognized", "invalid"];
+    let option = option.to_lowercase();
+    let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
     screen.lines().any(|line| {
         let line = line.to_lowercase();
-        line.contains(&option.to_lowercase()) && SIGNS.iter().any(|sign| line.contains(sign))
+        let named = line
+            .match_indices(&option)
+            .any(|(at, _)| !joins(line[..at].chars().next_back()) && !joins(line[at + option.len()..].chars().next()));
+        named && SIGNS.iter().any(|sign| line.contains(sign))
     })
 }
 

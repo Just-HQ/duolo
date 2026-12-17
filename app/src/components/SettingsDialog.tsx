@@ -21,7 +21,7 @@ import {
 } from "../lib/api";
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { composing, isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
-import { agentEnabled, allPlugins } from "../lib/plugins";
+import { agentEnabled, allPlugins, pluginName, pluginOf } from "../lib/plugins";
 import { requestSetup, requestUpdate } from "../lib/setup";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
 import { AccessRows } from "./SystemAccess";
@@ -441,7 +441,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
           />
         </label>
       </div>
-      {dispatch && <BotSettings onError={onError} />}
+      {dispatch && <BotSettings env={env} onError={onError} />}
       {/* Duolo's notification channels; plugins only decide when to remind (`notify/task`). */}
       <Notifications onError={onError} accessPath={accessPath} />
       <BackgroundSettings onError={onError} />
@@ -522,14 +522,26 @@ const AUTONOMY_TEXT = {
   open: { name: "settings.autonomy.open", hint: "settings.autonomy.openHint" },
 } as const;
 
-function BotSettings({ onError }: { onError(err: unknown): void }) {
+function BotSettings({ env, onError }: { env: Check[] | null; onError(err: unknown): void }) {
   const { t } = useI18n();
   const [autonomy, setAutonomy] = useState<Autonomy | null>(null);
+  const [agent, setAgent] = useState<string | null>(null);
   const [home, setHome] = useState<BotHome | null>(null);
   useEffect(() => {
     api.botAutonomy().then(setAutonomy, onError);
+    api.botAgent().then(setAgent, onError);
     api.botHome().then(setHome, onError);
   }, [onError]);
+  // The installed agents; the one it runs on stays listed even when it isn't.
+  const agents = agentOptions(env).filter((a) => a.installed);
+  const pickAgent = (kind: string) => {
+    const before = agent;
+    setAgent(kind);
+    api.setBotAgent(kind).catch((err) => {
+      setAgent(before);
+      onError(err);
+    });
+  };
   const level = autonomy ?? "auto";
   const row = (key: string, label: string, hint: string, checked: boolean, disabled: boolean, set: (on: boolean) => void) => (
     <label className="settings-row" key={key}>
@@ -567,6 +579,25 @@ function BotSettings({ onError }: { onError(err: unknown): void }) {
             ))}
           </span>
         </div>
+        <label className="settings-row">
+          <span className="grow">
+            {t("settings.botAgent")}
+            <span className="settings-hint">{t("settings.botAgentHint")}</span>
+          </span>
+          {/* Until the environment check is back, only the one it runs on, not yet known to be missing. */}
+          <select value={agent ?? ""} disabled={!agent || env === null} onChange={(e) => pickAgent(e.target.value)}>
+            {agent && !agents.some((a) => a.id === agent) && (
+              <option value={agent} disabled>
+                {env === null ? pluginName(agent) : t("settings.notInstalled", { agent: pluginName(agent) })}
+              </option>
+            )}
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {pluginOf(a.id)?.botByMessage ? t("settings.botAgentByMessage", { agent: a.name }) : a.name}
+              </option>
+            ))}
+          </select>
+        </label>
         {home?.patrols.map((p) =>
           row(p.id, t("settings.botPatrol", { patrol: p.title }), p.body, p.enabled, false, (on) => {
             setHome((old) => old && { ...old, patrols: old.patrols.map((x) => (x.id === p.id ? { ...x, enabled: on } : x)) });

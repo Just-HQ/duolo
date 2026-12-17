@@ -114,6 +114,9 @@ pub struct Spec {
     /// chat stops with that reason instead of opening a new one and sending the first prompt again (the
     /// conversation stays where it is, for the terminal to resume).
     pub require_session: bool,
+    /// ACP: the `_meta` sent when opening, loading or resuming the session (Duolo's instructions, for an agent
+    /// that takes them there).
+    pub session_meta: Option<serde_json::Value>,
     /// 新开会话时第一句话（需求或交接说明）。接回原来的会话时不发。
     pub prompt: Option<String>,
     /// Images that go with `prompt`.

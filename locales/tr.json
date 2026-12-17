@@ -1638,7 +1638,6 @@
   "bot.automationPaused": "\"{name}\" otomasyonu arka arkaya {count} kez başarısız oldu ve duraklatıldı. Nedenini bulup kullanıcıya söyle; düzeltildikten sonra `duolo automation resume` ile devam ettir.",
   "bot.automationStillWaiting": "\"{name}\" otomasyonu (görev #{task}) {minutes} dakikadır kullanıcıyı bekliyor. Neye ihtiyacı olduğunu kullanıcıya hatırlat.",
   "mobile.automation.askBot": "Duolo Bot'a neyi ne zaman çalıştıracağını söyle, örneğin “hafta içi her gün 9'da bağımlılıkları güvenlik açıkları için kontrol et”.",
-  "mobile.automation.noRuns": "Henüz çalışmadı",
   "plugin.statusOff": "Kapalı",
   "plugin.statusOk": "Tamam",
   "plugin.statusProblems": "Sorunlar: {count}",

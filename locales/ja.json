@@ -1638,7 +1638,6 @@
   "bot.automationPaused": "自動実行「{name}」が {count} 回連続で失敗したため一時停止しました。原因を調べてユーザーに伝え、直ったら `duolo automation resume` で再開してください。",
   "bot.automationStillWaiting": "自動実行「{name}」（タスク #{task}）が {minutes} 分間ユーザーを待っています。何が必要かユーザーに知らせてください。",
   "mobile.automation.askBot": "いつ何をするか Duolo Bot に伝えてください。例：「平日の 9 時に依存関係の脆弱性をチェック」",
-  "mobile.automation.noRuns": "まだ実行されていません",
   "plugin.statusOff": "オフ",
   "plugin.statusOk": "OK",
   "plugin.statusProblems": "問題：{count}",

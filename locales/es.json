@@ -1638,7 +1638,6 @@
   "bot.automationPaused": "La automatización «{name}» falló {count} veces seguidas y se pausó. Averigua por qué y díselo al usuario; reanúdala con `duolo automation resume` cuando esté arreglada.",
   "bot.automationStillWaiting": "La automatización «{name}» (tarea #{task}) lleva {minutes} minutos esperando al usuario. Recuérdale qué necesita.",
   "mobile.automation.askBot": "Dile a Duolo Bot qué ejecutar y cuándo, por ejemplo «cada día laborable a las 9, revisar vulnerabilidades en las dependencias».",
-  "mobile.automation.noRuns": "Aún no se ha ejecutado",
   "plugin.statusOff": "Desactivado",
   "plugin.statusOk": "OK",
   "plugin.statusProblems": "Problemas: {count}",

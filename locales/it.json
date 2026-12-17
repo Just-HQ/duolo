@@ -1638,7 +1638,6 @@
   "bot.automationPaused": "L’automazione «{name}» non è riuscita {count} volte di fila ed è stata messa in pausa. Scopri perché e dillo all’utente; riprendila con `duolo automation resume` una volta sistemata.",
   "bot.automationStillWaiting": "L’automazione «{name}» (attività #{task}) aspetta l’utente da {minutes} minuti. Ricordagli di cosa ha bisogno.",
   "mobile.automation.askBot": "Di’ a Duolo Bot cosa eseguire e quando, per esempio «ogni giorno feriale alle 9, controlla le vulnerabilità delle dipendenze».",
-  "mobile.automation.noRuns": "Non ancora eseguita",
   "plugin.statusOff": "Disattivato",
   "plugin.statusOk": "OK",
   "plugin.statusProblems": "Problemi: {count}",

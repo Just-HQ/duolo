@@ -1638,7 +1638,6 @@
   "bot.automationPaused": "Otomasi \"{name}\" gagal {count} kali berturut-turut sehingga dijeda. Cari tahu penyebabnya dan beri tahu pengguna; lanjutkan dengan `duolo automation resume` setelah diperbaiki.",
   "bot.automationStillWaiting": "Otomasi \"{name}\" (tugas #{task}) sudah menunggu pengguna selama {minutes} menit. Ingatkan pengguna apa yang dibutuhkannya.",
   "mobile.automation.askBot": "Beri tahu Duolo Bot apa yang dijalankan dan kapan, misalnya “setiap hari kerja jam 9, periksa kerentanan dependensi”.",
-  "mobile.automation.noRuns": "Belum pernah berjalan",
   "plugin.statusOff": "Nonaktif",
   "plugin.statusOk": "OK",
   "plugin.statusProblems": "Masalah: {count}",

@@ -1638,7 +1638,6 @@
   "bot.automationPaused": "Automation \"{name}\" failed {count} times in a row, so it was paused. Find out why and tell the user; resume it with `duolo automation resume` once it is fixed.",
   "bot.automationStillWaiting": "Automation \"{name}\" (task #{task}) has been waiting for the user for {minutes} minutes. Remind them what it needs.",
   "mobile.automation.askBot": "Tell Duolo Bot what to run and when, for example “every weekday at 9, check dependencies for vulnerabilities”.",
-  "mobile.automation.noRuns": "Hasn't run yet",
   "plugin.statusOff": "Off",
   "plugin.statusOk": "OK",
   "plugin.statusProblems": "Problems: {count}",

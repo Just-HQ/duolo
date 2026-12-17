@@ -1839,7 +1839,7 @@ impl Engine {
             self.took_request(key, paste_later.is_some());
         }
         if let Some(text) = paste_later {
-            self.queue_message(key, text);
+            self.queue_first(key, text);
         }
         self.unsettle(key);
         self.session_ids.insert(key, self.next_session_id);
@@ -1864,7 +1864,7 @@ impl Engine {
         // 换回来的 Agent 接回了原来的会话：准备好之后先告诉它这期间发生了什么。重新开始的话交接说明里都有了。
         let spec = self.state.task(key.task).and_then(|t| t.agent(key.agent));
         if let Some(note) = spec.and_then(|a| a.resume_note.clone()).filter(|_| resumed) {
-            self.queue_message(key, note);
+            self.queue_first(key, note);
         }
         // 重新开始的不再是以前那次会话：记下定好的编号，定不了的等读到新的会话记录再记。
         let stale = self

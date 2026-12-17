@@ -247,7 +247,7 @@ impl Engine {
         self.changes.raise();
         // Kept until the chat is ready, as the first message after the session's own note.
         if let Some(brief) = rebrief.filter(|_| resumed) {
-            self.queue_message(key, brief);
+            self.queue_first(key, brief);
         }
         // A new session: it is the agent's once the chat has made it (see `chat_session`), so a first start that fails
         // is started over, not resumed.
@@ -1423,5 +1423,48 @@ submit_delay_ms = 400
             .count();
         assert_eq!(sent, 1, "the queued message reaches the new chat exactly once: {events:#?}");
         engine.lock().unwrap().shutdown();
+    }
+
+    #[test]
+    fn switching_a_busy_chat_to_a_paste_terminal_sends_the_handoff_first() {
+        let (dir, engine, project) = engine("permission.txt");
+        let exe = std::env::current_exe().unwrap();
+        let paste_plugin = dir.path().join("home/agents/paste");
+        std::fs::create_dir_all(&paste_plugin).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"paste\"\nname = \"Paste\"\ncommand = {:?}\n\
+             [start]\nprompt = \"paste\"\n\
+             args = [\"chat::tests::idle_terminal_fixture\", \"--exact\", \"--ignored\", \"--nocapture\"]\n",
+            exe.display().to_string(),
+        );
+        std::fs::write(paste_plugin.join("agent.toml"), manifest).unwrap();
+        // Reload registry so the new plugin is visible.
+        drop(engine);
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let old = engine.writer_key(task).unwrap();
+        engine.start_agent(old).unwrap();
+
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the old chat to be busy on its turn", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+        });
+
+        let mut engine = engine.into_inner().unwrap();
+        engine.submit(old, "And the import").unwrap();
+        assert!(!engine.live.pending.contains_key(&old), "queued inside Chat, not live.pending");
+        let next = engine.switch_writer(task, AgentKind("paste".into())).unwrap();
+        let queued = engine.queued_texts(next).expect("handoff and follow-up queued");
+        assert_eq!(queued.len(), 2, "{queued:#?}");
+        assert!(queued[0].contains("Run the tests"), "handoff goes first: {queued:#?}");
+        assert_eq!(queued[1], "And the import", "queued follow-up goes after the handoff: {queued:#?}");
+        engine.shutdown();
     }
 }

@@ -287,17 +287,17 @@ impl Engine {
         }
         self.record(bot, EventKind::WriterChanged { from: old.agent, to: next, kind: kind.0.clone() });
         self.record(bot, EventKind::ConversationStarted);
-        // The user's, after what its start sends first (a new session's request to read its instructions).
+        // Drop the old session's request to read its instructions before starting the new one.
         let waiting: Vec<_> =
             [key, old].iter().filter_map(|k| self.live.pending.remove(k)).flat_map(without_bot_brief).collect();
+        if !waiting.is_empty() {
+            self.live.pending.insert(key, waiting);
+        }
         // It is on the new agent now: one that cannot start shows that in the task, as a fresh session does.
         if running {
             if let Err(err) = self.start_agent(key) {
                 eprintln!("cannot start Duolo Bot's new agent: {err:#}");
             }
-        }
-        if !waiting.is_empty() {
-            self.live.pending.entry(key).or_default().extend(waiting);
         }
         Ok(())
     }

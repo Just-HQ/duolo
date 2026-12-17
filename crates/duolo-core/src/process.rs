@@ -682,9 +682,24 @@ pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
         return None;
     }
     let dir = program.parent()?;
-    let script = dir.join(shim_script(&std::fs::read_to_string(program).ok()?)?);
+    let text = std::fs::read_to_string(program).ok()?;
+    // One Duolo wrote for an agent it installed with its own Node: `@"<node.exe>" "<script>" %*`.
+    if let Some((node, script)) = absolute_shim(&text) {
+        return (node.is_file() && script.is_file()).then_some((node, script));
+    }
+    let script = dir.join(shim_script(&text)?);
     let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(|| find("node"))?;
     script.is_file().then_some((node, script))
+}
+
+/// The node program and script of a shim naming both with full paths (`@"C:\…\node.exe" "C:\…\cli.js" %*`).
+fn absolute_shim(text: &str) -> Option<(PathBuf, PathBuf)> {
+    let line = text.lines().find(|l| l.trim_end().ends_with("%*"))?;
+    let words: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+    let [node, script] = words[..] else { return None };
+    let (node, script) = (PathBuf::from(node), PathBuf::from(script));
+    let is_node = node.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("node"));
+    (is_node && node.is_absolute() && script.is_absolute()).then_some((node, script))
 }
 
 /// The script an npm shim hands to node, relative to the shim's folder: the quoted `%dp0%\…` (or the older
@@ -879,6 +894,13 @@ mod tests {
         // A batch file of the user's own stays a batch file.
         assert_eq!(shim_script("@echo off\r\nC:\\tools\\agent.exe %*\r\n"), None);
         assert_eq!(shim_script("@\"%~dp0\\run.cmd\" %*"), None);
+        // One Duolo wrote names node and the script in full; npm's own don't.
+        let root = if cfg!(windows) { "C:\\d" } else { "/d" };
+        let ours = format!("@rem duolo-target: x\r\n@\"{root}{sep}node.exe\" \"{root}{sep}cli.js\" %*\r\n");
+        let found = absolute_shim(&ours).unwrap();
+        assert_eq!(found, (PathBuf::from(format!("{root}{sep}node.exe")), PathBuf::from(format!("{root}{sep}cli.js"))));
+        assert_eq!(absolute_shim(old), None);
+        assert_eq!(absolute_shim(shim), None);
         // Never on other systems.
         if !cfg!(windows) {
             assert_eq!(npm_shim(std::path::Path::new("/usr/local/bin/claude.cmd")), None);

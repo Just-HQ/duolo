@@ -21,6 +21,7 @@ mod engine;
 mod env;
 mod events;
 mod handoff;
+pub mod install;
 pub mod held;
 pub mod home;
 pub mod hooks;

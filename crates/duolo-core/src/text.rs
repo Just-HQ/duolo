@@ -110,6 +110,105 @@ pub fn is_older(version: &str, minimum: &str) -> bool {
     }
 }
 
+/// Whether `version` is in an npm range such as `package.json`'s `engines.node` (`^24.22.3 || >=26.13.1`,
+/// `>=18 <23`, `22.x`, `1.2 - 1.4`). Pre-release tags are ignored. A range it can't read lets anything through, as
+/// [`is_older`] does: only a range that is understood keeps a version out.
+pub fn satisfies(version: &str, range: &str) -> bool {
+    let Some(version) = parse_version(version).map(|v| triple(&v)) else { return true };
+    range.split("||").any(|set| match comparator_set(set) {
+        Some(bounds) => bounds.iter().all(|(op, bound)| op(&version, bound)),
+        None => true,
+    })
+}
+
+type Bound = (fn(&[u64; 3], &[u64; 3]) -> bool, [u64; 3]);
+
+fn triple(v: &[u64]) -> [u64; 3] {
+    [v.first().copied().unwrap_or(0), v.get(1).copied().unwrap_or(0), v.get(2).copied().unwrap_or(0)]
+}
+
+/// One `||` part as lower and upper bounds; None when it can't be read.
+fn comparator_set(set: &str) -> Option<Vec<Bound>> {
+    let ge: fn(&[u64; 3], &[u64; 3]) -> bool = |v, b| v >= b;
+    let lt: fn(&[u64; 3], &[u64; 3]) -> bool = |v, b| v < b;
+    let le: fn(&[u64; 3], &[u64; 3]) -> bool = |v, b| v <= b;
+    let gt: fn(&[u64; 3], &[u64; 3]) -> bool = |v, b| v > b;
+    let words: Vec<&str> = set.split_whitespace().collect();
+    // `1.2 - 1.4`: from the first, up to and including the whole of the second.
+    if let [from, "-", to] = words[..] {
+        let (from, _) = partial(from)?;
+        let (to, given) = partial(to)?;
+        return Some(vec![(ge, from), upper_of(to, given).map_or((le, to), |end| (lt, end))]);
+    }
+    let mut bounds = Vec::new();
+    // `>= 1.2` is the same as `>=1.2`.
+    let mut words = words.into_iter().peekable();
+    while let Some(word) = words.next() {
+        let word = match word {
+            ">=" | "<=" | ">" | "<" | "=" | "^" | "~" => format!("{word}{}", words.next()?),
+            _ => word.to_string(),
+        };
+        let (op, rest) = match word.find(|c: char| c.is_ascii_digit() || matches!(c, 'x' | 'X' | '*' | 'v')) {
+            Some(at) => word.split_at(at),
+            None => return None,
+        };
+        let (v, given) = partial(rest)?;
+        // `*`, `>=x`: any version.
+        if given == 0 {
+            continue;
+        }
+        match op {
+            ">=" => bounds.push((ge, v)),
+            ">" => bounds.push(upper_of(v, given).map_or((gt, v), |end| (ge, end))),
+            "<" => bounds.push((lt, v)),
+            "<=" => bounds.push(upper_of(v, given).map_or((le, v), |end| (lt, end))),
+            "" | "=" => {
+                bounds.push((ge, v));
+                bounds.push(upper_of(v, given).map_or((le, v), |end| (lt, end)));
+            }
+            "^" => {
+                // The first non-zero part given stays the same.
+                let end = match (v, given) {
+                    ([0, 0, p], 3) => [0, 0, p + 1],
+                    ([0, m, _], g) if g >= 2 && (m > 0 || g == 2) => [0, m + 1, 0],
+                    ([0, _, _], _) => [1, 0, 0],
+                    ([major, ..], _) => [major + 1, 0, 0],
+                };
+                bounds.extend([(ge, v), (lt, end)]);
+            }
+            "~" => {
+                let end = if given >= 2 { [v[0], v[1] + 1, 0] } else { [v[0] + 1, 0, 0] };
+                bounds.extend([(ge, v), (lt, end)]);
+            }
+            _ => return None,
+        }
+    }
+    Some(bounds)
+}
+
+/// `24`, `24.1`, `24.x`, `*` as a version and how many parts were given (wildcards end it).
+fn partial(text: &str) -> Option<([u64; 3], usize)> {
+    let core = text.trim_start_matches(['v', '=']).split(['-', '+']).next()?;
+    let mut parts = Vec::new();
+    for part in core.split('.') {
+        if matches!(part, "x" | "X" | "*") {
+            break;
+        }
+        parts.push(part.parse().ok()?);
+    }
+    (parts.len() <= 3).then(|| (triple(&parts), parts.len()))
+}
+
+/// The first version after a partial one (`24` → `25.0.0`, `24.1` → `24.2.0`); None for a full one.
+fn upper_of(v: [u64; 3], given: usize) -> Option<[u64; 3]> {
+    match given {
+        0 => Some([u64::MAX, 0, 0]),
+        1 => Some([v[0] + 1, 0, 0]),
+        2 => Some([v[0], v[1] + 1, 0]),
+        _ => None,
+    }
+}
+
 pub fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -191,6 +290,27 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(1536), "1.5 KB");
         assert_eq!(format_bytes(46 * 1024 * 1024 * 1024 + 300 * 1024 * 1024), "46 GB");
+    }
+
+    #[test]
+    fn npm_ranges() {
+        let dsh = "^24.22.3 || >=26.13.1";
+        assert!(!satisfies("22.12.0", dsh) && !satisfies("24.9.0", dsh) && !satisfies("26.0.0", dsh));
+        assert!(satisfies("v24.22.3", dsh) && satisfies("24.24.0", dsh) && satisfies("26.14.0", dsh));
+        assert!(!satisfies("25.1.0", dsh));
+        let tui = "^22.19 || >=24";
+        assert!(satisfies("22.19.0", tui) && !satisfies("22.18.9", tui) && !satisfies("23.0.0", tui));
+        assert!(satisfies("24.0.0", tui));
+        assert!(satisfies("20.1.0", ">=18 <23") && !satisfies("23.0.0", ">=18 <23"));
+        assert!(satisfies("20.1.0", ">= 18") && !satisfies("17.9.9", ">= 18"));
+        assert!(satisfies("22.9.1", "22.x") && !satisfies("23.0.0", "22.x") && satisfies("22.0.0", "22"));
+        assert!(satisfies("1.4.9", "1.2 - 1.4") && !satisfies("1.5.0", "1.2 - 1.4"));
+        assert!(satisfies("0.2.9", "^0.2.3") && !satisfies("0.3.0", "^0.2.3"));
+        assert!(satisfies("0.0.3", "^0.0.3") && !satisfies("0.0.4", "^0.0.3"));
+        assert!(satisfies("1.2.9", "~1.2.3") && !satisfies("1.3.0", "~1.2.3"));
+        assert!(satisfies("24.9.9", "<=24") && !satisfies("25.0.0", "<=24") && satisfies("25.0.0", ">24.9"));
+        assert!(satisfies("3.0.0", "*") && satisfies("3.0.0", "") && satisfies("3.0.0", ">=x"));
+        assert!(satisfies("3.0.0", "what"), "a range it can't read lets it through");
     }
 
     #[test]

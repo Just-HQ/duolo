@@ -31,9 +31,6 @@ mod state;
 pub mod tokens;
 pub mod tools;
 pub mod view;
-#[cfg(windows)]
-#[allow(unsafe_code)]
-mod win_registry;
 pub mod wsl;
 
 pub use error::{Error, Res};

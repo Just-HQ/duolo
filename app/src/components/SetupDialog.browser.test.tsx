@@ -159,9 +159,9 @@ describe("SetupDialog", () => {
       stop();
     }
   });
-  // An npm agent Duolo couldn't install even with its own Node: the dialog says why, and another agent on this
+  // An npm agent the user's Node is too old for: the dialog says which Node it needs, and another agent on this
   // computer installs it in the same window, or the user copies what happened for their own AI.
-  it("hands an install Duolo couldn't fix to another agent, or to the user's AI", async () => {
+  it("hands a failed install to another agent, or to the user's AI", async () => {
     mockIPC(() => undefined, { shouldMockEvents: true });
     const start = vi.spyOn(api, "setupStart").mockResolvedValueOnce({ run: 5, account: null });
     vi.spyOn(api, "setupStop").mockResolvedValue();
@@ -174,7 +174,7 @@ describe("SetupDialog", () => {
     act(() => root!.render(<SetupDialog agent={option} step="install" checkEnv={async () => env} onClose={() => {}} />));
     await vi.waitFor(() => expect(start).toHaveBeenCalled());
     await act(() =>
-      emit("setup-exit", { run: 5, success: false, cause: "nodeUnfixable", detail: ">=30", helpers: ["writer-agent"] }),
+      emit("setup-exit", { run: 5, success: false, cause: "nodeNeeded", detail: ">=30", helpers: ["writer-agent"] }),
     );
     await vi.waitFor(() => expect(document.body.textContent).toContain("Reviewer A needs Node.js >=30"));
     const button = (text: string) =>
@@ -194,12 +194,9 @@ describe("SetupDialog", () => {
     expect(start.mock.calls[1][7]).toBe("writer-agent");
     expect(document.querySelector(".setup-title")?.textContent).toContain("Writer is installing Reviewer A");
 
-    // Writer couldn't either, for a reason Duolo had nothing to try for: said as it is, and Writer isn't offered again.
-    await act(() =>
-      emit("setup-exit", { run: 6, success: false, cause: "network", retried: false, helpers: ["writer-agent"] }),
-    );
+    // Writer couldn't either: why is said, and Writer isn't offered again.
+    await act(() => emit("setup-exit", { run: 6, success: false, cause: "network", helpers: ["writer-agent"] }));
     await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't reach the download server."));
-    expect(document.body.textContent).not.toContain("nor the mirror");
     expect(button("Let Writer install it"), "each helper is asked once").toBeUndefined();
     expect(document.body.textContent, "copied before the retry").not.toContain("Paste it into Reviewer Desktop");
     // Closed while events are still mocked: it stops listening.

@@ -21,9 +21,10 @@ const KILL_WAIT: Duration = Duration::from_secs(2);
 /// may be reading it, and changing it then isn't safe.
 static EXTRA_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
-/// Directories looked in before PATH: the commands of agents Duolo installed itself, at the user's request. One it
-/// installed because the user's own copy was too old to update must win over that copy.
-static FIRST_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
+/// Programs found at a given path when nowhere else: the command-line tool a desktop app carries inside it (the
+/// Codex CLI in ChatGPT's app), used only when the user installed none of their own. Only to find that program: the
+/// app's folder isn't put on any PATH, as it holds other programs too.
+static FALLBACKS: RwLock<Vec<(OsString, PathBuf)>> = RwLock::new(Vec::new());
 
 /// What the user's login shell sets, when it was read after other threads started (`duolo_host::shell_env::start`):
 /// given to the processes started from then on, not set in this process (changing its environment then isn't safe).
@@ -124,50 +125,85 @@ pub fn add_search_dirs(dirs: impl IntoIterator<Item = PathBuf>) {
     }
 }
 
-/// Also looks in these directories, before PATH: see [`FIRST_DIRS`].
-pub fn add_first_search_dirs(dirs: impl IntoIterator<Item = PathBuf>) {
-    let mut first = FIRST_DIRS.write().unwrap_or_else(|p| p.into_inner());
-    for dir in dirs {
-        if !dir.as_os_str().is_empty() && !first.contains(&dir) {
-            first.push(dir);
-        }
+/// Finds `program` at `path` when it is found nowhere else, see [`FALLBACKS`].
+pub fn add_fallback(program: impl Into<OsString>, path: PathBuf) {
+    let entry = (program.into(), path);
+    let mut fallbacks = FALLBACKS.write().unwrap_or_else(|p| p.into_inner());
+    if !entry.1.as_os_str().is_empty() && !fallbacks.contains(&entry) {
+        fallbacks.push(entry);
     }
 }
 
-/// A child's PATH: [`FIRST_DIRS`], the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`].
-/// Otherwise a command found in those directories still can't find the others it runs itself (`#!/usr/bin/env node`
-/// looking for node). None when it would be this process's own (inherited as it is).
+/// A child's PATH: the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`]. Otherwise a command
+/// found in those directories still can't find the others it runs itself (`#!/usr/bin/env node` looking for node).
+/// None when it would be this process's own (inherited as it is).
 pub fn search_path() -> Option<OsString> {
-    let first = FIRST_DIRS.read().unwrap_or_else(|p| p.into_inner()).clone();
     let extra = EXTRA_DIRS.read().unwrap_or_else(|p| p.into_inner());
     let late = shell_env().path.is_some();
-    let current: Vec<PathBuf> = std::env::split_paths(&base_path()).collect();
-    let mut dirs = first.clone();
-    dirs.extend(current.iter().filter(|dir| !first.contains(dir)).cloned());
-    dirs.extend(extra.iter().filter(|dir| !current.contains(dir) && !first.contains(dir)).cloned());
-    let changed = dirs != current;
-    (late || changed).then(|| std::env::join_paths(dirs).ok()).flatten()
+    let current = base_path();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    let before = dirs.len();
+    dirs.extend(extra.iter().filter(|dir| !std::env::split_paths(&current).any(|d| d == **dir)).cloned());
+    (late || dirs.len() > before).then(|| std::env::join_paths(dirs).ok()).flatten()
 }
 
 /// The full path of an executable; None when it isn't found.
 pub fn find(program: impl AsRef<OsStr>) -> Option<PathBuf> {
     let program = program.as_ref();
-    let first = FIRST_DIRS.read().unwrap_or_else(|p| p.into_inner()).clone();
-    if !first.is_empty() {
-        let found = std::env::join_paths(first)
-            .ok()
-            .and_then(|paths| which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok());
-        if found.is_some() {
-            return found;
-        }
-    }
     let late = shell_env().path.clone();
     let in_late = late.and_then(|path| which::which_in(program, Some(path), std::env::current_dir().ok()?).ok());
-    in_late.or_else(|| which::which(program).ok()).or_else(|| {
-        let extra = EXTRA_DIRS.read().unwrap_or_else(|p| p.into_inner());
-        let paths = (!extra.is_empty()).then(|| std::env::join_paths(extra.iter()).ok()).flatten()?;
-        which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok()
-    })
+    in_late
+        .or_else(|| which::which(program).ok())
+        .or_else(|| {
+            let extra = EXTRA_DIRS.read().unwrap_or_else(|p| p.into_inner());
+            let paths = (!extra.is_empty()).then(|| std::env::join_paths(extra.iter()).ok()).flatten()?;
+            which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok()
+        })
+        .or_else(|| {
+            let same = |name: &OsStr| if cfg!(windows) { name.eq_ignore_ascii_case(program) } else { name == program };
+            let fallbacks = FALLBACKS.read().unwrap_or_else(|p| p.into_inner());
+            fallbacks.iter().find(|(name, path)| same(name) && path.is_file()).map(|(_, path)| path.clone())
+        })
+}
+
+/// Where a Microsoft Store app is installed, by its package family (`OpenAI.Codex_2p2nqsd0c76g0`): the newest
+/// version's folder under `WindowsApps`, which can't be listed but can be read. None elsewhere, or when it isn't
+/// installed for this user.
+pub fn store_package_root(family: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use crate::win_registry::Key;
+        use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
+        // Only `Packages` is there on every Windows (some have no `Families` beside it).
+        const PACKAGES: &str =
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+        let packages = Key::open(HKEY_CURRENT_USER, PACKAGES)?;
+        let mut names: Vec<String> =
+            packages.subkeys().into_iter().filter(|name| package_family(name).as_deref() == Some(family)).collect();
+        // `Name_1.2.3.0_x64__publisher`: the newest version first.
+        let version = |name: &String| -> Vec<u64> {
+            name.split('_').nth(1).unwrap_or_default().split('.').filter_map(|n| n.parse().ok()).collect()
+        };
+        names.sort_by_key(|name| std::cmp::Reverse(version(name)));
+        names.iter().find_map(|name| {
+            let root = packages.child(name)?.string("PackageRootFolder")?;
+            Some(PathBuf::from(root.trim())).filter(|dir| dir.is_dir())
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = family;
+        None
+    }
+}
+
+/// A package's family from its full name: `Name_1.2.3.0_x64__publisher` (name, version, architecture, resource,
+/// publisher) → `Name_publisher`.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn package_family(full_name: &str) -> Option<String> {
+    let parts: Vec<&str> = full_name.split('_').collect();
+    let [name, _, _, _, publisher] = parts[..] else { return None };
+    Some(format!("{name}_{publisher}"))
 }
 
 /// The full path of an executable; the name as given when it isn't found.
@@ -180,9 +216,8 @@ pub fn resolve(program: impl AsRef<OsStr>) -> PathBuf {
 /// read late (see [`ShellEnv`]); on Windows, no console window pops up.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let program = resolve(program);
-    let shim = npm_shim(&program);
     #[allow(unused_mut)]
-    let mut cmd = match &shim {
+    let mut cmd = match npm_shim(&program) {
         Some((node, script)) => {
             let mut cmd = Command::new(node);
             cmd.arg(script);
@@ -190,19 +225,8 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         }
         None => Command::new(program),
     };
-    let path = search_path();
-    match &shim {
-        Some((node, _)) => {
-            let path = path.or_else(|| std::env::var_os("PATH")).unwrap_or_default();
-            if let Some(path) = path_with_node(node, path) {
-                cmd.env("PATH", path);
-            }
-        }
-        None => {
-            if let Some(path) = path {
-                cmd.env("PATH", path);
-            }
-        }
+    if let Some(path) = search_path() {
+        cmd.env("PATH", path);
     }
     let (vars, removed) = shell_env_vars();
     cmd.envs(vars);
@@ -718,45 +742,10 @@ pub fn npm_shim(program: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
     if !is_batch_file(program) {
         return None;
     }
-    let text = std::fs::read_to_string(program).ok()?;
-    // One Duolo wrote for an agent it installed with its own Node: `@"<node.exe>" "<script>" %*`.
-    if let Some((node, script)) = absolute_shim(&text) {
-        return (node.is_file() && script.is_file()).then_some((node, script));
-    }
-    let script = script_of(program, &text)?;
-    let node = Some(program.parent()?.join("node.exe")).filter(|n| n.is_file()).or_else(|| find("node"))?;
-    Some((node, script))
-}
-
-/// `path` with the folder of `node` (an npm shim's, see [`npm_shim`]) first: what the package starts with `node`
-/// gets the same one, as Duolo's own shims also arrange in a terminal.
-pub fn path_with_node(node: &std::path::Path, path: OsString) -> Option<OsString> {
-    let dir = node.parent()?.to_path_buf();
-    let rest = std::env::split_paths(&path).filter(|d| *d != dir);
-    std::env::join_paths(std::iter::once(dir.clone()).chain(rest)).ok()
-}
-
-/// Only the script an npm shim runs, for a caller that has its own node to run it with (none need be found).
-pub fn npm_shim_script(program: &std::path::Path) -> Option<PathBuf> {
-    if !is_batch_file(program) {
-        return None;
-    }
-    script_of(program, &std::fs::read_to_string(program).ok()?)
-}
-
-fn script_of(program: &std::path::Path, text: &str) -> Option<PathBuf> {
-    let script = program.parent()?.join(shim_script(text)?);
-    script.is_file().then_some(script)
-}
-
-/// The node program and script of a shim naming both with full paths (`@"C:\…\node.exe" "C:\…\cli.js" %*`).
-fn absolute_shim(text: &str) -> Option<(PathBuf, PathBuf)> {
-    let line = text.lines().find(|l| l.trim_end().ends_with("%*"))?;
-    let words: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
-    let [node, script] = words[..] else { return None };
-    let (node, script) = (PathBuf::from(node), PathBuf::from(script));
-    let is_node = node.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("node"));
-    (is_node && node.is_absolute() && script.is_absolute()).then_some((node, script))
+    let dir = program.parent()?;
+    let script = dir.join(shim_script(&std::fs::read_to_string(program).ok()?)?);
+    let node = Some(dir.join("node.exe")).filter(|n| n.is_file()).or_else(|| find("node"))?;
+    script.is_file().then_some((node, script))
 }
 
 /// The script an npm shim hands to node, relative to the shim's folder: the quoted `%dp0%\…` (or the older
@@ -933,6 +922,27 @@ mod tests {
         assert!(std::env::split_paths(&path).any(|d| d == dir.path()));
     }
 
+    /// A program a desktop app carries: found only by its name, and only when nothing else is; its folder stays off
+    /// the PATH.
+    #[test]
+    fn falls_back_to_a_program_inside_an_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join(if cfg!(windows) { "inside.exe" } else { "inside" });
+        add_fallback("duolo-test-fallback", tool.clone());
+        assert_eq!(find("duolo-test-fallback"), None, "the app isn't installed");
+        std::fs::write(&tool, "").unwrap();
+        assert_eq!(find("duolo-test-fallback"), Some(tool));
+        assert_eq!(find("inside"), None, "only by the name it was given for");
+        let path = search_path().unwrap_or_default();
+        assert!(!std::env::split_paths(&path).any(|d| d == dir.path()));
+        assert_eq!(store_package_root("Duolo.NoSuchApp_0000000000000"), None);
+        let codex = package_family("OpenAI.Codex_26.1212.5555.0_x64__2p2nqsd0c76g0");
+        assert_eq!(codex.as_deref(), Some("OpenAI.Codex_2p2nqsd0c76g0"));
+        let runtime = package_family("OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt");
+        assert_eq!(runtime.as_deref(), Some("OpenAI.CodexPrimaryRuntime.v26-1123-915-0_3k8sg7r9htsxt"));
+        assert_eq!(package_family("Not.A.Package"), None);
+    }
+
     #[test]
     fn sees_through_npm_shims() {
         // What npm 10's cmd-shim writes.
@@ -951,13 +961,6 @@ mod tests {
         // A batch file of the user's own stays a batch file.
         assert_eq!(shim_script("@echo off\r\nC:\\tools\\agent.exe %*\r\n"), None);
         assert_eq!(shim_script("@\"%~dp0\\run.cmd\" %*"), None);
-        // One Duolo wrote names node and the script in full; npm's own don't.
-        let root = if cfg!(windows) { "C:\\d" } else { "/d" };
-        let ours = format!("@rem duolo-target: x\r\n@\"{root}{sep}node.exe\" \"{root}{sep}cli.js\" %*\r\n");
-        let found = absolute_shim(&ours).unwrap();
-        assert_eq!(found, (PathBuf::from(format!("{root}{sep}node.exe")), PathBuf::from(format!("{root}{sep}cli.js"))));
-        assert_eq!(absolute_shim(old), None);
-        assert_eq!(absolute_shim(shim), None);
         // Never on other systems.
         if !cfg!(windows) {
             assert_eq!(npm_shim(std::path::Path::new("/usr/local/bin/claude.cmd")), None);

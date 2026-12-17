@@ -14,7 +14,8 @@ minimum_version = "1.5.16"
 [install]
 default = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 windows = "irm https://antigravity.google/cli/install.ps1 | iex"
-bin_dirs = ["~/.local/bin"]
+# On Windows its installer puts it under LOCALAPPDATA (install.ps1).
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/agy/bin"]
 update_args = ["update"]
 
 [account]

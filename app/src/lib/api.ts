@@ -620,10 +620,8 @@ export interface SetupExit {
   run: number;
   success: boolean;
   /** Why it failed, when Duolo knows. */
-  cause?: "nodeMissing" | "nodeTooOld" | "nodeUnfixable" | "nodeDownload" | "permission" | "network";
-  /** Whether Duolo tried what fixes that cause (its own Node, the mirror) before giving up. */
-  retried?: boolean;
-  /** The Node it needs (`nodeUnfixable`). */
+  cause?: "nodeNeeded" | "nodeMissing" | "nodeTooOld" | "permission" | "network";
+  /** The Node it needs (`nodeNeeded`). */
   detail?: string;
   /** Agents on this computer that could install it instead, the default writer first. */
   helpers?: string[];

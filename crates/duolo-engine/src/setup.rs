@@ -11,7 +11,7 @@ use duolo_agent::{Account, Home, Registry, Start};
 use duolo_core::{process, AgentKind, AgentRole, Permission, UserError};
 use duolo_pty::{OutputSink, Rules, Session, SessionSpec, Size};
 
-use crate::install::{npm_install, Managed, NpmInstall};
+use crate::install::{npm_install, NpmInstall};
 
 /// 做哪一步。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,15 +24,6 @@ pub enum SetupStep {
     ChatLogin,
     /// Another agent on this computer installs it (see [`start_fix`]).
     Fix,
-}
-
-/// How an install or update runs (docs/design/agent-auto-setup.md): the plugin's own command, or, for one that is
-/// `npm install -g`, with Duolo's own Node into its own folder, and from another registry.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct InstallWith {
-    pub managed: Option<Managed>,
-    /// npm's registry, in place of the user's.
-    pub registry: Option<String>,
 }
 
 /// The plugin's install command when it is `npm install -g …`.
@@ -48,34 +39,24 @@ pub fn start_setup(
     account: Option<&Account>,
     size: Size,
     sink: OutputSink,
-    with: &InstallWith,
 ) -> Result<Session> {
     let plugin = agents.get(kind)?;
     let missing = || UserError::CommandNotFound { program: plugin.command().into() };
-    let npm = plugin.install_runnable().and_then(npm_install);
-    let (program, args, env) = match (step, &with.managed, npm) {
-        // Its own Node installs it, and updates it (npm installs the newest).
-        (SetupStep::Install | SetupStep::Update, Some(managed), Some(npm)) => {
-            managed.npm_command(&npm, with.registry.as_deref())
-        }
-        (SetupStep::Install, _, npm) => {
-            let mut script = plugin.install_runnable().ok_or_else(missing)?.to_string();
-            if let (Some(registry), Some(_)) = (&with.registry, npm) {
-                script.push_str(&format!(" --registry={registry}"));
-            }
-            let (program, args) = shell(&script);
+    let (program, args, env) = match step {
+        SetupStep::Install => {
+            let (program, args) = shell(plugin.install_runnable().ok_or_else(missing)?);
             (program, args, Vec::new())
         }
-        (SetupStep::Update, ..) => {
+        SetupStep::Update => {
             let argv = plugin.update_command(plugin.version().as_deref()).ok_or_else(missing)?;
             (argv[0].clone(), argv[1..].to_vec(), plugin.start_env())
         }
         // 带着启动时的环境变量：登录到和平时运行时同一处，也不趁登录自动升级（Orca 的 loginEnv）。
-        (SetupStep::Login, ..) => {
+        SetupStep::Login => {
             let args = plugin.login_args().ok_or_else(missing)?;
             (plugin.command().to_string(), args.to_vec(), plugin.start_env())
         }
-        (SetupStep::ChatLogin | SetupStep::Fix, ..) => return Err(missing().into()),
+        SetupStep::ChatLogin | SetupStep::Fix => return Err(missing().into()),
     };
     // 登录某个账号：在它的文件夹里登录（见 `accounts.rs`）。
     let env = env.into_iter().chain(account.map(|a| plugin.account_vars(a)).unwrap_or_default()).collect();
@@ -191,8 +172,8 @@ fn shell(script: &str) -> (String, Vec<String>) {
     (shell, vec!["-lc".into(), script.into()])
 }
 
-/// Installs through a real terminal (ConPTY on Windows): the user's npm in their shell, npm with a given Node into
-/// Duolo's folder, and an install npm refuses for the user's Node, recognized from what the terminal showed.
+/// Installs through a real terminal (ConPTY on Windows): the user's npm in their shell, and an install npm refuses
+/// for the user's Node, recognized from what the terminal showed.
 #[cfg(test)]
 #[test]
 #[ignore = "runs npm, over the network"]
@@ -209,20 +190,18 @@ fn installs_through_a_terminal() {
         );
         std::fs::write(plugin.join("agent.toml"), toml).unwrap();
     };
-    write("toy", "npm install -g cowsay@1.6.0");
     write("mine", &format!("npm install -g --prefix {} cowsay@1.6.0", prefix.display()));
     write("strict", &format!("npm install -g --prefix {} @deepseek-ai/dsh", prefix.display()));
     let (agents, problems) = Registry::load(&duolo_core::Config::default(), &dir.path().join("agents"));
     assert!(problems.is_empty(), "{problems:?}");
-    let run = |kind: &str, with: &InstallWith| {
+    let run = |kind: &str| {
         let printed = Arc::new(Mutex::new(Vec::new()));
         let sink = {
             let printed = Arc::clone(&printed);
             Box::new(move |bytes: &[u8]| printed.lock().unwrap().extend_from_slice(bytes))
         };
         let kind = AgentKind(kind.into());
-        let mut session =
-            start_setup(&agents, &kind, SetupStep::Install, None, Size::new(30, 120), sink, with).unwrap();
+        let mut session = start_setup(&agents, &kind, SetupStep::Install, None, Size::new(30, 120), sink).unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
         let exit = loop {
             if let Some(exit) = session.poll_exit() {
@@ -235,19 +214,13 @@ fn installs_through_a_terminal() {
         (exit.success, text)
     };
     // The user's npm, in PowerShell on Windows (whose npm.ps1 the execution policy may refuse).
-    let (ok, text) = run("mine", &InstallWith::default());
+    let (ok, text) = run("mine");
     assert!(ok, "{text}");
     assert!(prefix.exists());
-    // npm with a given Node (the user's here), into Duolo's folder.
-    let node = process::find("node").unwrap();
-    let managed = Managed::in_runtime(&dir.path().join("runtime"), node);
-    let (ok, text) = run("toy", &InstallWith { managed: Some(managed.clone()), registry: None });
-    assert!(ok, "{text}");
-    assert!(managed.write_commands().unwrap().contains(&"cowsay".to_string()), "{text}");
     // Too old a Node for the package: npm says ETARGET, and Duolo knows why.
     let user_node = crate::install::user_node().unwrap();
     if !duolo_core::text::satisfies(&user_node, "^24.22.3 || >=26.13.1") {
-        let (ok, text) = run("strict", &InstallWith::default());
+        let (ok, text) = run("strict");
         assert!(!ok);
         assert_eq!(diagnose(&text), Some(Cause::NodeTooOld), "{text}");
     }
@@ -266,16 +239,9 @@ mod tests {
         assert_eq!(args, ["-lc", "echo hi"]);
         // 没有这个插件时什么也不运行。
         let size = Size::new(10, 40);
-        assert!(start_setup(
-            &agents,
-            &AgentKind("gone".into()),
-            SetupStep::Login,
-            None,
-            size,
-            Box::new(|_| {}),
-            &InstallWith::default()
-        )
-        .is_err());
+        assert!(
+            start_setup(&agents, &AgentKind("gone".into()), SetupStep::Login, None, size, Box::new(|_| {})).is_err()
+        );
     }
 
     /// The helping agent starts in the folder it is given, trusted before it starts.

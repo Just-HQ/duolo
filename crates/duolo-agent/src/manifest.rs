@@ -142,6 +142,9 @@ pub struct Install {
     pub linux: Option<String>,
     /// 官方安装脚本把命令放在哪些目录（`~` 是家目录）。脚本不一定把它们加进 shell 的 PATH，Duolo 自己也去找。
     pub bin_dirs: Vec<String>,
+    /// The command inside desktop apps that carry it (full paths), used only when the user installed none of their
+    /// own: found there, it needs no install. `{package:<family>}` is where that Microsoft Store app is installed.
+    pub bundled: Vec<String>,
     /// 太旧时一键升级的参数（例如 `update`）：它自己的升级会照原来的安装方式（npm、Homebrew、安装脚本）来，
     /// 不会再装一份。没写时只能复制安装命令手动升级。
     pub update_args: Vec<String>,

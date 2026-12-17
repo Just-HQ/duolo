@@ -537,7 +537,7 @@ mod registry {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
     use super::{distros_from, Detected, DistroKey};
-    use crate::win_registry::Key;
+    use duolo_core::win_registry::Key;
 
     const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
     /// The service of WSL from the Store, and of the one built into Windows.

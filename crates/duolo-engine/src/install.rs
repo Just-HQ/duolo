@@ -1,22 +1,21 @@
 //! What one-click install checks around a plugin's install command (docs/design/agent-auto-setup.md): the Node an
-//! npm package needs, why an install failed, and installing with Duolo's own Node into its own folder when the user's
-//! Node can't do it. Nothing here knows any agent: it reads the plugin's `[install]` command and npm's answers.
+//! npm package needs, and why an install failed, to say so plainly. Duolo installs no Node of its own (neither do Orca
+//! and T3 Code): the user installs it. Nothing here knows any agent: it reads the plugin's `[install]` command and
+//! npm's answers.
 //!
 //! The network calls take a few seconds: never while holding the engine's lock.
 
-use std::io;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use duolo_core::process::{self, output_within, OneShot, Prompted};
 use duolo_core::text::{satisfies, version_in};
 
-/// npm's registry, and the mirror tried when it can't be reached.
-pub const NPM_REGISTRY: &str = "https://registry.npmjs.org";
-pub const NPM_MIRROR: &str = "https://registry.npmmirror.com";
+/// npm's registry, and a mirror asked when it can't be reached.
+const NPM_REGISTRY: &str = "https://registry.npmjs.org";
+const NPM_MIRROR: &str = "https://registry.npmmirror.com";
 const TIMEOUT: Duration = Duration::from_secs(8);
 
-/// An install command that is only `npm install -g <packages>`, which Duolo can also run with its own Node.
+/// An install command that is only `npm install -g <packages>`: Duolo can ask npm which Node they need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpmInstall {
     /// As written, `@scope/name@tag` included.
@@ -111,11 +110,6 @@ pub fn node_need(have: Option<&str>, ranges: &[(String, String)]) -> NodeNeed {
     }
 }
 
-/// Whether `version` of Node meets every range.
-pub fn meets(version: &str, ranges: &[(String, String)]) -> bool {
-    ranges.iter().all(|(_, range)| satisfies(version, range))
-}
-
 /// The user's Node version, asked now (not from the cache: they may just have upgraded); None without node and npm.
 pub fn user_node() -> Option<String> {
     process::find("npm")?;
@@ -125,16 +119,16 @@ pub fn user_node() -> Option<String> {
     status.success().then(|| version_in(&out)).flatten()
 }
 
-/// Why an install failed, read from what it printed. Each cause has something Duolo can do about it.
+/// Why an install failed, read from what it printed, to tell the user in plain words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
-    /// No `npm` or `node`: Duolo installs with its own Node.
+    /// No `npm` or `node`.
     NodeMissing,
-    /// npm found no version for this Node (`ETARGET`, `EBADENGINE`), or the package refused it: its own Node too.
+    /// npm found no version for this Node (`ETARGET`, `EBADENGINE`), or the package refused it.
     NodeTooOld,
-    /// The global folder needs an administrator (`EACCES`): Duolo installs into its own folder.
+    /// The global folder needs an administrator (`EACCES`).
     Permission,
-    /// npm's registry or the download couldn't be reached: npm tries a mirror.
+    /// npm's registry or the download couldn't be reached.
     Network,
 }
 
@@ -225,181 +219,6 @@ pub fn last_lines(text: &str, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-/// Where Duolo installs npm packages with its own Node: `prefix` is npm's `--prefix`, `bin` holds the commands that
-/// run them with that Node (the folder put on the user's PATH).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Managed {
-    pub node: PathBuf,
-    pub prefix: PathBuf,
-    pub bin: PathBuf,
-}
-
-impl Managed {
-    /// The folders under Duolo's `runtime` folder.
-    pub fn in_runtime(runtime: &Path, node: PathBuf) -> Self {
-        Self { node, prefix: runtime.join("npm"), bin: runtime.join("bin") }
-    }
-
-    /// The folder npm puts the packages' commands in.
-    pub fn npm_bin(&self) -> PathBuf {
-        if cfg!(windows) {
-            self.prefix.clone()
-        } else {
-            self.prefix.join("bin")
-        }
-    }
-
-    /// npm's own script inside the downloaded Node.
-    fn npm_cli(&self) -> Option<PathBuf> {
-        let dir = self.node.parent()?;
-        let root = if cfg!(windows) { dir.to_path_buf() } else { dir.parent()?.join("lib") };
-        Some(root.join("node_modules").join("npm").join("bin").join("npm-cli.js"))
-    }
-
-    /// The program, arguments and environment that install `install` with this Node into [`Managed::prefix`],
-    /// from `registry` when given. Its Node comes first on the PATH, so the packages' install scripts use it too.
-    /// The plugin's own folder and registry options are left out: npm takes the last one given, and they would
-    /// install somewhere else or skip the mirror.
-    pub fn npm_command(
-        &self,
-        install: &NpmInstall,
-        registry: Option<&str>,
-    ) -> (String, Vec<String>, Vec<(String, String)>) {
-        let mut args = vec![self.npm_cli().unwrap_or_default().display().to_string(), "install".into(), "-g".into()];
-        args.extend(["--prefix".into(), self.prefix.display().to_string()]);
-        let ours = |o: &&String| {
-            let name = o.split('=').next().unwrap_or_default();
-            name == "--prefix" || name == "-C" || (registry.is_some() && name == "--registry")
-        };
-        args.extend(install.options.iter().filter(|o| !ours(o)).cloned());
-        if let Some(registry) = registry {
-            args.push(format!("--registry={registry}"));
-        }
-        args.extend(install.packages.iter().cloned());
-        (self.node.display().to_string(), args, vec![("PATH".into(), self.path())])
-    }
-
-    /// The PATH with this Node's folder first.
-    fn path(&self) -> String {
-        let dir = self.node.parent().map(Path::to_path_buf).unwrap_or_default();
-        let current = process::var_os("PATH").unwrap_or_default();
-        let dirs = std::iter::once(dir).chain(std::env::split_paths(&current));
-        std::env::join_paths(dirs).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
-    }
-
-    /// Writes into [`Managed::bin`] a command for each one npm installed, which runs it with this Node; the names.
-    /// Commands whose program is gone are removed.
-    pub fn write_commands(&self) -> io::Result<Vec<String>> {
-        std::fs::create_dir_all(&self.bin)?;
-        let mut names = Vec::new();
-        for entry in std::fs::read_dir(self.npm_bin()).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if let Some((name, script)) = self.target(&path) {
-                write_command(&self.bin, &name, &self.node, &script)?;
-                names.push(name);
-            }
-        }
-        names.sort();
-        names.dedup();
-        self.remove_stale()?;
-        Ok(names)
-    }
-
-    /// What one of npm's commands runs: its name and the script (or program) itself.
-    fn target(&self, path: &Path) -> Option<(String, PathBuf)> {
-        if cfg!(windows) {
-            // npm writes `name`, `name.cmd` and `name.ps1`; the `.cmd` names the script.
-            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd")) {
-                return None;
-            }
-            // Only the script: this Node runs it, and the user may have none to find.
-            let script = process::npm_shim_script(path)?;
-            return Some((path.file_stem()?.to_string_lossy().into_owned(), script));
-        }
-        let name = path.file_name()?.to_string_lossy().into_owned();
-        Some((name, std::fs::canonicalize(path).ok()?))
-    }
-
-    fn remove_stale(&self) -> io::Result<()> {
-        for entry in std::fs::read_dir(&self.bin)?.flatten() {
-            let path = entry.path();
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            let mark =
-                |l: &str| l.strip_prefix(TARGET_MARK).or_else(|| l.strip_prefix(TARGET_MARK_CMD)).map(str::to_string);
-            let Some(target) = text.lines().find_map(mark) else { continue };
-            if !Path::new(target.trim()).exists() {
-                std::fs::remove_file(&path)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-/// The line in a command Duolo wrote that names what it runs (to remove it once that is gone).
-const TARGET_MARK: &str = "# duolo-target: ";
-const TARGET_MARK_CMD: &str = "@rem duolo-target: ";
-
-/// Writes `name` (and on Windows `name.cmd`) running `script` with `node`; a program that isn't JavaScript runs as it
-/// is. The `.cmd` is read back as an npm shim ([`process::npm_shim`]), so Duolo starts node itself. `node`'s folder
-/// comes first on the PATH, so what the agent starts with `node` (`#!/usr/bin/env node`) gets this one too.
-fn write_command(bin: &Path, name: &str, node: &Path, script: &Path) -> io::Result<()> {
-    let javascript = is_javascript(script);
-    let quote = |p: &Path| {
-        let text = if cfg!(windows) { p.display().to_string().replace('\\', "/") } else { p.display().to_string() };
-        format!("'{}'", text.replace('\'', "'\\''"))
-    };
-    let node_dir = node.parent().unwrap_or(Path::new(""));
-    // Git Bash lists `C:\x` as `/c/x` on its PATH, whose `:` separates folders.
-    let sh_dir = match node_dir.to_str().map(|d| d.replace('\\', "/")) {
-        Some(d) if cfg!(windows) && d.as_bytes().get(1) == Some(&b':') => {
-            format!("'/{}{}'", d[..1].to_ascii_lowercase(), d[2..].replace('\'', "'\\''"))
-        }
-        _ => quote(node_dir),
-    };
-    let (run, path) = if javascript {
-        (format!("{} {}", quote(node), quote(script)), format!("PATH={sh_dir}:\"$PATH\"; export PATH\n"))
-    } else {
-        (quote(script), String::new())
-    };
-    let sh = format!(
-        "#!/bin/sh\n# Written by Duolo: runs {name} with the Node.js it installed it with.\n{TARGET_MARK}{}\n{path}exec {run} \"$@\"\n",
-        script.display()
-    );
-    let file = bin.join(name);
-    std::fs::write(&file, sh)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
-    }
-    if cfg!(windows) {
-        let line = if javascript {
-            format!(
-                "@set \"PATH={};%PATH%\"\r\n@\"{}\" \"{}\" %*",
-                node_dir.display(),
-                node.display(),
-                script.display()
-            )
-        } else {
-            format!("@\"{}\" %*", script.display())
-        };
-        let cmd = format!("{TARGET_MARK_CMD}{}\r\n{line}\r\n@exit /b %ERRORLEVEL%\r\n", script.display());
-        std::fs::write(bin.join(format!("{name}.cmd")), cmd)?;
-    }
-    Ok(())
-}
-
-fn is_javascript(path: &Path) -> bool {
-    let ext = path.extension().map(|e| e.to_ascii_lowercase());
-    if ext.as_ref().is_some_and(|e| e == "js" || e == "cjs" || e == "mjs") {
-        return true;
-    }
-    let mut head = [0u8; 128];
-    let read = std::fs::File::open(path).and_then(|mut f| io::Read::read(&mut f, &mut head)).unwrap_or(0);
-    let first = String::from_utf8_lossy(&head[..read]);
-    first.lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("node"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,7 +259,6 @@ mod tests {
         let ranges = node_ranges(&dsh.packages);
         assert_eq!(ranges.len(), 2, "{ranges:?}");
         assert!(matches!(node_need(Some("22.12.0"), &ranges), NodeNeed::TooOld { .. }));
-        assert!(meets("24.24.0", &ranges), "{ranges:?}");
     }
 
     #[test]
@@ -457,7 +275,6 @@ mod tests {
         assert_eq!(node_need(None, &ranges), NodeNeed::Missing { need });
         assert_eq!(node_need(Some("24.24.0"), &ranges), NodeNeed::Met);
         assert_eq!(node_need(Some("1.0.0"), &[]), NodeNeed::Met, "no package says");
-        assert!(meets("24.24.0", &ranges) && !meets("24.9.0", &ranges));
     }
 
     #[test]
@@ -477,93 +294,5 @@ mod tests {
         assert_eq!(diagnose("npm error code ECONNRESET\nnpm error network aborted"), Some(Cause::Network));
         assert_eq!(diagnose("curl: (28) Failed to connect to claude.ai port 443"), Some(Cause::Network));
         assert_eq!(diagnose("Error: something else broke"), None);
-    }
-
-    #[test]
-    fn installs_with_its_own_node_into_its_own_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let node_dir = dir.path().join("node-24.24.0");
-        let node = if cfg!(windows) { node_dir.join("node.exe") } else { node_dir.join("bin").join("node") };
-        let managed = Managed::in_runtime(dir.path(), node.clone());
-        let install = npm_install("npm install -g --allow-scripts=koffi @deepseek-ai/dsh").unwrap();
-        let (program, args, env) = managed.npm_command(&install, Some(NPM_MIRROR));
-        assert_eq!(program, node.display().to_string());
-        assert!(args[0].ends_with("npm-cli.js"), "{args:?}");
-        let prefix = managed.prefix.display().to_string();
-        assert_eq!(
-            args[1..],
-            [
-                "install",
-                "-g",
-                "--prefix",
-                &prefix,
-                "--allow-scripts=koffi",
-                &format!("--registry={NPM_MIRROR}"),
-                "@deepseek-ai/dsh"
-            ]
-        );
-        // The plugin's own folder and registry don't override Duolo's (npm takes the last one given).
-        let theirs = npm_install("npm install -g --prefix /tools --registry https://r.test x").unwrap();
-        let (_, args, _) = managed.npm_command(&theirs, Some(NPM_MIRROR));
-        assert!(!args.iter().any(|a| a.contains("/tools") || a.contains("r.test")), "{args:?}");
-        let (_, args, _) = managed.npm_command(&theirs, None);
-        assert!(args.contains(&"--registry=https://r.test".to_string()), "theirs without a mirror: {args:?}");
-        let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
-        assert!(std::env::split_paths(path).next() == node.parent().map(Path::to_path_buf), "its Node first");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn commands_run_with_its_own_node() {
-        let dir = tempfile::tempdir().unwrap();
-        let node_dir = dir.path().join("node");
-        std::fs::create_dir_all(&node_dir).unwrap();
-        std::fs::write(node_dir.join("node.exe"), "").unwrap();
-        let managed = Managed::in_runtime(dir.path(), node_dir.join("node.exe"));
-        let package = managed.prefix.join("node_modules").join("tool");
-        std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(package.join("cli.js"), "#!/usr/bin/env node\n").unwrap();
-        // As npm's cmd-shim writes it.
-        let shim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
-                    CALL :find_dp0\r\n\"%_prog%\"  \"%dp0%\\node_modules\\tool\\cli.js\" %*\r\n";
-        std::fs::write(managed.npm_bin().join("tool.cmd"), shim.replace("_prog", "node")).unwrap();
-        assert_eq!(managed.write_commands().unwrap(), ["tool"]);
-        let ours = managed.bin.join("tool.cmd");
-        let (node, script) = process::npm_shim(&ours).expect("Duolo starts node itself");
-        assert_eq!(node, managed.node);
-        assert_eq!(std::fs::canonicalize(script).unwrap(), std::fs::canonicalize(package.join("cli.js")).unwrap());
-        assert!(managed.bin.join("tool").is_file(), "and the sh script for Git Bash");
-        let cmd = std::fs::read_to_string(&ours).unwrap();
-        assert!(cmd.contains(&format!("@set \"PATH={};%PATH%\"", node_dir.display())), "its Node first: {cmd}");
-        let sh = std::fs::read_to_string(managed.bin.join("tool")).unwrap();
-        assert!(sh.contains("PATH='/") && !sh.contains("PATH='C:") && !sh.contains("PATH='c:"), "{sh}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn commands_run_with_its_own_node() {
-        let dir = tempfile::tempdir().unwrap();
-        let managed = Managed::in_runtime(dir.path(), dir.path().join("node/bin/node"));
-        let package = managed.prefix.join("lib/node_modules/tool");
-        std::fs::create_dir_all(&package).unwrap();
-        std::fs::write(package.join("cli.js"), "#!/usr/bin/env node\n").unwrap();
-        std::fs::write(package.join("native"), "\x7fELF").unwrap();
-        std::fs::create_dir_all(managed.npm_bin()).unwrap();
-        std::os::unix::fs::symlink(package.join("cli.js"), managed.npm_bin().join("tool")).unwrap();
-        std::os::unix::fs::symlink(package.join("native"), managed.npm_bin().join("tool-native")).unwrap();
-        assert_eq!(managed.write_commands().unwrap(), ["tool", "tool-native"]);
-        let tool = std::fs::read_to_string(managed.bin.join("tool")).unwrap();
-        let script = std::fs::canonicalize(package.join("cli.js")).unwrap();
-        assert!(tool.contains(&format!("exec '{}' '{}' \"$@\"", managed.node.display(), script.display())), "{tool}");
-        let node_dir = managed.node.parent().unwrap().display().to_string();
-        assert!(tool.contains(&format!("PATH='{node_dir}':\"$PATH\"; export PATH\n")), "its Node first: {tool}");
-        let native = std::fs::read_to_string(managed.bin.join("tool-native")).unwrap();
-        assert!(native.contains("exec '") && !native.contains("node/bin"), "{native}");
-        // Uninstalled: its command goes too.
-        std::fs::remove_dir_all(&package).unwrap();
-        std::fs::remove_file(managed.npm_bin().join("tool")).unwrap();
-        std::fs::remove_file(managed.npm_bin().join("tool-native")).unwrap();
-        assert!(managed.write_commands().unwrap().is_empty());
-        assert!(!managed.bin.join("tool").exists());
     }
 }

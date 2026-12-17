@@ -2,39 +2,35 @@
 //! the user can type in it (paste an authorization code). One runs at a time; when it ends a `setup-exit` event says
 //! which run it was (the UI only takes the one it started), and the UI checks the environment again.
 //!
-//! Installing goes in this order (docs/design/agent-auto-setup.md): Duolo fixes what it can itself (the Node an npm
-//! package needs, with its own Node when the user's can't; a mirror when npm's registry can't be reached), then
-//! another agent on this computer may install it (`fix`), and last the user can copy what happened to their own AI
-//! (`setup_ai_prompt`).
+//! Installing (docs/design/agent-auto-setup.md): an npm package whose Node the user doesn't have isn't run, and the
+//! user is told which Node it needs; one that fails says why when its output shows it. Then another agent on this
+//! computer may install it (`fix`), or the user can copy what happened to their own AI (`setup_ai_prompt`).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use duolo_core::{process, t, tf, AgentKind, UserError};
-use duolo_engine::install::{self, Cause, Managed, NodeNeed, NPM_MIRROR};
+use duolo_core::{t, tf, AgentKind, UserError};
+use duolo_engine::install::{self, Cause, NodeNeed};
 use duolo_engine::{
-    helpers, npm_install_of, start_fix, start_login_command, start_setup, Account, AccountSource, InstallWith,
-    OutputSink, Registry, Session, SetupStep, Size,
+    helpers, npm_install_of, start_fix, start_login_command, start_setup, Account, AccountSource, OutputSink, Registry,
+    Session, SetupStep, Size,
 };
 use duolo_host::agent_path;
-use duolo_plugin_host::node;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{AppState, OrInternal, Res};
 
-/// The event a run ends with: `{ "run", "success", "cause"?, "retried", "detail"?, "helpers" }` (see [`Outcome`]).
+/// The event a run ends with: `{ "run", "success", "cause"?, "detail"?, "helpers" }` (see [`Outcome`]).
 const EXIT_EVENT: &str = "setup-exit";
 /// The most of a run's output kept, to recognize why it failed and to tell an AI.
 const KEEP_OUTPUT: usize = 64 * 1024;
 /// Lines of output given to an AI.
 const PROMPT_LINES: usize = 60;
-/// The Node mirror tried when nodejs.org can't be reached (the archive is checked against the same SHA-256).
-const NODE_MIRROR: &str = "https://npmmirror.com/mirrors/node";
 
-/// The run going on, and its terminal once it has one (not while Node is checked or downloaded).
+/// The run going on, and its terminal once it has one (not while Node is checked).
 type Running = Arc<Mutex<Option<(u64, Option<Session>)>>>;
 
 /// The install or sign-in running, and which run it is (a newer run takes over; the older one's thread then gives up).
@@ -62,13 +58,11 @@ pub struct SetupRun {
 #[derive(Debug, Default, Clone, serde::Serialize)]
 struct Outcome {
     success: bool,
-    /// Why it failed, when known: `nodeMissing`, `nodeTooOld`, `nodeUnfixable`, `nodeDownload`, `permission`,
+    /// Why it failed, when known: `nodeNeeded` (checked before installing), `nodeMissing`, `nodeTooOld`, `permission`,
     /// `network`.
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
-    /// Whether Duolo tried what fixes that cause (its own Node, the mirror) before giving up.
-    retried: bool,
-    /// What goes with the cause: the Node it needs, what went wrong downloading.
+    /// What goes with the cause: the Node it needs.
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
     /// Agents on this computer that could install it instead.
@@ -81,7 +75,7 @@ impl Outcome {
     }
 
     fn failed(cause: &'static str, detail: Option<String>) -> Self {
-        Self { success: false, cause: Some(cause), retried: true, detail, helpers: Vec::new() }
+        Self { success: false, cause: Some(cause), detail, helpers: Vec::new() }
     }
 }
 
@@ -206,17 +200,9 @@ pub fn setup_start(
             (SetupStep::Install | SetupStep::Update, ..) => run.install(&kind, step, account.as_ref(), &failed),
             _ => {
                 let agents = run.agents();
-                start_setup(
-                    &agents,
-                    &kind,
-                    step,
-                    account.as_ref(),
-                    run.size,
-                    run.output.sink(run.size),
-                    &InstallWith::default(),
-                )
-                .map_err(|e| e.to_string())
-                .and_then(|session| run.wait(session).ok_or_default())
+                start_setup(&agents, &kind, step, account.as_ref(), run.size, run.output.sink(run.size))
+                    .map_err(|e| e.to_string())
+                    .and_then(|session| run.wait(session).ok_or_default())
             }
         };
         let mut outcome = match outcome {
@@ -312,7 +298,8 @@ impl Run {
         }
     }
 
-    /// Installs or updates, fixing what Duolo can on the way (see the module's comment).
+    /// Installs or updates. An npm package is checked first: without the Node it needs, the user is told which one
+    /// (Duolo installs none of its own, as Orca and T3 Code don't).
     fn install(
         &self,
         kind: &AgentKind,
@@ -321,149 +308,42 @@ impl Run {
         failed: &Mutex<Option<(String, String)>>,
     ) -> Result<Outcome, String> {
         let agents = self.agents();
-        let paths = self.app.state::<AppState>().engine().paths().clone();
-        let plugin = agents.get(kind).map_err(|e| e.to_string())?;
-        let npm = npm_install_of(&agents, kind);
-        let mut with = InstallWith::default();
-        if let Some(npm) = &npm {
-            // Installed by Duolo before: updated the same way, never by the user's npm.
-            let ours = process::find(plugin.command()).is_some_and(|p| p.starts_with(agent_path::managed_bin(&paths)));
-            if ours {
-                with.managed = Some(match self.managed(&paths) {
-                    Ok(managed) => managed,
-                    Err(err) => return Ok(self.download_failed(&err)),
-                });
-            } else if step == SetupStep::Install {
-                self.output.say(&t("setup.checkingNode"));
-                let ranges = install::node_ranges(&npm.packages);
-                match install::node_need(install::user_node().as_deref(), &ranges) {
-                    NodeNeed::Met => {}
-                    need if install::meets(node::AGENTS_VERSION, &ranges) => {
-                        self.output.say(&match need {
-                            NodeNeed::TooOld { have, need } => {
-                                tf("setup.nodeTooOldUsingOwn", &[("have", &have), ("need", &need)])
-                            }
-                            _ => t("setup.nodeMissingUsingOwn"),
-                        });
-                        with.managed = Some(match self.managed(&paths) {
-                            Ok(managed) => managed,
-                            Err(err) => return Ok(self.download_failed(&err)),
-                        });
-                    }
-                    NodeNeed::TooOld { need, .. } | NodeNeed::Missing { need } => {
-                        *lock(failed) = Some((kind.0.clone(), self.output.text()));
-                        return Ok(Outcome::failed("nodeUnfixable", Some(need)));
-                    }
+        if let (SetupStep::Install, Some(npm)) = (step, npm_install_of(&agents, kind)) {
+            self.output.say(&t("setup.checkingNode"));
+            let ranges = install::node_ranges(&npm.packages);
+            let need = match install::node_need(install::user_node().as_deref(), &ranges) {
+                NodeNeed::Met => None,
+                NodeNeed::Missing { need } if need.is_empty() => Some(Outcome::failed("nodeMissing", None)),
+                NodeNeed::Missing { need } | NodeNeed::TooOld { need, .. } => {
+                    Some(Outcome::failed("nodeNeeded", Some(need)))
                 }
+            };
+            if let Some(outcome) = need {
+                *lock(failed) = Some((kind.0.clone(), self.output.text()));
+                return Ok(outcome);
             }
-        }
-        let (mut tried_own, mut tried_mirror) = (with.managed.is_some(), false);
-        loop {
             if !self.current() {
                 return Err(String::new());
             }
-            self.output.clear();
-            let session = start_setup(&agents, kind, step, account, self.size, self.output.sink(self.size), &with)
-                .map_err(|e| e.to_string())?;
-            let outcome = self.wait(session).ok_or_default()?;
-            let printed = self.output.text();
-            // Kept when it succeeds too: the command may still not be found, and what it printed says where it went.
-            *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES)));
-            if outcome.success {
-                self.installed(&with);
-                return Ok(outcome);
-            }
-            let cause = install::diagnose(&printed);
-            // Only npm run by Duolo takes the mirror: an update runs the agent's own command otherwise.
-            let mirror_applies = step == SetupStep::Install || with.managed.is_some();
-            match (cause, &npm) {
-                (Some(Cause::NodeMissing | Cause::NodeTooOld | Cause::Permission), Some(_)) if !tried_own => {
-                    self.output.say(&t(match cause {
-                        Some(Cause::Permission) => "setup.permissionUsingOwn",
-                        _ => "setup.nodeMissingUsingOwn",
-                    }));
-                    with.managed = Some(match self.managed(&paths) {
-                        Ok(managed) => managed,
-                        Err(err) => return Ok(self.download_failed(&err)),
-                    });
-                    tried_own = true;
-                }
-                (Some(Cause::Network), Some(_)) if !tried_mirror && mirror_applies => {
-                    self.output.say(&tf("setup.tryingMirror", &[("mirror", &NPM_MIRROR)]));
-                    with.registry = Some(NPM_MIRROR.into());
-                    tried_mirror = true;
-                }
-                (Some(cause), _) => {
-                    let name = match cause {
-                        Cause::NodeMissing => "nodeMissing",
-                        Cause::NodeTooOld => "nodeTooOld",
-                        Cause::Permission => "permission",
-                        Cause::Network => "network",
-                    };
-                    // Said as it is when nothing could be tried (not npm, or no mirror for this command).
-                    let retried = if cause == Cause::Network { tried_mirror } else { tried_own };
-                    return Ok(Outcome { retried, ..Outcome::failed(name, None) });
-                }
-                (None, _) => return Ok(outcome),
-            }
         }
-    }
-
-    fn download_failed(&self, err: &str) -> Outcome {
-        self.output.say(err);
-        Outcome::failed("nodeDownload", None)
-    }
-
-    /// Duolo's own Node for agents, downloaded the first time; where it installs with it.
-    fn managed(&self, paths: &duolo_core::paths::Paths) -> Result<Managed, String> {
-        let runtime = paths.runtime();
-        if let Some(found) = node::installed_version(&runtime, node::AGENTS_VERSION) {
-            return Ok(agent_path::managed(paths, found));
+        self.output.clear();
+        let session = start_setup(&agents, kind, step, account, self.size, self.output.sink(self.size))
+            .map_err(|e| e.to_string())?;
+        let outcome = self.wait(session).ok_or_default()?;
+        let printed = self.output.text();
+        // Kept when it succeeds too: the command may still not be found, and what it printed says where it went.
+        *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES)));
+        if outcome.success {
+            agent_path::refresh_path();
+            return Ok(outcome);
         }
-        let dist = node::Dist::for_agents().ok_or_else(|| node::InstallError::Unsupported.message())?;
-        let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1e6);
-        self.output.say(&tf("setup.downloadingNode", &[("version", &node::AGENTS_VERSION), ("size", &mb(dist.size))]));
-        let mut shown = 0u64;
-        let mut progress = |done: u64, total: u64| {
-            if done >= shown + 2_000_000 || done == total {
-                shown = done;
-                self.output.write(format!("\r    {} / {} MB", mb(done), mb(total)).as_bytes());
-            }
-        };
-        let fetch = node::HttpFetch;
-        let found = match node::install(&runtime, &dist, &dist.url(), &fetch, &mut progress) {
-            Err(node::InstallError::Download(_)) => {
-                self.output.say(&tf("setup.tryingMirror", &[("mirror", &NODE_MIRROR)]));
-                node::install(&runtime, &dist, &dist.url_from(Some(NODE_MIRROR)), &fetch, &mut progress)
-            }
-            other => other,
-        };
-        self.output.write(b"\r\n");
-        match found {
-            Ok(path) => Ok(agent_path::managed(paths, path)),
-            Err(err) => Err(tf("setup.nodeDownloadFailed", &[("detail", &err.message())])),
-        }
-    }
-
-    /// After an install that worked: the commands Duolo installed go where the user's terminal finds them, and what
-    /// the install script changed is read again.
-    fn installed(&self, with: &InstallWith) {
-        if let Some(managed) = &with.managed {
-            match managed.write_commands() {
-                Ok(_) => match agent_path::add_to_user_path(&managed.bin) {
-                    Ok(true) => {
-                        self.output.say(&tf("setup.addedToPath", &[("dir", &managed.bin.display().to_string())]))
-                    }
-                    Ok(false) => {}
-                    Err(err) => self.output.say(&tf(
-                        "setup.addToPathFailed",
-                        &[("dir", &managed.bin.display().to_string()), ("detail", &err.to_string())],
-                    )),
-                },
-                Err(err) => self.output.say(&err.to_string()),
-            }
-        }
-        agent_path::refresh_path();
+        let cause = install::diagnose(&printed).map(|cause| match cause {
+            Cause::NodeMissing => "nodeMissing",
+            Cause::NodeTooOld => "nodeTooOld",
+            Cause::Permission => "permission",
+            Cause::Network => "network",
+        });
+        Ok(cause.map_or(outcome, |cause| Outcome::failed(cause, None)))
     }
 
     /// `helper` installs `kind`, told what failed; then what it installed is looked for.
@@ -558,8 +438,7 @@ pub fn setup_resize(state: State<'_, AppState>, rows: u16, cols: u16) -> Res<()>
     Ok(())
 }
 
-/// Cancels: ends the whole process tree. While Node is checked or downloaded, the run stops once that is done (a
-/// finished download is kept for next time).
+/// Cancels: ends the whole process tree. While Node is checked, the run stops once that is done.
 #[tauri::command]
 pub fn setup_stop(state: State<'_, AppState>) {
     if let Some((_, Some(mut session))) = lock(&state.setup.running).take() {

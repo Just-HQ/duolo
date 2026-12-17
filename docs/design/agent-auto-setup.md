@@ -1,29 +1,29 @@
 # 让 Agent 自己装好、用起来：先自己修，再让本机的 AI 修，最后才让用户用 AI 修（方案）
 
-状态（2026-12-17）：已实现（P0、P1、P2），基于 origin/main `3da3e7b8`。和讨论稿不同的地方：
-- 用户定了：Duolo 自己装的 Agent 要在用户自己的终端里也能用。所以 `~/.duolo/runtime/bin` 会加进用户的 PATH：
-  macOS、Linux 上写进 shell 的配置文件（zsh 的 `.zshrc`，bash 的 `.bashrc`，和 `.bash_profile`、`.bash_login`、`.profile` 里已有的第一个，fish 的
-  `conf.d/duolo.fish`，其他 shell 写 `.profile`；带一行说明，已经有了就不再写），Windows 上写进用户的 `Path`（注册表，
-  并通知正在运行的程序）。不再是"不写用户的 shell 配置"。
-- 第二级没有新建任务：任务要放在项目里，装 Agent 不属于任何项目。改为在同一个安装窗口的终端里启动帮忙的 Agent，
-  用户一样能看到每一步并回答它的问题。只选启动时就能带上第一句话的 Agent（不用等画面准备好再粘贴）。
-  它在 Duolo 自己的空文件夹 `~/.duolo/setup-help` 里启动，启动前替用户记下信任这个文件夹（和任务的文件夹一样，见
-  `[trust]`）；在家目录里启动的话，它会先问用户信不信任整个家目录。
-- Windows 的终端（ConPTY）按"屏幕是空的"从左上角开始画：安装命令启动前，Duolo 先把自己说过的几行推进回滚区，
-  免得被安装命令的输出盖掉。
-- 自己装的 Agent 都放在一个 `~/.duolo/runtime/npm`（命令在 `runtime/bin`），不按 Agent 分文件夹。Duolo 找命令时
-  `runtime/bin` 排在 PATH **前面**（`process::add_first_search_dirs`），和写进用户 PATH 的位置一致：用户自己那份太旧、
-  升级不了时，Duolo 另装的新版才用得上。`runtime/bin` 里只有用户让 Duolo 装的命令。
-- Duolo 写的启动命令（`runtime/bin` 下的 sh 脚本和 `.cmd`）、以及 Duolo 直接启动 npm 的 `.cmd` 时，都把对应的 Node
-  放在 PATH 最前面：Agent 自己再用 `node` 启动别的程序时，用的是同一个 Node。
-- 插件安装命令里自己写的 `--prefix`、`--registry`，用 Duolo 的 Node 装时去掉（npm 以最后一个为准，会盖掉 Duolo 的）。
-- 镜像只用在 Duolo 自己运行的 npm 上；升级时运行的是 Agent 自己的升级命令，不换镜像。没能尝试修复的原因（不是 npm 的
-  安装命令，或者这条命令换不了镜像），界面上只说原因，不说"也试过了"。
+状态（2026-12-17）：已实现，基于 origin/main `00179a17`。实现过程中用户定了：**参考 Orca 和 T3 Code，它们没有的就不做，
+做简单一点**（两家都不替用户装 Node，也不换镜像、不按报错自动修复）。所以第一级只剩"找得到"和"说清楚"，下面 1.2、1.3 里
+"Duolo 自带 Node""换镜像重试""认出错误后自动修"都**没有做**（做过，已删掉）。现在的做法：
+
+- **找得到**（1.1）：Windows 从注册表重读 PATH，加上常见安装位置（npm、pnpm、Yarn、Scoop、Volta、fnm、mise、Bun、nvm-windows、
+  winget）；macOS、Linux 的兜底目录补上了 fnm 的 XDG 位置、nvm 的默认版本、macOS 的 `~/Library/pnpm`。插件的 `bin_dirs`
+  可以写 `{LOCALAPPDATA}`：Codex、Antigravity、Qwen、oh-my-pi 官方 Windows 安装器的目录（和官方脚本核对过）。
+- **客户端里自带的 CLI**（1.1 最后一条，改成做了，和 Orca 一样）：插件声明 `[install].bundled`（客户端里这个命令的完整路径），
+  只有 PATH 和兜底目录里都找不到时才用，只用来找这一个命令，不把客户端的文件夹加进任何 PATH（`process::add_fallback`）。
+  Windows 商店版用 `{package:<包系列名>}` 从注册表查安装位置（`process::store_package_root`）。现在只有 codex 写了
+  （Codex、ChatGPT 客户端，路径按 Orca 的）：装了客户端就能直接用 Codex。
+- **能不用 npm 就不用**：有官方原生安装脚本的改用脚本（OpenCode、Copilot、oh-my-pi），不再受 Node 版本影响。
+- **装之前查 Node**（1.2 第一条）：npm 装的插件，装之前查包的 `engines.node`，用户没有 Node 或者太旧时不运行 npm，
+  直接说"需要 Node.js X，到 nodejs.org 装好再试"。
+- **失败时说清楚**（1.3 的识别规则还在，只用来说原因）：没装 Node、Node 太旧、没权限、连不上网，各一句话；不自动重试。
+- **第二级、第三级照旧**：让本机另一个 Agent 在同一个安装窗口里帮你装（在 Duolo 自己的空文件夹 `~/.duolo/setup-help`
+  里启动，提前记下信任）；或者"复制给你的 AI"，装了客户端的再给一个"打开 X"按钮。Windows 上提示词里不说 sudo、shell 配置。
+- Windows 的终端（ConPTY）按"屏幕是空的"从左上角开始画：安装命令启动前，Duolo 先把自己说过的几行推进回滚区。
 - 安装命令本来就用 `-ExecutionPolicy Bypass` 运行，PowerShell 执行策略那条规则不需要。
-- 客户端里自带的 CLI（1.1 的最后一条）没有做：按讨论稿，默认不做。
 - Windows 上的 ChatGPT 和 Codex 客户端是微软商店版：用 `Packages` 下的文件夹认出装了，用 App 执行别名
   （`WindowsApps/chatgpt-desktop.exe`）打开，在真机上核实过。其他客户端的路径
   （`{LOCALAPPDATA}/Programs/<名字>/<名字>.exe`，Electron 应用的默认安装位置）还没在真机上逐个核实；写错了只是少一条提示。
+
+下面是讨论稿原文，留作记录。
 
 ## 为什么做
 

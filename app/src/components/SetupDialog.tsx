@@ -25,36 +25,22 @@ const TITLE = {
   fix: "setup.fixTitle",
 } as const satisfies Record<SetupStep, string>;
 
-/** What Duolo tried before giving up, by cause (see `SetupExit.cause`). */
+/** Why an install failed, by cause (see `SetupExit.cause`). */
 const CAUSE = {
+  nodeNeeded: "setup.cause.nodeNeeded",
   nodeMissing: "setup.cause.nodeMissing",
   nodeTooOld: "setup.cause.nodeTooOld",
-  nodeUnfixable: "setup.cause.nodeUnfixable",
-  nodeDownload: "setup.cause.nodeDownload",
   permission: "setup.cause.permission",
   network: "setup.cause.network",
 } as const satisfies Record<NonNullable<SetupExit["cause"]>, string>;
-
-/** The same causes when Duolo had nothing to try for them (an install command that isn't npm, say). */
-const CAUSE_ALONE = {
-  nodeMissing: "setup.causeAlone.nodeMissing",
-  nodeTooOld: "setup.causeAlone.nodeTooOld",
-  permission: "setup.causeAlone.permission",
-  network: "setup.causeAlone.network",
-} as const;
-
-const causeKey = (exit: Omit<SetupExit, "run">) => {
-  const cause = exit.cause!;
-  return !exit.retried && cause in CAUSE_ALONE ? CAUSE_ALONE[cause as keyof typeof CAUSE_ALONE] : CAUSE[cause];
-};
 
 /**
  * One-click install, update and sign-in: runs the commands the plugin declares in a terminal in the window (as T3
  * Code and Orca do). One not installed is installed first (one too old updated with its own command), then checked;
  * one not signed in is signed in next, which opens the browser, and an authorization code is pasted into the terminal.
  * When it fails, the terminal's output stays, showing why.
- * An install Duolo could not fix itself (docs/design/agent-auto-setup.md) can be handed to another agent on this
- * computer, in this same terminal, or copied for the user's own AI.
+ * An install that failed (docs/design/agent-auto-setup.md) can be handed to another agent on this computer, in this
+ * same terminal, or copied for the user's own AI.
  */
 export function SetupDialog({
   agent,
@@ -199,7 +185,7 @@ export function SetupDialog({
     // Another agent may have installed it, whatever it ended with.
     const installing = finished === "install" || finished === "update" || finished === "fix";
     if (!success && !(finished === "fix" && fresh?.installed)) {
-      const why = exit.cause ? t(causeKey(exit), { agent: agent.name, need: exit.detail ?? "" }) : t("setup.failed");
+      const why = exit.cause ? t(CAUSE[exit.cause], { agent: agent.name, need: exit.detail ?? "" }) : t("setup.failed");
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
     // 登录某个账号：只看这个账号登录好了没有。

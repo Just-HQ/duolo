@@ -1,19 +1,18 @@
-//! Reading and writing the Windows registry: WSL's keys (`wsl`), and the PATH the user's programs see
-//! (`agent_path`).
+//! Reading the Windows registry: WSL's keys and the PATH the user's programs see (`duolo_host`), where a Microsoft
+//! Store app is installed (`process::store_package_root`).
 
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY, KEY_READ, KEY_SET_VALUE,
-    REG_EXPAND_SZ, RRF_NOEXPAND, RRF_RT_REG_DWORD, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, KEY_READ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 
-pub(crate) fn wide(text: &str) -> Vec<u16> {
+fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
-pub(crate) struct Key(HKEY);
+pub struct Key(HKEY);
 
 impl Drop for Key {
     fn drop(&mut self) {
@@ -23,16 +22,11 @@ impl Drop for Key {
 }
 
 impl Key {
-    pub(crate) fn open(root: HKEY, path: &str) -> Option<Self> {
+    pub fn open(root: HKEY, path: &str) -> Option<Self> {
         Self::open_with(root, path, KEY_READ)
     }
 
-    /// Opened to read and change its values.
-    pub(crate) fn open_writable(root: HKEY, path: &str) -> Option<Self> {
-        Self::open_with(root, path, KEY_READ | KEY_SET_VALUE)
-    }
-
-    pub(crate) fn child(&self, path: &str) -> Option<Self> {
+    pub fn child(&self, path: &str) -> Option<Self> {
         Self::open(self.0, path)
     }
 
@@ -44,13 +38,8 @@ impl Key {
     }
 
     /// A text value; `%VARIABLES%` in an expandable one are replaced by their values.
-    pub(crate) fn string(&self, value: &str) -> Option<String> {
+    pub fn string(&self, value: &str) -> Option<String> {
         self.text(value, RRF_RT_REG_SZ)
-    }
-
-    /// A text value as it is written, `%VARIABLES%` and all.
-    pub(crate) fn string_raw(&self, value: &str) -> Option<String> {
-        self.text(value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND)
     }
 
     fn text(&self, value: &str, flags: u32) -> Option<String> {
@@ -73,24 +62,7 @@ impl Key {
         Some(String::from_utf16_lossy(&text[..end]))
     }
 
-    /// Writes an expandable text value (as Windows keeps `Path`).
-    pub(crate) fn set_expandable(&self, value: &str, text: &str) -> bool {
-        let data = wide(text);
-        // SAFETY: `data` is NUL-terminated and its byte length is passed.
-        let written = unsafe {
-            RegSetValueExW(
-                self.0,
-                wide(value).as_ptr(),
-                0,
-                REG_EXPAND_SZ,
-                data.as_ptr().cast(),
-                (data.len() * 2) as u32,
-            )
-        };
-        written == ERROR_SUCCESS
-    }
-
-    pub(crate) fn dword(&self, value: &str) -> Option<u32> {
+    pub fn dword(&self, value: &str) -> Option<u32> {
         let value = wide(value);
         let (mut number, mut bytes) = (0u32, 4u32);
         // SAFETY: `number` holds the 4 bytes of a DWORD.
@@ -108,7 +80,7 @@ impl Key {
         (read == ERROR_SUCCESS).then_some(number)
     }
 
-    pub(crate) fn subkeys(&self) -> Vec<String> {
+    pub fn subkeys(&self) -> Vec<String> {
         let mut names = Vec::new();
         for index in 0.. {
             // Key names are at most 255 characters.

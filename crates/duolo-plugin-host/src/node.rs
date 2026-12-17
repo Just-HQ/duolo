@@ -12,12 +12,8 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-/// The Node version Duolo downloads for plugins.
+/// The Node version Duolo downloads.
 pub const VERSION: &str = "22.22.1";
-/// The Node version Duolo downloads to install agents published on npm whose own needs the user's Node doesn't meet
-/// (docs/design/agent-auto-setup.md): a long-term support release new enough for the agents that ask the most
-/// (DeepSeek Harness wants `^24.22.3 || >=26.13.1`).
-pub const AGENTS_VERSION: &str = "24.24.0";
 /// The oldest Node the user's own installation may be.
 pub const MIN_MAJOR: u32 = 20;
 
@@ -31,8 +27,6 @@ pub enum Archive {
 /// One downloadable build of Node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dist {
-    /// [`VERSION`] or [`AGENTS_VERSION`].
-    pub version: &'static str,
     /// `darwin-arm64`, `win-x64`, …
     pub platform: String,
     pub archive: Archive,
@@ -57,40 +51,9 @@ const DISTS: &[(&str, &str, &str, &str, u64)] = &[
     ("windows", "x86_64", "win-x64", "877cb93829e14fffbbc7903e7d8037336c9a79f3ea43c5d0b8c2379b79da56de", 35_945_338),
 ];
 
-/// Official builds of [`AGENTS_VERSION`] from nodejs.org (`SHASUMS256.txt`).
-const AGENTS_DISTS: &[(&str, &str, &str, &str, u64)] = &[
-    (
-        "macos",
-        "aarch64",
-        "darwin-arm64",
-        "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
-        53_188_409,
-    ),
-    ("macos", "x86_64", "darwin-x64", "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272", 54_598_457),
-    ("linux", "aarch64", "linux-arm64", "b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8", 58_151_492),
-    ("linux", "x86_64", "linux-x64", "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937", 58_536_341),
-    ("windows", "aarch64", "win-arm64", "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f", 33_985_219),
-    ("windows", "x86_64", "win-x64", "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc", 37_858_374),
-];
-
 impl Dist {
     pub fn for_system(os: &str, arch: &str) -> Option<Self> {
-        Self::from_table(VERSION, DISTS, os, arch)
-    }
-
-    /// The build of [`AGENTS_VERSION`] for this computer.
-    pub fn for_agents() -> Option<Self> {
-        Self::from_table(AGENTS_VERSION, AGENTS_DISTS, std::env::consts::OS, std::env::consts::ARCH)
-    }
-
-    fn from_table(
-        version: &'static str,
-        table: &[(&str, &str, &str, &str, u64)],
-        os: &str,
-        arch: &str,
-    ) -> Option<Self> {
-        table.iter().find(|(o, a, ..)| *o == os && *a == arch).map(|(os, _, platform, sha256, size)| Self {
-            version,
+        DISTS.iter().find(|(o, a, ..)| *o == os && *a == arch).map(|(os, _, platform, sha256, size)| Self {
             platform: platform.to_string(),
             archive: if *os == "windows" { Archive::Zip } else { Archive::TarGz },
             sha256: sha256.to_string(),
@@ -105,7 +68,7 @@ impl Dist {
 
     /// The folder at the top of the archive.
     pub fn folder(&self) -> String {
-        format!("node-v{}-{}", self.version, self.platform)
+        format!("node-v{VERSION}-{}", self.platform)
     }
 
     pub fn file_name(&self) -> String {
@@ -124,7 +87,7 @@ impl Dist {
 
     pub fn url_from(&self, mirror: Option<&str>) -> String {
         let base = mirror.map(|m| m.trim().trim_end_matches('/')).filter(|m| m.starts_with("https://"));
-        format!("{}/v{}/{}", base.unwrap_or(OFFICIAL), self.version, self.file_name())
+        format!("{}/v{VERSION}/{}", base.unwrap_or(OFFICIAL), self.file_name())
     }
 }
 
@@ -136,17 +99,7 @@ const STALE_STAGE: Duration = Duration::from_secs(60 * 60);
 
 /// Where the downloaded Node goes.
 pub fn install_dir(runtime: &Path) -> PathBuf {
-    version_dir(runtime, VERSION)
-}
-
-/// Where a downloaded version of Node goes.
-pub fn version_dir(runtime: &Path, version: &str) -> PathBuf {
-    runtime.join(format!("node-{version}"))
-}
-
-/// A downloaded version of Node, when it is there.
-pub fn installed_version(runtime: &Path, version: &str) -> Option<PathBuf> {
-    Some(binary_in(&version_dir(runtime, version))).filter(|p| p.is_file())
+    runtime.join(format!("node-{VERSION}"))
 }
 
 /// The `node` program inside an installation folder.
@@ -160,7 +113,7 @@ pub fn binary_in(dir: &Path) -> PathBuf {
 
 /// The downloaded Node, when it is there.
 pub fn installed(runtime: &Path) -> Option<PathBuf> {
-    installed_version(runtime, VERSION)
+    Some(binary_in(&install_dir(runtime))).filter(|p| p.is_file())
 }
 
 /// `v22.1.0` → 22.
@@ -263,7 +216,7 @@ pub fn install(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<PathBuf, InstallError> {
     std::fs::create_dir_all(runtime).map_err(io_error)?;
-    if let Some(path) = installed_version(runtime, dist.version) {
+    if let Some(path) = installed(runtime) {
         return Ok(path);
     }
     remove_stale_stages(runtime, STALE_STAGE);
@@ -302,10 +255,10 @@ fn download_and_unpack(
     if !binary_in(&top).is_file() {
         return Err(InstallError::Extract(format!("{} has no node program", dist.file_name())));
     }
-    let target = version_dir(runtime, dist.version);
+    let target = install_dir(runtime);
     if let Err(err) = std::fs::rename(&top, &target) {
         // A concurrent installer may have already published the same verified version.
-        return installed_version(runtime, dist.version).ok_or_else(|| io_error(err));
+        return installed(runtime).ok_or_else(|| io_error(err));
     }
     Ok(binary_in(&target))
 }
@@ -415,13 +368,7 @@ mod tests {
 
     fn dist(archive: Archive, bytes: &[u8]) -> Dist {
         let platform = if archive == Archive::Zip { "win-x64" } else { "linux-x64" };
-        Dist {
-            version: VERSION,
-            platform: platform.into(),
-            archive,
-            sha256: to_hex(Sha256::digest(bytes)),
-            size: bytes.len() as u64,
-        }
+        Dist { platform: platform.into(), archive, sha256: to_hex(Sha256::digest(bytes)), size: bytes.len() as u64 }
     }
 
     /// A tar fixture with the binary layout expected by the host and a library file.
@@ -459,24 +406,6 @@ mod tests {
         }
         assert_eq!(Dist::for_system("windows", "x86_64").unwrap().file_name(), "node-v22.22.1-win-x64.zip");
         assert_eq!(Dist::for_system("freebsd", "x86_64"), None);
-        for (os, arch, ..) in AGENTS_DISTS {
-            let dist = Dist::from_table(AGENTS_VERSION, AGENTS_DISTS, os, arch).unwrap();
-            assert_eq!(dist.sha256.len(), 64);
-            assert!(dist.url().starts_with("https://nodejs.org/dist/v24.24.0/node-v24.24.0-"));
-        }
-        assert!(duolo_core::text::satisfies(AGENTS_VERSION, "^24.22.3 || >=26.13.1"), "DeepSeek Harness's Node");
-    }
-
-    #[test]
-    fn each_version_has_its_own_folder() {
-        let runtime = tempfile::tempdir().unwrap();
-        let bytes = tar_gz(&format!("node-v{AGENTS_VERSION}-linux-x64"));
-        let dist = Dist { version: AGENTS_VERSION, ..dist(Archive::TarGz, &bytes) };
-        let path =
-            install(runtime.path(), &dist, "https://example.test/node", &fake(Ok(bytes)), &mut |_, _| {}).unwrap();
-        assert!(path.starts_with(version_dir(runtime.path(), AGENTS_VERSION)));
-        assert_eq!(installed(runtime.path()), None, "the plugins' Node is another one");
-        assert_eq!(installed_version(runtime.path(), AGENTS_VERSION), Some(path));
     }
 
     #[test]

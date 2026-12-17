@@ -7,10 +7,15 @@
   并通知正在运行的程序）。不再是"不写用户的 shell 配置"。
 - 第二级没有新建任务：任务要放在项目里，装 Agent 不属于任何项目。改为在同一个安装窗口的终端里启动帮忙的 Agent，
   用户一样能看到每一步并回答它的问题。只选启动时就能带上第一句话的 Agent（不用等画面准备好再粘贴）。
+  它在 Duolo 自己的空文件夹 `~/.duolo/setup-help` 里启动，启动前替用户记下信任这个文件夹（和任务的文件夹一样，见
+  `[trust]`）；在家目录里启动的话，它会先问用户信不信任整个家目录。
+- Windows 的终端（ConPTY）按"屏幕是空的"从左上角开始画：安装命令启动前，Duolo 先把自己说过的几行推进回滚区，
+  免得被安装命令的输出盖掉。
 - 安装命令本来就用 `-ExecutionPolicy Bypass` 运行，PowerShell 执行策略那条规则不需要。
 - 客户端里自带的 CLI（1.1 的最后一条）没有做：按讨论稿，默认不做。
-- Windows 上客户端的路径（`{LOCALAPPDATA}/Programs/<名字>/<名字>.exe`，Electron 应用的默认安装位置）还没在真机上逐个核实；
-  写错了只是少一条提示。
+- Windows 上的 ChatGPT 和 Codex 客户端是微软商店版：用 `Packages` 下的文件夹认出装了，用 App 执行别名
+  （`WindowsApps/chatgpt-desktop.exe`）打开，在真机上核实过。其他客户端的路径
+  （`{LOCALAPPDATA}/Programs/<名字>/<名字>.exe`，Electron 应用的默认安装位置）还没在真机上逐个核实；写错了只是少一条提示。
 
 ## 为什么做
 

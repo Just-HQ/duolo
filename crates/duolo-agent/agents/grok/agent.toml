@@ -74,3 +74,8 @@ args = ["agent", "stdio"]
 format = "grok"
 home = ".grok"
 home_env = "GROK_HOME"
+
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]
+acp_list = "x.ai/models/list"

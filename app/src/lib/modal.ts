@@ -5,8 +5,9 @@ import { useEffect, type RefObject } from "react";
  * 就拿回来，不然按键会发给后面的 Agent。关闭后焦点还给原来的地方；原来没有的，
  * 给中途第一个想要的（启动时弹出提示，终端随后才准备好）。
  */
-export function useModalFocus(target: RefObject<HTMLElement | null>) {
+export function useModalFocus(target: RefObject<HTMLElement | null>, active = true) {
   useEffect(() => {
+    if (!active) return;
     let back: Element | null = document.activeElement;
     target.current?.focus();
     const keep = (e: FocusEvent) => {
@@ -20,5 +21,5 @@ export function useModalFocus(target: RefObject<HTMLElement | null>) {
       document.removeEventListener("focusin", keep);
       if (back instanceof HTMLElement && back.isConnected) back.focus();
     };
-  }, [target]);
+  }, [target, active]);
 }

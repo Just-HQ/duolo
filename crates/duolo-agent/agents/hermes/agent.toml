@@ -52,3 +52,9 @@ newline = "\n"
 protocol = "acp"
 args = ["acp"]
 continues_terminal = false
+
+# Choosing the model a task runs on (docs/agents.md). Listed only by a chat session, as `provider:model`; in the terminal the provider goes with `--provider`.
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]
+chat_ids = false

@@ -16,6 +16,8 @@ pub(crate) const SESSION: &str = "{session}";
 pub(crate) const SETTINGS: &str = "{settings}";
 /// `instructions_args` 里换成给 Agent 的补充说明。
 pub(crate) const INSTRUCTIONS: &str = "{instructions}";
+/// Replaced by the model's id in `models.args`.
+pub(crate) const MODEL: &str = "{model}";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +69,9 @@ pub struct Manifest {
     /// 账号：查有没有登录、怎么登录，以及用同一个账号的桌面客户端。
     #[serde(default)]
     pub account: Option<AccountSpec>,
+    /// Picking the model a task runs on (docs/design/task-models.md). None: it can't be picked in the terminal.
+    #[serde(default)]
+    pub models: Option<ModelsSpec>,
     /// Written by Settings → Agents (or its ACP Registry list), so it can be removed there.
     #[serde(default)]
     pub added_in_settings: bool,
@@ -266,6 +271,100 @@ pub struct PermissionEnv {
     pub edits: std::collections::BTreeMap<String, String>,
     pub auto: std::collections::BTreeMap<String, String>,
     pub full: std::collections::BTreeMap<String, String>,
+}
+
+/// How a model is picked in the terminal, and where the models it offers are listed.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelsSpec {
+    /// Added when started in the terminal, `{model}` replaced by the model's id; on every start, resuming too.
+    pub args: Vec<String>,
+    /// Other options that pick the model (aliases): when the user's own arguments have one, Duolo adds none.
+    pub flags: Vec<String>,
+    /// The command listing the models, run with the account's environment in an empty folder; empty: none.
+    pub list: Vec<String>,
+    /// Optional single request sent on stdin, followed by a newline and EOF.
+    pub list_stdin: Option<String>,
+    /// Session-free ACP extension to query when initialization has no model state.
+    pub acp_list: Option<String>,
+    /// Only an authoritative inventory can rule out a user-supplied model.
+    pub strict: bool,
+    /// How to read the listing.
+    pub format: ListFormat,
+    /// The ids the chat protocol reports can go in `args`. False when they are the protocol's own (Qwen Code's
+    /// `$runtime|…`): that list is then for chat mode only.
+    pub chat_ids: Option<bool>,
+}
+
+/// How a model list command prints its models.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListFormat {
+    #[default]
+    Lines,
+    Tsv,
+    Kiro,
+    Pi,
+}
+
+/// The models in a list command's output. Lines that can't be an id (blank, a heading ending in `:`, with spaces
+/// before a tab) are skipped; ids are kept once, in order.
+pub(crate) fn parse_models(format: ListFormat, output: &str) -> Vec<duolo_core::models::ModelInfo> {
+    use duolo_core::models::ModelInfo;
+    use serde_json::Value;
+
+    let mut models: Vec<ModelInfo> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |model: ModelInfo| {
+        if !model.id.is_empty()
+            && !model.id.starts_with('-')
+            && !model.id.contains(char::is_whitespace)
+            && seen.insert(model.id.clone())
+        {
+            models.push(model);
+        }
+    };
+    if format == ListFormat::Kiro {
+        let Ok(value) = serde_json::from_str::<Value>(output) else { return models };
+        for row in value["models"].as_array().into_iter().flatten() {
+            let Some(id) = row["model_id"].as_str() else { continue };
+            add(ModelInfo {
+                default: value["default_model"] == id,
+                description: row["description"].as_str().unwrap_or_default().into(),
+                ..ModelInfo::new(id)
+            });
+        }
+        return models;
+    }
+    for line in output.lines().map(str::trim_end) {
+        let (id, name) = match format {
+            ListFormat::Kiro => unreachable!(),
+            ListFormat::Pi => {
+                let Ok(reply) = serde_json::from_str::<Value>(line) else { continue };
+                if reply["command"] != "get_available_models" || reply["success"] != true {
+                    continue;
+                }
+                for row in reply["data"]["models"].as_array().into_iter().flatten() {
+                    let (Some(provider), Some(id)) = (row["provider"].as_str(), row["id"].as_str()) else { continue };
+                    if provider.is_empty() || id.is_empty() {
+                        continue;
+                    }
+                    add(ModelInfo {
+                        name: row["name"].as_str().unwrap_or_default().into(),
+                        ..ModelInfo::new(format!("{provider}/{id}"))
+                    });
+                }
+                continue;
+            }
+            ListFormat::Lines => (line.trim(), ""),
+            ListFormat::Tsv => line.split_once('\t').map_or((line.trim(), ""), |(id, name)| (id.trim(), name.trim())),
+        };
+        if id.ends_with(':') {
+            continue;
+        }
+        add(ModelInfo { name: name.into(), ..ModelInfo::new(id) });
+    }
+    models
 }
 
 /// 运行一次就退出的命令。
@@ -550,6 +649,7 @@ impl Manifest {
             minimum_version: None,
             install: Install::default(),
             account: None,
+            models: None,
             added_in_settings: false,
             start: StartSpec::default(),
             permissions: PermissionsSpec::default(),
@@ -675,6 +775,18 @@ impl Manifest {
             };
             ensure!(inside(&trust.file), "trust file must be a path inside the home directory");
             ensure!(trust.env_file.as_deref().is_none_or(inside), "trust env_file must be a relative path");
+        }
+        if let Some(models) = &self.models {
+            ensure!(models.list_stdin.is_none() || !models.list.is_empty(), "models.list_stdin requires list");
+            if let Some(method) = &models.acp_list {
+                ensure!(
+                    self.chat.as_ref().is_some_and(|c| c.protocol == "acp")
+                        && !method.trim().is_empty()
+                        && models.list.is_empty(),
+                    "models.acp_list requires ACP and no list command"
+                );
+            }
+            ensure!(models.args.iter().any(|a| a.contains(MODEL)), "models.args must contain {MODEL}");
         }
         if let Some(chat) = &self.chat {
             ensure!(CHAT_PROTOCOLS.contains(&chat.protocol.as_str()), "unknown chat protocol {:?}", chat.protocol);

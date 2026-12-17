@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use duolo_core::models::ModelInfo;
 use serde_json::{json, Value};
 
 use crate::conversation::{tool_name, Conversation};
@@ -126,17 +127,29 @@ impl Driver for Acp {
     }
 
     fn open(&self, link: &Link, spec: &Spec) -> Result<(), Failure> {
-        let init = json!({
-            "protocolVersion": 1,
-            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-            "clientInfo": {"name": "duolo", "version": env!("CARGO_PKG_VERSION")},
-        });
-        let reply = wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
+        let reply = Self::initialize(link)?;
         *self.logins.lock().unwrap_or_else(|p| p.into_inner()) = logins(&reply["authMethods"], spec);
         if let Some(method) = &spec.authenticate {
             self.authenticate(link, method)?;
         }
         self.open_session(link, spec, &reply["agentCapabilities"]).inspect_err(|failure| self.refused(link, failure))
+    }
+
+    fn list_models(&self, link: &Link, spec: &Spec) -> Result<Vec<ModelInfo>, Failure> {
+        let Some(method) = &spec.acp_model_list else { return Ok(Vec::new()) };
+        let init = Self::initialize(link)?;
+        let models = session_models(&json!({"models": init["_meta"]["modelState"]}));
+        if !models.is_empty() {
+            return Ok(models);
+        }
+        let reply = wait(&link.rpc.request(method, json!({})), Some(SETUP_TIMEOUT))?;
+        // Extensions return either a model state or a list of select options.
+        if reply["models"].is_array() {
+            return Ok(session_models(&json!({"configOptions": [{
+                "category": "model", "type": "select", "options": reply["models"]
+            }]})));
+        }
+        Ok(session_models(&json!({"models": reply})))
     }
 
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
@@ -171,6 +184,15 @@ impl Driver for Acp {
 }
 
 impl Acp {
+    fn initialize(link: &Link) -> Result<Value, Failure> {
+        let init = json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+            "clientInfo": {"name": "duolo", "version": env!("CARGO_PKG_VERSION")},
+        });
+        wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))
+    }
+
     /// Picks the earlier session up, or opens a new one.
     fn open_session(&self, link: &Link, spec: &Spec, caps: &Value) -> Result<(), Failure> {
         self.images.store(caps["promptCapabilities"]["image"].as_bool() == Some(true), Ordering::Relaxed);
@@ -192,9 +214,9 @@ impl Acp {
             let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT));
             link.end_history(loaded.is_ok());
             match loaded {
-                Ok(_) => {
+                Ok(loaded) => {
                     link.set_session(id);
-                    return Ok(());
+                    return pick_model(link, spec, id, &loaded, false);
                 }
                 // Signing in comes first: the session is picked up after.
                 Err(failure) if wants_login(&failure) => return Err(failure),
@@ -206,9 +228,9 @@ impl Acp {
         if let Some(id) = earlier.as_deref().filter(|_| resumes) {
             let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
             match wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)) {
-                Ok(_) => {
+                Ok(resumed) => {
                     link.set_session(id);
-                    return Ok(());
+                    return pick_model(link, spec, id, &resumed, false);
                 }
                 Err(failure) if wants_login(&failure) => return Err(failure),
                 Err(_) => {}
@@ -223,9 +245,79 @@ impl Acp {
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no sessionId".into() }))?;
         link.set_session(id);
+        pick_model(link, spec, id, &created, true)?;
         link.first_prompt(spec);
         Ok(())
     }
+}
+
+/// The models a session offers, as the reply opening it lists them: the session's `models` (the ids some agents also
+/// take in the terminal, as Antigravity), or else its `configOptions` of the model category.
+fn session_models(session: &Value) -> Vec<ModelInfo> {
+    let info = |id: &Value, name: &Value, description: &Value, current: &Value| {
+        Some(ModelInfo {
+            id: id.as_str()?.to_string(),
+            name: name.as_str().unwrap_or_default().to_string(),
+            description: description.as_str().unwrap_or_default().to_string(),
+            default: !current.is_null() && id == current,
+            hidden: false,
+        })
+    };
+    let models = &session["models"];
+    let available = models["availableModels"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if !available.is_empty() {
+        let current = &models["currentModelId"];
+        return available.iter().filter_map(|m| info(&m["modelId"], &m["name"], &m["description"], current)).collect();
+    }
+    let Some(option) = model_option(session) else { return Vec::new() };
+    let current = &option["currentValue"];
+    select_options(option).filter_map(|o| info(&o["value"], &o["name"], &o["description"], current)).collect()
+}
+
+/// The session's config option choosing the model.
+fn model_option(session: &Value) -> Option<&Value> {
+    let options = session["configOptions"].as_array()?;
+    options.iter().find(|o| o["category"] == "model" && o["type"] == "select")
+}
+
+/// A select option's values, also those in groups.
+fn select_options(option: &Value) -> impl Iterator<Item = &Value> {
+    let options = option["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+    options.iter().flat_map(|o| match o["options"].as_array() {
+        Some(group) => group.iter().collect::<Vec<_>>(),
+        None => vec![o],
+    })
+}
+
+/// Lists the models the session offers, then sets the one asked for: as a config option where it is one, or as the
+/// session's model. A rejected choice leaves it on its own. A session picked up again (`created`
+/// false) whose reply lists no models says nothing of them: it may still be on the one set when it was made.
+fn pick_model(link: &Link, spec: &Spec, session: &str, reply: &Value, created: bool) -> Result<(), Failure> {
+    let offered = session_models(reply);
+    if offered.is_empty() && !created {
+        return Ok(());
+    }
+    link.models(offered);
+    let Some(model) = &spec.model else { return Ok(()) };
+    // Prefer the setting that advertised this id. An incomplete picker can still accept a custom id.
+    let listed = reply["models"]["availableModels"]
+        .as_array()
+        .is_some_and(|list| list.iter().any(|m| m["modelId"] == model.as_str()));
+    let option = model_option(reply).filter(|o| !listed || select_options(o).any(|v| v["value"] == model.as_str()));
+    let request = match option {
+        Some(option) => link.rpc.request(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": option["id"], "value": model}),
+        ),
+        None => link.rpc.request("session/set_model", json!({"sessionId": session, "modelId": model})),
+    };
+    match wait(&request, Some(SETUP_TIMEOUT)) {
+        Err(reason) if wants_login(&reason) => return Err(reason),
+        Err(Failure::Rejected(_)) => link.model_refused(model),
+        Err(reason) => return Err(reason),
+        Ok(_) => {}
+    }
+    Ok(())
 }
 
 /// What the user says. Agents that don't take images get their paths, to open the files themselves.

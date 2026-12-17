@@ -74,3 +74,8 @@ registry = "kimi-code"
 args = ["acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }
+
+# Choosing the model a task runs on (docs/agents.md). Listed only by a chat session (ACP `configOptions`); those ids go to `--model` too.
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]

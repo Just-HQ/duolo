@@ -53,6 +53,8 @@ export interface DraftImage {
 }
 
 interface DropOptions {
+  /** A hidden composer still owns its images but takes no drops. */
+  hidden?: boolean;
   /** The pane whose drops come here; without one, only while it is the only input taking images. */
   zone?: RefObject<Element | null>;
   modal?: boolean;
@@ -107,6 +109,7 @@ export function useImageDraft(onError: (err: unknown) => void, drop: DropOptions
   const enabled = useRef(drop.enabled ?? true);
   enabled.current = drop.enabled ?? true;
   useEffect(() => {
+    if (drop.hidden) return;
     const target: DropTarget = {
       zone: () => zone?.current ?? null,
       take: (paths) => addPathsRef.current(paths),
@@ -118,16 +121,17 @@ export function useImageDraft(onError: (err: unknown) => void, drop: DropOptions
       const at = dropTargets.indexOf(target);
       if (at >= 0) dropTargets.splice(at, 1);
     };
-  }, [zone, modal]);
+  }, [zone, modal, drop.hidden]);
 
   // Images never sent are deleted when the input goes away.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode runs setup again after its initial cleanup.
+    alive.current = true;
+    return () => {
       alive.current = false;
       for (const d of latest.current) if (d.image) api.discardImage(d.image.id);
-    },
-    [],
-  );
+    };
+  }, []);
 
   return {
     images,

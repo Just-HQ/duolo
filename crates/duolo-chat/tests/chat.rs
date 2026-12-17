@@ -41,6 +41,11 @@ fn until(chat: &mut Chat, what: &str, mut done: impl FnMut(&mut Chat, &[Update])
     }
 }
 
+/// The updates but the models it offers (said as a session opens, by recordings that have them).
+fn without_models(updates: Vec<Update>) -> Vec<Update> {
+    updates.into_iter().filter(|u| !matches!(u, Update::Models(_))).collect()
+}
+
 /// Messages sent while it is busy wait in the chat; another process can take them back, each once.
 #[test]
 fn messages_waiting_for_the_turn_can_be_taken_back() {
@@ -127,6 +132,7 @@ fn earlier_session_is_loaded_with_its_history() {
         Spec { session: Some("ses_1".into()), prompt: Some("unused".into()), ..Spec::default() },
     );
     let updates = until(&mut c, "the history", |c, u| c.status() == Status::Idle && u.len() >= 2);
+    let updates = without_models(updates);
     let Update::History(history) = &updates[0] else { panic!("{updates:?}") };
     assert_eq!(history.len(), 4, "{history:?}");
     assert!(matches!(&history[0], Entry::User(text) if text.starts_with("Create a file hello.txt")));
@@ -138,6 +144,7 @@ fn earlier_session_is_loaded_with_its_history() {
 fn opencode_turn_matches_the_recording() {
     let mut c = chat("opencode-1.19.6.txt", Spec { prompt: Some("Create a file".into()), ..Spec::default() });
     let updates = until(&mut c, "the turn", |c, u| c.status() == Status::Idle && u.len() >= 5);
+    let updates = without_models(updates);
     assert_eq!(updates[0], Update::Session("ses_def92169effeTIBq4PNH9LCzj9".into()));
     assert_eq!(updates[4], Update::Entry(Entry::Agent("`ls` lists `hello.txt` and `README.md`.".into())));
 }
@@ -696,10 +703,12 @@ fn real_agent(agent: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("README.md"), "# Demo\n").unwrap();
     let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
-    let launch = registry.get(&AgentKind(agent.into())).unwrap().chat().unwrap();
+    let plugin = registry.get(&AgentKind(agent.into())).unwrap();
+    let launch = plugin.chat().unwrap();
     let real = |session: Option<String>, prompt: Option<&str>| {
         Chat::spawn(Spec {
             protocol: Protocol::from_name(&launch.protocol).unwrap(),
+            acp_model_list: plugin.acp_model_list().map(String::from),
             program: launch.program.clone(),
             args: launch.args.clone(),
             resume_session_args: launch.resume_session_args.clone(),
@@ -846,9 +855,11 @@ fn real_full_access(agent: &str) {
     let dir = std::env::temp_dir().join(format!("duolo-chat-full-{agent}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
-    let launch = registry.get(&AgentKind(agent.into())).unwrap().chat().unwrap();
+    let plugin = registry.get(&AgentKind(agent.into())).unwrap();
+    let launch = plugin.chat().unwrap();
     let mut c = Chat::spawn(Spec {
         protocol: Protocol::from_name(&launch.protocol).unwrap(),
+        acp_model_list: plugin.acp_model_list().map(String::from),
         program: launch.program.clone(),
         args: launch.args.clone(),
         env: launch.env.clone(),
@@ -874,4 +885,177 @@ fn real_full_access(agent: &str) {
 #[ignore = "needs gemini signed in or with an API key"]
 fn real_gemini() {
     real_agent("gemini");
+}
+
+/// The models a chat offers, as it lists them when it opens.
+fn models_of(updates: &[Update]) -> Vec<(String, bool)> {
+    let listed = updates.iter().find_map(|u| match u {
+        Update::Models(models) => Some(models.clone()),
+        _ => None,
+    });
+    listed.unwrap_or_default().into_iter().map(|m| (m.id, m.default)).collect()
+}
+
+fn refused(updates: &[Update]) -> Vec<&str> {
+    updates
+        .iter()
+        .filter_map(|u| match u {
+            Update::ModelRefused(model) => Some(model.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn claude_lists_its_models_and_refuses_one_it_does_not_have() {
+    let spec = Spec { protocol: Protocol::Claude, model: Some("nope".into()), ..Spec::default() };
+    let mut c = chat("models-claude.txt", spec);
+    let updates = until(&mut c, "the refusal", |_, u| !refused(u).is_empty());
+    // Its own "default" entry is left out: the one it stands for is marked.
+    assert_eq!(models_of(&updates), [("opus".into(), true), ("haiku".into(), false)]);
+    assert_eq!(refused(&updates), ["nope"]);
+    c.stop();
+}
+
+#[test]
+fn codex_is_given_only_a_model_it_lists() {
+    let spec = |model: &str| Spec { protocol: Protocol::Codex, model: Some(model.into()), ..Spec::default() };
+    let mut c = chat("models-codex.txt", spec("gpt-b"));
+    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    assert_eq!(models_of(&updates), [("gpt-a".into(), true), ("gpt-b".into(), false), ("gpt-old".into(), false)]);
+    assert!(updates
+        .iter()
+        .any(|u| matches!(u, Update::Models(list) if list.iter().any(|m| m.id == "gpt-old" && m.hidden))));
+    assert!(refused(&updates).is_empty());
+    c.stop();
+    // A hidden id is still valid when supplied directly.
+    let mut c = chat("models-codex.txt", spec("gpt-old"));
+    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    assert!(refused(&updates).is_empty());
+    c.stop();
+    // It would take any: one it doesn't list is not asked for.
+    let mut c = chat("models-codex.txt", spec("gpt-9"));
+    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    assert_eq!(refused(&updates), ["gpt-9"]);
+    c.stop();
+    for (fixture, allow_unlisted_model) in [("models-codex-partial.txt", false), ("models-codex.txt", true)] {
+        let mut c = chat(fixture, Spec { allow_unlisted_model, ..spec("custom") });
+        let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+        assert!(refused(&updates).is_empty());
+        c.stop();
+    }
+    // A version that lists none: asked for as it is.
+    let mut c = chat("models-codex-unlisted.txt", spec("gpt-9"));
+    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    assert!(models_of(&updates).is_empty());
+    assert!(refused(&updates).is_empty());
+    c.stop();
+}
+
+#[test]
+fn acp_sets_the_model_by_its_config_option_or_as_the_session_model() {
+    let spec = |model: &str| Spec { model: Some(model.into()), ..Spec::default() };
+    // In groups too; refused by the agent: left on its own.
+    let mut c = chat("models-acp.txt", spec("openai/gpt"));
+    let updates = until(&mut c, "the refusal", |_, u| !refused(u).is_empty());
+    assert_eq!(
+        models_of(&updates),
+        [("anthropic/opus".into(), true), ("anthropic/haiku".into(), false), ("openai/gpt".into(), false)]
+    );
+    assert_eq!(refused(&updates), ["openai/gpt"]);
+    c.stop();
+    // A custom id is tried too. The agent rejects it.
+    let mut c = chat("models-acp.txt", spec("gemini/pro"));
+    assert_eq!(refused(&until(&mut c, "the refusal", |_, u| !refused(u).is_empty())), ["gemini/pro"]);
+    c.stop();
+    // The session's `models`: set as the session model, and taken.
+    let mut c = chat("models-acp-models.txt", spec("haiku"));
+    let updates = until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    assert_eq!(models_of(&updates), [("fable-5".into(), true), ("haiku".into(), false)]);
+    assert!(refused(&updates).is_empty());
+    c.stop();
+}
+
+/// A session picked up again whose reply says nothing of models may be on the one set when it was made.
+#[test]
+fn acp_says_nothing_of_the_model_on_a_session_picked_up_without_models() {
+    let spec = Spec { session: Some("s-1".into()), model: Some("haiku".into()), ..Spec::default() };
+    let mut c = chat("load-fails-resume-works.txt", spec);
+    let updates = until(&mut c, "the session", |c, u| c.status() == Status::Idle && !u.is_empty());
+    assert_eq!(updates, [Update::Session("s-1".into())]);
+    c.stop();
+}
+
+#[test]
+fn models_are_listed_from_the_handshake_alone() {
+    let fixture = |name: &str| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+    let spec = |protocol, name: &str| Spec {
+        protocol,
+        program: std::env::current_exe().unwrap().display().to_string(),
+        args: vec!["fake_agent".into(), "--exact".into(), "--nocapture".into(), "--test-threads=1".into()],
+        env: vec![(FIXTURE_ENV.into(), fixture(name).display().to_string())],
+        cwd: Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf(),
+        ..Spec::default()
+    };
+    let ids = |models: Vec<duolo_core::models::ModelInfo>| models.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    let timeout = Duration::from_secs(60);
+    assert_eq!(
+        ids(Chat::list_models(spec(Protocol::Claude, "models-claude.txt"), timeout).unwrap()),
+        ["opus", "haiku"]
+    );
+    assert_eq!(
+        ids(Chat::list_models(spec(Protocol::Codex, "models-codex.txt"), timeout).unwrap()),
+        ["gpt-a", "gpt-b", "gpt-old"]
+    );
+    // A declared extension may supply models at initialization or via a session-free request.
+    let acp = |fixture| Spec { acp_model_list: Some("demo/list_models".into()), ..spec(Protocol::Acp, fixture) };
+    let init = Chat::list_models(acp("models-acp-init.txt"), timeout).unwrap();
+    assert!(init[0].default);
+    assert_eq!(ids(init), ["m"]);
+    assert_eq!(ids(Chat::list_models(acp("models-acp-list.txt"), timeout).unwrap()), ["m", "n"]);
+    // Without an extension, no probe session is started.
+    assert!(Chat::list_models(spec(Protocol::Acp, "models-acp.txt"), timeout).unwrap().is_empty());
+}
+
+/// The real agent's handshake lists its models; `cargo test -p duolo-chat --test chat real_models -- --ignored`.
+fn real_models(agent: &str) -> Vec<duolo_core::models::ModelInfo> {
+    let dir = std::env::temp_dir().join(format!("duolo-models-{agent}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
+    let plugin = registry.get(&AgentKind(agent.into())).unwrap();
+    let launch = plugin.chat().unwrap();
+    let spec = Spec {
+        protocol: Protocol::from_name(&launch.protocol).unwrap(),
+        acp_model_list: plugin.acp_model_list().map(String::from),
+        program: launch.program,
+        args: launch.args,
+        env: launch.env,
+        env_remove: registry.env_remove(),
+        cwd: dir.clone(),
+        ..Spec::default()
+    };
+    let models = Chat::list_models(spec, Duration::from_secs(30)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!models.is_empty(), "{agent} listed no models");
+    models
+}
+
+#[test]
+#[ignore = "needs a logged-in claude"]
+fn real_models_claude() {
+    let models = real_models("claude");
+    eprintln!("{models:#?}");
+    assert!(models.iter().any(|m| m.default), "the default is marked");
+}
+
+#[test]
+#[ignore = "needs a logged-in codex"]
+fn real_models_codex() {
+    eprintln!("{:#?}", real_models("codex"));
+}
+
+#[test]
+#[ignore = "requires the installed agent"]
+fn real_models_grok() {
+    real_models("grok");
 }

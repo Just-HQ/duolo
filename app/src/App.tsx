@@ -22,7 +22,7 @@ import { rememberPluginNames } from "./lib/pluginNames";
 import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
-import { AddProjectDialog } from "./components/AddProject";
+import { AddProject } from "./components/AddProject";
 import { agentOptions, noAgentInstalled, type AgentChoice, type AgentOption } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type SearchCommand } from "./components/Sidebar";
@@ -39,6 +39,7 @@ import { AutomationsPage } from "./components/AutomationsPage";
 import { TokenPage } from "./components/TokenPage";
 import { useAccountPlugins } from "./lib/accountPlugins";
 import { Notice } from "./components/Notice";
+import { openTaskPanel, reusableTask, selectAddedProject, type TaskPanelState } from "./lib/newTaskDraft";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
 import { PaneDragGhost } from "./components/PaneDragGhost";
@@ -152,8 +153,9 @@ export function App() {
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);
-  /** 新建任务面板（⌘N）和它预选的项目。 */
-  const [panel, setPanel] = useState<{ project: string | null } | null>(null);
+  // Keep the composer mounted between visits. Only a successful submission consumes its draft.
+  const nextPanelKey = useRef(0);
+  const [panel, setPanel] = useState<TaskPanelState | null>(null);
   /** 正在把文件夹拖进窗口。 */
   const [dragging, setDragging] = useState(false);
   /** ⌘K：每次加一，侧边栏把焦点放到搜索框。 */
@@ -328,25 +330,12 @@ export function App() {
     return (here !== s?.botProject ? here : undefined) ?? userProjects(s)[0]?.id ?? null;
   }, [view]);
 
-  /**
-   * 新建任务并打开它的命令行。没写需求、也没换基准分支和分支名时，同一个仓库里已有的空白任务直接复用。
-   * 写了需求时，Agent 启动后直接开始做。
-   */
+  /** Reuse a blank task only when there is no request or launch override to apply. */
   const createTask = useCallback(
     async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
-      // Windows 上 git 给的路径用 /，其他的用 \\，统一了再比。
-      const norm = (path?: string) => path?.replace(/\\/g, "/");
-      const sameRepo = (repo: string) => !opts.repo || norm(opts.repo) === norm(repo ? `${p?.root}/${repo}` : p?.root);
-      const blank = p?.tasks.find(
-        (t) =>
-          t.untitled &&
-          sameRepo(t.repo) &&
-          (!opts.writer || writerOf(t)?.kind === opts.writer) &&
-          (!opts.surface || writerOf(t)?.surface === opts.surface),
-      );
-      setPanel(null);
-      if (!prompt && !opts.images?.length && !opts.base && !opts.branch && blank) {
+      const blank = reusableTask(p, prompt, opts);
+      if (blank) {
         openTask(blank.id);
         return true;
       }
@@ -374,8 +363,10 @@ export function App() {
   /** ⌘N：打开新建任务面板。 */
   const newTask = useCallback(
     (project?: string) => {
-      if (!userProjects(snapRef.current).length) return;
-      setPanel({ project: project ?? currentProject() });
+      const projects = userProjects(snapRef.current);
+      const fallback = currentProject();
+      const key = ++nextPanelKey.current;
+      setPanel((previous) => openTaskPanel(previous, projects, project, fallback, key));
     },
     [currentProject],
   );
@@ -402,9 +393,9 @@ export function App() {
       const latest = [...tasks].sort((a, b) => b.createdAt - a.createdAt)[0];
       if (known.includes(id) && latest) openTask(latest.id);
       else if (known.length === 0 || known.includes(id)) void createTask(id, "");
-      else setPanel({ project: id });
+      else newTask(id);
     },
-    [createTask, openTask],
+    [createTask, openTask, newTask],
   );
   const knownProjects = () => snapRef.current?.projects.map((p) => p.id) ?? [];
 
@@ -417,9 +408,14 @@ export function App() {
     },
     [adder, projectAdded],
   );
-  /** "添加项目"弹窗（侧边栏顶部的按钮、⌘O）。打开时记下已有的项目，添加后据此决定下一步。 */
-  const [addingProject, setAddingProject] = useState<string[] | null>(null);
-  const openAddProject = useCallback(() => setAddingProject(knownProjects()), []);
+  // Remember which draft opened Add Project. A late clone must never replace a newer draft.
+  const [addingProject, setAddingProject] = useState<{ known: string[]; draft?: number } | null>(null);
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
+  const openAddProject = useCallback(() => {
+    const opening = { known: knownProjects(), draft: panel?.visible ? panel.key : undefined };
+    setAddingProject((current) => current ?? opening);
+  }, [panel]);
 
   // ---- 启动 ----
 
@@ -1002,7 +998,7 @@ export function App() {
     };
   }, []);
 
-  const addDialogProjects = addingProject ?? (adder.wslOffer ? knownProjects() : null);
+  const addDialogProjects = addingProject?.known ?? (adder.wslOffer ? knownProjects() : null);
   return (
     <div className="app">
       <Sidebar
@@ -1168,6 +1164,9 @@ export function App() {
       )}
       {panel && snap && (
         <NewTaskPanel
+          key={panel.key}
+          visible={panel.visible}
+          onProjectChange={(project, root) => setPanel({ ...panel, project, root })}
           snap={snap}
           project={panel.project}
           voice={voice}
@@ -1175,25 +1174,36 @@ export function App() {
           env={env}
           defaults={agentDefaults}
           onRefreshEnv={refreshEnv}
-          onCreate={createTask}
+          onCreate={async (project, prompt, opts) => {
+            const created = await createTask(project, prompt, opts);
+            if (created) setPanel((current) => current?.key === panel.key ? null : current);
+            return created;
+          }}
           onAddProject={openAddProject}
           onError={fail}
-          onClose={() => setPanel(null)}
+          onClose={() => setPanel({ ...panel, visible: false })}
         />
       )}
-      {addDialogProjects && (
-        <AddProjectDialog
-          adder={adder}
-          onAdded={(id) => {
-            setAddingProject(null);
+      <AddProject
+        adder={adder}
+        visible={addDialogProjects !== null}
+        onAdded={(id) => {
+          // A background clone has refreshed the list. Do not redirect a user who moved on while it was hidden.
+          if (viewRef.current !== view || panelRef.current !== panel) return;
+          setAddingProject(null);
+          const draft = addingProject?.draft;
+          if (draft != null) {
+            const next = userProjects(snapRef.current).find((p) => p.id === id);
+            if (next) setPanel((current) => selectAddedProject(current, draft, next));
+          } else if (addDialogProjects) {
             projectAdded(id, addDialogProjects);
-          }}
-          onClose={() => {
-            adder.dismissWslOffer();
-            setAddingProject(null);
-          }}
-        />
-      )}
+          }
+        }}
+        onClose={() => {
+          adder.dismissWslOffer();
+          setAddingProject(null);
+        }}
+      />
       <PaneDragGhost />
       {handoffTask && (
         <HandoffDialog

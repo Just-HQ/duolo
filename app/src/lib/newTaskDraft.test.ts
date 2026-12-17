@@ -1,0 +1,40 @@
+import { expect, it } from "vitest";
+import type { Project, Task } from "./api";
+import { openTaskPanel, reusableTask, selectAddedProject } from "./newTaskDraft";
+
+it("only reuses a blank task if neither side has launch overrides", () => {
+  const blank = {
+    untitled: true, repo: "repo", permission: null, account: null,
+    agents: [{ role: "writer", kind: "demo", surface: "chat" }],
+  } as Task;
+  const project = { root: "/work", tasks: [blank] } as Project;
+  const opts = { repo: "/work/repo", writer: "demo", surface: "chat" } as const;
+  expect(reusableTask(project, "", opts)).toBe(blank);
+  expect(reusableTask(project, "", { ...opts, surface: "terminal" })).toBeUndefined();
+  for (const override of [{ model: "custom" }, { account: "" }, { account: "second" }, { permission: "full" }] as const) {
+    expect(reusableTask(project, "", { ...opts, ...override })).toBeUndefined();
+    const pinned = { ...blank, ...override };
+    expect(reusableTask({ ...project, tasks: [pinned] }, "", opts)).toBeUndefined();
+    expect(reusableTask({ ...project, tasks: [pinned, blank] }, "", opts)).toBe(blank);
+  }
+});
+
+it("selects the new project without remounting or redirecting a later draft", () => {
+  const original = { project: "a", root: "/work/a", visible: true, key: 1 };
+  const next: Project = { id: "b", name: "b", root: "/work/b", tasks: [], setup: null };
+  expect(selectAddedProject(original, 1, next)).toEqual({ ...original, project: "b", root: "/work/b" });
+  const later = { ...original, key: 2 };
+  const hidden = { ...original, visible: false };
+  expect(selectAddedProject(later, 1, next)).toBe(later);
+  expect(selectAddedProject(hidden, 1, next)).toBe(hidden);
+  expect(selectAddedProject(null, 1, next)).toBeNull();
+});
+
+it("preserves the draft on a project switch but not after the original folder was replaced", () => {
+  const a: Project = { id: "a", name: "a", root: "/work/a", tasks: [], setup: null };
+  const b: Project = { id: "b", name: "b", root: "/work/b", tasks: [], setup: null };
+  const hidden = { project: a.id, root: a.root, visible: false, key: 1 };
+  expect(openTaskPanel(hidden, [a, b], undefined, b.id, 2)).toEqual({ ...hidden, visible: true });
+  expect(openTaskPanel(hidden, [a, b], b.id, null, 2)).toEqual({ project: b.id, root: b.root, visible: true, key: 1 });
+  expect(openTaskPanel(hidden, [{ ...a, root: "/other/a" }], a.id, null, 2)?.key).toBe(2);
+});

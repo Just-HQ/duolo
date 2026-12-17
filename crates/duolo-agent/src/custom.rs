@@ -250,6 +250,7 @@ mod tests {
             instructions: None,
             permission: duolo_core::Permission::Full,
             args: &[],
+            model: None,
         })
     }
 

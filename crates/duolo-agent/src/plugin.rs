@@ -45,6 +45,8 @@ pub struct Start<'a> {
     pub permission: Permission,
     /// 用户在设置里给这种 Agent 多带的参数。
     pub args: &'a [String],
+    /// The model a writer runs on (`[models].args`); None: its own default.
+    pub model: Option<&'a str>,
 }
 
 /// 启动它的命令。
@@ -461,6 +463,10 @@ impl Plugin {
         if start.role == AgentRole::Reviewer {
             args.extend(spec.review_args.iter().cloned());
         }
+        // The user's own arguments that pick a model win, as with the permission.
+        if let Some(model) = start.model.filter(|_| start.role == AgentRole::Writer && !self.sets_model(start.args)) {
+            args.extend(self.model_args(model));
+        }
         // 批处理文件经过 cmd.exe，带不了长句子，不带。
         if let Some(text) = start.instructions.filter(|_| !batch) {
             args.extend(self.instructions_args(text));
@@ -554,6 +560,60 @@ impl Plugin {
             .filter(|a| a.starts_with('-'))
             .collect();
         args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
+    }
+
+    /// It can be started on a chosen model in the terminal (`[models]`).
+    pub fn picks_model(&self) -> bool {
+        self.manifest.models.is_some()
+    }
+
+    /// The arguments starting it on `model` in the terminal; empty when it can't pick one there.
+    pub fn model_args(&self, model: &str) -> Vec<String> {
+        let args = self.manifest.models.iter().flat_map(|m| &m.args);
+        args.map(|a| a.replace(crate::manifest::MODEL, model)).collect()
+    }
+
+    /// The user's own arguments already pick a model (`[models].args` or `flags`).
+    pub fn sets_model(&self, args: &[String]) -> bool {
+        let Some(spec) = &self.manifest.models else { return false };
+        let known: Vec<&str> =
+            spec.args.iter().chain(&spec.flags).map(String::as_str).filter(|a| a.starts_with('-')).collect();
+        args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
+    }
+
+    /// The ids its chat protocol reports can be passed in the terminal too (`[models].chat_ids`). An agent without
+    /// `[models]` has no terminal use for them.
+    pub fn chat_model_ids(&self) -> bool {
+        self.manifest.models.as_ref().is_some_and(|m| m.chat_ids.unwrap_or(true))
+    }
+
+    /// The command listing its models (`[models].list`), with its start environment; None when it has none.
+    pub fn model_list(&self) -> Option<OneShot> {
+        let args = &self.manifest.models.as_ref()?.list;
+        (!args.is_empty()).then(|| OneShot {
+            argv: std::iter::once(self.command().to_string()).chain(args.iter().cloned()).collect(),
+            env: self.start_env(),
+            ..Default::default()
+        })
+    }
+
+    pub fn model_list_input(&self) -> Option<&str> {
+        self.manifest.models.as_ref()?.list_stdin.as_deref()
+    }
+
+    pub fn acp_model_list(&self) -> Option<&str> {
+        self.manifest.models.as_ref()?.acp_list.as_deref()
+    }
+
+    /// A provider configured by the user may serve models absent from the built-in catalog.
+    pub fn strict_models(&self, account: &Account) -> bool {
+        self.manifest.models.as_ref().is_some_and(|m| m.strict) && !self.uses_own_provider(account)
+    }
+
+    /// The models in what [`Plugin::model_list`] printed.
+    pub fn parse_models(&self, output: &str) -> Vec<duolo_core::models::ModelInfo> {
+        let format = self.manifest.models.as_ref().map(|m| m.format).unwrap_or_default();
+        crate::manifest::parse_models(format, output)
     }
 
     /// Prefer direct HTTP for agents that declare it. Older declarations keep their stdio bridge.
@@ -970,6 +1030,68 @@ mod tests {
         assert_eq!(p.launch(start(AgentRole::Reviewer, Permission::Full, &approve)).args, ["--plan", "--", "fix it"]);
     }
 
+    #[test]
+    fn a_chosen_model_starts_the_writer_unless_its_own_arguments_pick_one() {
+        let p = plugin("prompt = \"argument\"\n[models]\nargs = [\"--model\", \"{model}\"]\nflags = [\"-m\"]");
+        let start = |role, args, resume| Start { role, args, resume, model: Some("opus"), ..write("fix it") };
+        assert_eq!(p.launch(start(AgentRole::Writer, &[], false)).args, ["--model", "opus", "fix it"]);
+        // Picked up again on the same model: the agent may not keep it with the session.
+        assert_eq!(p.launch(start(AgentRole::Writer, &[], true)).args, ["--model", "opus"]);
+        // The user's own arguments that pick one win, also by an alias or as `--x=y`.
+        let own = ["-m".to_string(), "haiku".to_string()];
+        assert_eq!(p.launch(start(AgentRole::Writer, &own, false)).args, ["-m", "haiku", "fix it"]);
+        let own = ["--model=haiku".to_string()];
+        assert_eq!(p.launch(start(AgentRole::Writer, &own, false)).args, ["--model=haiku", "fix it"]);
+        // Only the writer: a reviewer runs on its own.
+        assert_eq!(p.launch(start(AgentRole::Reviewer, &[], false)).args, ["fix it"]);
+        // An agent that can't be given one in the terminal is started without it.
+        assert_eq!(plugin("prompt = \"argument\"").launch(start(AgentRole::Writer, &[], false)).args, ["fix it"]);
+    }
+
+    #[test]
+    fn structured_listings_keep_the_launch_id_and_ignore_unrelated_rows() {
+        use crate::manifest::{parse_models, ListFormat};
+        let kiro = parse_models(
+            ListFormat::Kiro,
+            r#"{"default_model":"auto","models":[{"model_id":"auto","description":"Automatic"},{"model_id":"auto"},{}]}"#,
+        );
+        assert_eq!(kiro.len(), 1);
+        assert!(kiro[0].default);
+        assert_eq!(kiro[0].description, "Automatic");
+        let pi = parse_models(
+            ListFormat::Pi,
+            r#"starting up
+{"type":"event","data":{"models":[{"provider":"x","id":"no"}]}}
+{"command":"get_available_models","success":true,"data":{"models":[{"id":"a","name":"Alpha","provider":"one"},{"id":"a","provider":"two"},{"id":"b"}]}}"#,
+        );
+        assert_eq!(pi.len(), 2);
+        assert_eq!(pi[0].id, "one/a");
+        assert_eq!(pi[0].name, "Alpha");
+        assert_eq!(pi[1].id, "two/a");
+        assert!(parse_models(ListFormat::Kiro, "Sign in first").is_empty());
+    }
+
+    #[test]
+    fn model_lists_are_read_by_their_format() {
+        use crate::manifest::{parse_models, ListFormat};
+        let ids = |format, out| parse_models(format, out).into_iter().map(|m| (m.id, m.name)).collect::<Vec<_>>();
+        let lines = "anthropic/claude-opus\n\nopenai/gpt-6\nanthropic/claude-opus\nProviders:\nnot an id\n";
+        assert_eq!(
+            ids(ListFormat::Lines, lines),
+            [("anthropic/claude-opus".into(), String::new()), ("openai/gpt-6".into(), String::new())]
+        );
+        let tsv = "fable-5\tFable 5\r\nhaiku\tHaiku 5.5\n";
+        assert_eq!(
+            ids(ListFormat::Tsv, tsv),
+            [("fable-5".into(), "Fable 5".into()), ("haiku".into(), "Haiku 5.5".into())]
+        );
+        let manifest =
+            |models: &str| Manifest::parse(&format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n{models}"));
+        assert!(manifest("[models]\nargs = [\"--model\"]").is_err(), "args without {{model}}");
+        assert!(manifest("[models]\nargs = [\"--model\", \"{model}\"]\nlist = [\"models\"]\nformat = \"tsv\"").is_ok());
+        assert!(manifest("[models]\nargs = [\"--model\", \"{model}\"]\nformat = \"csv\"").is_err());
+    }
+
     /// A variable naming the trust file itself is followed, in both directions: the user's distrust there stays,
     /// and a new folder is trusted there (not in the default file the agent would not read).
     #[test]
@@ -1149,6 +1271,7 @@ mod tests {
             instructions: None,
             permission: Permission::Own,
             args: &[],
+            model: None,
         }
     }
 
@@ -1188,6 +1311,7 @@ mod tests {
             instructions: None,
             permission: Permission::Own,
             args: &[],
+            model: None,
         };
         assert_eq!(p.launch_as(start, false).args, ["--ro", "-c"]);
     }
@@ -1204,6 +1328,7 @@ mod tests {
             instructions: None,
             permission: Permission::Own,
             args: &[],
+            model: None,
         };
         assert_eq!(p.launch_as(start(Some("ab-12")), false).args, ["-r", "ab-12"]);
         assert_eq!(p.launch_as(start(None), false).args, ["-c"], "还不知道编号时恢复最近的");
@@ -1226,6 +1351,7 @@ mod tests {
             instructions: None,
             permission: Permission::Own,
             args: &[],
+            model: None,
         };
         assert_eq!(p.launch_as(start, false).args, ["--session-id", "u-1", "--", "- fix"]);
         assert!(p.assigns_session() && !plugin("").assigns_session());
@@ -1245,6 +1371,7 @@ mod tests {
             instructions: None,
             permission: Permission::Own,
             args: &[],
+            model: None,
         };
         assert_eq!(p.launch_as(start, false).args, ["-v", "--quiet"]);
         let changed = p.with(&AgentOverride { args: Some(vec!["--model".into(), "x".into()]), ..Default::default() });
@@ -1263,6 +1390,7 @@ mod tests {
             instructions: Some("use duolo"),
             permission: Permission::Own,
             args: &[],
+            model: None,
         };
         assert_eq!(p.launch_as(start, false).args, ["--append", "use duolo", "--", "go"]);
         assert!(!p.launch_as(start, true).args.contains(&"use duolo".to_string()), "批处理文件不带");
@@ -1292,6 +1420,7 @@ mod tests {
             instructions: None,
             permission: Permission::Own,
             args: &[],
+            model: None,
         };
         assert_eq!(p.launch_as(start, false).args, ["--settings", "/h/s.json", "go"]);
     }

@@ -183,6 +183,12 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resets_at: Option<u64>,
     },
+    /// Agent `agent` was started without the model chosen for the task (`model`): it isn't among the models the agent
+    /// offers, or the agent refused it. It runs on its own default.
+    ModelUnavailable {
+        agent: u32,
+        model: String,
+    },
     /// 换了审阅的 Agent（插件 id）。
     ReviewerChanged {
         reviewer: String,

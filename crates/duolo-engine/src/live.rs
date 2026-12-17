@@ -251,6 +251,9 @@ pub struct Digest {
     /// The last time an agent's account ran out and it went on with another ([`EventKind::AccountSwitched`]), since the
     /// writer last changed.
     pub switched: Option<Switched>,
+    /// The last time an agent was started without the model chosen for the task
+    /// ([`EventKind::ModelUnavailable`]), since the writer last changed: the event's number, the agent, the model.
+    pub model_unavailable: Option<(u64, u32, String)>,
 }
 
 /// An agent that went on with another account: the event's number, the agent, the accounts (tokens, see
@@ -333,9 +336,13 @@ impl Digest {
                     spoken: false,
                 });
             }
+            EventKind::ModelUnavailable { agent, model } => {
+                self.model_unavailable = Some((event.seq, *agent, model.clone()));
+            }
             EventKind::WriterChanged { .. } => {
                 self.fresh = None;
                 self.switched = None;
+                self.model_unavailable = None;
             }
             // A new conversation has nothing said in it yet (and no question of the bot's left to answer).
             EventKind::ConversationStarted => {

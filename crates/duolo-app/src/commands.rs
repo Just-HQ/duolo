@@ -144,10 +144,12 @@ pub async fn create_task(
     permission: Option<Permission>,
     images: Option<Vec<Image>>,
     account: Option<String>,
+    model: Option<String>,
 ) -> Res<u64> {
     blocking(app, move |state| {
         host::create_task(
             state, project, prompt, repo, base, branch, writer, reviewer, surface, issue, permission, images, account,
+            model,
         )
     })
     .await
@@ -1634,6 +1636,17 @@ pub fn choose_account(state: State<'_, AppState>, agent: String, id: String) -> 
 #[tauri::command]
 pub fn remove_account(state: State<'_, AppState>, agent: String, id: String) -> Res<()> {
     Ok(host::remove_account(&state.host, agent, id)?)
+}
+
+/// The models an agent offers with an account (the new-task panel's model menu); listing them again takes seconds.
+#[tauri::command]
+pub async fn agent_models(
+    app: AppHandle,
+    agent: String,
+    account: Option<String>,
+    refresh: String,
+) -> Res<view::ModelsView> {
+    blocking(app, move |state| host::agent_models(&state.host, agent, account, refresh)).await
 }
 
 /// Return the current account and cached quota immediately for the sidebar.

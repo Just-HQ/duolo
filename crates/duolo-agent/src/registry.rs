@@ -276,6 +276,7 @@ mod tests {
             instructions: None,
             permission: duolo_core::Permission::Own,
             args: &[],
+            model: None,
         };
         // 总是一个能打字的 shell，命令等它准备好再打进去。
         let launch = shell.launch(start(Some("pnpm dev")));

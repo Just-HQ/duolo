@@ -1,8 +1,47 @@
-// The request being written in the new-task panel, kept while the panel is closed (Esc, a click outside, a restart)
-// and while the task is being created, so it comes back if creating fails. One draft, for the project it was written
-// for: the text and the issue it was filled from (the rest of the panel has defaults). Kept on this computer (a
-// per-viewer convenience).
-import type { IssueDraft } from "./api";
+// Fallback for a fresh window. A temporary dismissal keeps the full form and its attachments mounted.
+// Only the latest text and its linked issue are written to local storage.
+import type { IssueDraft, NewTaskOptions, Project } from "./api";
+import { writerOf } from "./format";
+
+/** An empty prompt does not make a task with pinned launch settings interchangeable with a fresh one. */
+export function reusableTask(project: Project | undefined, prompt: string, opts: NewTaskOptions) {
+  if (!project || prompt || opts.images?.length || opts.issue || opts.base || opts.branch ||
+      opts.model || opts.account != null || opts.permission) return;
+  const norm = (path: string) => path.replace(/\\/g, "/");
+  return project.tasks.find((task) => {
+    if (!task.untitled || task.model || task.account != null || task.permission) return false;
+    const repo = task.repo ? `${project.root}/${task.repo}` : project.root;
+    const writer = writerOf(task);
+    return (!opts.repo || norm(opts.repo) === norm(repo)) &&
+      (!opts.writer || writer?.kind === opts.writer) &&
+      (!opts.surface || writer?.surface === opts.surface);
+  });
+}
+
+export interface TaskPanelState {
+  project: string;
+  root: string;
+  visible: boolean;
+  key: number;
+}
+
+/** The sidebar and Add Project change the destination of the same live draft. A reused project id
+ * with a different root must never inherit a draft from the old folder. */
+export function openTaskPanel(
+  panel: TaskPanelState | null, projects: Project[], requested: string | undefined, fallback: string | null, key: number,
+): TaskPanelState | null {
+  const valid = panel && projects.some((p) => p.id === panel.project && p.root === panel.root);
+  const id = requested ?? (valid ? panel.project : fallback);
+  const target = projects.find((p) => p.id === id);
+  if (!target) return panel;
+  return { project: target.id, root: target.root, visible: true, key: valid ? panel.key : key };
+}
+
+/** Apply a completed project addition only to the draft that requested it, preserving its React key. */
+export function selectAddedProject(panel: TaskPanelState | null, key: number, project: Project) {
+  if (!panel?.visible || panel.key !== key) return panel;
+  return { ...panel, project: project.id, root: project.root };
+}
 
 export interface NewTaskDraft {
   /** The project it's for (`newTaskDraftKey`). */

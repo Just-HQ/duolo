@@ -153,6 +153,17 @@ export interface Task {
   accountNote: AccountNote | null;
   /** The account chosen for this task's writer (`AgentAccount.id`): only it is used. null: the one chosen for the agent. */
   account: string | null;
+  /** A model explicitly selected for the task, even before its writer starts. */
+  model?: string;
+  /** The writer was last started without the model chosen for the task, on its own default: said at the top until closed. */
+  modelNote: ModelNote | null;
+}
+
+/** An agent (plugin id) started without the model chosen for its task; `seq`: the event, remembered when closed. */
+export interface ModelNote {
+  seq: number;
+  agent: string;
+  model: string;
 }
 
 /**
@@ -978,6 +989,36 @@ export interface AgentPlugin {
   custom: boolean;
   /** Runs only in chat mode: an ACP agent without a terminal interface. */
   chatOnly: boolean;
+  /** A model can be chosen for it in the terminal; in chat mode one always can. */
+  models: boolean;
+}
+
+/** A model an agent offers (`duolo_core::models::ModelInfo`). */
+export interface ModelInfo {
+  /** What the agent takes to pick it. */
+  id: string;
+  /** The agent's name for it; left out when it gives none. */
+  name?: string;
+  description?: string;
+  /** The one it uses when none is chosen; left out when not. */
+  default?: boolean;
+  /** Valid for a manually entered id, omitted from suggestions. */
+  hidden?: boolean;
+}
+
+/** The models an agent offers with an account (`view.rs` `ModelsView`). */
+export interface AgentModels {
+  /** Account used to look up these models, even when the picker is on Auto. */
+  account: string;
+  /** As last listed; empty when never. */
+  models: ModelInfo[];
+  /** The list is good for the terminal too, not only chat mode. */
+  terminal: boolean;
+  checkedAt: number | null;
+  /** It can be listed again without a session (the refresh button). */
+  canList: boolean;
+  /** Missing or perhaps out of date: ask again with `stale`. */
+  stale: boolean;
 }
 
 /** An agent of the user's own, as filled in under Settings → Agents. */
@@ -1181,6 +1222,8 @@ export interface NewTaskOptions {
   images?: Image[];
   /** The account the writer uses, only that one (`AgentAccount.id`); none: the one chosen for the agent. */
   account?: string | null;
+  /** The model the writer runs on, as the agent takes it; none: the agent's own default. */
+  model?: string | null;
 }
 
 export interface VoiceStatus {
@@ -1274,6 +1317,7 @@ export const api = {
       permission: opts.permission ?? null,
       images: opts.images?.length ? opts.images : null,
       account: opts.account ?? null,
+      model: opts.model ?? null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
@@ -1571,6 +1615,9 @@ export const api = {
   /** 一种 Agent 的账号和登录状态（要查一会儿）。 */
   /** An agent's accounts; with a remote `task`, those on its host (a WSL distro has its own sign-ins). */
   agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
+  /** The models an agent offers with an account; `refresh` other than `never` may list them again (seconds). */
+  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now") =>
+    invoke<AgentModels>("agent_models", { agent, account, refresh }),
   chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
   /** Spends one of the account's usage-limit resets (Codex's); what it did. */

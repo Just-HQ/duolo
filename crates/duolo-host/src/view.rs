@@ -194,6 +194,22 @@ pub struct TaskView {
     /// The account chosen for this task's writer ([`AccountView::id`]): only it is used. None: the one chosen for the
     /// agent, switching when one runs out.
     pub account: Option<String>,
+    /// A launch override, even on an untitled task that has not received its first prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The writer was last started without the model chosen for the task, on its own default (said at the top of the
+    /// task, until closed).
+    pub model_note: Option<ModelNoteView>,
+}
+
+/// An agent started without the model chosen for its task: the event's number (closing the note remembers it), the
+/// agent (plugin id), the model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelNoteView {
+    pub seq: u64,
+    pub agent: String,
+    pub model: String,
 }
 
 /// The task's agent and its accounts: waiting for usage to come back, couldn't start after switching, or went on with
@@ -752,6 +768,8 @@ pub struct PluginView {
     pub custom: bool,
     /// Runs only in chat mode: an ACP agent without a terminal interface.
     pub chat_only: bool,
+    /// A model can be chosen for it in the terminal (`[models]`); in chat mode one always can.
+    pub models: bool,
 }
 
 impl From<&Plugin> for PluginView {
@@ -769,8 +787,27 @@ impl From<&Plugin> for PluginView {
             chat_permissions: duolo_engine::chat_permissions(plugin),
             custom: plugin.is_custom(),
             chat_only: plugin.chat_only(),
+            models: plugin.picks_model(),
         }
     }
+}
+
+/// The models an agent offers with an account, for the new-task panel's model menu (docs/design/task-models.md).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelsView {
+    /// The account the picker resolved, including when the caller asked for Auto.
+    pub account: String,
+    /// As last listed; empty when never listed.
+    pub models: Vec<duolo_core::models::ModelInfo>,
+    /// The list is good for the terminal too (otherwise for chat mode only).
+    pub terminal: bool,
+    /// When it was listed (Unix seconds); null when never.
+    pub checked_at: Option<u64>,
+    /// It can be listed again without a session (the menu's refresh button).
+    pub can_list: bool,
+    /// Missing or perhaps out of date, and can be listed: the menu asks again with `refresh`.
+    pub stale: bool,
 }
 
 /// 设置里的权限，和每种 Agent（插件 id）多带的参数、环境变量。
@@ -1211,6 +1248,11 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .map(|f| FreshSessionView { seq: f.seq, tokens: f.tokens, window: f.window }),
         account_note,
         account: engine.chosen_task_account(task.id),
+        model: task.model.as_ref().map(|model| model.id.clone()),
+        model_note: digest.model_unavailable.as_ref().and_then(|(seq, agent, model)| {
+            let agent = task.agent(*agent).filter(|a| a.role == AgentRole::Writer)?;
+            Some(ModelNoteView { seq: *seq, agent: agent.kind.0.clone(), model: model.clone() })
+        }),
         grants: engine.grant_counts(task.id),
         review: task.review.as_ref().map(|r| review_view(engine, r, &task.base)),
         earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r, &task.base)).collect(),
@@ -1731,6 +1773,22 @@ mod tests {
         };
         assert_eq!(view.state, TaskState::NeedsYou);
         assert_eq!(view.agents[0].logins[0].id, "pi_terminal_login");
+        engine.shutdown();
+    }
+
+    #[test]
+    fn an_untitled_task_exposes_its_model_before_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = Engine::open(duolo_core::Paths::at(dir.path().join("home"))).unwrap();
+        let folder = dir.path().join("project");
+        std::fs::create_dir(&folder).unwrap();
+        let project = engine.add_project(&folder).unwrap();
+        let opts = duolo_engine::TaskOptions { model: Some("custom".into()), ..Default::default() };
+        let id = engine.create_task_with(&project, "", &opts).unwrap();
+        let view =
+            snapshot(&mut engine, false).projects.into_iter().flat_map(|p| p.tasks).find(|t| t.id == id.0).unwrap();
+        assert!(view.untitled);
+        assert_eq!(view.model.as_deref(), Some("custom"));
         engine.shutdown();
     }
 

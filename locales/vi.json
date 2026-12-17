@@ -421,6 +421,7 @@
   "settings.surfaceChat": "Trò chuyện",
   "settings.reviewer": "Xem xét thay đổi",
   "settings.notInstalled": "{agent} (chưa cài)",
+  "settings.notReadOnly": "{agent} (không chỉ đọc)",
   "settings.fontSize": "Cỡ chữ terminal",
   "settings.checkUpdates": "Kiểm tra cập nhật",
   "settings.checking": "Đang kiểm tra cập nhật…",

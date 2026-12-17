@@ -421,6 +421,7 @@
   "settings.surfaceChat": "Chat",
   "settings.reviewer": "Reviews changes",
   "settings.notInstalled": "{agent} (not installed)",
+  "settings.notReadOnly": "{agent} (not read-only)",
   "settings.fontSize": "Terminal font size",
   "settings.checkUpdates": "Check for updates",
   "settings.checking": "Checking for updates…",

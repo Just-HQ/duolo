@@ -421,6 +421,7 @@
   "settings.surfaceChat": "Chat",
   "settings.reviewer": "Revisiona le modifiche",
   "settings.notInstalled": "{agent} (non installato)",
+  "settings.notReadOnly": "{agent} (non in sola lettura)",
   "settings.fontSize": "Dimensione testo del terminale",
   "settings.checkUpdates": "Controlla aggiornamenti",
   "settings.checking": "Controllo aggiornamenti…",

@@ -470,6 +470,29 @@ mod tests {
         engine.shutdown();
     }
 
+    /// The reviewer standing in for one whose plugin is off only reads, when one installed does.
+    #[test]
+    fn a_stand_in_reviewer_only_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        // Listed first, one that may write: it reviews in a terminal. Then one with a read-only review command.
+        let config =
+            "[agents.a-writer]\ncommand = \"sh\"\n[agents.b-reader]\ncommand = \"sh\"\nreview_command = [\"sh\"]\n";
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let original = AgentKind("claude".into());
+        engine.set_default_reviewer(original.clone()).unwrap();
+        engine.set_agent_packages(|_| false);
+        let kinds: Vec<_> = engine.available_agents().iter().map(|p| p.kind().0).collect();
+        assert_eq!(kinds, ["a-writer", "b-reader"]);
+        assert_eq!(engine.default_reviewer().0, "b-reader");
+        assert_eq!(engine.default_writer().0, "a-writer");
+        engine.set_agent_packages(|_| true);
+        assert_eq!(engine.default_reviewer(), original);
+        engine.shutdown();
+    }
+
     /// 接力时带上一句话：跟在交接说明后面。
     #[test]
     fn a_request_follows_the_handoff() {

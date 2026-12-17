@@ -421,6 +421,7 @@
   "settings.surfaceChat": "チャット",
   "settings.reviewer": "変更をレビュー",
   "settings.notInstalled": "{agent}（未インストール）",
+  "settings.notReadOnly": "{agent}（読み取り専用ではない）",
   "settings.fontSize": "ターミナルの文字サイズ",
   "settings.checkUpdates": "アップデートを確認",
   "settings.checking": "アップデートを確認しています…",

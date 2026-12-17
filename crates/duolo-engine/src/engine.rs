@@ -540,7 +540,10 @@ impl Engine {
                 .iter()
                 .filter(|p| !reviewing || !self.config.review_command.is_empty() || p.reviews())
                 .collect();
-            if let Some(plugin) = choices.iter().find(|p| p.is_installed()).or_else(|| choices.first()) {
+            // Installed first, then a reviewer that only reads; the first of those otherwise.
+            if let Some(plugin) =
+                choices.iter().min_by_key(|p| (!p.is_installed(), reviewing && !p.reviews_read_only()))
+            {
                 return plugin.kind();
             }
         }

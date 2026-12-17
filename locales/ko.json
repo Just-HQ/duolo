@@ -421,6 +421,7 @@
   "settings.surfaceChat": "채팅",
   "settings.reviewer": "변경 사항 리뷰",
   "settings.notInstalled": "{agent} (설치 안 됨)",
+  "settings.notReadOnly": "{agent} (읽기 전용 아님)",
   "settings.fontSize": "터미널 글자 크기",
   "settings.checkUpdates": "업데이트 확인",
   "settings.checking": "업데이트 확인 중…",

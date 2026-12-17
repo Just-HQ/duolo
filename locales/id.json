@@ -421,6 +421,7 @@
   "settings.surfaceChat": "Obrolan",
   "settings.reviewer": "Meninjau perubahan",
   "settings.notInstalled": "{agent} (belum terpasang)",
+  "settings.notReadOnly": "{agent} (tidak hanya-baca)",
   "settings.fontSize": "Ukuran huruf terminal",
   "settings.checkUpdates": "Periksa pembaruan",
   "settings.checking": "Memeriksa pembaruan…",

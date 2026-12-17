@@ -421,6 +421,7 @@
   "settings.surfaceChat": "Чат",
   "settings.reviewer": "Проверяет изменения",
   "settings.notInstalled": "{agent} (не установлен)",
+  "settings.notReadOnly": "{agent} (не только чтение)",
   "settings.fontSize": "Размер шрифта терминала",
   "settings.checkUpdates": "Проверить обновления",
   "settings.checking": "Проверяем обновления…",

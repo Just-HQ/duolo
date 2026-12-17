@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronRight, Copy, Download, LogIn } from "lucide-react";
+import { Check, ChevronRight, Copy, Download, LogIn, ShieldAlert } from "lucide-react";
 
 import { useT } from "../i18n";
 import { canSetUp, type AgentOption } from "../lib/agents";
+import { pluginOf } from "../lib/plugins";
 import { requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 
@@ -14,11 +15,14 @@ export function AgentList({
   title,
   agents,
   selected,
+  reviewing = false,
   onPick,
 }: {
   title: string;
   agents: AgentOption[];
   selected: string;
+  /** Picking a reviewer: those that can't be limited to reading are marked. */
+  reviewing?: boolean;
   onPick(id: string): void;
 }) {
   const t = useT();
@@ -39,6 +43,11 @@ export function AgentList({
               <span>{a.name}</span>
               {a.signedIn === false && <span className="meta">{t("setup.notSignedIn")}</span>}
               <span className="grow" />
+              {reviewing && pluginOf(a.id)?.reviewsReadOnly === false && (
+                <span className="dim" title={t("review.notReadOnly", { agent: a.name })}>
+                  <ShieldAlert size={13} strokeWidth={1.75} />
+                </span>
+              )}
               {a.signedIn === false && a.canSignIn && <SetupButton agent={a} />}
               {a.id === selected && <Check size={13} strokeWidth={2} />}
             </button>

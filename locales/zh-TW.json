@@ -421,6 +421,7 @@
   "settings.surfaceChat": "對話",
   "settings.reviewer": "審閱改動",
   "settings.notInstalled": "{agent}（未安裝）",
+  "settings.notReadOnly": "{agent}（不是唯讀的）",
   "settings.fontSize": "終端機字級",
   "settings.checkUpdates": "檢查更新",
   "settings.checking": "正在檢查更新…",

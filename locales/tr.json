@@ -421,6 +421,7 @@
   "settings.surfaceChat": "Sohbet",
   "settings.reviewer": "Değişiklikleri inceler",
   "settings.notInstalled": "{agent} (yüklü değil)",
+  "settings.notReadOnly": "{agent} (salt okunur değil)",
   "settings.fontSize": "Terminal yazı boyutu",
   "settings.checkUpdates": "Güncellemeleri denetle",
   "settings.checking": "Güncellemeler denetleniyor…",

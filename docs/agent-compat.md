@@ -119,6 +119,8 @@ Codex 回复里的会话编号要和要接的一致，Claude Code 的接回参�
 
 ### 4. 只读审阅：只给允许的
 
+（这里说的是声明了 `[review]` 的 Agent；没声明的怎么审、能拦住什么，见 agents.md 的「审阅」。）
+
 - Claude：`--restricted`（不读用户和项目的设置、去掉运行代码的工具）+ `--strict-mcp-config` + 只给 Read、Grep、Glob。
 - Codex：系统强制的只读沙箱；功能用白名单——先运行 `codex features list`，开着的、不在 `allow` 里的一律关掉
   （插件的 `[review.features]`，`duolo_core::process::FeatureGate`）。以后新加的功能默认关着。
@@ -168,7 +170,7 @@ pi 1.6.0 没登录模型服务，只验证了启动、参数、状态报告，�
 | 信任文件夹 | `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），每个任务目录 | `~/.codex/config.toml`（或 `$CODEX_HOME`），主仓库 | 不问 | 只有仓库里有 `.pi/` 的设置、扩展时问，认画面 | 不问 | `~/.gemini/antigravity-cli/settings.json` 的 `trustedWorkspaces`（或 `$GEMINI_HOME` 下），每个任务目录 |
 | 升级提示 | `DISABLE_AUTOUPDATER=1` | `-c check_for_update_on_startup=false` | `OPENCODE_DISABLE_AUTOUPDATE=true` | `PI_SKIP_VERSION_CHECK=1` | 没见过启动时的升级提示 | `AGY_CLI_DISABLE_AUTO_UPDATE=1`（关掉后台自动更新） |
 | 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"：认出来，不发消息；手机上回答不了 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 | 还没实测（账号没通过资格检查），先靠它报告的 `blocked` 状态 |
-| 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | 不做后台审阅（`--print` 的使用条款没确认）；终端里当审阅者用 `--mode plan` |
+| 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | 没有 `[review]`（`--print` 的使用条款没确认），后台审阅用 `agy acp`，拒绝它请求的改动；终端里当审阅者用 `--mode plan` |
 | 钩子 | `SessionStart`、`PermissionRequest` | 不用 | 不用 | 不用 | 不用 | 不用（它的钩子写在全局的 `~/.gemini/config/hooks.json`） |
 | 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.92 | 1.5.16 |
 | 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 没有 | ACP（`grok agent stdio`） | ACP（`agy acp`，握手和新建会话实测通过） |
@@ -212,7 +214,7 @@ Grok 1.0.92 要注意的（实测）：
 | 确认框 | 带编号 | 带编号（双线框，`▸` 是光标） | 带编号 | 不带编号 | 不带编号，回车是"允许" | 带编号 |
 | 权限怎么选 | 环境变量 `DSH_PERMISSION_MODE`（`[permissions.env]`） | `--yolo` | `--approval-mode` | `--auto` | 环境变量 `GOOSE_MODE` | `--allow-all` |
 | 当审阅者（终端里） | `DSH_PERMISSION_MODE=read-only` | 不能（没有只读模式） | `--approval-mode plan` | `--agent plan` | `GOOSE_MODE=chat`（不给工具） | `--plan` |
-| 后台审阅、起名 | 不做 | 不做 | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 不做 | 不做 | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
+| `[review]`、起名（没有 `[review]` 的用聊天协议审） | 不做 | 不做 | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 不做 | 不做 | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
 | 最低版本 | 0.20.0 | 0.23.0 | 0.16.0 | 不设 | 不设 | 1.0.88 |
 | 聊天模式 | ACP（`dsh-tui dsh --profile acp`），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
 

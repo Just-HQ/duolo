@@ -2,6 +2,7 @@
 //! 只认用得到的字段，不认识的更新忽略：Agent 升级加了新的更新类型也不会出错。
 //! 权限的模式各家叫法不一样，不设；选了都不问时，问能不能做直接回答允许。
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -26,6 +27,10 @@ pub(crate) struct Acp {
     logins: Mutex<Vec<Login>>,
     /// It can open an earlier session again (`loadSession`, or `session/resume`).
     picks_up: AtomicBool,
+    /// Refuse what it asks to change ([`Spec::read_only`]).
+    read_only: AtomicBool,
+    /// What kind each tool call said it is, for a permission request that doesn't repeat it; kept when read-only.
+    kinds: Mutex<HashMap<String, String>>,
 }
 
 /// It refused for want of signing in.
@@ -34,6 +39,16 @@ fn wants_login(failure: &Failure) -> bool {
 }
 
 impl Acp {
+    /// The kind a tool call says it is, or said when it was announced. The latest word counts.
+    fn kind_of(&self, tool_call: &Value) -> Option<String> {
+        let id = tool_call["toolCallId"].as_str().unwrap_or_default();
+        let mut kinds = self.kinds.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(kind) = tool_call["kind"].as_str() {
+            kinds.insert(id.to_string(), kind.to_string());
+        }
+        kinds.get(id).cloned()
+    }
+
     /// It refused: when for want of signing in, the user is offered its ways to.
     fn refused(&self, link: &Link, failure: &Failure) {
         let logins = self.logins.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -102,7 +117,17 @@ impl Driver for Acp {
     fn incoming(&self, link: &Link, message: Incoming) {
         match message {
             Incoming::Notification { method, params } if method == "session/update" => {
+                if self.read_only.load(Ordering::Relaxed) && params["update"]["toolCallId"].is_string() {
+                    self.kind_of(&params["update"]);
+                }
                 link.conversation(|c| update(c, &params["update"]));
+            }
+            Incoming::Request { id, method, params }
+                if method == "session/request_permission" && self.read_only.load(Ordering::Relaxed) =>
+            {
+                link.conversation(|c| permission(c, &params["toolCall"]));
+                let kind = self.kind_of(&params["toolCall"]);
+                link.rpc.respond(id, read_only_answer(kind.as_deref(), &params["options"]));
             }
             Incoming::Request { id, method, params } if method == "session/request_permission" => {
                 let what = link.conversation(|c| permission(c, &params["toolCall"]));
@@ -126,6 +151,7 @@ impl Driver for Acp {
     }
 
     fn open(&self, link: &Link, spec: &Spec) -> Result<(), Failure> {
+        self.read_only.store(spec.read_only, Ordering::Relaxed);
         let init = json!({
             "protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
@@ -302,6 +328,18 @@ fn permission(c: &mut Conversation, tool_call: &Value) -> (String, String) {
         .unwrap_or_else(|| (tool_name("", tool_call["title"].as_str().unwrap_or_default()), String::new()))
 }
 
+/// The answer to a permission request when nothing may change ([`Spec::read_only`]): yes, this once, to reading and
+/// searching; no to anything else, a kind it does not say included.
+fn read_only_answer(kind: Option<&str>, options: &Value) -> Value {
+    let reads = matches!(kind, Some("read" | "search"));
+    let wanted: &[&str] = if reads { &["allow_once"] } else { &["reject_once", "reject_always"] };
+    let options = options.as_array().map(Vec::as_slice).unwrap_or_default();
+    match wanted.iter().find_map(|kind| options.iter().find(|o| o["kind"] == *kind)) {
+        Some(option) => json!({"outcome": {"outcome": "selected", "optionId": option["optionId"]}}),
+        None => json!({"outcome": {"outcome": "cancelled"}}),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,6 +439,30 @@ mod tests {
         update(&mut c, &json!({"sessionUpdate": "something_new"}));
         c.finish_turn();
         assert_eq!(c.take(), vec![Entry::Agent("Hello there".into())], "发出去的话由发送的一方记");
+    }
+
+    #[test]
+    fn a_read_only_chat_allows_only_reading() {
+        let options = json!([
+            {"optionId": "always", "kind": "allow_always"},
+            {"optionId": "once", "kind": "allow_once"},
+            {"optionId": "no", "kind": "reject_once"},
+        ]);
+        let acp = Acp::default();
+        let answer = |call: Value| {
+            let kind = acp.kind_of(&call);
+            read_only_answer(kind.as_deref(), &options)["outcome"]["optionId"].clone()
+        };
+        for kind in ["read", "search"] {
+            assert_eq!(answer(json!({"toolCallId": kind, "kind": kind})), "once");
+        }
+        for kind in ["edit", "execute", "delete", "fetch", "other"] {
+            assert_eq!(answer(json!({"toolCallId": kind, "kind": kind})), "no", "{kind}");
+        }
+        assert_eq!(answer(json!({"toolCallId": "read"})), "once", "its kind was said before");
+        assert_eq!(answer(json!({"toolCallId": "new"})), "no", "a kind nobody said");
+        let only_allow = json!([{"optionId": "y", "kind": "allow_once"}]);
+        assert_eq!(read_only_answer(Some("edit"), &only_allow)["outcome"]["outcome"], "cancelled");
     }
 
     #[test]

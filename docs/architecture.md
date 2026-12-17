@@ -131,9 +131,10 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
 - 审阅：`duolo-engine/src/review.rs` 先用 `duolo_git::snapshot` 把任务现在的样子（包括没提交的改动和新文件）
   检出到临时副本 `~/.duolo/review/<开始时间>-<任务>-<序号>`：一个 `git clone --shared`（对象借用原仓库，
   分支、配置是自己的，去掉了远程，不跑钩子），再把从分出来的提交开始的改动写进副本里的 `DUOLO_REVIEW.md`
-  （`duolo_git::changes_report`），审阅者不用自己运行 git。然后在副本里运行审阅 Agent 的命令（插件的 `[review]`），
+  （`duolo_git::changes_report`），审阅者不用自己运行 git。然后在副本里运行审阅 Agent 的命令（插件的 `[review]`；
+  没有的用聊天协议或后台终端，`duolo-engine/src/reviewer.rs`，见 agents.md 的「审阅」），
   结束后删掉副本；没删掉的下次启动时清理。
-  只读靠审阅命令本身（只给读文件的工具或系统沙箱，关掉 MCP 和云端连接，见 agents.md），副本再兜一层：
+  有 `[review]` 的，只读靠审阅命令本身（只给读文件的工具或系统沙箱，关掉 MCP 和云端连接，见 agents.md），副本再兜一层：
   在里面改文件、删分支都碰不到原仓库；审阅期间写代码的 Agent 继续改也不影响。
   结论里的副本路径换回任务的 worktree，保存在 `Task.review`，界面一键交给写代码的 Agent。
   10 万个文件的仓库，检出副本要 8 秒左右（审阅本身要一两分钟）。

@@ -2256,8 +2256,43 @@ mod tests {
         engine.shutdown();
     }
 
-    /// Reviewing in the terminal needs a read-only way to start, not a background review command; an agent with
-    /// only the former reviews without becoming the task's reviewer (used for background reviews too).
+    /// An agent without a review command or a chat mode reviews in a terminal of its own, in the copy, and leaves its
+    /// conclusion in a file there; one that waits for an answer instead isn't waited for.
+    #[test]
+    fn an_agent_without_a_review_command_reviews_in_a_hidden_terminal() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/scribe");
+        std::fs::create_dir_all(&plugin).unwrap();
+        // Says that it found the changes and the instructions, and tries to change the code under review.
+        let script = "test -s DUOLO_REVIEW.md || exit 1; case \"$1\" in *DUOLO_CONCLUSION.md*) ;; *) exit 2;; esac; \
+                      echo changed > changed.txt; \
+                      printf '[ISSUES 1] 1 P0\\n1. [P0] a.rs:1 — Breaks\\n[END OF REVIEW]\\n' > DUOLO_CONCLUSION.md; cat";
+        let manifest = format!(
+            "schema = 1\nid = \"scribe\"\nname = \"Scribe\"\ncommand = \"sh\"\n\
+             [start]\nargs = [\"-c\", {script:?}, \"x\"]\nprompt = \"argument\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\n"
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        engine.set_reviewer(task, duolo_core::AgentKind("scribe".into())).unwrap();
+        engine.start_review(task).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while engine.poll_reviews().is_empty() {
+            assert!(Instant::now() < deadline, "the review did not finish: {:?}", engine.state().task(task));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let found = engine.state().task(task).unwrap();
+        let review = found.review.as_ref().unwrap();
+        assert!(review.ok, "{}", review.output);
+        assert_eq!(review.output, "[ISSUES 1] 1 P0\n1. [P0] a.rs:1 — Breaks");
+        assert_eq!(review.findings.len(), 1);
+        assert!(!found.worktree.join("changed.txt").exists(), "only the copy changed");
+        engine.shutdown();
+    }
+
+    /// Reviewing in the terminal needs a read-only way to start; the agent becomes the task's reviewer.
     #[test]
     fn terminal_reviewers_need_a_read_only_start() {
         let (dir, engine, project) = engine("cat");
@@ -2274,12 +2309,11 @@ mod tests {
         }
         let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
         let task = engine.create_task(&project, "Export orders").unwrap();
-        let before = engine.reviewer_of(task).unwrap();
         let err = engine.start_reviewer_with(task, duolo_core::AgentKind("loose".into())).unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::ReviewNotConfigured));
         let key = engine.start_reviewer_with(task, duolo_core::AgentKind("toy".into())).unwrap();
         wait_screen(&mut engine, key, "MODE=read-only");
-        assert_eq!(engine.reviewer_of(task).unwrap(), before, "no background reviews from it");
+        assert_eq!(engine.reviewer_of(task).unwrap().0, "toy");
         engine.shutdown();
     }
 

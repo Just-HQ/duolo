@@ -280,10 +280,6 @@ carry over, so you get this handoff instead."
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。
     pub fn set_reviewer(&mut self, id: TaskId, kind: AgentKind) -> Result<()> {
         self.available_agent(&kind)?;
-        // A custom review command also works with agents without their own review command.
-        if self.config().review_command.is_empty() {
-            self.agents().review(&kind)?;
-        }
         if self.reviewer_of(id)? == kind {
             return Ok(());
         }
@@ -335,7 +331,7 @@ mod tests {
     }
 
     /// 两种 Agent 都是 sh：把第一句话（最后一个参数）写进 worktree 里的文件，然后等着。
-    /// 还有一种只在配置里写了的 `toy`，没有审阅命令。
+    /// And `toy`, only written in the config, without a review command.
     fn engine() -> (tempfile::TempDir, Engine, ProjectId) {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("shop");
@@ -640,9 +636,11 @@ mod tests {
         let id = engine.create_task(&project, "x").unwrap();
         engine.set_reviewer(id, AgentKind("claude".into())).unwrap();
         assert_eq!(engine.reviewer_of(id).unwrap().0, "claude");
-        let err = engine.set_reviewer(id, AgentKind("toy".into())).unwrap_err();
-        assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::ReviewNotConfigured)), "{err:#}");
-        assert_eq!(engine.reviewer_of(id).unwrap().0, "claude");
+        engine.set_reviewer(id, AgentKind("toy".into())).unwrap();
+        assert_eq!(engine.reviewer_of(id).unwrap().0, "toy", "any agent can review");
+        let err = engine.set_reviewer(id, AgentKind("nope".into())).unwrap_err();
+        assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::UnknownAgent { .. })), "{err:#}");
+        assert_eq!(engine.reviewer_of(id).unwrap().0, "toy");
     }
 
     /// A long history: the newest turns go in, the rest is a `duolo log` away; too long for a command line, the

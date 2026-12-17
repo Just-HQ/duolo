@@ -608,7 +608,7 @@ impl Plugin {
         args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
     }
 
-    /// 后台审阅的命令；不支持审阅时为 None。
+    /// Its read-only background review command. None: it reviews without one (`duolo_engine`'s `reviewer`).
     pub fn review(&self) -> Option<OneShot> {
         match &self.review_command {
             Some(argv) => Some(OneShot::from(argv.clone())),

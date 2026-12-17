@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 it.each([false, true])("hands off independently of the reviewer (in place %s)", async (inPlace) => {
-  const agents = ["author", "next", "reader"].map((id) => ({ id, name: id, installed: true, reviews: id === "reader" })) as AgentOption[];
+  const agents = ["author", "next", "reader"].map((id) => ({ id, name: id, installed: true })) as AgentOption[];
   const run = vi.fn().mockResolvedValue(undefined);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   act(() => root.render(

@@ -48,7 +48,6 @@ const reviewer = (id: string, name: string): AgentOption => ({
   id,
   name,
   installed: true,
-  reviews: true,
   install: "",
   tooOld: null,
   app: "",
@@ -348,7 +347,7 @@ describe("Self-review and independent review", () => {
 
   it.each([true, false])("can go straight to another reviewer (native support %s)", (canSelfReview) => {
     const start = vi.spyOn(api, "startReview").mockResolvedValue();
-    renderPanel([writer, other, { ...other, id: "other-writer", reviews: false }], "done", null, { ...first, canSelfReview });
+    renderPanel([writer, other], "done", null, { ...first, canSelfReview });
     expect(!!document.querySelector(".review-first")).toBe(canSelfReview);
     const choices = document.querySelectorAll<HTMLButtonElement>(".review-body .menu-item");
     expect(choices).toHaveLength(1);

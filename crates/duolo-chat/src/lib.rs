@@ -120,6 +120,9 @@ pub struct Spec {
     pub images: Vec<Attachment>,
     /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
     pub permission: Permission,
+    /// Nobody answers its questions and it must not change anything (a background review): asking to read or search is
+    /// allowed, asking for anything else is refused. ACP only.
+    pub read_only: bool,
     /// Raised on every line the program writes, for whoever shows what the chat says (see `duolo_core::wake`).
     pub changes: Option<Arc<duolo_core::wake::Signal>>,
     /// Signs in with this method of the agent's ([`Login::id`]) before the session opens (ACP's `authenticate`): the

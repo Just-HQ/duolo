@@ -415,7 +415,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
               api.setDefaultReviewer(reviewer).catch(onError);
             }}
           >
-            {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true)}
+            {defaults && options(defaults.reviewer)}
           </select>
         </label>
         <label className="settings-row">

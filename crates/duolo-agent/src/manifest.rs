@@ -41,7 +41,8 @@ pub struct Manifest {
     /// 在终端里启动时，每种权限加的参数（见 `duolo_core::Permission`）。
     #[serde(default)]
     pub permissions: PermissionsSpec,
-    /// 后台审阅：在任务的 worktree 里只读运行，结论从 stdout 读取。没有时不能用来审阅。
+    /// Background reviews: run read-only in a copy of the worktree, the conclusion read from stdout. Without it the
+    /// agent reviews over its chat mode or in a hidden terminal, with its own tools.
     #[serde(default)]
     pub review: Option<HeadlessSpec>,
     /// 起分支名、整理口述这样的小事：快、便宜，不读写文件。

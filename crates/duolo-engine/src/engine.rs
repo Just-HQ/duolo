@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use duolo_agent::{Account, Plugin, Registry, Start};
-use duolo_chat::Chat;
+use duolo_chat::{Chat, Protocol};
 use duolo_core::config::{
     CHANGES_IN_FILE, CHANGES_IN_GIT, DEFAULT_REVIEW_PROMPT, REVIEW_AFTER_SELF, REVIEW_FOCUS, REVIEW_FOLLOW_UP,
     REVIEW_PROGRESS, REVIEW_SETTLED,
@@ -22,7 +22,8 @@ use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
 
 use crate::diffs::{Diffs, Need};
 use crate::live::LiveState;
-use crate::review::ReviewJob;
+use crate::review::{ReviewJob, Reviewer};
+use crate::reviewer::{How, Interactive};
 use crate::status::{AgentStatus, Summary};
 
 /// 关闭任务时 worktree 改成的名字：`.closing-<Unix 秒>-<任务编号>`。
@@ -535,10 +536,11 @@ impl Engine {
     fn preferred_agent(&self, preferred: &AgentKind, reviewing: bool) -> AgentKind {
         if self.agents.get(preferred).is_ok_and(|p| p.package().is_some_and(|id| !self.package_enabled(id))) {
             let available = self.available_agents();
-            let choices: Vec<_> = available
-                .iter()
-                .filter(|p| !reviewing || !self.config.review_command.is_empty() || p.review().is_some())
-                .collect();
+            let mut choices: Vec<_> = available.iter().collect();
+            if reviewing && self.config.review_command.is_empty() {
+                // Any agent can review; one with a read-only command of its own is the better stand-in.
+                choices.sort_by_key(|p| p.review().is_none());
+            }
             if let Some(plugin) = choices.iter().find(|p| p.is_installed()).or_else(|| choices.first()) {
                 return plugin.kind();
             }
@@ -1249,16 +1251,13 @@ impl Engine {
     }
 
     /// Starts `kind` in the terminal to review the task, read-only (its `review_args` / `review_env`); an agent
-    /// that has no read-only way to start is refused. It becomes the task's reviewer only when it can also
-    /// review in the background, which the task's reviewer is used for as well.
+    /// that has no read-only way to start is refused. It becomes the task's reviewer, for background reviews too.
     pub fn start_reviewer_with(&mut self, task: TaskId, kind: AgentKind) -> Result<AgentKey> {
         self.needs_git(task)?;
         if !self.available_agent(&kind)?.reviews_in_terminal() {
             return Err(UserError::ReviewNotConfigured.into());
         }
-        if self.reviews_in_background(&kind) {
-            self.set_reviewer(task, kind.clone())?;
-        }
+        self.set_reviewer(task, kind.clone())?;
         let agent_id = self.update(|state| {
             let t = state.task_mut(task).ok_or(UserError::TaskNotFound)?;
             if let Some(existing) = t.agents.iter().find(|a| a.role == AgentRole::Reviewer && a.kind == kind) {
@@ -1273,9 +1272,26 @@ impl Engine {
         Ok(key)
     }
 
-    /// `kind` can review in the background: its own review command, or the custom one from config.toml.
+    /// `kind` can review in the background. Any agent can: with its read-only review command, or without one as
+    /// [`crate::reviewer`] says.
     pub fn reviews_in_background(&self, kind: &AgentKind) -> bool {
-        !self.config.review_command.is_empty() || self.agents.get(kind).is_ok_and(|p| p.review().is_some())
+        self.agents.get(kind).is_ok()
+    }
+
+    /// How `kind` reviews without a read-only review command, as `account`.
+    fn interactive_reviewer(&self, task: &Task, kind: &AgentKind, account: &Account) -> Result<Interactive> {
+        let plugin = self.agents.get(kind)?.clone();
+        let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
+        let env: Vec<_> = settings.env_for(&kind.0).into_iter().chain(plugin.account_vars(account)).collect();
+        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(env.iter().cloned()));
+        let how = match plugin.chat().filter(|c| Protocol::from_name(&c.protocol) == Some(Protocol::Acp)) {
+            Some(launch) => How::Chat(launch),
+            None => How::Terminal { permission: settings.permission_for(&kind.0), args: settings.args_for(&kind.0) },
+        };
+        let project = self.state.project(&task.project).map(|p| p.root.clone());
+        let repo = task.repo.clone().or(project).unwrap_or_else(|| task.worktree.clone());
+        let home = plugin.home_for(&home, account);
+        Ok(Interactive { plugin, how, env, env_remove: self.agents.env_remove(), home, repo })
     }
 
     // ---- 后台审阅 ----
@@ -1354,23 +1370,35 @@ impl Engine {
         if let Some(focus) = &focus {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
         }
-        // config.toml 里写了 review_command 时用它，否则用审阅 Agent 自己的只读审阅命令。
-        let (mut command, stream, account) = match &self.config.review_command {
-            custom if !custom.is_empty() => (self.agents.clean(custom.clone().into()), None, None),
+        // `review_command` in config.toml, else the reviewer's own read-only command, else the agent as it is.
+        let (runs, stream, account) = match &self.config.review_command {
+            custom if !custom.is_empty() => (
+                Reviewer::Command { command: Box::new(self.agents.clean(custom.clone().into())), stream: None },
+                None,
+                None,
+            ),
             _ => {
                 let account = account.unwrap_or_else(|| self.chosen_account(&reviewer));
                 let plugin = self.agents.get(&reviewer)?;
                 let command = if self_review {
-                    self.agents.clean(plugin.self_review().ok_or(UserError::ReviewNotConfigured)?)
+                    Some(plugin.self_review().ok_or(UserError::ReviewNotConfigured)?)
                 } else {
-                    self.agents.review(&reviewer)?
+                    plugin.review()
                 };
-                (command, plugin.review_stream(), Some(account))
+                match command {
+                    Some(command) => {
+                        let mut command = self.agents.clean(command);
+                        command.env.extend(self.vars_for(&reviewer, &account));
+                        let stream = plugin.review_stream();
+                        (Reviewer::Command { command: Box::new(command), stream }, stream, Some(account))
+                    }
+                    None => {
+                        let agent = self.interactive_reviewer(task, &reviewer, &account)?;
+                        (Reviewer::Interactive(Box::new(agent)), None, Some(account))
+                    }
+                }
             }
         };
-        if let Some(account) = &account {
-            command.env.extend(self.vars_for(&reviewer, account));
-        }
         if let Some(stream) = stream.filter(|_| self.config.review_prompt == DEFAULT_REVIEW_PROMPT) {
             let instructions = if self_review {
                 stream.native_review_instructions().unwrap_or(REVIEW_PROGRESS)
@@ -1380,7 +1408,7 @@ impl Engine {
             prompt = format!("{prompt}\n\n{instructions}");
         }
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
-        let mut job = ReviewJob::spawn(&command, stream, &prompt, task.worktree.clone(), copy, fork, since)?;
+        let mut job = ReviewJob::spawn(runs, &prompt, task.worktree.clone(), copy, fork, since)?;
         job.account = account.map(|a| a.id());
         job.reviewer = Some(reviewer.clone());
         job.self_review = self_review;

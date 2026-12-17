@@ -34,6 +34,12 @@ auto = ["--auto-review"]
 full = ["--yolo"]
 flags = ["--force", "-f"]
 
+# Ask mode answers questions about the code and has no tools that change it. `--trust` is needed to run without a
+# terminal, and only trusts the review's copy. Its options come from `--help` of 2026.12.04 and later.
+[review]
+args = ["-p", "--trust", "--mode", "ask", "--output-format", "text"]
+separator = "--"
+
 [chat]
 # Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
 protocol = "acp"

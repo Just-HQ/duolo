@@ -15,7 +15,7 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 `~/.duolo/config.toml` 的 `[agents.<id>]` 可以在插件上改几项（`command`、`args`、`resume_args`、`resume_session_args`、
 `session_id_args`、`review_args`、`review_command`、`install`），没写的沿用插件的；写成空列表就是空的。
 只改了 `resume_args`、没写 `resume_session_args` 时，不再按编号恢复（免得和改过的对不上）。
-没有插件、只在 config.toml 里写一段也能用：按最常见的方式启动，没有恢复、审阅和对话记录。
+没有插件、只在 config.toml 里写一段也能用：按最常见的方式启动，没有恢复和对话记录；审阅用后台终端（见下面「审阅」）。
 
 **设置里添加**（「设置 → Agent → 添加 Agent」，`duolo_agent::custom`）：用户填名字、命令（程序加参数，引号里的空格算一个参数）、
 第一句话怎么给（`paste` / `argument` / `flag` 加选项）和"什么都不问"的参数，Duolo 写成 `~/.duolo/agents/<id>/agent.toml`
@@ -131,7 +131,7 @@ flags = ["--yolo"]         # 上面没出现、也管权限的参数（别名）
 [permissions.env]          # 权限靠环境变量选的（例如 goose 的 GOOSE_MODE）：每一种设置的环境变量，和上面的参数一样算"能选"
 full = { TOY_MODE = "auto" }
 
-[review]                   # 后台审阅：在临时副本里只读运行，结论打印到 stdout。没有这一段就不能当审阅者
+[review]                   # 后台审阅：在临时副本里只读运行，结论打印到 stdout。没有这一段也能审阅，见「审阅」
                            # 改动由 Duolo 写进副本里的 DUOLO_REVIEW.md，审阅者不用自己运行 git
                            # 用选中的账号运行（和它的会话一样，见 [account]）；报告额度用完（limit_errors）时换下一个账号重审
                            # 审阅中界面上显示它在做什么：默认是它写到 stderr 的内容
@@ -246,6 +246,21 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。
 
+## 审阅
+
+**所有 Agent 都能当审阅者**，界面不按 Agent 区分。都在临时副本里进行（见 architecture.md 的「后台审阅」），怎么运行按插件声明了什么选：
+
+1. 有 `[review]`：运行这条命令，只读由它的参数保证（要求见「要注意」）。能写的都写上，这是最可靠的一种。
+2. 没有 `[review]`、有 ACP 聊天模式：用聊天协议审（`duolo-engine/src/reviewer.rs`）。它请求授权时，读文件和搜索允许这一次，
+   其余的（改文件、运行命令、没说是什么的）一律拒绝（`duolo_chat::Spec::read_only`）；`[permissions.env].ask` 也带上，让默认不问的先问。
+   **它不问就做的事拦不住**（例如实测 Antigravity 会自己运行命令来验证问题）。
+3. 都没有：在看不见的终端里运行，权限和它写代码时一样（设置 → Agent 里的），结论写进副本里的 `DUOLO_CONCLUSION.md`，
+   最后一行是 `[END OF REVIEW]` 才算写完，不从画面上读。停下来等人回答超过 20 秒就结束，并说明原因。
+
+后两种（还有 OpenClaw，它的 `[review]` 没有只读模式）靠副本保证不碰任务的文件：相对路径的改动都留在副本里，随副本删掉；但用绝对路径、
+MCP 服务或联网工具能做的事，和它写代码时一样。要严格只读，选第 1 种的 Agent。
+在终端里打开的审阅者（终端界面的 `R`）直接在任务的文件夹里运行，仍然只列声明了 `review_args` / `review_env` 的。
+
 ## 交接说明
 
 换写代码的 Agent、分出任务、换账号开新会话时，接手的 Agent 拿到一份交接说明；一天内换回原来的 Agent 时，它先收到
@@ -340,7 +355,7 @@ id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plu
 
 要注意：
 
-- **审阅必须只读，而且不靠用户的设置**。审阅在一份独立的副本里（自己的分支、没有远程），这只是兜底，参数本身要做到：
+- **`[review]` 必须只读，而且不靠用户的设置**（没有只读模式的要在插件里注明，见「审阅」）。审阅在一份独立的副本里（自己的分支、没有远程），这只是兜底，参数本身要做到：
   - 只给读文件的工具，或者让系统强制的沙箱管着。看清楚参数是"只给这些"还是"在用户设置上追加"：
     Claude Code 的 `--allowedTools` 是追加，所以用 `--restricted`（不读用户和项目的设置、去掉运行代码的工具）。
   - 关掉沙箱管不到的工具：MCP 服务（Claude 的 `--strict-mcp-config`；Codex 的 `-c mcp_servers={}` 只是合并进用户的设置、关不掉，
@@ -367,5 +382,5 @@ id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plu
 
 - 聊天模式下 Claude 问用户的选择题（AskUserQuestion）答不了，已经关掉，它会直接在回复里问；Codex 的
   `item/tool/requestUserInput`、MCP 的表单请求也还不支持。
-- 聊天模式下的审阅者：后台审阅照旧用 `[review]`，在终端里打开的审阅者也照旧在终端里。
+- 聊天模式下的审阅者：在终端里打开的审阅者照旧在终端里。
 - 没有编号的确认框不能在手机上回答。

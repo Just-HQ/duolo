@@ -219,6 +219,7 @@ impl Engine {
             prompt: prompt.clone(),
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
+            read_only: false,
             changes: Some(self.changes()),
             authenticate: self.authenticate.remove(&key),
         };
@@ -579,6 +580,65 @@ mod tests {
         events
             .iter()
             .any(|e| matches!(&e.kind, EventKind::Message { speaker: s, text: t, .. } if *s == speaker && t == text))
+    }
+
+    /// An agent with a chat mode but no review command reviews over the chat, nobody answering what it asks.
+    #[test]
+    fn an_agent_without_a_review_command_reviews_over_its_chat() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        engine.set_reviewer(task, AgentKind("fake".into())).unwrap();
+        engine.start_review(task).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while engine.poll_reviews().is_empty() {
+            assert!(Instant::now() < deadline, "the review did not finish");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let review = engine.state().task(task).unwrap().review.clone().unwrap();
+        assert!(review.ok, "{}", review.output);
+        assert_eq!(review.reviewer, Some(AgentKind("fake".into())));
+        assert_eq!(review.output, "You chose reject.", "running a command is refused");
+    }
+
+    /// Really reviews a small bug with an installed agent, and prints the conclusion. Uses its quota:
+    /// `DUOLO_REVIEWER=<id> cargo test -p duolo-engine a_real_agent_reviews -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs an installed, signed-in agent"]
+    fn a_real_agent_reviews() {
+        let kind = AgentKind(std::env::var("DUOLO_REVIEWER").expect("DUOLO_REVIEWER=<agent id>"));
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("shop");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        let file = "total.py";
+        std::fs::write(
+            repo.join(file),
+            "def average(prices):\n    return sum(prices) / len(prices) if prices else 0\n",
+        )
+        .unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(home.join("config.toml"), "[agents.claude]\ncommand = \"cat\"\nargs = []\n").unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let project = engine.add_project(&repo).unwrap();
+        let task = engine.create_task(&project, "Simplify average()").unwrap();
+        let worktree = engine.state().task(task).unwrap().worktree.clone();
+        let changed = "def average(prices):\n    return sum(prices) / len(prices)\n";
+        std::fs::write(worktree.join(file), changed).unwrap();
+        engine.set_reviewer(task, kind).unwrap();
+        engine.start_review(task).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(600);
+        while engine.poll_reviews().is_empty() {
+            assert!(Instant::now() < deadline, "the review did not finish: {:#?}", engine.review_progress(task));
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let review = engine.state().task(task).unwrap().review.clone().unwrap();
+        println!("{}", review.output);
+        assert!(review.ok);
+        assert_eq!(std::fs::read_to_string(worktree.join(file)).unwrap(), changed, "the task's file is untouched");
+        assert!(!review.findings.is_empty(), "it should see the division by zero");
     }
 
     #[test]

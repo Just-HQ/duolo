@@ -3,7 +3,8 @@
 # Checked against 1.62.0 (`goose session --help`, real sessions and the ACP handshake, with a DeepSeek key through
 # its OpenAI-compatible provider).
 #
-# No background review or quick jobs: `goose run` has no read-only mode short of turning every tool off.
+# No [review] or quick jobs: `goose run` has no read-only mode short of turning every tool off. It reviews over its
+# chat mode, asking before every tool call.
 schema = 1
 id = "goose"
 name = "goose"

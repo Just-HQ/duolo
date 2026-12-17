@@ -204,4 +204,31 @@ describe("SetupDialog", () => {
     root = null;
     await settle();
   });
+
+  // The old version still runs: an update that failed, and a helper that failed too, didn't make it ready.
+  it("doesn't call a failed update done while the old version is there", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const start = vi.spyOn(api, "setupStart").mockResolvedValueOnce({ run: 8, account: null });
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    vi.spyOn(api, "setupAiPrompt").mockResolvedValue("help");
+    const old = { ...agent("reviewer-a", "Reviewer A", true), minimum: "2.0.0", canUpdate: true, updatable: true };
+    const env = [agent("writer-agent", "Writer", true), old];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root!.render(<SetupDialog agent={agentOptions(env)[1]} step="update" checkEnv={async () => env} onClose={() => {}} />));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await act(() => emit("setup-exit", { run: 8, success: false, helpers: ["writer-agent"] }));
+    const help = () =>
+      [...document.querySelectorAll<HTMLButtonElement>(".setup-help button")].find((b) => b.textContent === "Let Writer install it");
+    await vi.waitFor(() => expect(help()).toBeDefined());
+    start.mockResolvedValueOnce({ run: 9, account: null });
+    act(() => help()!.click());
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    await act(() => emit("setup-exit", { run: 9, success: false, helpers: [] }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Didn't finish."));
+    expect(document.body.textContent).not.toContain("Reviewer A is installed.");
+    act(() => root!.unmount());
+    root = null;
+    await settle();
+  });
 });

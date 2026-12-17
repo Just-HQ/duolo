@@ -76,12 +76,14 @@ pub fn start_setup(
     Ok(session)
 }
 
-/// Agents on this computer that can install another: found, and given their first message when started (not pasted
-/// in, which would need to watch its screen). The default writer first.
+/// Agents on this computer that can install another: found, run in a terminal (not chat-only, which speaks ACP),
+/// given their first message when started (not pasted in, which would need to watch its screen), and able to ask
+/// before each step, as the window tells the user they will. The default writer first.
 pub fn helpers(agents: &Registry, preferred: &AgentKind, except: &AgentKind) -> Vec<AgentKind> {
     let mut found: Vec<AgentKind> = agents
         .iter()
-        .filter(|p| p.kind() != *except && p.takes_first_message() && p.is_installed())
+        .filter(|p| p.kind() != *except && !p.chat_only() && p.permissions().contains(&Permission::Ask))
+        .filter(|p| p.takes_first_message() && p.is_installed())
         .map(|p| p.kind())
         .collect();
     found.sort_by_key(|k| k != preferred);
@@ -103,7 +105,6 @@ pub fn start_fix(
     std::fs::create_dir_all(dir)?;
     // Not trusted when it can't be written down: then it asks, and still starts.
     let _ = plugin.trust(&Home::User.with_vars(plugin.start_env()), dir, dir);
-    let permission = if plugin.permissions().contains(&Permission::Ask) { Permission::Ask } else { Permission::Own };
     let launch = plugin.launch(Start {
         role: AgentRole::Writer,
         resume: false,
@@ -111,7 +112,7 @@ pub fn start_fix(
         hooks: None,
         prompt: Some(prompt),
         instructions: None,
-        permission,
+        permission: Permission::Ask,
         args: &[],
     });
     if launch.paste.is_some() {
@@ -262,8 +263,19 @@ mod tests {
             config.display().to_string()
         );
         std::fs::write(plugin.join("agent.toml"), toml).unwrap();
+        // Only one that can ask before each step is offered as a helper.
+        let asker = dir.path().join("agents/asker");
+        std::fs::create_dir_all(&asker).unwrap();
+        std::fs::write(
+            asker.join("agent.toml"),
+            "schema = 1\nid = \"asker\"\nname = \"Asker\"\ncommand = \"sh\"\n\n[permissions]\nask = [\"--ask\"]\n",
+        )
+        .unwrap();
         let (agents, problems) = Registry::load(&duolo_core::Config::default(), &dir.path().join("agents"));
         assert!(problems.is_empty(), "{problems:?}");
+        let gone = AgentKind("gone".into());
+        let offered = helpers(&agents, &gone, &gone);
+        assert!(offered.contains(&AgentKind("asker".into())) && !offered.contains(&AgentKind("helper".into())));
         let help = dir.path().join("duolo/setup-help");
         let printed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = {

@@ -314,7 +314,12 @@ impl Run {
         if let (SetupStep::Install, Some(npm)) = (step, npm_install_of(&agents, kind)) {
             self.output.say(&t("setup.checkingNode"));
             let ranges = install::node_ranges(&npm.packages);
-            let need = match install::node_need(install::user_node().as_deref(), &ranges) {
+            let mut have = install::user_node();
+            // Told to install Node, the user may just have (nvm changes only the login shell's PATH): read it again.
+            if !matches!(install::node_need(have.as_deref(), &ranges), NodeNeed::Met) && agent_path::refresh_path() {
+                have = install::user_node();
+            }
+            let need = match install::node_need(have.as_deref(), &ranges) {
                 NodeNeed::Met => None,
                 NodeNeed::Missing { need } if need.is_empty() => {
                     Some((Outcome::failed("nodeMissing", None), t("setup.cause.nodeMissing")))
@@ -343,7 +348,11 @@ impl Run {
         *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES, PROMPT_CHARS)));
         if outcome.success {
             agent_path::refresh_path();
-            return Ok(outcome);
+            // `curl … | sh` ends well when the download failed (the shell was given nothing to run): why, when it
+            // still isn't found.
+            if agents.get(kind).is_ok_and(|p| p.is_installed()) {
+                return Ok(outcome);
+            }
         }
         let cause = install::diagnose(&printed).map(|cause| match cause {
             Cause::NodeMissing => "nodeMissing",

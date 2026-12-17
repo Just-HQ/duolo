@@ -182,9 +182,9 @@ export function SetupDialog({
     const env = await checkEnv();
     setEnv(env);
     const fresh = env && agentOptions(env).find((a) => a.id === agent.id);
-    // Another agent may have installed it, whatever it ended with.
+    // Another agent may have installed it, whatever it ended with; one still too old (a failed update) isn't.
     const installing = finished === "install" || finished === "update" || finished === "fix";
-    if (!success && !(finished === "fix" && fresh?.installed)) {
+    if (!success && !(finished === "fix" && fresh?.installed && !fresh.tooOld)) {
       const why = exit.cause ? t(CAUSE[exit.cause], { agent: agent.name, need: exit.detail ?? "" }) : t("setup.failed");
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
@@ -197,7 +197,7 @@ export function SetupDialog({
       notifySetupReady(agent.id);
       return;
     }
-    if (!fresh?.installed) {
+    if (!fresh?.installed || (installing && fresh.tooOld)) {
       const why = fresh?.tooOld ? t("newTask.tooOld", fresh.tooOld) : t("setup.notFound", { agent: agent.name });
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }

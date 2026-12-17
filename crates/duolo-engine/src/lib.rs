@@ -59,6 +59,6 @@ pub use live::{Digest, FreshSession, Switched};
 pub use permissions::chat_permissions;
 pub use quota_wait::QuotaWait;
 pub use restart::RestartMarks;
-pub use setup::{signed_in, start_login_command, start_setup, SetupStep};
+pub use setup::{helpers, npm_install_of, signed_in, start_fix, start_login_command, start_setup, InstallWith, SetupStep};
 pub use status::{AgentStatus, Summary};
 pub use updates::{agent_versions, duolo_update, Release, UpdateSchedule};

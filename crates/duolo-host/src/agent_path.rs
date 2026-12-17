@@ -1,0 +1,216 @@
+//! Where agents' commands are found, beyond the PATH Duolo started with (docs/design/agent-auto-setup.md).
+//!
+//! - macOS and Linux read the login shell (`shell_env`).
+//! - Windows reads the PATH from the registry: a program installed while Duolo runs (it stays in the tray with its
+//!   window closed) changes it there, and Duolo's own PATH never sees it. Also the usual install places (npm, Scoop,
+//!   Volta…), as `shell_env` has its own.
+//! - The commands of agents Duolo installed with its own Node (`duolo_engine::install::Managed`) are looked for
+//!   everywhere, and their folder is put on the user's PATH, so they work in the user's own terminal too.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use duolo_core::paths::Paths;
+use duolo_engine::install::Managed;
+
+/// Where Duolo installs agents with its own Node, which is `node` (it may not be downloaded yet).
+pub fn managed(paths: &Paths, node: PathBuf) -> Managed {
+    Managed::in_runtime(&paths.runtime(), node)
+}
+
+/// The folder of the commands Duolo installed.
+pub fn managed_bin(paths: &Paths) -> PathBuf {
+    managed(paths, PathBuf::new()).bin
+}
+
+/// At start, before anything looks for an agent.
+pub fn start(paths: &Paths) {
+    duolo_core::process::add_search_dirs([managed_bin(paths)]);
+    #[cfg(windows)]
+    windows::refresh();
+}
+
+/// Looks for what was installed since: the login shell again on macOS and Linux (a few seconds), the registry on
+/// Windows. Whether it was read. Never while holding the engine's lock.
+pub fn refresh_path() -> bool {
+    #[cfg(unix)]
+    return crate::shell_env::refresh_path();
+    #[cfg(windows)]
+    {
+        windows::refresh();
+        true
+    }
+}
+
+/// Only what is quick (the registry on Windows): before every environment check.
+pub fn refresh_quick() {
+    #[cfg(windows)]
+    windows::refresh();
+}
+
+/// Puts `dir` on the PATH of the user's own terminals: their shell's profile on macOS and Linux, the user's `Path`
+/// on Windows. Whether it was added (false when it is already there).
+pub fn add_to_user_path(dir: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    return unix::add(&duolo_core::process::home_dir(), &std::env::var("SHELL").unwrap_or_default(), dir);
+    #[cfg(windows)]
+    return windows::add(dir);
+}
+
+#[cfg(unix)]
+mod unix {
+    use super::*;
+
+    /// The profiles the user's shell reads when a terminal opens, and the line that adds `dir` in each.
+    pub(super) fn profiles(home: &Path, shell: &str, dir: &Path) -> Vec<(PathBuf, String)> {
+        let name = Path::new(shell).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // Inside double quotes, `"`, `$`, `` ` `` and `\` are written with a backslash.
+        let quoted: String = dir
+            .display()
+            .to_string()
+            .chars()
+            .flat_map(|c| if matches!(c, '"' | '$' | '`' | '\\') { vec!['\\', c] } else { vec![c] })
+            .collect();
+        let export = format!("export PATH=\"{quoted}:$PATH\"");
+        let existing = |name: &str| Some(home.join(name)).filter(|p| p.exists());
+        match name.as_str() {
+            "zsh" => {
+                let dot = std::env::var_os("ZDOTDIR").map(PathBuf::from).unwrap_or_else(|| home.to_path_buf());
+                vec![(dot.join(".zshrc"), export)]
+            }
+            "bash" => {
+                // Terminals on macOS start login shells (`.bash_profile`, else `.profile`); on Linux interactive ones.
+                let login = existing(".bash_profile").or_else(|| existing(".profile"));
+                let login = login.unwrap_or_else(|| home.join(if cfg!(target_os = "macos") { ".bash_profile" } else { ".profile" }));
+                vec![(home.join(".bashrc"), export.clone()), (login, export)]
+            }
+            "fish" => vec![(home.join(".config/fish/conf.d/duolo.fish"), format!("set -gx PATH \"{quoted}\" $PATH"))],
+            _ => vec![(home.join(".profile"), export)],
+        }
+    }
+
+    pub(super) fn add(home: &Path, shell: &str, dir: &Path) -> io::Result<bool> {
+        let mut added = false;
+        for (file, line) in profiles(home, shell, dir) {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            if text.contains(&dir.display().to_string()) {
+                continue;
+            }
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let gap = if text.is_empty() || text.ends_with('\n') { "" } else { "\n" };
+            let block = format!("{gap}\n# Added by Duolo: agents it installed with its own Node.js.\n{line}\n");
+            std::fs::OpenOptions::new().create(true).append(true).open(&file).and_then(|mut f| {
+                use std::io::Write;
+                f.write_all(block.as_bytes())
+            })?;
+            added = true;
+        }
+        Ok(added)
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use crate::win_registry::Key;
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    const MACHINE: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+    const USER: &str = "Environment";
+
+    /// The machine's and the user's `Path` as programs started now get it, and the usual install places.
+    pub(super) fn refresh() {
+        let read = |root, path| Key::open(root, path).and_then(|k| k.string("Path")).unwrap_or_default();
+        let listed = format!("{};{}", read(HKEY_LOCAL_MACHINE, MACHINE), read(HKEY_CURRENT_USER, USER));
+        let dirs = listed.split(';').map(str::trim).filter(|d| !d.is_empty()).map(PathBuf::from);
+        duolo_core::process::add_search_dirs(dirs.chain(install_dirs()));
+    }
+
+    /// Where npm, pnpm, Scoop, Volta, Bun, nvm-windows, winget and the agents' own installers put commands.
+    fn install_dirs() -> Vec<PathBuf> {
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let home = duolo_core::process::home_dir();
+        let mut dirs = vec![
+            home.join(".local").join("bin"),
+            home.join("scoop").join("shims"),
+            home.join(".bun").join("bin"),
+        ];
+        if let Some(roaming) = var("APPDATA") {
+            dirs.push(roaming.join("npm"));
+        }
+        if let Some(local) = var("LOCALAPPDATA") {
+            dirs.extend([
+                local.join("pnpm"),
+                local.join("Volta").join("bin"),
+                local.join("Microsoft").join("WinGet").join("Links"),
+            ]);
+        }
+        dirs.extend(var("NVM_SYMLINK"));
+        dirs.extend(var("ProgramFiles").map(|p| p.join("nodejs")));
+        dirs.into_iter().filter(|d| d.is_dir()).collect()
+    }
+
+    pub(super) fn add(dir: &Path) -> io::Result<bool> {
+        let key = Key::open_writable(HKEY_CURRENT_USER, USER).ok_or_else(|| io::Error::other("cannot open Environment"))?;
+        let current = key.string_raw("Path").unwrap_or_default();
+        let text = dir.display().to_string();
+        if current.split(';').any(|d| d.trim().trim_end_matches('\\').eq_ignore_ascii_case(text.trim_end_matches('\\'))) {
+            return Ok(false);
+        }
+        let current = current.trim_end_matches(';');
+        let path = if current.is_empty() { text } else { format!("{current};{text}") };
+        if !key.set_expandable("Path", &path) {
+            return Err(io::Error::other("cannot write Path"));
+        }
+        announce();
+        Ok(true)
+    }
+
+    /// Tells running programs (Explorer, which starts the user's new terminals) that the environment changed.
+    #[allow(unsafe_code)]
+    fn announce() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+        };
+        let name = crate::win_registry::wide("Environment");
+        let mut result = 0usize;
+        // SAFETY: `name` is NUL-terminated and outlives the call, which waits at most 5 seconds.
+        unsafe {
+            SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                0,
+                name.as_ptr() as isize,
+                SMTO_ABORTIFHUNG,
+                5000,
+                &mut result,
+            );
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::unix::{add, profiles};
+    use super::*;
+
+    #[test]
+    fn adds_the_folder_to_the_users_shell_once() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = Path::new("/Users/me/.duolo/runtime/bin");
+        std::fs::write(home.path().join(".zshrc"), "alias ll='ls -l'").unwrap();
+        assert!(add(home.path(), "/bin/zsh", dir).unwrap());
+        assert!(!add(home.path(), "/bin/zsh", dir).unwrap(), "already there");
+        let zshrc = std::fs::read_to_string(home.path().join(".zshrc")).unwrap();
+        assert!(zshrc.starts_with("alias ll='ls -l'\n\n# Added by Duolo"), "{zshrc}");
+        assert_eq!(zshrc.matches("export PATH=\"/Users/me/.duolo/runtime/bin:$PATH\"").count(), 1);
+        let fish = profiles(home.path(), "/opt/homebrew/bin/fish", dir);
+        assert_eq!(fish[0].1, "set -gx PATH \"/Users/me/.duolo/runtime/bin\" $PATH");
+        let odd = profiles(home.path(), "/bin/sh", Path::new("/a \"$b`"));
+        assert_eq!(odd[0].1, "export PATH=\"/a \\\"\\$b\\`:$PATH\"");
+        let bash = profiles(home.path(), "/bin/bash", dir);
+        assert_eq!(bash[0].0, home.path().join(".bashrc"));
+    }
+}

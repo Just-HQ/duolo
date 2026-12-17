@@ -5,9 +5,11 @@
 //! 做法参考 T3 Code：在终端里运行，结束后界面重新检查环境。
 
 use anyhow::Result;
-use duolo_agent::{Account, Registry};
-use duolo_core::{process, AgentKind, UserError};
+use duolo_agent::{Account, Registry, Start};
+use duolo_core::{process, AgentKind, AgentRole, Permission, UserError};
 use duolo_pty::{OutputSink, Rules, Session, SessionSpec, Size};
+
+use crate::install::{npm_install, Managed, NpmInstall};
 
 /// 做哪一步。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,22 @@ pub enum SetupStep {
     Login,
     /// Signs in the way a chat-mode agent offered when it refused to work (see `Engine::chat_login_command`).
     ChatLogin,
+    /// Another agent on this computer installs it (see [`start_fix`]).
+    Fix,
+}
+
+/// How an install or update runs (docs/design/agent-auto-setup.md): the plugin's own command, or, for one that is
+/// `npm install -g`, with Duolo's own Node into its own folder, and from another registry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstallWith {
+    pub managed: Option<Managed>,
+    /// npm's registry, in place of the user's.
+    pub registry: Option<String>,
+}
+
+/// The plugin's install command when it is `npm install -g …`.
+pub fn npm_install_of(agents: &Registry, kind: &AgentKind) -> Option<NpmInstall> {
+    npm_install(agents.get(kind).ok()?.install_runnable()?)
 }
 
 /// 在终端里开始安装、升级或登录，输出交给 `sink`。
@@ -28,24 +46,34 @@ pub fn start_setup(
     account: Option<&Account>,
     size: Size,
     sink: OutputSink,
+    with: &InstallWith,
 ) -> Result<Session> {
     let plugin = agents.get(kind)?;
     let missing = || UserError::CommandNotFound { program: plugin.command().into() };
-    let (program, args, env) = match step {
-        SetupStep::Install => {
-            let (program, args) = shell(plugin.install_runnable().ok_or_else(missing)?);
+    let npm = plugin.install_runnable().and_then(npm_install);
+    let (program, args, env) = match (step, &with.managed, npm) {
+        // Its own Node installs it, and updates it (npm installs the newest).
+        (SetupStep::Install | SetupStep::Update, Some(managed), Some(npm)) => {
+            managed.npm_command(&npm, with.registry.as_deref())
+        }
+        (SetupStep::Install, _, npm) => {
+            let mut script = plugin.install_runnable().ok_or_else(missing)?.to_string();
+            if let (Some(registry), Some(_)) = (&with.registry, npm) {
+                script.push_str(&format!(" --registry={registry}"));
+            }
+            let (program, args) = shell(&script);
             (program, args, Vec::new())
         }
-        SetupStep::Update => {
+        (SetupStep::Update, ..) => {
             let argv = plugin.update_command(plugin.version().as_deref()).ok_or_else(missing)?;
             (argv[0].clone(), argv[1..].to_vec(), plugin.start_env())
         }
         // 带着启动时的环境变量：登录到和平时运行时同一处，也不趁登录自动升级（Orca 的 loginEnv）。
-        SetupStep::Login => {
+        (SetupStep::Login, ..) => {
             let args = plugin.login_args().ok_or_else(missing)?;
             (plugin.command().to_string(), args.to_vec(), plugin.start_env())
         }
-        SetupStep::ChatLogin => return Err(missing().into()),
+        (SetupStep::ChatLogin | SetupStep::Fix, ..) => return Err(missing().into()),
     };
     // 登录某个账号：在它的文件夹里登录（见 `accounts.rs`）。
     let env = env.into_iter().chain(account.map(|a| plugin.account_vars(a)).unwrap_or_default()).collect();
@@ -54,6 +82,50 @@ pub fn start_setup(
         args,
         cwd: process::home_dir(),
         env,
+        env_remove: agents.env_remove(),
+        size,
+        rules: Rules::default(),
+        on_output: None,
+    })?;
+    session.attach(sink);
+    Ok(session)
+}
+
+/// Agents on this computer that can install another: found, and given their first message when started (not pasted
+/// in, which would need to watch its screen). The default writer first.
+pub fn helpers(agents: &Registry, preferred: &AgentKind, except: &AgentKind) -> Vec<AgentKind> {
+    let mut found: Vec<AgentKind> = agents
+        .iter()
+        .filter(|p| p.kind() != *except && p.takes_first_message() && p.is_installed())
+        .map(|p| p.kind())
+        .collect();
+    found.sort_by_key(|k| k != preferred);
+    found
+}
+
+/// Starts `helper` in the terminal with `prompt` (what to install and how it failed), asking before everything it
+/// does: the user watches and answers in the same window. Runs in the home folder: what it installs is the user's.
+pub fn start_fix(agents: &Registry, helper: &AgentKind, prompt: &str, size: Size, sink: OutputSink) -> Result<Session> {
+    let plugin = agents.get(helper)?;
+    let permission = if plugin.permissions().contains(&Permission::Ask) { Permission::Ask } else { Permission::Own };
+    let launch = plugin.launch(Start {
+        role: AgentRole::Writer,
+        resume: false,
+        session: None,
+        hooks: None,
+        prompt: Some(prompt),
+        instructions: None,
+        permission,
+        args: &[],
+    });
+    if launch.paste.is_some() {
+        return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
+    }
+    let session = Session::spawn(SessionSpec {
+        program: launch.program,
+        args: launch.args,
+        cwd: process::home_dir(),
+        env: launch.env,
         env_remove: agents.env_remove(),
         size,
         rules: Rules::default(),
@@ -120,7 +192,16 @@ mod tests {
         // 没有这个插件时什么也不运行。
         let size = Size::new(10, 40);
         assert!(
-            start_setup(&agents, &AgentKind("gone".into()), SetupStep::Login, None, size, Box::new(|_| {})).is_err()
+            start_setup(
+                &agents,
+                &AgentKind("gone".into()),
+                SetupStep::Login,
+                None,
+                size,
+                Box::new(|_| {}),
+                &InstallWith::default()
+            )
+            .is_err()
         );
     }
 }

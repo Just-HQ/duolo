@@ -1,31 +1,51 @@
 //! 一键安装、升级 Agent，登录账号（见 `duolo_engine::start_setup`）：画面推给界面显示，用户可以在里面输入（粘贴授权码）。
 //! 同一时间只运行一个，结束时发 `setup-exit` 事件（带着是第几次，界面只认自己开始的那次），界面重新检查环境。
+//!
+//! Installing goes in this order (docs/design/agent-auto-setup.md): Duolo fixes what it can itself (the Node an npm
+//! package needs, with its own Node when the user's can't; a mirror when npm's registry can't be reached), then
+//! another agent on this computer may install it (`fix`), and last the user can copy what happened to their own AI
+//! (`setup_ai_prompt`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use duolo_core::{AgentKind, UserError};
-use duolo_engine::{start_login_command, start_setup, Account, AccountSource, Session, SetupStep, Size};
+use duolo_core::{process, t, tf, AgentKind, UserError};
+use duolo_engine::install::{self, Cause, Managed, NodeNeed, NPM_MIRROR};
+use duolo_engine::{
+    helpers, npm_install_of, start_fix, start_login_command, start_setup, Account, AccountSource, InstallWith,
+    Registry, Session, SetupStep, Size,
+};
+use duolo_host::agent_path;
+use duolo_plugin_host::node;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{AppState, OrInternal, Res};
 
-/// 结束时通知界面的事件：`{ "run": 第几次, "success": bool }`。
+/// 结束时通知界面的事件：`{ "run": 第几次, "success": bool, "cause"?, "need"?, "helpers": [...] }`。
 const EXIT_EVENT: &str = "setup-exit";
+/// The most of a run's output kept, to recognize why it failed and to tell an AI.
+const KEEP_OUTPUT: usize = 64 * 1024;
+/// Lines of output given to an AI.
+const PROMPT_LINES: usize = 60;
+/// The Node mirror tried when nodejs.org can't be reached (the archive is checked against the same SHA-256).
+const NODE_MIRROR: &str = "https://npmmirror.com/mirrors/node";
 
-type Running = Arc<Mutex<Option<(u64, Session)>>>;
+/// The run going on, and its terminal once it has one (not while Node is checked or downloaded).
+type Running = Arc<Mutex<Option<(u64, Option<Session>)>>>;
 
 /// 正在运行的安装或登录，和它是第几次（换成新的一次后，旧的那次的等待线程就不管了）。
 #[derive(Debug, Default)]
 pub struct Setup {
     running: Running,
     next: AtomicU64,
+    /// What the last install that failed printed, by agent: told to the agent or AI that fixes it.
+    failed: Arc<Mutex<Option<(String, String)>>>,
 }
 
-fn lock(running: &Running) -> MutexGuard<'_, Option<(u64, Session)>> {
-    running.lock().unwrap_or_else(|p| p.into_inner())
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// 开始的这一次：第几次，登录到新账号时还有新账号的文件夹（登录没成功时界面用它删掉）。
@@ -35,9 +55,70 @@ pub struct SetupRun {
     account: Option<String>,
 }
 
-/// Starts installing (`step` is `install`), updating (`update`) or signing in (`login`) `agent`, or signing in the
-/// way task `task`'s chat-mode writer offered (`chatLogin`, its method `method`). One still running is ended first.
-/// Signing in, `account` is the account (see `Account::id`), `new` a new one; none: the default account.
+/// How a run ended, for the UI.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+struct Outcome {
+    success: bool,
+    /// Why it failed, when known: `nodeMissing`, `nodeTooOld`, `nodeUnfixable`, `nodeDownload`, `permission`,
+    /// `network`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cause: Option<&'static str>,
+    /// What goes with the cause: the Node it needs, what went wrong downloading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+    /// Agents on this computer that could install it instead.
+    helpers: Vec<String>,
+}
+
+impl Outcome {
+    fn done(success: bool) -> Self {
+        Self { success, ..Self::default() }
+    }
+
+    fn failed(cause: &'static str, detail: Option<String>) -> Self {
+        Self { success: false, cause: Some(cause), detail, helpers: Vec::new() }
+    }
+}
+
+/// The terminal's output: to the UI, and kept to read why it failed.
+#[derive(Clone)]
+struct Output {
+    channel: Channel<InvokeResponseBody>,
+    kept: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Output {
+    fn sink(&self) -> Box<dyn FnMut(&[u8]) + Send> {
+        let this = self.clone();
+        Box::new(move |bytes: &[u8]| this.write(bytes))
+    }
+
+    fn write(&self, bytes: &[u8]) {
+        let _ = self.channel.send(InvokeResponseBody::Raw(bytes.to_vec()));
+        let mut kept = lock(&self.kept);
+        kept.extend_from_slice(bytes);
+        let over = kept.len().saturating_sub(KEEP_OUTPUT);
+        kept.drain(..over);
+    }
+
+    /// A line from Duolo itself, set apart from the command's own output.
+    fn say(&self, text: &str) {
+        self.write(format!("\r\n\x1b[36m==> {}\x1b[0m\r\n", text.replace('\n', "\r\n")).as_bytes());
+    }
+
+    fn text(&self) -> String {
+        install::plain_text(&lock(&self.kept))
+    }
+
+    fn clear(&self) {
+        lock(&self.kept).clear();
+    }
+}
+
+/// Starts installing (`step` is `install`), updating (`update`) or signing in (`login`) `agent`, signing in the
+/// way task `task`'s chat-mode writer offered (`chatLogin`, its method `method`), or having agent `helper` install it
+/// (`fix`). One still running is ended first. Signing in, `account` is the account (see `Account::id`), `new` a new
+/// one; none: the default account.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn setup_start(
@@ -48,6 +129,7 @@ pub fn setup_start(
     account: Option<String>,
     task: Option<u64>,
     method: Option<String>,
+    helper: Option<String>,
     rows: u16,
     cols: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -56,11 +138,9 @@ pub fn setup_start(
         "install" => SetupStep::Install,
         "update" => SetupStep::Update,
         "chatLogin" => SetupStep::ChatLogin,
+        "fix" => SetupStep::Fix,
         _ => SetupStep::Login,
     };
-    let sink = Box::new(move |bytes: &[u8]| {
-        let _ = on_data.send(InvokeResponseBody::Raw(bytes.to_vec()));
-    });
     let size = Size::new(rows.max(4), cols.max(20));
     let kind = AgentKind(agent);
     let (account, added) = {
@@ -79,39 +159,314 @@ pub fn setup_start(
             }
         }
     };
-    let session = match (step, task, method) {
+    let chat_login = match (step, task, method) {
         (SetupStep::ChatLogin, Some(task), Some(method)) => {
-            let engine = state.engine();
-            let command = engine.chat_login_command(duolo_core::TaskId(task), &method)?;
-            start_login_command(engine.agents(), command, size, sink)?
+            Some(state.engine().chat_login_command(duolo_core::TaskId(task), &method)?)
         }
-        _ => start_setup(state.engine().agents(), &kind, step, account.as_ref(), size, sink)?,
+        (SetupStep::ChatLogin, ..) => return Err(UserError::CommandNotFound { program: kind.0.clone() }.into()),
+        _ => None,
+    };
+    let helper = match (step, helper) {
+        (SetupStep::Fix, Some(helper)) => Some(AgentKind(helper)),
+        (SetupStep::Fix, None) => return Err(UserError::CommandNotFound { program: kind.0.clone() }.into()),
+        _ => None,
     };
     let setup = &state.setup;
     let id = setup.next.fetch_add(1, Ordering::Relaxed);
-    if let Some((_, mut old)) = lock(&setup.running).replace((id, session)) {
+    if let Some((_, Some(mut old))) = lock(&setup.running).replace((id, None)) {
         old.stop();
     }
-    let running = Arc::clone(&setup.running);
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(250));
-        let mut guard = lock(&running);
-        let Some((current, session)) = guard.as_mut() else { return };
-        if *current != id {
+    let output = Output { channel: on_data, kept: Arc::default() };
+    let run = Run { app: app.clone(), id, running: Arc::clone(&setup.running), output, size };
+    let failed = Arc::clone(&setup.failed);
+    std::thread::spawn(move || {
+        let outcome = match (step, chat_login, helper) {
+            (SetupStep::ChatLogin, Some(command), _) => {
+                let agents = run.agents();
+                start_login_command(&agents, command, run.size, run.output.sink())
+                    .map_err(|e| e.to_string())
+                    .and_then(|session| run.wait(session).ok_or_default())
+            }
+            (SetupStep::Fix, _, Some(helper)) => run.fix(&kind, &helper, &failed),
+            (SetupStep::Install | SetupStep::Update, ..) => run.install(&kind, step, account.as_ref(), &failed),
+            _ => {
+                let agents = run.agents();
+                start_setup(&agents, &kind, step, account.as_ref(), run.size, run.output.sink(), &InstallWith::default())
+                    .map_err(|e| e.to_string())
+                    .and_then(|session| run.wait(session).ok_or_default())
+            }
+        };
+        let mut outcome = match outcome {
+            Ok(outcome) => outcome,
+            // Stopped, or a newer run took over: nobody waits for this one.
+            Err(cancelled) if cancelled.is_empty() => return,
+            Err(err) => {
+                run.output.say(&err);
+                Outcome::done(false)
+            }
+        };
+        if !run.current() {
             return;
         }
-        let Some(exit) = session.poll_exit() else { continue };
-        guard.take();
-        drop(guard);
-        // 装好后重新读一遍登录 shell 的 PATH：安装脚本可能把自己的目录加进了 shell 配置。
-        #[cfg(unix)]
-        if matches!(step, SetupStep::Install | SetupStep::Update) && exit.success {
-            crate::shell_env::refresh_path();
+        if !outcome.success && matches!(step, SetupStep::Install | SetupStep::Update) {
+            let engine = run.app.state::<AppState>();
+            let (agents, writer) = {
+                let engine = engine.engine();
+                (engine.agents().clone(), engine.config().writer.clone())
+            };
+            outcome.helpers = helpers(&agents, &writer, &kind).into_iter().map(|k| k.0).collect();
         }
-        let _ = app.emit(EXIT_EVENT, serde_json::json!({ "run": id, "success": exit.success }));
-        return;
+        lock(&run.running).take();
+        let mut event = serde_json::to_value(&outcome).unwrap_or_default();
+        event["run"] = id.into();
+        let _ = app.emit(EXIT_EVENT, event);
     });
     Ok(SetupRun { run: id, account: added })
+}
+
+/// Turns "stopped" (None) into an empty error, which ends the run without telling the UI.
+trait OrDefault {
+    fn ok_or_default(self) -> Result<Outcome, String>;
+}
+
+impl OrDefault for Option<Outcome> {
+    fn ok_or_default(self) -> Result<Outcome, String> {
+        self.ok_or_else(String::new)
+    }
+}
+
+/// One run of the setup window.
+struct Run {
+    app: AppHandle,
+    id: u64,
+    running: Running,
+    output: Output,
+    size: Size,
+}
+
+impl Run {
+    fn agents(&self) -> Registry {
+        self.app.state::<AppState>().engine().agents().clone()
+    }
+
+    fn current(&self) -> bool {
+        lock(&self.running).as_ref().is_some_and(|(id, _)| *id == self.id)
+    }
+
+    /// Runs `session` until it exits: its outcome; None when it was stopped or replaced.
+    fn wait(&self, session: Session) -> Option<Outcome> {
+        {
+            let mut running = lock(&self.running);
+            match running.as_mut() {
+                Some((id, slot)) if *id == self.id => *slot = Some(session),
+                _ => {
+                    let mut session = session;
+                    session.stop();
+                    return None;
+                }
+            }
+        }
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let mut running = lock(&self.running);
+            let Some((current, Some(session))) = running.as_mut() else { return None };
+            if *current != self.id {
+                return None;
+            }
+            if let Some(exit) = session.poll_exit() {
+                *running = Some((self.id, None));
+                return Some(Outcome::done(exit.success));
+            }
+        }
+    }
+
+    /// Installs or updates, fixing what Duolo can on the way (see the module's comment).
+    fn install(
+        &self,
+        kind: &AgentKind,
+        step: SetupStep,
+        account: Option<&Account>,
+        failed: &Mutex<Option<(String, String)>>,
+    ) -> Result<Outcome, String> {
+        let agents = self.agents();
+        let paths = self.app.state::<AppState>().engine().paths().clone();
+        let plugin = agents.get(kind).map_err(|e| e.to_string())?;
+        let npm = npm_install_of(&agents, kind);
+        let mut with = InstallWith::default();
+        if let Some(npm) = &npm {
+            // Installed by Duolo before: updated the same way, never by the user's npm.
+            let ours = process::find(plugin.command()).is_some_and(|p| p.starts_with(agent_path::managed_bin(&paths)));
+            if ours {
+                with.managed = Some(self.managed(&paths)?);
+            } else if step == SetupStep::Install {
+                self.output.say(&t("setup.checkingNode"));
+                let ranges = install::node_ranges(&npm.packages);
+                match install::node_need(install::user_node().as_deref(), &ranges) {
+                    NodeNeed::Met => {}
+                    need if install::meets(node::AGENTS_VERSION, &ranges) => {
+                        self.output.say(&match need {
+                            NodeNeed::TooOld { have, need } => {
+                                tf("setup.nodeTooOldUsingOwn", &[("have", &have), ("need", &need)])
+                            }
+                            _ => t("setup.nodeMissingUsingOwn"),
+                        });
+                        with.managed = Some(self.managed(&paths)?);
+                    }
+                    NodeNeed::TooOld { need, .. } | NodeNeed::Missing { need } => {
+                        *lock(failed) = Some((kind.0.clone(), self.output.text()));
+                        return Ok(Outcome::failed("nodeUnfixable", Some(need)));
+                    }
+                }
+            }
+        }
+        let (mut tried_own, mut tried_mirror) = (with.managed.is_some(), false);
+        loop {
+            if !self.current() {
+                return Err(String::new());
+            }
+            self.output.clear();
+            let session = start_setup(&agents, kind, step, account, self.size, self.output.sink(), &with)
+                .map_err(|e| e.to_string())?;
+            let outcome = self.wait(session).ok_or_default()?;
+            if outcome.success {
+                self.installed(&with);
+                lock(failed).take();
+                return Ok(outcome);
+            }
+            let printed = self.output.text();
+            let cause = install::diagnose(&printed);
+            *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES)));
+            match (cause, &npm) {
+                (Some(Cause::NodeMissing | Cause::NodeTooOld | Cause::Permission), Some(_)) if !tried_own => {
+                    self.output.say(&t(match cause {
+                        Some(Cause::Permission) => "setup.permissionUsingOwn",
+                        _ => "setup.nodeMissingUsingOwn",
+                    }));
+                    with.managed = Some(self.managed(&paths)?);
+                    tried_own = true;
+                }
+                (Some(Cause::Network), Some(_)) if !tried_mirror => {
+                    self.output.say(&tf("setup.tryingMirror", &[("mirror", &NPM_MIRROR)]));
+                    with.registry = Some(NPM_MIRROR.into());
+                    tried_mirror = true;
+                }
+                (Some(cause), _) => {
+                    let name = match cause {
+                        Cause::NodeMissing => "nodeMissing",
+                        Cause::NodeTooOld => "nodeTooOld",
+                        Cause::Permission => "permission",
+                        Cause::Network => "network",
+                    };
+                    return Ok(Outcome::failed(name, None));
+                }
+                (None, _) => return Ok(outcome),
+            }
+        }
+    }
+
+    /// Duolo's own Node for agents, downloaded the first time; where it installs with it.
+    fn managed(&self, paths: &duolo_core::paths::Paths) -> Result<Managed, String> {
+        let runtime = paths.runtime();
+        if let Some(found) = node::installed_version(&runtime, node::AGENTS_VERSION) {
+            return Ok(agent_path::managed(paths, found));
+        }
+        let dist = node::Dist::for_agents().ok_or_else(|| node::InstallError::Unsupported.message())?;
+        let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1e6);
+        self.output.say(&tf("setup.downloadingNode", &[("version", &node::AGENTS_VERSION), ("size", &mb(dist.size))]));
+        let mut shown = 0u64;
+        let mut progress = |done: u64, total: u64| {
+            if done >= shown + 2_000_000 || done == total {
+                shown = done;
+                self.output.write(format!("\r    {} / {} MB", mb(done), mb(total)).as_bytes());
+            }
+        };
+        let fetch = node::HttpFetch;
+        let found = match node::install(&runtime, &dist, &dist.url(), &fetch, &mut progress) {
+            Err(node::InstallError::Download(_)) => {
+                self.output.say(&tf("setup.tryingMirror", &[("mirror", &NODE_MIRROR)]));
+                node::install(&runtime, &dist, &dist.url_from(Some(NODE_MIRROR)), &fetch, &mut progress)
+            }
+            other => other,
+        };
+        self.output.write(b"\r\n");
+        match found {
+            Ok(path) => Ok(agent_path::managed(paths, path)),
+            Err(err) => Err(tf("setup.nodeDownloadFailed", &[("detail", &err.message())])),
+        }
+    }
+
+    /// After an install that worked: the commands Duolo installed go where the user's terminal finds them, and what
+    /// the install script changed is read again.
+    fn installed(&self, with: &InstallWith) {
+        if let Some(managed) = &with.managed {
+            match managed.write_commands() {
+                Ok(_) => match agent_path::add_to_user_path(&managed.bin) {
+                    Ok(true) => self.output.say(&tf("setup.addedToPath", &[("dir", &managed.bin.display().to_string())])),
+                    Ok(false) => {}
+                    Err(err) => self.output.say(&tf(
+                        "setup.addToPathFailed",
+                        &[("dir", &managed.bin.display().to_string()), ("detail", &err.to_string())],
+                    )),
+                },
+                Err(err) => self.output.say(&err.to_string()),
+            }
+        }
+        agent_path::refresh_path();
+    }
+
+    /// `helper` installs `kind`, told what failed; then what it installed is looked for.
+    fn fix(
+        &self,
+        kind: &AgentKind,
+        helper: &AgentKind,
+        failed: &Mutex<Option<(String, String)>>,
+    ) -> Result<Outcome, String> {
+        let agents = self.agents();
+        let prompt = fix_prompt(&agents, kind, failed);
+        let session = start_fix(&agents, helper, &prompt, self.size, self.output.sink()).map_err(|e| e.to_string())?;
+        let outcome = self.wait(session).ok_or_default()?;
+        agent_path::refresh_path();
+        Ok(outcome)
+    }
+}
+
+/// What to tell an agent or AI so it can install `kind`: the command, what it printed when it failed, this computer.
+fn fix_prompt(agents: &Registry, kind: &AgentKind, failed: &Mutex<Option<(String, String)>>) -> String {
+    let plugin = agents.get(kind).ok();
+    let name = plugin.as_ref().map_or_else(|| kind.0.clone(), |p| p.name().to_string());
+    let command = plugin.as_ref().map_or_else(|| kind.0.clone(), |p| p.command().to_string());
+    let install = plugin.as_ref().map(|p| p.install().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| "-".into());
+    let output = lock(failed).as_ref().filter(|(agent, _)| *agent == kind.0).map(|(_, o)| o.clone());
+    let system = format!("{} {} ({})", platform_name(), std::env::consts::ARCH, std::env::consts::OS);
+    let node = install::user_node().unwrap_or_else(|| "-".into());
+    tf(
+        "setup.fixPrompt",
+        &[
+            ("agent", &name),
+            ("install", &install),
+            ("command", &command),
+            ("system", &system),
+            ("node", &node),
+            ("output", &output.unwrap_or_else(|| "-".into())),
+        ],
+    )
+}
+
+fn platform_name() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        other => other,
+    }
+}
+
+/// What to paste into the user's own AI to install `agent` (the same as an agent on this computer is told).
+#[tauri::command]
+pub async fn setup_ai_prompt(state: State<'_, AppState>, agent: String) -> Res<String> {
+    let agents = state.engine().agents().clone();
+    let failed = Arc::clone(&state.setup.failed);
+    tauri::async_runtime::spawn_blocking(move || fix_prompt(&agents, &AgentKind(agent), &failed)).await.or_internal()
 }
 
 /// 现在登录了没有（登录过程中界面隔一会儿问一次）：`account` 是登录的账号，没有时是默认账号。不知道时为 null。
@@ -133,7 +488,7 @@ pub async fn setup_signed_in(state: State<'_, AppState>, agent: String, account:
 /// 用户在终端里输入的（粘贴授权码、按回车）。
 #[tauri::command]
 pub fn setup_write(state: State<'_, AppState>, data: String) -> Res<()> {
-    if let Some((_, session)) = lock(&state.setup.running).as_mut() {
+    if let Some((_, Some(session))) = lock(&state.setup.running).as_mut() {
         session.write(data.as_bytes())?;
     }
     Ok(())
@@ -141,16 +496,16 @@ pub fn setup_write(state: State<'_, AppState>, data: String) -> Res<()> {
 
 #[tauri::command]
 pub fn setup_resize(state: State<'_, AppState>, rows: u16, cols: u16) -> Res<()> {
-    if let Some((_, session)) = lock(&state.setup.running).as_mut() {
+    if let Some((_, Some(session))) = lock(&state.setup.running).as_mut() {
         session.resize(Size::new(rows.max(4), cols.max(20)))?;
     }
     Ok(())
 }
 
-/// 取消：结束整棵进程树。
+/// 取消：结束整棵进程树。还在查 Node、下载 Node 时，下载做完就停（下好的留着下次用）。
 #[tauri::command]
 pub fn setup_stop(state: State<'_, AppState>) {
-    if let Some((_, mut session)) = lock(&state.setup.running).take() {
+    if let Some((_, Some(mut session))) = lock(&state.setup.running).take() {
         session.stop();
     }
 }

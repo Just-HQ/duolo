@@ -237,6 +237,15 @@ fn launch_viewer(path: &Path) -> bool {
     duolo_core::process::command(opener).arg(path).status().is_ok_and(|status| status.success())
 }
 
+/// Opens a desktop app (an agent's, which its plugin names).
+pub fn open_app(path: &Path) -> io::Result<()> {
+    if launch_viewer(path) {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("cannot open {}", path.display())))
+    }
+}
+
 /// The browser command never accepts local files or custom application protocols.
 pub fn open_url(url: &str) -> io::Result<()> {
     let lower = url.to_ascii_lowercase();

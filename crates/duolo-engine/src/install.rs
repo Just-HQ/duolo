@@ -174,6 +174,47 @@ pub fn diagnose(output: &str) -> Option<Cause> {
     None
 }
 
+/// What a terminal printed, as text: escape sequences (colors, cursor moves, titles) taken out, `\r\n` as `\n`.
+pub fn plain_text(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // CSI: parameters, then one final character from @ to ~.
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC: up to BEL or ESC \.
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\r' => out.push('\n'),
+            c if c.is_control() && c != '\n' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The last `lines` lines of `text`.
+pub fn last_lines(text: &str, lines: usize) -> String {
+    let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
+
 /// Where Duolo installs npm packages with its own Node: `prefix` is npm's `--prefix`, `bin` holds the commands that
 /// run them with that Node (the folder put on the user's PATH).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,6 +379,13 @@ mod tests {
         assert_eq!(name_and_tag("@scope/name@next"), ("@scope/name", "next"));
         assert_eq!(name_and_tag("@scope/name"), ("@scope/name", "latest"));
         assert_eq!(name_and_tag("openclaw@2.1.0"), ("openclaw", "2.1.0"));
+    }
+
+    #[test]
+    fn terminal_output_as_text() {
+        let raw = b"\x1b]0;title\x07\x1b[31mnpm error\x1b[0m code ETARGET\r\n\x1b[2Knext\rover\r\n";
+        assert_eq!(plain_text(raw), "npm error code ETARGET\nnext\nover\n");
+        assert_eq!(last_lines("a\n\nb\nc\n", 2), "b\nc");
     }
 
     #[test]

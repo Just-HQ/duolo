@@ -334,6 +334,12 @@ impl Plugin {
         apps.iter().find(|app| app.paths().iter().any(|p| expand(p).exists())).map(|app| app.name.as_str())
     }
 
+    /// Where that desktop app is, to open it.
+    pub fn installed_app_path(&self) -> Option<std::path::PathBuf> {
+        let apps = &self.manifest.account.as_ref()?.apps;
+        apps.iter().flat_map(|app| app.paths().iter().map(|p| expand(p))).find(|p| p.exists())
+    }
+
     /// 单色的 SVG 图标。
     pub fn icon(&self) -> Option<&str> {
         self.icon.as_deref()
@@ -404,6 +410,11 @@ impl Plugin {
     /// 本机找得到它的命令（不保证能运行）。
     pub fn is_installed(&self) -> bool {
         process::find(self.command()).is_some()
+    }
+
+    /// Its first message goes in as it starts (an argument or an option), not pasted once its screen is ready.
+    pub fn takes_first_message(&self) -> bool {
+        self.manifest.start.prompt != PromptVia::Paste && !process::runs_through_cmd(self.command())
     }
 
     /// 在终端里启动它的命令。

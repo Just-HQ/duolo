@@ -17,6 +17,12 @@ windows = "irm https://antigravity.google/cli/install.ps1 | iex"
 bin_dirs = ["~/.local/bin"]
 update_args = ["update"]
 
+[account]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "Antigravity", macos = ["/Applications/Antigravity.app", "~/Applications/Antigravity.app"], windows = ["{LOCALAPPDATA}/Programs/Antigravity/Antigravity.exe"] },
+]
+
 [start]
 # 关掉它的后台自动更新：不在对话进行中把自己换掉（Orca 也这样做），太旧时用 update_args 一键升级。
 env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }

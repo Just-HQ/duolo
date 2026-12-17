@@ -405,13 +405,12 @@ fn run_interactive(
     }
     let started = Instant::now();
     loop {
-        let written = crate::reviewer::read_conclusion(copy);
         let mut slot = lock();
         // Cancelled.
         let Some(Running::Interactive(live)) = slot.as_mut() else {
             return Err(Failed::said(t("review.didNotFinish")));
         };
-        let outcome = match live.step(&written) {
+        let outcome = match live.step() {
             Step::Working if started.elapsed() > TIMEOUT => Err(Failed::said(t("review.didNotFinish"))),
             Step::Working => {
                 drop(slot);
@@ -691,24 +690,6 @@ mod tests {
         std::fs::write(copy.join(CONCLUSION_FILE), "[PASS]").unwrap();
         let changed = changed_in_copy(copy, &before);
         assert_eq!(changed, [".github/ci.yml", "new.rs", "src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.rs"]);
-    }
-
-    /// A conclusion that is a link out of the copy, or a pipe nothing writes to, is no conclusion and doesn't hang.
-    #[cfg(unix)]
-    #[test]
-    fn a_conclusion_is_only_a_plain_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let copy = dir.path();
-        std::fs::write(copy.join("secret"), "key").unwrap();
-        std::os::unix::fs::symlink(copy.join("secret"), copy.join(CONCLUSION_FILE)).unwrap();
-        assert_eq!(crate::reviewer::read_conclusion(copy), "");
-        std::fs::remove_file(copy.join(CONCLUSION_FILE)).unwrap();
-        let made = std::process::Command::new("mkfifo").arg(copy.join(CONCLUSION_FILE)).status().unwrap();
-        assert!(made.success());
-        assert_eq!(crate::reviewer::read_conclusion(copy), "");
-        std::fs::remove_file(copy.join(CONCLUSION_FILE)).unwrap();
-        std::fs::write(copy.join(CONCLUSION_FILE), "[PASS] fine").unwrap();
-        assert_eq!(crate::reviewer::read_conclusion(copy), "[PASS] fine");
     }
 
     #[test]

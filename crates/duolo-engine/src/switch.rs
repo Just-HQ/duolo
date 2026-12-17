@@ -470,7 +470,8 @@ mod tests {
         engine.shutdown();
     }
 
-    /// The reviewer standing in for one whose plugin is off only reads, when one installed does.
+    /// The reviewer standing in for one whose plugin is off only reads, when one installed does; with the user's own
+    /// review command, none counts as one that only reads.
     #[test]
     fn a_stand_in_reviewer_only_reads() {
         let dir = tempfile::tempdir().unwrap();
@@ -494,6 +495,12 @@ mod tests {
         assert_eq!(engine.default_writer().0, "a-writer");
         engine.set_agent_packages(|_| true);
         assert_eq!(engine.default_reviewer(), original);
+        engine.shutdown();
+
+        // With a review command of the user's own for every agent, none reviews read-only.
+        std::fs::write(home.join("config.toml"), "review_command = [\"sh\"]\n").unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        assert!(!engine.reviews_read_only(&AgentKind("b-reader".into())));
         engine.shutdown();
     }
 

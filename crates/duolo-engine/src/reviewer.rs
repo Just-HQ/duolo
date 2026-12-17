@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use duolo_agent::{Home, Plugin, Screen, Start};
-use duolo_core::{t, AgentRole, Permission};
+use duolo_core::{store, t, AgentRole, Permission};
 use duolo_pty::{AgentState, Rules, Session, SessionSpec, Size};
 
 /// The file a reviewer in a terminal writes its conclusion to, in the copy.
@@ -87,6 +87,7 @@ pub(crate) struct Live {
     /// It has the prompt: given when it started, or pasted and sent.
     prompted: bool,
     quiet: Option<Instant>,
+    file: PathBuf,
     /// The file's last line, so that one already in the code under review is no conclusion.
     end: String,
 }
@@ -154,6 +155,7 @@ impl Interactive {
             asking: None,
             prompted,
             quiet: None,
+            file,
             end,
         })
     }
@@ -165,13 +167,15 @@ impl Interactive {
 }
 
 impl Live {
-    /// Looks at how far it is, with what it has written to its conclusion so far ([`read_conclusion`]).
-    pub(crate) fn step(&mut self, written: &str) -> Step {
-        let Self { session, screen, paste, pasted, asking, prompted, quiet, end } = self;
+    /// Looks at how far it is.
+    pub(crate) fn step(&mut self) -> Step {
+        let Self { session, screen, paste, pasted, asking, prompted, quiet, file, end } = self;
+        // Read after its state: one that wrote its conclusion and exited is seen with the whole of it.
+        let state = session.state();
+        let written = read_conclusion(file);
         if let Some(conclusion) = written.trim_end().strip_suffix(end.as_str()) {
             return Step::Done(conclusion.trim().to_string());
         }
-        let state = session.state();
         if let AgentState::Exited(exit) = state {
             // Done without the last line; or it never got to the conclusion (or failed partway, with part of it), and
             // its screen may say why.
@@ -227,18 +231,13 @@ impl Live {
 /// At most this much of the conclusion is read.
 const CONCLUSION_LIMIT: u64 = 1 << 20;
 
-/// What the reviewer has written to its conclusion in `copy` so far. Only a plain file, and only so much of it: the
-/// reviewer may have put a link out of the copy there, or a pipe that would never end (read without the lock that
-/// cancelling takes, so that one could only hold up the review's own thread).
-pub(crate) fn read_conclusion(copy: &Path) -> String {
+/// What the reviewer has written to its conclusion so far, as much of it as is read. Only a plain file
+/// ([`store::open_plain_file`]): the reviewer may have put a link out of the copy there, or a pipe that would never
+/// end, which would hold up the lock cancelling takes.
+fn read_conclusion(file: &Path) -> String {
     use std::io::Read;
-    let file = copy.join(CONCLUSION_FILE);
-    let file = file.as_path();
-    if !std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) {
-        return String::new();
-    }
     let mut bytes = Vec::new();
-    let _ = std::fs::File::open(file).map(|f| f.take(CONCLUSION_LIMIT).read_to_end(&mut bytes));
+    let _ = store::open_plain_file(file).map(|f| f.take(CONCLUSION_LIMIT).read_to_end(&mut bytes));
     String::from_utf8_lossy(&bytes).into_owned()
 }
 

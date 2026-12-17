@@ -2397,6 +2397,18 @@ mod tests {
         engine.shutdown();
     }
 
+    /// One that wrote its whole conclusion, last line and all, and then exited with an error: the conclusion is taken.
+    #[test]
+    fn a_hidden_reviewer_that_fails_after_concluding_is_taken() {
+        let script = "end=$(printf %s \"$1\" | grep -o '\\[END OF REVIEW [0-9a-f]*\\]'); \
+                      printf '[PASS] Fine\\n%s\\n' \"$end\" > DUOLO_CONCLUSION.md; exit 1";
+        let (_dir, mut engine, task) = scribe(script);
+        let review = reviewed(&mut engine, task);
+        assert!(review.ok, "{}", review.output);
+        assert_eq!(review.output, "[PASS] Fine");
+        engine.shutdown();
+    }
+
     /// One that failed partway, with part of its conclusion written and no last line, failed: half a review is none.
     #[test]
     fn a_hidden_reviewer_that_fails_after_writing_part_fails() {

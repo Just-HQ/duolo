@@ -542,7 +542,7 @@ impl Engine {
                 .collect();
             // Installed first, then a reviewer that only reads; the first of those otherwise.
             if let Some(plugin) =
-                choices.iter().min_by_key(|p| (!p.is_installed(), reviewing && !p.reviews_read_only()))
+                choices.iter().min_by_key(|p| (!p.is_installed(), reviewing && !self.reviews_read_only(&p.kind())))
             {
                 return plugin.kind();
             }
@@ -1283,6 +1283,12 @@ impl Engine {
     /// custom one from config.toml.
     pub fn reviews_in_background(&self, kind: &AgentKind) -> bool {
         !self.config.review_command.is_empty() || self.agents.get(kind).is_ok_and(Plugin::reviews)
+    }
+
+    /// `kind` reviews in the background with a read-only command of its own: not with the custom one from config.toml,
+    /// which Duolo can't tell only reads.
+    pub fn reviews_read_only(&self, kind: &AgentKind) -> bool {
+        self.config.review_command.is_empty() && self.agents.get(kind).is_ok_and(Plugin::reviews_read_only)
     }
 
     /// How `kind` reviews without a read-only review command, as `account`.

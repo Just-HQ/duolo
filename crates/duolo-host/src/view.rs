@@ -744,7 +744,8 @@ pub struct PluginView {
     pub reviews: bool,
     /// 能不能在聊天模式下运行。
     pub chat: bool,
-    /// It reviews with read-only tools; otherwise it is told not to change anything and checked afterwards.
+    /// It reviews with read-only tools (`Engine::reviews_read_only`); otherwise it is told not to change anything and
+    /// checked afterwards.
     pub reviews_read_only: bool,
     /// 能不能用多个账号。
     pub accounts: bool,
@@ -758,17 +759,18 @@ pub struct PluginView {
     pub chat_only: bool,
 }
 
-impl From<&Plugin> for PluginView {
-    fn from(plugin: &Plugin) -> Self {
+impl PluginView {
+    /// `plugin` as `engine` runs it: whether and how it reviews also depends on a `review_command` in config.toml.
+    pub fn new(plugin: &Plugin, engine: &Engine) -> Self {
         Self {
             id: plugin.id().into(),
             package: plugin.package(),
             name: plugin.name().into(),
             icon: plugin.icon().map(Into::into),
             color: plugin.icon_color().map(Into::into),
-            reviews: plugin.reviews(),
+            reviews: engine.reviews_in_background(&plugin.kind()),
             chat: plugin.chat().is_some(),
-            reviews_read_only: plugin.reviews_read_only(),
+            reviews_read_only: engine.reviews_read_only(&plugin.kind()),
             accounts: plugin.account_env().is_some(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),

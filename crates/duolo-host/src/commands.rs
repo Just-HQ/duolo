@@ -256,7 +256,8 @@ host_commands! {
 
     /// The agents on this host: names, icons and what each can do.
     fn agent_plugins(host) -> Vec<view::PluginView> {
-        Ok(host.engine().agents().iter().map(Into::into).collect())
+        let engine = host.engine();
+        Ok(engine.agents().iter().map(|plugin| view::PluginView::new(plugin, &engine)).collect())
     }
 
     /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).

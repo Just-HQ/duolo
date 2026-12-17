@@ -93,6 +93,10 @@ impl Engine {
             );
             text.push_str(&self.history(task.id, &lines, budget.saturating_sub(tokens(&prompt))));
         }
+        if task.in_place {
+            text.push_str("\nContinue in the existing folder. Preserve any unrelated changes. If the work is already finished, summarize its current state and ask what to do next.");
+            return Some(text);
+        }
         text.push_str(&format!(
             "\nRun `git merge-base HEAD {base}` to find where the task branched off {base}, then `git status` and \
 `git diff <that commit>` to see everything changed since. Continue from where the work is; do not start over. If it \

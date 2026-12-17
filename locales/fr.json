@@ -1,5 +1,13 @@
 {
   "widgets.title": "Widgets",
+  "history.title": "Importer une ancienne session",
+  "history.search": "Rechercher par titre ou identifiant de session",
+  "history.empty": "Aucune session à importer dans ce dossier. Essayez un autre agent ou dossier.",
+  "history.noAgents": "Installez ou activez un agent qui prend en charge l’historique des sessions.",
+  "history.inPlace": "Les modifications seront faites directement dans ce dossier. Aucun nouvel arbre de travail ne sera créé.",
+  "history.resume": "Importer et reprendre",
+  "error.historyUnavailable": "Impossible de lire l’historique des sessions. Vérifiez les paramètres de l’agent et réessayez.",
+  "error.sessionUnavailable": "Cette session est indisponible dans ce dossier. Actualisez la liste et choisissez une autre session.",
   "common.cancel": "Annuler",
   "common.pleaseWait": "Un instant…",
   "common.more": "Plus",

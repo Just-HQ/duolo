@@ -149,6 +149,32 @@ pub async fn create_task(
 }
 
 #[tauri::command]
+pub async fn history_agents(app: AppHandle, project: String) -> Res<Vec<(String, String)>> {
+    blocking(app, move |state| host::history_agents(state, project)).await
+}
+
+#[tauri::command]
+pub async fn session_history(
+    app: AppHandle,
+    project: String,
+    repo: Option<String>,
+    kind: String,
+) -> Res<Vec<view::SessionView>> {
+    blocking(app, move |state| host::session_history(state, project, repo, kind)).await
+}
+
+#[tauri::command]
+pub async fn import_session(
+    app: AppHandle,
+    project: String,
+    repo: Option<String>,
+    kind: String,
+    session: String,
+) -> Res<u64> {
+    blocking(app, move |state| host::import_session(state, project, repo, kind, session)).await
+}
+
+#[tauri::command]
 pub async fn github_issue(app: AppHandle, repo: String, issue: String) -> Res<IssueDraftView> {
     blocking(app, move |state| {
         let host = plugin_host(state)?;

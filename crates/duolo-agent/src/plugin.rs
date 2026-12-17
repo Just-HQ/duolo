@@ -721,6 +721,71 @@ impl Plugin {
         crate::tokens::source(self.id(), &spec.format, roots)
     }
 
+    pub fn supports_history(&self) -> bool {
+        self.manifest.start.resume_session_args.iter().any(|arg| arg.contains(SESSION))
+            && (self.finds_session() || self.manifest.history.is_some())
+    }
+
+    /// Whether `resume_session_args` silently creates a new session when the target session id is gone.
+    pub fn resume_creates_session(&self) -> bool {
+        self.manifest.start.resume_creates_session
+    }
+
+    /// Fast local check that a previously imported session record still exists for `cwd`.
+    pub fn session_exists(&self, cwd: &Path, home: &Home, id: &str) -> bool {
+        if !self.supports_history() || !transcript::is_session_id(id) {
+            return false;
+        }
+        if let Some(spec) = &self.manifest.transcript {
+            let Some(format) = transcript::format(&spec.format) else { return false };
+            let data = home.data_dir(&spec.home, &transcript_envs(spec), cwd);
+            return transcript::has_file_session(format, &data, cwd, id);
+        }
+        if let Some(spec) = &self.manifest.history {
+            let data = home.data_dir(&spec.home, &[&spec.home_env], cwd);
+            return transcript::indexed_history(spec.format, &data, cwd, Some(id)).is_ok_and(|rows| !rows.is_empty());
+        }
+        true
+    }
+
+    /// Explicit user request only. The id is looked up again on import, never used as a path from the UI.
+    pub fn history(
+        &self,
+        cwd: &Path,
+        home: &Home,
+        env_remove: Vec<String>,
+        wanted: Option<&str>,
+    ) -> anyhow::Result<Vec<transcript::HistoricalSession>> {
+        anyhow::ensure!(
+            self.supports_history() && wanted.is_none_or(transcript::is_session_id),
+            duolo_core::UserError::SessionUnavailable
+        );
+        let mut rows = if let Some(spec) = &self.manifest.history {
+            let data = home.data_dir(&spec.home, &[&spec.home_env], cwd);
+            transcript::indexed_history(spec.format, &data, cwd, wanted)?
+        } else if let Some(list) = &self.manifest.session_list {
+            let args = list.history_args.as_ref().unwrap_or(&list.args);
+            let command = self.list_command(args, home, env_remove);
+            transcript::list_history(&command, list, cwd)?
+        } else {
+            let spec = self.manifest.transcript.as_ref().ok_or(duolo_core::UserError::HistoryUnavailable)?;
+            let format = transcript::format(&spec.format).ok_or(duolo_core::UserError::HistoryUnavailable)?;
+            let data = home.data_dir(&spec.home, &transcript_envs(spec), cwd);
+            transcript::file_history(format, &data, cwd, wanted)
+        };
+        rows.retain(|row| transcript::is_session_id(&row.id) && wanted.is_none_or(|id| id == row.id));
+        rows.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.id.cmp(&b.id)));
+        let mut seen = std::collections::HashSet::new();
+        rows.retain(|row| seen.insert(row.id.clone()));
+        Ok(rows)
+    }
+
+    fn list_command(&self, args: &[String], home: &Home, env_remove: Vec<String>) -> OneShot {
+        let mut argv = vec![self.command().to_string()];
+        argv.extend_from_slice(args);
+        OneShot { argv, env: home.vars(), env_remove, ..Default::default() }
+    }
+
     /// 开始跟着它在 `worktree` 里的会话记录；读不了它的记录时为 None。
     /// `env_remove`: the variables the agent is started without (see `Registry::env_remove`), which its session
     /// list goes without too.
@@ -732,14 +797,17 @@ impl Plugin {
         env_remove: Vec<String>,
     ) -> Option<Watch> {
         if let Some(list) = &self.manifest.session_list {
-            let mut argv = vec![self.command().to_string()];
-            argv.extend(list.args.iter().cloned());
-            // Run with the variables the agent runs with (e.g. KIMI_CODE_HOME set for it in the settings).
-            let command = process::OneShot { argv, env: home.vars(), env_remove, ..Default::default() };
+            if sessions.pinned {
+                return None;
+            }
+            let command = self.list_command(&list.args, home, env_remove);
             return Some(Watch::start_listing(command, list.clone(), worktree, sessions));
         }
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
+        if sessions.pinned && !format.has_entries() {
+            return None;
+        }
         Some(Watch::start(format, worktree, home.data_dir(&spec.home, &transcript_envs(spec), worktree), sessions))
     }
 }

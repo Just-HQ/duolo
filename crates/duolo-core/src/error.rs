@@ -75,6 +75,10 @@ pub enum UserError {
     SessionNotKnownYet,
     #[error("which session this conversation is in cannot be told")]
     SessionUnknown,
+    #[error("the session history could not be read")]
+    HistoryUnavailable,
+    #[error("the session cannot be imported from this folder")]
+    SessionUnavailable,
     #[error("cannot write {path}, which the agent needs to run safely: {detail}")]
     AgentFilesFailed { path: String, detail: String },
     #[error("the account is gone")]
@@ -344,6 +348,8 @@ impl UserError {
             Self::ChatUnsupported => "chatUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
             Self::SessionNotKnownYet => "sessionNotKnownYet",
+            Self::HistoryUnavailable => "historyUnavailable",
+            Self::SessionUnavailable => "sessionUnavailable",
             Self::SessionUnknown => "sessionUnknown",
             Self::AgentFilesFailed { .. } => "agentFilesFailed",
             Self::AccountNotFound => "accountNotFound",
@@ -685,6 +691,8 @@ mod tests {
             UserError::ChatCannotContinue,
             UserError::SessionNotKnownYet,
             UserError::SessionUnknown,
+            UserError::HistoryUnavailable,
+            UserError::SessionUnavailable,
             UserError::AgentFilesFailed { path: "p".into(), detail: "d".into() },
             UserError::AccountNotFound,
             UserError::UsageResetNotOffered,

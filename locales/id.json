@@ -1,5 +1,13 @@
 {
   "widgets.title": "Widget",
+  "history.title": "Impor sesi terdahulu",
+  "history.search": "Cari berdasarkan judul atau ID sesi",
+  "history.empty": "Tidak ada sesi yang dapat diimpor di folder ini. Coba agen atau folder lain.",
+  "history.noAgents": "Instal atau aktifkan agen yang mendukung riwayat sesi.",
+  "history.inPlace": "Perubahan akan diterapkan langsung di folder ini. Worktree baru tidak akan dibuat.",
+  "history.resume": "Impor dan lanjutkan",
+  "error.historyUnavailable": "Riwayat sesi tidak dapat dibaca. Periksa pengaturan agen dan coba lagi.",
+  "error.sessionUnavailable": "Sesi ini tidak tersedia di folder ini. Muat ulang daftar dan pilih sesi lain.",
   "common.cancel": "Batal",
   "common.pleaseWait": "Mohon tunggu…",
   "common.more": "Lainnya",

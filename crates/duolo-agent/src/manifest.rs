@@ -53,6 +53,9 @@ pub struct Manifest {
     pub keys: Keys,
     #[serde(default)]
     pub transcript: Option<TranscriptSpec>,
+    /// A history index separate from live transcript monitoring.
+    #[serde(default)]
+    pub history: Option<HistorySpec>,
     #[serde(default)]
     pub trust: Option<TrustSpec>,
     #[serde(default)]
@@ -202,9 +205,12 @@ pub struct StartSpec {
     pub image_ref: Option<String>,
     /// 恢复这个目录里上一次会话的参数。
     pub resume_args: Vec<String>,
-    /// 按编号恢复某一次会话的参数，`{session}` 换成会话编号（从会话记录里读到的）。
-    /// 没写或者还不知道编号时用 `resume_args`。
+    /// Arguments to resume a specific session by id, replacing `{session}` with the recorded id.
+    /// Falls back to `resume_args` when omitted or when no session id is known yet.
     pub resume_session_args: Vec<String>,
+    /// Whether `resume_session_args` silently creates a new session when the id is missing.
+    /// Imported sessions check that the original record still exists before starting such an agent.
+    pub resume_creates_session: bool,
     /// 新开会话时指定会话编号的参数，`{session}` 换成 Duolo 生成的 UUID。写了就不用从会话记录里认编号。
     pub session_id_args: Vec<String>,
     /// 作为审阅者启动时追加的参数，例如只读沙箱。
@@ -390,10 +396,30 @@ pub struct TranscriptSpec {
     pub context_window_cap_env: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistorySpec {
+    pub format: HistoryFormat,
+    pub home: String,
+    pub home_env: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HistoryFormat {
+    CodeBuddy,
+    Gemini,
+    Hermes,
+    Antigravity,
+}
+
 /// 会话不是一个个文件（例如存在数据库里）时，用它自己的命令列出会话，认出这次的会话编号。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionListSpec {
+    /// A larger list for explicit imports. Live discovery keeps using the short list.
+    #[serde(default)]
+    pub history_args: Option<Vec<String>>,
     /// 列出会话的参数，跟在命令后面，在任务的目录里运行；输出一个 JSON 数组。
     pub args: Vec<String>,
     /// Field names of the session id, working directory and creation time (Unix milliseconds or an RFC 3339 time)
@@ -522,6 +548,7 @@ impl Manifest {
             screen: Screen::default(),
             keys: Keys::default(),
             transcript: None,
+            history: None,
             trust: None,
             hooks: None,
             session_list: None,

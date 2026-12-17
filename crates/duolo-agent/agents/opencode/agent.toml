@@ -66,6 +66,7 @@ newline = "\n"
 # 会话存在它的数据库里：在任务目录里运行这个命令列出会话，认出这次的编号（公开的命令比读它的数据库稳）。
 [session_list]
 args = ["session", "list", "--format", "json", "-n", "20"]
+history_args = ["session", "list", "--format", "json", "-n", "1000"]
 id = "id"
 directory = "directory"
 created = "created"

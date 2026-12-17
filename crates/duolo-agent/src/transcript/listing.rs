@@ -65,6 +65,46 @@ pub(crate) fn run(
     }
 }
 
+pub(crate) fn list_history(
+    command: &OneShot,
+    spec: &SessionListSpec,
+    cwd: &Path,
+) -> anyhow::Result<Vec<super::HistoricalSession>> {
+    let mut cmd = Prompted::new(command, None).ok_or(duolo_core::UserError::HistoryUnavailable)?;
+    cmd.in_dir(cwd);
+    let (status, output) = output_within(cmd, TIMEOUT).map_err(|_| duolo_core::UserError::HistoryUnavailable)?;
+    anyhow::ensure!(status.success(), duolo_core::UserError::HistoryUnavailable);
+    parse_history(&output, spec, cwd)
+}
+
+fn parse_history(output: &str, spec: &SessionListSpec, cwd: &Path) -> anyhow::Result<Vec<super::HistoricalSession>> {
+    let items: Vec<Value> = serde_json::from_str(output).map_err(|_| duolo_core::UserError::HistoryUnavailable)?;
+    let real = cwd.canonicalize().ok();
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let dir = Path::new(item[&spec.directory].as_str()?);
+            let id = item[&spec.id].as_str()?;
+            if ![Some(cwd), real.as_deref()].into_iter().flatten().any(|d| duolo_core::paths::same_folder(d, dir))
+                || !is_session_id(id)
+                || item["parentID"].is_string()
+                || item["parent_session_id"].is_string()
+                || !item["archived_at"].is_null()
+            {
+                return None;
+            }
+            let title = ["title", "name", "description", "task", "summary", "prompt"]
+                .iter()
+                .find_map(|key| item[key].as_str().filter(|s| !s.trim().is_empty()));
+            let time = ["updated", "updatedAt", "updated_at", &spec.created]
+                .into_iter()
+                .find_map(|key| created_ms(&item[key]))
+                .unwrap_or_default();
+            Some(super::HistoricalSession::new(id, title, time / 1000))
+        })
+        .collect())
+}
+
 /// 在这个目录里、这次启动之后建的（或者正在恢复的那个）、不是别的 Agent 的会话里，最新的一个。
 fn pick(
     listing: &str,
@@ -106,7 +146,13 @@ mod tests {
     use super::*;
 
     fn spec() -> SessionListSpec {
-        SessionListSpec { args: Vec::new(), id: "id".into(), directory: "directory".into(), created: "created".into() }
+        SessionListSpec {
+            history_args: None,
+            args: Vec::new(),
+            id: "id".into(),
+            directory: "directory".into(),
+            created: "created".into(),
+        }
     }
 
     #[test]
@@ -124,6 +170,23 @@ mod tests {
         assert_eq!(pick(listing, &spec(), &dirs, 10_000, Some("ses_old"), &[]).as_deref(), Some("ses_old"));
         assert_eq!(pick(listing, &spec(), &dirs, 10_000, None, &[]), None, "这次启动之后还没建");
         assert_eq!(pick("not json", &spec(), &dirs, 0, None, &[]), None);
+    }
+
+    #[test]
+    fn history_uses_declared_fields_and_rejects_other_folders_and_options() {
+        let spec =
+            SessionListSpec { id: "sessionId".into(), directory: "cwd".into(), created: "startedAt".into(), ..spec() };
+        let history = r#"[
+            {"sessionId":"a","cwd":"/shop","startedAt":"2026-12-06T16:34:59.126Z","title":"Billing"},
+            {"sessionId":"-q","cwd":"/shop"},
+            {"sessionId":"b","cwd":"/shop/other"},
+            {"sessionId":"c","cwd":"/shop","parent_session_id":"a"}
+        ]"#;
+        let rows = parse_history(history, &spec, Path::new("/shop")).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "Billing");
+        assert_eq!(rows[0].updated, 1_796_574_899);
+        assert!(parse_history("invalid", &spec, Path::new("/shop")).is_err());
     }
 
     #[test]

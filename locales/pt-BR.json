@@ -1,5 +1,13 @@
 {
   "widgets.title": "Widgets",
+  "history.title": "Importar sessão anterior",
+  "history.search": "Buscar por título ou ID da sessão",
+  "history.empty": "Não há sessões para importar nesta pasta. Tente outro agente ou outra pasta.",
+  "history.noAgents": "Instale ou ative um agente compatível com o histórico de sessões.",
+  "history.inPlace": "As alterações serão feitas diretamente nesta pasta. Nenhuma nova árvore de trabalho será criada.",
+  "history.resume": "Importar e retomar",
+  "error.historyUnavailable": "Não foi possível ler o histórico de sessões. Verifique as configurações do agente e tente novamente.",
+  "error.sessionUnavailable": "Esta sessão não está disponível nesta pasta. Atualize a lista e escolha outra sessão.",
   "common.cancel": "Cancelar",
   "common.pleaseWait": "Aguarde…",
   "common.more": "Mais",

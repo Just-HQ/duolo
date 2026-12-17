@@ -29,6 +29,49 @@ impl Format for Codex {
         sessions.filter(|p| matches(p, worktree)).collect()
     }
 
+    fn history_files(&self, data: &Path, worktree: &Path, wanted: Option<&str>) -> Vec<PathBuf> {
+        let candidates = match wanted {
+            Some(id) => self.find(data, worktree, id).into_iter().collect(),
+            None => sorted_dirs(&data.join("sessions"))
+                .into_iter()
+                .flat_map(|year| sorted_dirs(&year))
+                .flat_map(|month| sorted_dirs(&month))
+                .flat_map(|day| recent_sessions(&day, SystemTime::UNIX_EPOCH))
+                .collect::<Vec<_>>(),
+        };
+        candidates
+            .into_iter()
+            .filter(|path| {
+                let Some(meta) = first_lines(path).next().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
+                    return false;
+                };
+                let p = &meta["payload"];
+                meta["type"] == "session_meta"
+                    && p["source"] != "exec"
+                    && p["source"] != "subagent"
+                    && p["source"].get("subagent").is_none()
+                    && p["cwd"].as_str().is_some_and(|dir| duolo_core::paths::same_folder(Path::new(dir), worktree))
+                    && p["id"].as_str().is_some_and(|id| {
+                        path.file_stem().is_some_and(|stem| stem.to_string_lossy().ends_with(&format!("-{id}")))
+                    })
+            })
+            .collect()
+    }
+
+    fn history_titles(&self, data: &Path) -> std::collections::HashMap<String, String> {
+        use std::io::BufRead;
+        let mut titles = std::collections::HashMap::new();
+        if let Ok(file) = std::fs::File::open(data.join("session_index.jsonl")) {
+            for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+                let Ok(row) = serde_json::from_str::<Value>(&line) else { continue };
+                if let (Some(id), Some(title)) = (row["id"].as_str(), row["thread_name"].as_str()) {
+                    titles.insert(id.to_owned(), short(title));
+                }
+            }
+        }
+        titles
+    }
+
     /// 恢复的会话可能是很多天以前建的：文件名以编号结尾。
     fn find(&self, data: &Path, _worktree: &Path, id: &str) -> Option<PathBuf> {
         let suffix = format!("-{id}.jsonl");

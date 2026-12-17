@@ -14,7 +14,7 @@ import {
   type Snapshot,
   type Task,
 } from "./lib/api";
-import { followHosts, merge as mergeHosts } from "./lib/hosts";
+import { followHosts, merge as mergeHosts, refreshHost, taskOn } from "./lib/hosts";
 import { allTasks, findTask, isLive, reviewState, userProjects, writerOf } from "./lib/format";
 import * as firstPrompt from "./lib/firstPrompt";
 import { dropImages } from "./lib/images";
@@ -39,6 +39,7 @@ import { AutomationsPage } from "./components/AutomationsPage";
 import { TokenPage } from "./components/TokenPage";
 import { useAccountPlugins } from "./lib/accountPlugins";
 import { Notice } from "./components/Notice";
+import { SessionHistoryDialog } from "./components/SessionHistoryDialog";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
 import { PaneDragGhost } from "./components/PaneDragGhost";
@@ -127,6 +128,7 @@ export function App() {
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);
+  const [history, setHistory] = useState<{ project: string; kind?: string; repo?: string | null } | null>(null);
   /** 新建任务面板（⌘N）和它预选的项目。 */
   const [panel, setPanel] = useState<{ project: string | null } | null>(null);
   /** 正在把文件夹拖进窗口。 */
@@ -155,9 +157,10 @@ export function App() {
     else flash(errorMessage(t, err));
   }, [flash, t]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (host?: string) => {
+    if (host) await refreshHost(host).catch(() => {});
     const fresh = await api.snapshot();
-    // 立刻更新，不等重新渲染：紧接着的 openTask 等要用到最新的任务列表。
+    // Update synchronously so an immediate openTask sees the latest task list.
     snapRef.current = fresh;
     setSnap(fresh);
     return fresh;
@@ -200,8 +203,10 @@ export function App() {
 
   // ---- 打开和新建任务 ----
 
+  const pendingOpen = useRef<number | null>(null);
   const openTask = useCallback((task: number) => {
     if (!findTask(snapRef.current, task)) return;
+    pendingOpen.current = null;
     const [v, g] = [viewRef.current, gridRef.current];
     if (v.kind === "task" && v.task !== task) lastTask.current = v.task;
     // 并排时打开不在格子里的任务：换掉正在操作的那一格，其他格不动。
@@ -209,6 +214,11 @@ export function App() {
     if (g.includes(task)) setZoom((z) => (z != null && z !== task ? task : z));
     setView({ kind: "task", task });
   }, []);
+
+  useEffect(() => {
+    const task = pendingOpen.current;
+    if (task != null && findTask(snap, task)) openTask(task);
+  }, [snap, openTask]);
 
   /**
    * 把任务放进右侧并排看（⌘ 点侧边栏的任务、右键菜单、拖进来）。`target` 是落在哪一格上：落在边上插到它前面或后面，
@@ -834,6 +844,10 @@ export function App() {
   const run = (id: string) => () => handlers.current[id]?.();
   const searchCommands: SearchCommand[] = [
     { id: "new-task", label: t("menu.newTask"), keys: "⌘N", run: run("new-task") },
+    ...(currentProject() ? [{ id: "session-history", label: t("history.title"), run: () => {
+      const project = currentProject();
+      if (project) setHistory({ project });
+    } }] : []),
     { id: "add-project", label: t("menu.addProject"), keys: "⌘O", run: run("add-project") },
     { id: "next-waiting", label: t("command.nextWaiting"), keys: "⌥↓", run: run("next-waiting") },
     { id: "prev-task", label: t("menu.prevTask"), keys: "⌘⌥↑", run: run("prev-task") },
@@ -985,6 +999,7 @@ export function App() {
         view={view}
         focusSearch={focusSearch}
         onNewTask={newTask}
+        onHistory={(project) => setHistory({ project })}
         onOpenTask={openTask}
         onOpenBot={openBot}
         onOpenReview={(task) => {
@@ -1144,9 +1159,30 @@ export function App() {
           defaults={agentDefaults}
           onRefreshEnv={refreshEnv}
           onCreate={createTask}
+          onHistory={(project, kind, repo) => {
+            setPanel(null);
+            setHistory({ project, kind, repo });
+          }}
           onAddProject={openAddProject}
           onError={fail}
           onClose={() => setPanel(null)}
+        />
+      )}
+      {history && snap && (
+        <SessionHistoryDialog
+          key={history.project}
+          project={history.project}
+          projects={userProjects(snap)}
+          preferred={history.kind ?? agentDefaults?.writer}
+          repo={history.repo}
+          onProject={(project, kind) => setHistory({ project, kind })}
+          onClose={() => setHistory(null)}
+          onImported={async (task) => {
+            const fresh = await refresh(taskOn(task)?.host);
+            setHistory(null);
+            if (findTask(fresh, task)) openTask(task);
+            else pendingOpen.current = task;
+          }}
         />
       )}
       {addDialogProjects && (

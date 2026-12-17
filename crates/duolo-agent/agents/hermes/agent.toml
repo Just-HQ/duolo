@@ -17,6 +17,11 @@ windows = "irm https://hermes-agent.nousresearch.com/install.ps1 | iex"
 bin_dirs = ["~/.local/bin"]
 update_args = ["update"]
 
+[history]
+format = "hermes"
+home = ".hermes"
+home_env = "HERMES_HOME"
+
 [start]
 # Its full-screen UI reports status (OSC 7501); the classic one is still its default.
 always_args = ["chat", "--tui"]

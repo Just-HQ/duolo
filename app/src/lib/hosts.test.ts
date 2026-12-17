@@ -22,6 +22,7 @@ import {
   taskOn,
   folderOnHost,
   onWindowsDrive,
+  refreshHost,
 } from "./hosts";
 
 function task(id: number, extra: Partial<Task> = {}): Task {
@@ -120,6 +121,9 @@ it("sends a new task in a remote project to its host and numbers the result", as
   });
   expect(result).toEqual({ ok: true, task: remoteTask("wsl:Ubuntu", 9) });
   vi.mocked(invoke).mockResolvedValue(11);
+  expect(await route("import_session", { project, repo: null, kind: "writer-a", session: "abc" })).toBe(
+    remoteTask("wsl:Ubuntu", 11),
+  );
   expect(await route("fork_task", { task: remoteTask("wsl:Ubuntu", 9), kind: "writer-a", request: "" })).toBe(
     remoteTask("wsl:Ubuntu", 11),
   );
@@ -220,4 +224,14 @@ it("moves a project only among its own host's", async () => {
   expect(invoke).toHaveBeenLastCalledWith("host_call", { host: "wsl:Ubuntu", method: "move_project", args: { project: "a", before: null } });
   expect(sameHost("shop", a)).toBe(false);
   expect(sameHost(a, b)).toBe(true);
+});
+
+it("refreshes a remote host snapshot on demand", async () => {
+  const local = snapshot([{ id: "local", tasks: [] }]);
+  setHostStatus({ id: "wsl:Ubuntu", name: "Ubuntu", status: { state: "connected", os: "linux", arch: "x86_64" } });
+  vi.mocked(invoke).mockResolvedValue(snapshot([{ id: "shop", tasks: [task(42)] }]));
+  await refreshHost("wsl:Ubuntu");
+  expect(invoke).toHaveBeenCalledWith("host_call", { host: "wsl:Ubuntu", method: "snapshot", args: null });
+  const merged = merge(local);
+  expect(merged.projects[1].tasks[0].id).toBe(remoteTask("wsl:Ubuntu", 42));
 });

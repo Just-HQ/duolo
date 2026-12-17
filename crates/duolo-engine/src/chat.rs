@@ -165,6 +165,7 @@ impl Engine {
         // Older versions saved ids from startup notifications, before a conversation
         // existed. Only discard one if both the transcript and the current turn history are empty.
         let empty_session = !fresh
+            && !agent.imported
             && agent.launched
             && prompt.is_none()
             && agent.resume_note.is_none()

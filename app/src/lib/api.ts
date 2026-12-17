@@ -361,6 +361,12 @@ export interface Finding {
   looked: boolean;
 }
 
+export interface HistoricalSession {
+  id: string;
+  title: string;
+  updated: number;
+}
+
 export interface Project {
   /** The remote host it is on (a WSL distro, `wsl:<name>`); absent for this computer. Added by `hosts.ts`. */
   host?: string;
@@ -1192,6 +1198,11 @@ export const api = {
   /** The task toolbar as the user arranged it (`Settings.task_toolbar`). */
   taskToolbar: () => invoke<TaskToolbar>("task_toolbar"),
   setTaskToolbar: (toolbar: TaskToolbar) => invoke<void>("set_task_toolbar", { toolbar }),
+  historyAgents: (project: string) => invoke<[string, string][]>("history_agents", { project }),
+  sessionHistory: (project: string, repo: string | null, kind: string) =>
+    invoke<HistoricalSession[]>("session_history", { project, repo, kind }),
+  importSession: (project: string, repo: string | null, kind: string, session: string) =>
+    invoke<number>("import_session", { project, repo, kind, session }),
   createTask: (project: string, prompt: string, opts: NewTaskOptions) =>
     invoke<number>("create_task", {
       project,

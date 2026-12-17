@@ -86,6 +86,21 @@ pub fn check_environment(config: &Config, agents: &Registry) -> Vec<Check> {
     checks
 }
 
+/// Whether `plugin` is installed and meets its declared `minimum_version`, matching [`agent_check`].
+/// Runs outside the engine lock; `--version` output is cached via `duolo_core::process::probe`.
+pub(crate) fn agent_usable(plugin: &duolo_agent::Plugin) -> bool {
+    if !plugin.is_installed() {
+        return false;
+    }
+    let Some(min) = plugin.minimum_version() else {
+        return true;
+    };
+    let version = process::probe(plugin.command(), &["--version".to_string()], VERSION_TIMEOUT)
+        .and_then(|out| version_in(&out))
+        .unwrap_or_default();
+    !is_older(&version, min)
+}
+
 fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
     match agents.get(kind) {
         Ok(plugin) => {

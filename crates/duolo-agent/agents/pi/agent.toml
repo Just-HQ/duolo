@@ -14,8 +14,9 @@ prompt = "argument"
 separator = "--"
 # --continue 是"这个目录里最近一次"，每个任务的 worktree 是单独的目录，不会接错。
 resume_args = ["--continue"]
-# --session-id：这个目录里有这个编号的会话就接着，没有就用它新建。所以 Duolo 能自己定编号。
+# `--session-id` resumes an existing session in this folder, or silently creates a new one if missing.
 resume_session_args = ["--session-id", "{session}"]
+resume_creates_session = true
 session_id_args = ["--session-id", "{session}"]
 # 在终端里审阅时只给读文件、搜索的工具。
 review_args = ["--tools", "read,grep,find,ls"]

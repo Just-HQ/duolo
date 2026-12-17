@@ -8,9 +8,14 @@ mod codex;
 mod copilot;
 mod dsh;
 mod grok;
+mod history;
 mod listing;
 mod pi;
 mod qwen;
+
+pub use history::HistoricalSession;
+pub(crate) use history::{file_history, has_file_session, indexed_history};
+pub(crate) use listing::list_history;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -67,6 +72,15 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     /// 在 `worktree` 里工作的会话写在哪些文件：`data` 是 Agent 的数据目录，`since` 之前就没再写过的不算。
     /// 后台运行一次的（审阅、起名）不算。
     fn locate(&self, data: &Path, worktree: &Path, since: SystemTime) -> Vec<PathBuf>;
+
+    /// A one-time scan can include older files that the live watcher deliberately skips.
+    fn history_files(&self, data: &Path, worktree: &Path, _wanted: Option<&str>) -> Vec<PathBuf> {
+        self.locate(data, worktree, UNIX_EPOCH)
+    }
+
+    fn history_titles(&self, _data: &Path) -> HashMap<String, String> {
+        HashMap::new()
+    }
 
     /// 会话文件里记着的会话编号，恢复会话时用。
     fn session_id(&self, path: &Path) -> Option<String>;
@@ -328,15 +342,18 @@ pub(crate) fn agent_path(path: &Path, home: &Path, cwd: &Path) -> PathBuf {
 pub struct Sessions {
     /// 这个 Agent 要恢复的会话。
     pub own: Option<String>,
+    /// History imports share the user's workspace with unrelated sessions. Never guess another id there.
+    pub pinned: bool,
     /// 同一个目录里别的 Agent 的会话，不会认成它的。
     pub others: Vec<String>,
 }
 
-/// 在后台跟着一个 Agent 的会话记录，丢掉它就停。找文件、读文件都不占用调用方的时间。
+/// In the background, follow an agent's transcript; dropping it stops the thread.
 #[derive(Debug)]
 pub struct Watch {
     entries: Receiver<Entry>,
     session: Arc<Mutex<Option<String>>>,
+    target: Arc<Mutex<Option<String>>>,
     others: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     pace: Arc<Pace>,
@@ -397,16 +414,38 @@ impl Watch {
         *reader.others.lock().unwrap_or_else(|p| p.into_inner()) = sessions.others;
         reader.own = sessions.own;
         let session = Arc::clone(&reader.session);
+        let target = Arc::new(Mutex::new(None));
         let others = Arc::clone(&reader.others);
-        let (stopped, paced) = (Arc::clone(&stop), Arc::clone(&pace));
+        let (stopped, paced, target_lock) = (Arc::clone(&stop), Arc::clone(&pace), Arc::clone(&target));
         let spawned = thread::Builder::new().name("duolo-transcript".into()).spawn(move || {
-            // 找文件可能要翻很多目录，不占用调用方的时间。Agent 刚启动，这时还没往里写。
+            // Finding a resumed transcript can scan several directories; keep it off the caller's thread.
             reader.find_resumed();
+            if sessions.pinned {
+                let pending = target_lock.lock().unwrap_or_else(|p| p.into_inner()).take();
+                if let Some(id) = pending {
+                    reader.rebind(id);
+                } else if let Some((path, _)) = reader.resumed.clone() {
+                    reader.switch_to(path, reader.own.clone());
+                } else {
+                    *reader.session.lock().unwrap_or_else(|p| p.into_inner()) = reader.own.clone();
+                }
+            }
             let mut wait = POLL_EVERY;
             while !stopped.load(Ordering::Relaxed) {
-                let locate = if wait >= POLL_IDLE && reader.file.is_some() { LOCATE_IDLE } else { LOCATE_EVERY };
+                if sessions.pinned {
+                    if let Some(id) = target_lock.lock().unwrap_or_else(|p| p.into_inner()).take() {
+                        if reader.own.as_deref() != Some(id.as_str()) {
+                            reader.rebind(id);
+                        }
+                    }
+                }
+                let locate = if wait >= POLL_IDLE && (reader.file.is_some() || sessions.pinned) {
+                    LOCATE_IDLE
+                } else {
+                    LOCATE_EVERY
+                };
                 let session = reader.session.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                let found = reader.poll_locating(locate);
+                let found = if sessions.pinned { reader.poll_pinned(locate) } else { reader.poll_locating(locate) };
                 let new = !found.is_empty();
                 for entry in found {
                     if sender.send(entry).is_err() {
@@ -418,15 +457,18 @@ impl Watch {
                     paced.raise();
                 }
                 let nudged = paced.nudged.swap(false, Ordering::Relaxed);
+                if nudged && sessions.pinned && reader.file.is_none() {
+                    reader.located_at = None;
+                }
                 wait = if new || nudged { POLL_EVERY } else { (wait * 2).min(POLL_IDLE) };
                 paced.rest(wait);
             }
         });
-        // 线程都建不了时只是没有对话记录，不影响 Agent。
+        // Ignore thread creation errors: missing transcript tracking should not block the agent.
         if let Ok(handle) = spawned {
             let _ = pace.thread.set(handle.thread().clone());
         }
-        Self { entries, session, others, stop, pace }
+        Self { entries, session, target, others, stop, pace }
     }
 
     /// 不读会话记录，只用 Agent 自己的命令列出会话、认出会话编号（见 `listing`）。
@@ -449,7 +491,7 @@ impl Watch {
         if let Ok(handle) = spawned {
             let _ = pace.thread.set(handle.thread().clone());
         }
-        Self { entries, session, others, stop, pace }
+        Self { entries, session, target: Arc::new(Mutex::new(None)), others, stop, pace }
     }
 
     /// 上次之后新写进会话记录的内容，马上返回。
@@ -470,9 +512,18 @@ impl Watch {
         }
     }
 
-    /// 正在跟着的会话的编号；还没找到时为 None。
+    /// The session id currently being followed; None until found.
     pub fn session(&self) -> Option<String> {
         self.session.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// Rebind to a session id explicitly reported by the agent (e.g. a SessionStart hook after `/clear`).
+    /// Updates the reported session immediately so polling never writes an older id back over it.
+    pub fn set_session(&self, id: String) {
+        *self.target.lock().unwrap_or_else(|p| p.into_inner()) = Some(id.clone());
+        *self.session.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);
+        self.pace.nudged.store(true, Ordering::Relaxed);
+        self.pace.wake();
     }
 
     /// 同一个目录里别的 Agent 的会话编号变了（例如后启动的那个刚认出自己的会话）。
@@ -597,6 +648,35 @@ impl Reader {
         *self.session.lock().unwrap_or_else(|p| p.into_inner()) = id;
     }
 
+    /// Switch a pinned reader to an explicitly reported session id without guessing other files in the folder.
+    fn rebind(&mut self, id: String) {
+        if let Some(old) = self.file.take() {
+            self.offsets.insert(old, self.offset);
+        }
+        self.offset = 0;
+        self.partial.clear();
+        self.pending = None;
+        self.resumed = None;
+        self.located_at = None;
+        self.own = Some(id.clone());
+        *self.session.lock().unwrap_or_else(|p| p.into_inner()) = Some(id);
+    }
+
+    fn poll_pinned(&mut self, locate: Duration) -> Vec<Entry> {
+        if self.file.is_none() {
+            let due = self.located_at.is_none_or(|t| t.elapsed().unwrap_or_default() >= locate);
+            if due {
+                self.located_at = Some(SystemTime::now());
+                if let Some(id) = self.own.clone() {
+                    if let Some(path) = self.worktrees().iter().find_map(|w| self.format.find(&self.data, w, &id)) {
+                        self.switch_to(path, Some(id));
+                    }
+                }
+            }
+        }
+        self.read_current()
+    }
+
     /// 新写进会话记录的内容。
     #[cfg(test)]
     fn poll(&mut self) -> Vec<Entry> {
@@ -619,6 +699,10 @@ impl Reader {
                 None => self.pending = None,
             }
         }
+        self.read_current()
+    }
+
+    fn read_current(&mut self) -> Vec<Entry> {
         // The session it reads turned out to be another agent's (another task in the same folder claimed it): not
         // read any further.
         let current = self.session.lock().unwrap_or_else(|p| p.into_inner()).clone();

@@ -1,5 +1,13 @@
 {
   "widgets.title": "Widgets",
+  "history.title": "Import session history",
+  "history.search": "Search by title or session ID",
+  "history.empty": "No sessions to import in this folder. Try another agent or folder.",
+  "history.noAgents": "Install or enable an agent that supports session history.",
+  "history.inPlace": "Changes will be made directly in this folder. No new worktree will be created.",
+  "history.resume": "Import and resume",
+  "error.historyUnavailable": "Couldn’t read the session history. Check the agent’s settings and try again.",
+  "error.sessionUnavailable": "This session is unavailable in this folder. Refresh the list and choose another session.",
   "common.cancel": "Cancel",
   "common.pleaseWait": "Please wait…",
   "common.more": "More",

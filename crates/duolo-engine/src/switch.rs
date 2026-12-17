@@ -297,8 +297,9 @@ carry over, so you get this handoff instead."
 
     /// The handoff for another agent taking over from `from`. None while the task is blank: it just starts.
     fn handoff(&self, task: &Task, from: &AgentSpec) -> Option<String> {
+        let folder = if task.in_place { "folder" } else { "git worktree" };
         let intro = format!(
-            "{TAKEOVER_INTRO} from another agent ({}). Its work so far is in this git worktree.",
+            "{TAKEOVER_INTRO} from another agent ({}). Its work so far is in this {folder}.",
             self.name_of(task, from.id)
         );
         self.handoff_text(task, &intro)

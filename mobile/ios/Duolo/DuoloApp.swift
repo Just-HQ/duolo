@@ -169,7 +169,7 @@ struct ProblemBanner: View {
 }
 
 #if DEBUG
-/// For automated checks: `-duoloPair <link>` pairs, `-duoloOpen <task number>` opens a task, `-duoloScreen new|tasks|settings|pair|voice|accounts|automations|handoff|review`。
+/// For automated checks: `-duoloPair <link>` pairs, `-duoloOpen <task number>` opens a task, `-duoloScreen new|tasks|settings|pair|voice|accounts|automations|handoff|review` (with `-duoloAutomation <number>`, that scheduled task's page)。
 /// `-duoloImage <file>` puts that image above the opened task's input; with `-duoloScreen sendImage` it's sent too.
 enum DebugLaunch {
     static func value(_ name: String) -> String? { UserDefaults.standard.string(forKey: name) }

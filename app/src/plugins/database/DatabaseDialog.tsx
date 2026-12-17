@@ -20,7 +20,7 @@ import {
   type DatabaseTarget,
 } from "./api";
 import { useModalFocus } from "../../lib/modal";
-import { kbd, matches } from "../../lib/platform";
+import { composing, kbd, matches } from "../../lib/platform";
 import type { PanelContext } from "../../ui";
 
 /** The plugin's commands, called as the plugin drawing this window. */
@@ -94,7 +94,7 @@ export function DatabaseDialog({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       // Esc while composing with an input method only ends the composition.
-      if (e.key !== "Escape" || e.isComposing) return;
+      if (e.key !== "Escape" || composing(e)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (back.current) back.current();
@@ -1160,7 +1160,7 @@ export function QueryPane({
           onChange={(e) => setSql(e.target.value)}
           onSelect={(e) => setSelection(e.currentTarget.selectionStart !== e.currentTarget.selectionEnd)}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || busy) return;
+            if (composing(e.nativeEvent) || busy) return;
             if (matches(e.nativeEvent, "⌘↵")) {
               e.preventDefault();
               void run("query", statement());

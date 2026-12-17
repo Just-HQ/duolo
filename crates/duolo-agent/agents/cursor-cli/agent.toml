@@ -18,6 +18,10 @@ update_args = ["update"]
 
 [account]
 login_args = ["login"]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "Cursor", macos = ["/Applications/Cursor.app", "~/Applications/Cursor.app"], windows = ["{LOCALAPPDATA}/Programs/cursor/Cursor.exe"] },
+]
 
 [start]
 # Trusts the task's folder instead of asking first (the question would take the first message).

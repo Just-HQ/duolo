@@ -10,7 +10,10 @@ name = "oh-my-pi"
 command = "omp"
 
 [install]
-default = "npm install -g @oh-my-pi/pi-coding-agent"
+# The official scripts install its native build (checked against its SHA-256), no Node or Bun needed.
+default = "curl -fsSL https://omp.sh/install | sh"
+windows = "irm https://omp.sh/install.ps1 | iex"
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/omp"]
 update_args = ["update"]
 npm = "@oh-my-pi/pi-coding-agent"
 

@@ -216,8 +216,9 @@ function AgentStep({
   onError(err: unknown): void;
 }) {
   const t = useT();
-  // Installed ones first; the rest keep the plugins' order.
-  const shown = [...agents].sort((a, b) => Number(b.installed) - Number(a.installed));
+  // Installed ones first, then those whose desktop app is installed; the rest keep the plugins' order.
+  const rank = (a: AgentOption) => (a.installed ? 0 : a.app ? 1 : 2);
+  const shown = [...agents].sort((a, b) => rank(a) - rank(b));
   const pickWriter = (id: string) => {
     setWriter(id);
     rememberChoice({ writer: id });
@@ -230,7 +231,9 @@ function AgentStep({
     a.tooOld
       ? t("onboard.agentTooOld", { version: a.tooOld.version, minimum: a.tooOld.minimum })
       : !a.installed
-        ? t("onboard.agentMissing")
+        ? a.app
+          ? t("setup.appFound", { app: a.app, agent: a.name })
+          : t("onboard.agentMissing")
         : a.signedIn === false
           ? t("onboard.agentNotSignedIn")
           : t("onboard.agentReady");

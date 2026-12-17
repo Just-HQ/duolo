@@ -266,6 +266,7 @@ host_commands! {
             let engine = host.engine();
             (engine.config().clone(), engine.available_agents())
         };
+        crate::agent_path::refresh_quick();
         let checks = duolo_engine::check_environment(&config, &agents);
         Ok(checks.into_iter().filter(|c| c.kind == duolo_engine::CheckKind::Agent).map(Into::into).collect())
     }
@@ -461,15 +462,14 @@ host_commands! {
         Ok(automation::next_run(&cron, duolo_core::text::now_secs()))
     }
 
-    /// When the command isn't found, reads the login shell's PATH again and tries once more: it may not have been
-    /// read at startup, or the agent was just installed.
+    /// When the command isn't found, reads the PATH again (the login shell's, Windows's registry) and tries once more:
+    /// it may not have been read at startup, or the agent was just installed.
     fn start_agent(host, task: u64, agent: u32) -> () {
         launches();
         let result = host.engine().start_agent(key(task, agent));
-        #[cfg(unix)]
         if let Err(err) = &result {
             let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
-            if not_found && crate::shell_env::refresh_path() {
+            if not_found && crate::agent_path::refresh_path() {
                 return host.engine().start_agent(key(task, agent));
             }
         }

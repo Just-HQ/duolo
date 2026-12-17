@@ -279,24 +279,17 @@ fn retry(cache: Option<PathBuf>) {
     eprintln!("shell env: cannot read PATH from the login shell");
 }
 
-/// 命令行工具常装的位置。从 Dock 启动、又没读到登录 shell 时，PATH 里没有它们。只作为最后去找的地方，
-/// 不排在用户自己的 PATH 前面（见 `EXTRA_DIRS`）。版本管理器的放在前面：它们管着 node，`codex` 要用。
+/// Where command-line tools are usually installed. Started from the Dock without the login shell read, PATH lacks them.
+/// Only looked in last, never ahead of the user's own PATH (see `EXTRA_DIRS`). Version managers first: they own node,
+/// which `codex` needs.
 fn install_dirs(home: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = [
-        ".local/share/mise/shims",
-        ".asdf/shims",
-        ".volta/bin",
-        ".fnm/aliases/default/bin",
-        ".bun/bin",
-        ".local/share/pnpm",
-        ".yarn/bin",
-        ".npm-global/bin",
-    ]
-    .iter()
-    .map(|dir| home.join(dir))
-    .collect();
-    dirs.extend(newest_nvm_node(home));
+    let mut dirs: Vec<PathBuf> =
+        [".local/share/mise/shims", ".asdf/shims", ".volta/bin"].iter().map(|dir| home.join(dir)).collect();
+    dirs.extend(fnm_dirs(home).into_iter().map(|dir| dir.join("aliases/default/bin")));
+    dirs.extend(nvm_node(home));
+    dirs.extend([".bun/bin", ".local/share/pnpm", ".yarn/bin", ".npm-global/bin"].iter().map(|dir| home.join(dir)));
     if cfg!(target_os = "macos") {
+        dirs.push(home.join("Library/pnpm"));
         dirs.extend(["/opt/homebrew/bin", "/opt/homebrew/sbin"].map(PathBuf::from));
     }
     dirs.extend(["/usr/local/bin", "/usr/local/sbin"].map(PathBuf::from));
@@ -308,16 +301,49 @@ fn install_dirs(home: &Path) -> Vec<PathBuf> {
     dirs.into_iter().filter(|dir| dir.is_dir()).collect()
 }
 
-/// nvm 装的版本号最大的 node（没有设默认版本时 nvm 也用它）。
-fn newest_nvm_node(home: &Path) -> Option<PathBuf> {
+/// fnm's folders, in the order fnm looks: `FNM_DIR`, the XDG data folder, the old `~/.fnm`, and on macOS
+/// Application Support.
+fn fnm_dirs(home: &Path) -> Vec<PathBuf> {
+    let absolute = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    let data = absolute("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+    let mut dirs: Vec<PathBuf> = absolute("FNM_DIR").into_iter().collect();
+    dirs.extend([data.join("fnm"), home.join(".fnm")]);
+    if cfg!(target_os = "macos") {
+        dirs.push(home.join("Library/Application Support/fnm"));
+    }
+    dirs
+}
+
+/// The Node nvm uses: its `default` alias (`22`, `v22.3.1`, or other aliases such as `lts/*`), else the newest
+/// installed, as nvm does without one.
+fn nvm_node(home: &Path) -> Option<PathBuf> {
+    let nvm = home.join(".nvm");
     let version =
         |name: &str| -> Vec<u64> { name.trim_start_matches('v').split('.').filter_map(|n| n.parse().ok()).collect() };
-    std::fs::read_dir(home.join(".nvm/versions/node"))
+    let installed: Vec<String> = std::fs::read_dir(nvm.join("versions/node"))
         .ok()?
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .max_by_key(|name| version(name))
-        .map(|name| home.join(".nvm/versions/node").join(name).join("bin"))
+        .collect();
+    let read = |alias: &str| std::fs::read_to_string(nvm.join("alias").join(alias)).ok().map(|t| t.trim().to_string());
+    let mut wanted = read("default");
+    // An alias naming another one, as nvm writes them: `lts/*` names `lts/jod`, which names `v22.…`. One that comes
+    // round again (edited by hand) prefers none, as in nvm and Orca.
+    let mut seen = Vec::new();
+    while let Some(alias) = wanted.clone().filter(|_| seen.len() < 10) {
+        if seen.contains(&alias) {
+            wanted = None;
+            break;
+        }
+        let Some(next) = read(&alias) else { break };
+        seen.push(alias);
+        wanted = Some(next);
+    }
+    let prefix = wanted.map(|w| version(&w)).filter(|v| !v.is_empty());
+    let matches = |name: &&String| prefix.as_ref().is_none_or(|p| version(name).starts_with(p));
+    let newest = |list: &mut dyn Iterator<Item = &String>| list.max_by_key(|name| version(name)).cloned();
+    let chosen = newest(&mut installed.iter().filter(matches)).or_else(|| newest(&mut installed.iter()))?;
+    Some(nvm.join("versions/node").join(chosen).join("bin"))
 }
 
 fn dedup(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -521,8 +547,29 @@ mod tests {
         }
         let dirs = install_dirs(home.path());
         assert!(dirs.contains(&home.path().join(".local/bin")));
-        assert!(dirs.contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")), "版本号按数字比，不按字母");
-        assert!(!dirs.contains(&home.path().join(".bun/bin")), "不存在的不加");
+        assert!(dirs.contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")), "versions compare as numbers");
+        assert!(!dirs.contains(&home.path().join(".bun/bin")), "only folders that exist");
+        // nvm's default alias wins over the newest, also through another alias.
+        std::fs::create_dir_all(home.path().join(".nvm/alias/lts")).unwrap();
+        std::fs::write(home.path().join(".nvm/alias/default"), "9\n").unwrap();
+        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
+        std::fs::write(home.path().join(".nvm/alias/default"), "lts/old").unwrap();
+        std::fs::write(home.path().join(".nvm/alias/lts/old"), "v9.1.0").unwrap();
+        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
+        // nvm's most common: `default` → `lts/*` → `lts/old` → the version.
+        std::fs::write(home.path().join(".nvm/alias/default"), "lts/*").unwrap();
+        std::fs::write(home.path().join(".nvm/alias/lts/*"), "lts/old").unwrap();
+        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
+        // Aliases naming each other: none preferred, the newest.
+        std::fs::write(home.path().join(".nvm/alias/lts/*"), "lts/old").unwrap();
+        std::fs::write(home.path().join(".nvm/alias/lts/old"), "lts/*").unwrap();
+        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")));
+        std::fs::write(home.path().join(".nvm/alias/lts/old"), "v9.1.0").unwrap();
+        // One it doesn't have: the newest.
+        std::fs::write(home.path().join(".nvm/alias/default"), "18").unwrap();
+        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")));
+        std::fs::create_dir_all(home.path().join(".local/share/fnm/aliases/default/bin")).unwrap();
+        assert!(install_dirs(home.path()).contains(&home.path().join(".local/share/fnm/aliases/default/bin")));
     }
 
     /// A login shell that stays after printing (seen on a Mac whose profile starts helpers): it and what it started

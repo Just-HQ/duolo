@@ -11,7 +11,11 @@ icon_color = "#8957e5"
 minimum_version = "1.0.88"
 
 [install]
-default = "npm install -g @github/copilot"
+# The official script installs its native build into ~/.local/bin, no Node needed; on Windows it runs winget, whose
+# Links folder Duolo looks in.
+default = "curl -fsSL https://gh.io/copilot-install | bash"
+windows = "winget install --id GitHub.Copilot -e"
+bin_dirs = ["~/.local/bin"]
 npm = "@github/copilot"
 
 # Signs in with a GitHub account (device code in the browser); an existing `gh` login is used too.

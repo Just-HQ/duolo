@@ -142,6 +142,7 @@ fn main() {
         Err(err) => return cannot_start(&err),
     };
     duolo_cli::host_actions::register(&mut engine);
+    duolo_host::agent_path::start();
     // The language chosen, already for what starts before the window says it (`apply_locale`): the remote hosts
     // connected at startup take it with their `hello`.
     let chosen = duolo_core::Settings::load(&engine.paths().settings_file()).unwrap_or_default().language;
@@ -424,6 +425,8 @@ fn main() {
             setup::setup_resize,
             setup::setup_stop,
             setup::setup_signed_in,
+            setup::setup_ai_prompt,
+            commands::open_agent_app,
             commands::agent_accounts,
             commands::choose_account,
             commands::remove_account,

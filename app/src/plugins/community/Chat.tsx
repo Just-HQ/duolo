@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, CornerUpLeft, RotateCw, Send, Trash2, X } from "lucide-react";
 import { errorMessage, useI18n } from "../../i18n";
+import { composing } from "../../lib/platform";
 import { linkify, merge, newClientId, type CommunityApi, type Message, type Room, type Status } from "./api";
 
 /** How often new messages are looked for while the panel shows (as ReadmeX's phone apps do), after a failure, and
@@ -464,10 +465,10 @@ export function Chat({ api, status, onTitle, onSignIn, onOutdated }: {
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
                   // An input method's Enter picks its candidate; it doesn't send.
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  if (e.key === "Enter" && !e.shiftKey && !composing(e.nativeEvent)) {
                     e.preventDefault();
                     submit();
-                  } else if (e.key === "Escape" && replyTo) {
+                  } else if (e.key === "Escape" && replyTo && !composing(e.nativeEvent)) {
                     setReplyTo(null);
                   }
                 }}

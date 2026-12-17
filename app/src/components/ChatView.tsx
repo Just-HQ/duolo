@@ -5,14 +5,14 @@ import { ArrowUp, ChevronDown, ChevronRight, FilePen, FileText, Globe, ImagePlus
 
 import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
-import { requestChatLogin } from "../lib/setup";
+import { onSetupReady, requestChatLogin, requestSetup } from "../lib/setup";
 import { taskOn } from "../lib/hosts";
 import { BotHome, type BotContext } from "./Bot";
 import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
 import { pendingItems } from "../lib/pending";
 import { botAskShown } from "../lib/botAsk";
-import { kbd } from "../lib/platform";
+import { composing, kbd } from "../lib/platform";
 import { useTalkKey } from "../lib/voiceSwitch";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { pastedImages, useImageDraft } from "../lib/images";
@@ -105,6 +105,8 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   const [failure, setFailure] = useState<string | null>(null);
   // It failed to start because the user removed this agent (Settings): starting it again won't help.
   const [gone, setGone] = useState(false);
+  // Its command isn't on this computer: offer to install it (then it starts by itself).
+  const [missing, setMissing] = useState(false);
   const ref = { task: task.id, agent: agent.id };
   const launchSettings = useLaunchSettings();
   const running = agent.status === "running";
@@ -117,11 +119,18 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
       await api.startAgent(ref);
     } catch (err) {
       setGone(errorCode(err) === "unknownAgent");
+      setMissing(errorCode(err) === "commandNotFound" && taskOn(task.id) === null);
       setFailure(errorMessage(t, err));
     } finally {
       setStarting(false);
     }
   }, [task.id, agent.id, t]);
+
+  // Installed from here: start it.
+  useEffect(
+    () => onSetupReady((kind) => missing && kind === agent.kind && void start()),
+    [missing, agent.kind, start],
+  );
 
   // An older host (`duolo serve`) doesn't send them.
   const logins = agent.logins ?? [];
@@ -276,7 +285,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   const stop = () => void run({ type: "interrupt", task: task.id });
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || picker.onKey(e)) return;
+    if (composing(e.nativeEvent) || picker.onKey(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void send();
@@ -422,9 +431,16 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
                 </button>
               )
             ) : (
-              <button className="btn" onClick={() => void start()}>
-                {t("task.retryStart")}
-              </button>
+              <>
+                {missing && (
+                  <button className="btn primary" onClick={() => requestSetup(agent.kind)}>
+                    {t("task.installAgent", { agent: agent.name })}
+                  </button>
+                )}
+                <button className="btn" onClick={() => void start()}>
+                  {t("task.retryStart")}
+                </button>
+              </>
             )}
           </div>
         )}

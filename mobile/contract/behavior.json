@@ -528,5 +528,43 @@
       {"state": "sent", "computerOnline": false, "waited": 20, "out": ["mobile.pending"]},
       {"state": "queued", "computerOnline": false, "waited": 2, "out": ["mobile.pending"]}
     ]
+  },
+  "automations": {
+    "comment": "Scheduled tasks on the phone, as on the desktop (app/src/lib/schedule.ts fromCron, app/src/lib/automations.ts). A schedule reads as one of the usual ones or stays the cron it is; the time and weekday are written in the app's language. A run's status (AutomationRunOverview.status) reads as one kind: its color and icon. An automation wants a look when it was paused after failing or its latest run that ran (not skipped) found something, failed or waits for you. Runs go under the local day of their time (AutomationRunOverview.at), each day newest first by that time.",
+    "schedules": [
+      {"cron": "0 9 * * 1-5", "out": {"kind": "weekdays", "hour": 9, "minute": 0}},
+      {"cron": "30 2 * * *", "out": {"kind": "daily", "hour": 2, "minute": 30}},
+      {"cron": "0 17 * * 5", "out": {"kind": "weekly", "day": 5, "hour": 17, "minute": 0}},
+      {"cron": "0 10 * * 7", "out": {"kind": "weekly", "day": 0, "hour": 10, "minute": 0}},
+      {"cron": "30 * * * *", "out": {"kind": "hourly", "minute": 30}},
+      {"cron": "  0   9 * * *  ", "out": {"kind": "daily", "hour": 9, "minute": 0}},
+      {"cron": "61 9 * * *", "out": {"kind": "custom", "cron": "61 9 * * *"}},
+      {"cron": "0 24 * * *", "out": {"kind": "custom", "cron": "0 24 * * *"}},
+      {"cron": "0 9 1 * *", "out": {"kind": "custom", "cron": "0 9 1 * *"}},
+      {"cron": "*/15 * * * *", "out": {"kind": "custom", "cron": "*/15 * * * *"}},
+      {"cron": "@weekly", "out": {"kind": "custom", "cron": "@weekly"}}
+    ],
+    "runKinds": [
+      {"status": "ok", "kind": "ok"},
+      {"status": "attention", "kind": "attention"},
+      {"status": "waiting", "kind": "attention"},
+      {"status": "failed", "kind": "failed"},
+      {"status": "error", "kind": "failed"},
+      {"status": "stopped", "kind": "stopped"},
+      {"status": "skipped", "kind": "skipped"},
+      {"status": "running", "kind": "running"},
+      {"status": "later", "kind": "running"}
+    ],
+    "needsLook": [
+      {"name": "never ran", "autoPaused": false, "runs": [], "out": false},
+      {"name": "latest found something", "autoPaused": false, "runs": ["attention", "ok"], "out": true},
+      {"name": "latest waits for you", "autoPaused": false, "runs": ["waiting"], "out": true},
+      {"name": "latest could not start", "autoPaused": false, "runs": ["error"], "out": true},
+      {"name": "an older failure is over", "autoPaused": false, "runs": ["ok", "failed"], "out": false},
+      {"name": "a skip after a failure", "autoPaused": false, "runs": ["skipped", "failed"], "out": true},
+      {"name": "a skip after a wait", "autoPaused": false, "runs": ["skipped", "waiting", "ok"], "out": true},
+      {"name": "a skip after a good run", "autoPaused": false, "runs": ["skipped", "ok"], "out": false},
+      {"name": "paused after failing", "autoPaused": true, "runs": ["ok"], "out": true}
+    ]
   }
 }

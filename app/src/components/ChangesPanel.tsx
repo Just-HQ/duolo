@@ -19,7 +19,7 @@ import { api, type Changes, type DiffLine, type FileChange, type FileDiff, type 
 import { writerOf } from "../lib/format";
 import { BranchMenu } from "./BranchMenu";
 import { MergeDialog, PrDialog } from "./PublishDialogs";
-import { matches } from "../lib/platform";
+import { composing, matches } from "../lib/platform";
 
 /** Draft comments per task, kept across panel unmounts and restarts (unsent work the user wrote). */
 const DRAFTS_KEY = "duolo.lineCommentDrafts";
@@ -462,8 +462,9 @@ function DiffView({
                           placeholder={t("changes.commentPlaceholder")}
                           onChange={(e) => setText(e.target.value)}
                           onKeyDown={(e) => {
+                            if (composing(e.nativeEvent)) return;
                             if (e.key === "Escape") setPicked(null);
-                            if (matches(e.nativeEvent, "⌘↵") && !e.nativeEvent.isComposing) save();
+                            if (matches(e.nativeEvent, "⌘↵")) save();
                           }}
                         />
                         <div className="diff-compose-actions">

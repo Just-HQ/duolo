@@ -9,6 +9,7 @@ import { useT } from "../i18n";
 import { api, type CatalogEntry, type CatalogView, type InstalledPlugin } from "../lib/api";
 import { askBot } from "../lib/botHome";
 import { pluginIcon } from "../lib/pluginIcons";
+import { composing } from "../lib/platform";
 import { CapabilityList } from "./PluginConsent";
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -126,7 +127,7 @@ export function PluginDiscover({
           spellCheck={false}
           onChange={(e) => setSource(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && source.trim() && !installing) install("source", { source: source.trim() });
+            if (e.key === "Enter" && !composing(e.nativeEvent) && source.trim() && !installing) install("source", { source: source.trim() });
           }}
         />
         <button

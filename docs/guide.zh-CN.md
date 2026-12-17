@@ -46,6 +46,8 @@ irm "$site/install.ps1" | iex
 
 还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli)、[Antigravity](https://antigravity.google/docs/cli)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[GitHub Copilot](https://github.com/github/copilot-cli)、[Qwen Code](https://github.com/QwenLM/qwen-code)、[DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/)、[Hermes](https://hermes-agent.nousresearch.com/docs/)、[Kimi Code](https://www.kimi.com/code)、[Kilo Code](https://kilo.ai/docs/cli)、[goose](https://goose-docs.ai)、[CodeBuddy](https://www.codebuddy.ai/cli)、[Cline](https://docs.cline.bot/cline-cli/overview)。Cursor CLI、Droid、Kiro、Qoder CLI（及 Qoder CLI CN）、Auggie、Devin、Amp、Aider、Crush、OpenClaude、oh-my-pi、MiMo Code、MiniMax Code、Mistral Vibe、Muse Code、Rovo Dev、Command Code、Continue、Codebuff、Freebuff、Ante、Autohand、Prime Agent、Reasonix、jcode 和 OpenClaw 也是内置的，属于基础支持：Duolo 负责启动、把第一句话交给它、设置权限；状态取自它自己的报告，或者终端标题里的转圈。列表外的命令行 Agent 在「设置 → Agent → 添加 Agent」里加，[ACP Registry](https://agentclientprotocol.com/get-started/registry) 里的 Agent 在那里点一下就能加。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
 
+用 npm 装的 Agent，Duolo 装之前先查它要哪个版本的 Node.js：你没装或者版本太旧，就直接告诉你到 nodejs.org 装哪个版本，不让 npm 报一句看不懂的错。装不上时，Duolo 认得出原因的（没装 Node.js、Node.js 太旧、没有权限、连不上网）会直接说；还可以让电脑上已经能用的另一个 Agent 在同一个窗口里帮你装（每一步都先问你），或者把出错的情况复制下来，粘给你自己的 AI（ChatGPT、Claude 等）。回到 Duolo 时会自动重新检查。只装了桌面客户端（ChatGPT、Claude、Cursor、Antigravity、Kiro、Qoder……）？Agent 列表会把对应的 Agent 排在前面：用的是同一个账号。装了 Codex 或 ChatGPT 客户端的，Duolo 直接用客户端里自带的 Codex 命令行，不用另外装。
+
 <details>
 <summary><b>各 Agent 的安装命令，以及从源码构建</b></summary>
 
@@ -113,7 +115,7 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 
 ### 定时任务
 
-- **定时任务**：点侧边栏顶部的闹钟打开定时任务页面，让 Duolo 按时间表做事（每天、工作日、每周、每小时，或者任意 cron）。每个定时任务选在哪里做：每次在某个项目里新建任务交给你选的 Agent、发进一个已有的任务接着对话，或者不指定项目（任务放在单独的 Automations 项目里）。也可以直接在任务里跟 Agent 说"每个工作日 9 点……"，它会用 Duolo 的 `duolo` 命令建好（目前 Claude 知道这个命令）。可以立即运行、暂停，也能看到最近几次各建了什么任务、为什么跳过。它建的任务带一个闹钟图标，标题带上运行时间。Agent 做完时报告结果和总结：发现问题、失败、等你处理的马上告诉调度 bot，正常的每天早上 9 点由 bot 汇总成一段日报。也可以让调度 bot 管理定时任务：它能直接暂停、修改、立即运行，新建和删除写进方案，等你批准。连续失败 3 次会自动暂停；结果正常又没改代码的任务过 3 天自动归档；新建时可以从常用模板开始；手机端菜单里也能看定时任务、暂停或立即运行。Duolo 开着时才执行（关掉窗口也算开着）；退出了 Duolo 的话，再次打开时补跑一次 12 小时内错过的；上一次还没做完时，这次跳过。命令行：`duolo automation add "修掉最不稳定的测试" --cron "0 9 * * 1-5"`（加 `--here` 发进当前任务、`--no-project` 不指定项目），还有 `ls`、`show`、`edit`、`run`、`pause`、`resume`、`rm`。
+- **定时任务**：点侧边栏顶部的闹钟打开定时任务页面，让 Duolo 按时间表做事（每天、工作日、每周、每小时，或者任意 cron）。每个定时任务选在哪里做：每次在某个项目里新建任务交给你选的 Agent、发进一个已有的任务接着对话，或者不指定项目（任务放在单独的 Automations 项目里）。也可以直接在任务里跟 Agent 说"每个工作日 9 点……"，它会用 Duolo 的 `duolo` 命令建好（目前 Claude 知道这个命令）。列表上每个定时任务只显示状态（时间表、下一次、最近几次的小圆点），可以只看要你看的或已暂停的；点进去看它的设置和按天分组的最近 20 次执行记录，点一次执行看完整的总结和它建的任务。列表上和详情里都能立即运行、暂停。它建的任务带一个闹钟图标，标题带上运行时间。Agent 做完时报告结果和总结：发现问题、失败、等你处理的马上告诉调度 bot，正常的每天早上 9 点由 bot 汇总成一段日报。也可以让调度 bot 管理定时任务：它能直接暂停、修改、立即运行，新建和删除写进方案，等你批准。连续失败 3 次会自动暂停；结果正常又没改代码的任务过 3 天自动归档；新建时可以从常用模板开始；手机端的定时任务一格也一样列出来，点进去能暂停、立即运行、看执行记录。Duolo 开着时才执行（关掉窗口也算开着）；退出了 Duolo 的话，再次打开时补跑一次 12 小时内错过的；上一次还没做完时，这次跳过。命令行：`duolo automation add "修掉最不稳定的测试" --cron "0 9 * * 1-5"`（加 `--here` 发进当前任务、`--no-project` 不指定项目），还有 `ls`、`show`、`edit`、`run`、`pause`、`resume`、`rm`。
 
 ### 手机
 

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { CircleCheck } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import { useModalFocus } from "../../lib/modal";
+import { composing } from "../../lib/platform";
 import type { PanelContext } from "../../ui";
 import { feedbackApi, issueFor, newIssueLink, type FeedbackSent, type FeedbackStatus, type Issue } from "./api";
 import "./feedback.css";
@@ -107,7 +108,7 @@ export function FeedbackDialog({ ctx, onDone }: { ctx: PanelContext; onDone(): v
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Esc while composing with an input method only ends the composition; while sending, the window stays.
-      if (e.key !== "Escape" || e.isComposing) return;
+      if (e.key !== "Escape" || composing(e)) return;
       e.stopPropagation();
       if (!busy) onDone();
     };

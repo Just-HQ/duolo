@@ -132,6 +132,8 @@ pub struct RunView {
     pub params: std::collections::BTreeMap<String, String>,
     /// 建的任务停下来后的结果（Agent 报告的，或 Duolo 按状态记的）。
     pub result: Option<duolo_core::RunResult>,
+    /// Started a task but will get no result: the task was closed first, or a later run went into it.
+    pub stopped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -821,6 +823,8 @@ pub struct CheckView {
     pub minimum: String,
     /// 本机装了的、用同一个账号的桌面客户端，没有时为空。
     pub app: String,
+    /// That desktop app can be opened from Duolo.
+    pub app_opens: bool,
     /// 有没有登录；不知道时为 null。
     pub signed_in: Option<bool>,
     /// 能一键安装、太旧时能一键升级、能一键登录。
@@ -848,6 +852,7 @@ impl From<Check> for CheckView {
             version: check.version,
             minimum: check.minimum,
             app: check.app,
+            app_opens: check.app_opens,
             signed_in: check.signed_in,
             can_install: check.can_install,
             can_update: check.can_update,
@@ -941,7 +946,10 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     Snapshot {
         projects,
         projects_by_recent: by_recent,
-        automations: state.automations.iter().map(automation_view).collect(),
+        automations: {
+            let latest = duolo_engine::automation::LatestRuns::new(&state);
+            state.automations.iter().map(|a| automation_view(&state, &latest, a)).collect()
+        },
         automations_project: state.automations_project.clone().map(|p| p.0),
         bot: state.bot.filter(|id| dispatch && state.task(*id).is_some()).map(|id| id.0),
         dispatch,
@@ -1068,7 +1076,11 @@ fn projects_by_touch(mut projects: Vec<(Option<u64>, ProjectView)>) -> Vec<Proje
     projects.into_iter().map(|(_, project)| project).collect()
 }
 
-fn automation_view(automation: &Automation) -> AutomationView {
+fn automation_view(
+    state: &State,
+    latest: &duolo_engine::automation::LatestRuns,
+    automation: &Automation,
+) -> AutomationView {
     let runs = automation
         .runs
         .iter()
@@ -1082,7 +1094,18 @@ fn automation_view(automation: &Automation) -> AutomationView {
             };
             let manual = run.trigger == RunTrigger::Manual;
             let result = run.result.clone();
-            RunView { scheduled_for: run.scheduled_for, at: run.at, manual, outcome, task, code, params, result }
+            let stopped = latest.stopped(state, automation.id, run);
+            RunView {
+                scheduled_for: run.scheduled_for,
+                at: run.at,
+                manual,
+                outcome,
+                task,
+                code,
+                params,
+                result,
+                stopped,
+            }
         })
         .collect();
     AutomationView {

@@ -17,6 +17,10 @@ update_args = ["update"]
 [account]
 status_args = ["whoami"]
 login_args = ["login"]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "Kiro", macos = ["/Applications/Kiro.app", "~/Applications/Kiro.app"], windows = ["{LOCALAPPDATA}/Programs/Kiro/Kiro.exe"] },
+]
 
 [start]
 # Its trust flags belong to `chat`, not to the top-level command.

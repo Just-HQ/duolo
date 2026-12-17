@@ -5,8 +5,9 @@ name = "OpenCode"
 command = "opencode"
 
 [install]
-default = "npm install -g opencode-ai"
-# 官方安装脚本（curl https://opencode.ai/install）装在这里。
+# The official script installs its native build, no Node needed. It has none for Windows, which keeps npm.
+default = "curl -fsSL https://opencode.ai/install | bash"
+windows = "npm install -g opencode-ai"
 bin_dirs = ["~/.opencode/bin"]
 update_args = ["upgrade"]
 # 查最新版本用（设置的"关于"）；不管用什么方式装的，版本号都和 npm 上的一致。

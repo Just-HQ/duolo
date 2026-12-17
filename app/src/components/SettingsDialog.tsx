@@ -20,7 +20,7 @@ import {
   type VoiceSettings,
 } from "../lib/api";
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
-import { isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
+import { composing, isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins } from "../lib/plugins";
 import { requestSetup, requestUpdate } from "../lib/setup";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
@@ -145,7 +145,7 @@ export function SettingsDialog({
       // Above it may sit another window (upgrading an agent from About) or a menu: Esc is theirs. While
       // composing with an input method, Esc only ends the composition.
       const above = document.activeElement?.closest(".dialog");
-      if (e.key !== "Escape" || e.isComposing || document.querySelector(".context-menu")) return;
+      if (e.key !== "Escape" || composing(e) || document.querySelector(".context-menu")) return;
       if (!above || above === ref.current) {
         e.stopPropagation();
         onClose();

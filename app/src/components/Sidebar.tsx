@@ -41,7 +41,7 @@ import { ProviderUsageRows, UsageMeter } from "./UsageMeter";
 import { usePhoneEntry } from "./PhoneEntry";
 import { decideCount } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
-import { isMac, kbd, modKey } from "../lib/platform";
+import { composing, isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
@@ -256,11 +256,12 @@ export function Sidebar(props: Props) {
             onChange={(e) => setQuery(e.target.value)}
             onBlur={(e) => !e.currentTarget.value && setSearching(false)}
             onKeyDown={(e) => {
+              if (composing(e.nativeEvent)) return;
               if (e.key === "Escape") {
                 setQuery("");
                 setSearching(false);
                 e.currentTarget.blur();
-              } else if (e.key === "Enter" && !e.nativeEvent.isComposing && needle) {
+              } else if (e.key === "Enter" && needle) {
                 // 回车：打开第一个找到的任务，没有任务时执行第一条命令。
                 const task = projects.flatMap((p) => p.tasks).find(matches);
                 if (task) {
@@ -817,6 +818,7 @@ function RenameInput({ initial, onDone }: { initial: string; onDone(next: string
       onBlur={() => finish(value)}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (composing(e.nativeEvent)) return;
         if (e.key === "Enter") finish(value);
         if (e.key === "Escape") finish(null);
       }}

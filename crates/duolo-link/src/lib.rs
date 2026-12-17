@@ -1296,7 +1296,7 @@ impl Link {
         let now = now_ms();
         let found = shared.saved.pairings.iter().filter(|p| p.expires_at > now).find_map(|pairing| {
             let secret = crypto::from_base64(&pairing.secret).ok()?;
-            let channel = shared.key.channel(&phone_key, &secret);
+            let channel = shared.key.channel(&phone_key, &secret)?;
             let plaintext = crypto::open(&channel.from_phone, body, &aad).ok()?;
             Some((pairing.secret.clone(), channel, plaintext))
         });
@@ -1336,7 +1336,7 @@ fn channels_of(key: &KeyPair, phones: &[PhoneRecord]) -> HashMap<String, Channel
         .filter_map(|p| {
             let phone = crypto::key32(&p.key).ok()?;
             let secret = crypto::from_base64(&p.secret).ok()?;
-            Some((p.id.clone(), key.channel(&phone, &secret)))
+            Some((p.id.clone(), key.channel(&phone, &secret)?))
         })
         .collect()
 }

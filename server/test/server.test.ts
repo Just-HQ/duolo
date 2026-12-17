@@ -548,8 +548,8 @@ describe("Duolo server", () => {
   it("keeps tokens out of the logs", () => {
     expect(redactUrl("/v1/auth/callback/github?code=secret&state=value")).toBe("/v1/auth/callback/github");
     expect(redactUrl("/v1/account/native/begin?challenge=value")).toBe("/v1/account/native/begin");
-    expect(redactUrl("/v1/connect?token=secret&x=1")).toBe("/v1/connect?token=[redacted]&x=1");
-    expect(redactUrl("/v1/voice?a=1&TOKEN=s")).toBe("/v1/voice?a=1&TOKEN=[redacted]");
+    expect(redactUrl("/v1/connect?token=secret&x=1")).toBe("/v1/connect");
+    expect(redactUrl("/v1/voice?a=1&TOKEN=s")).toBe("/v1/voice");
   });
 
   it("unlinking a device signs it out and disconnects it", async () => {

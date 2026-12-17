@@ -39,8 +39,6 @@ pub struct CloudRequest {
     pub token: String,
     /// 热词：文件名、函数名等（重要的在前）。
     pub hotwords: Vec<String>,
-    /// 对话上下文（新的在前）。
-    pub context: Vec<String>,
     /// 让服务器把结果整理成指令。
     pub organize: bool,
 }
@@ -219,6 +217,10 @@ fn voice_url(server: &str) -> Result<String> {
     Ok(url)
 }
 
+fn voice_start(organize: bool) -> serde_json::Value {
+    serde_json::json!({"type":"start", "organize":organize})
+}
+
 fn handshake(request: &CloudRequest, control: &RecordingControl) -> Result<Socket> {
     if control.is_cancelled() {
         return Err(UserError::NotRecording.into());
@@ -227,12 +229,7 @@ fn handshake(request: &CloudRequest, control: &RecordingControl) -> Result<Socke
     if control.is_cancelled() {
         return Err(UserError::NotRecording.into());
     }
-    let hello = serde_json::json!({
-        "type": "start",
-        "hotwords": request.hotwords,
-        "context": request.context,
-        "organize": request.organize,
-    });
+    let hello = voice_start(request.organize);
     socket.send(Message::text(hello.to_string()))?;
     wait_ready(&mut socket)?;
     set_poll(&socket, Some(POLL))?;
@@ -396,6 +393,13 @@ fn pump(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn voice_request_has_no_task_data() {
+        let contract: serde_json::Value =
+            serde_json::from_str(include_str!("../../../mobile/contract/behavior.json")).unwrap();
+        assert_eq!(super::voice_start(true), contract["voiceStart"]);
+    }
+
     use super::*;
 
     #[test]

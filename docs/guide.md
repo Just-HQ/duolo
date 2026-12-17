@@ -136,10 +136,10 @@ For development, `cd app && pnpm tauri dev` reloads the interface as you edit.
 Speech is recognized by the Duolo server (which passes it to Doubao streaming speech recognition), the same on macOS, Windows and Linux:
 
 - Duolo records from the current input device, so a headset's microphone works when you wear one. The system asks for microphone access the first time.
-- Each recording carries hints from the current task (your word list from Settings → Voice, recently touched files, code names from the conversation, the branch and project names) and the latest conversation, so mixed-language speech and code names come out right more often. Names that still come back in pieces are joined using the same hints ("export CSV" → `exportCsv`).
+- Duolo uses task names and your word list locally to join names that come back in pieces ("export CSV" → `exportCsv`).
 - The phone apps use the word list and the tidy-up setting from your computer.
 - No sign-up: the first time, Duolo gets an anonymous identity from the server and keeps it in `~/.duolo/account.json`. The server limits use per identity per day.
-- Your voice and these hints are sent to the Duolo server and the recognition service. If the server can't be reached, voice input is unavailable and Duolo says why.
+- Your recording goes through the Duolo server to the recognition service. Task hints and recent conversations stay on the device during dictation. Optional cleanup sends the transcript to the configured model. If the server can't be reached, voice input is unavailable and Duolo says why.
 
 ## Shortcuts
 

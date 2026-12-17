@@ -6,7 +6,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -39,15 +38,8 @@ class VoiceStream private constructor(
         data class Failed(val error: AppError) : Event
     }
 
-    /** Starts recognition with these hints; send before the first sound. */
     fun begin(hints: VoiceHints) {
-        val start = buildJsonObject {
-            put("type", JsonPrimitive("start"))
-            put("hotwords", JsonArray(hints.hotwords.map(::JsonPrimitive)))
-            put("organize", JsonPrimitive(hints.organize))
-            put("context", JsonArray(hints.context.map(::JsonPrimitive)))
-        }
-        socket.send(start.toString())
+        socket.send(voiceStart(hints.organize).toString())
     }
 
     /** Still connected, as far as this side knows (OkHttp's pings find a connection that's gone quiet). */
@@ -160,4 +152,9 @@ class VoiceStream private constructor(
             }
         }
     }
+}
+
+internal fun voiceStart(organize: Boolean) = buildJsonObject {
+    put("type", JsonPrimitive("start"))
+    put("organize", JsonPrimitive(organize))
 }

@@ -35,6 +35,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | 变量 | 说明 | 默认 |
 |---|---|---|
 | `DATABASE_URL` | PostgreSQL 连接串 | `postgres://duolo:duolo@localhost:54329/duolo` |
+| `DATABASE_TLS_CA_FILE` | 数据库 CA 文件路径。配置后，连接池和中转监听均强制使用 TLS 并验证证书和主机名，覆盖连接串里的 SSL 模式。请先在数据库端启用 TLS。 | 空 |
 | `BETTER_AUTH_SECRET` | 会话签名密钥，**生产环境（`NODE_ENV=production`）必须设置** | 开发用的固定值 |
 | `PUBLIC_URL` | 对外地址 | `http://localhost:8787` |
 | `PORT` / `HOST` | 监听地址 | `8787` / `0.0.0.0` |
@@ -85,7 +86,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `PUT /v1/blobs/:id` | 存一张发送方加密好的图片（请求体，`application/octet-stream`），收件设备写在 `Duolo-To` 请求头里，必须是同一个用户的。解密的密钥只放在端到端加密的命令里（见 `docs/design/attachments.md`）。`id` 是 16 到 64 个 `A-Z a-z 0-9 _ -`；同一张重发没关系，编号被别的图片占了回 `exists`。单张最大 `BLOB_MAX_MB`，一个用户等着取的合计最多 `BLOB_QUOTA_MB`（`blobQuotaExceeded`），每台设备每分钟最多 60 张。和消息保存一样久（`MAILBOX_TTL_DAYS`） |
 | `GET /v1/blobs/:id`、`DELETE /v1/blobs/:id` | 收件设备（或发送方）取加密的图片，存好以后删掉 |
 | `GET /v1/connect` | WebSocket 转发，协议见 `src/relay.ts` |
-| `GET /v1/voice` | WebSocket 语音识别，匿名会话也能用。声音连同任务的热词和最近的对话一起交给豆包识别，协议见 `src/voice.ts` |
+| `GET /v1/voice` | WebSocket 语音识别，匿名会话也能用。只将录音交给豆包识别，丢弃旧版客户端附带的热词和对话，协议见 `src/voice.ts` |
 | `GET /`、`/privacy`、`/terms`、`/support` | `PUBLIC_URL` 指向的网页（`src/site.ts`）。首页和支持页的文案在 `locales/` 的 `site.*`；隐私政策和使用条款是法律文本，在 `site/` 下，只有英文和简体中文 |
 | `GET /install.sh`、`/install.ps1` | 一行安装脚本（`curl -fsSL $PUBLIC_URL/install.sh \| sh`、`irm $env:PUBLIC_URL/install.ps1 \| iex`），文件在 `site/` 下。文案取自 `locales/` 的 `install.*`，由 `scripts/install-messages.mjs` 写进脚本；测试在 `test/install.test.ts` |
 

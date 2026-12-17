@@ -39,8 +39,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 - Token 用量：电脑的 Token 用量插件开着（`features` 里有 `token_usage`）时底栏多一个图表图标，和电脑端同样的数字
   （总量、四类、每天或每小时按 Agent、按模型）。界面在 `TokensView.swift`、`TokensScreen.kt`。
 - 语音的"整理成指令"需要电脑端的整理命令，手机上没有。
-- 语音用配对的服务器识别（`/v1/voice`，和电脑端同一个接口），带上打开着的任务的热词和对话（`VoiceHints`，
-  规则和电脑端 `duolo-voice/src/hints.rs` 一样，三端测试用同一组样例）；不用系统自带的识别。
+- 语音用配对的服务器识别（`/v1/voice`，和电脑端同一个接口），只发录音和整理选项。热词在本地修正识别文字，旧版发送的任务提示会被新版服务器丢弃。
 
 ## 分层
 

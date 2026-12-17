@@ -5,6 +5,12 @@ import Testing
 
 /// 语音：热词和对话提示（和电脑端 hints.rs 的测试同一组样例）、识别接口的地址和消息。
 @Suite struct VoiceTests {
+    @Test func voiceRequestHasNoTaskData() throws {
+        let expected = try Repo.json("mobile/contract/behavior.json")["voiceStart"]
+        let data = try VoiceStream.voiceStart(organize: true)
+        #expect(try JSONDecoder().decode(JSONValue.self, from: data) == expected)
+    }
+
     private func event(_ json: String) throws -> TaskEvent {
         try JSONDecoder().decode(TaskEvent.self, from: Data(json.utf8))
     }

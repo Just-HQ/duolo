@@ -154,7 +154,13 @@ final class AppModel {
     private static func openStore() -> LocalStore {
         let fm = FileManager.default
         let dir = URL.applicationSupportDirectory
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        // This sandbox directory contains the chat store, its sidecars and attachment cache.
+        do {
+            try LocalStore.preparePrivateDirectory(dir)
+        } catch {
+            // Preserve existing data. Do not create a new on-disk store without backup exclusion.
+            return try! LocalStore(path: nil)
+        }
         let file = dir.appending(path: "duolo.sqlite")
         if let store = try? LocalStore(path: file.path) {
             try? fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)

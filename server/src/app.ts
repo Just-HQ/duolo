@@ -57,10 +57,9 @@ const BLOB_ID = /^[A-Za-z0-9_-]{16,64}$/;
 /** 一个用户同时最多几路语音识别（电脑、手机各说一句也够）。 */
 const VOICE_CONCURRENT = 3;
 
-/** 日志里的地址去掉令牌（`?token=`），访问日志不能变成登录凭据的副本。 */
+/** Exclude all query parameters, including provider-specific and encoded credentials. */
 export function redactUrl(url: string) {
-  if (url.startsWith("/v1/auth/") || url.startsWith("/v1/account/native/")) return url.split("?", 1)[0];
-  return url.replace(/([?&]token=)[^&#]*/gi, "$1[redacted]");
+  return url.split(/[?#]/, 1)[0];
 }
 
 const DeviceInput = z.object({

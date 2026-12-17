@@ -14,7 +14,7 @@ import { buildApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { migrate } from "../src/db.js";
 import { MemoryMailer } from "../src/mailer.js";
-import { corpusContext, decodeFrame, encodeFrame } from "../src/voice.js";
+import { decodeFrame, encodeFrame } from "../src/voice.js";
 
 process.env.NODE_ENV = "test";
 const ADMIN_URL = process.env.TEST_DATABASE_URL ?? "postgres://duolo:duolo@localhost:54329/duolo";
@@ -71,7 +71,7 @@ const llm = createServer((req, res) => {
   req.on("end", () => {
     const request = JSON.parse(body);
     llmRequests.push({ url: req.url, auth: req.headers.authorization, request });
-    const said = (request.messages[1].content as string).split("Transcript:\n")[1];
+    const said = request.messages[1].content as string;
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ choices: [{ message: { content: said.replace("CSV", "CSV file") } }] }));
   });
@@ -162,16 +162,6 @@ describe("voice frames", () => {
     error.writeUInt32BE(45000001, 4);
     expect(decodeFrame(error)).toEqual({ last: true, errorCode: 45000001 });
   });
-
-  it("puts hotwords and recent dialog into corpus.context, deduplicated and trimmed", () => {
-    const context = corpusContext({ hotwords: ["useState", " useState ", "", "x".repeat(41)], context: ["Run pnpm test?", ""] });
-    expect(JSON.parse(context!)).toEqual({
-      hotwords: [{ word: "useState" }],
-      context_type: "dialog_ctx",
-      context_data: [{ text: "Run pnpm test?" }],
-    });
-    expect(corpusContext({ hotwords: [], context: [] })).toBeUndefined();
-  });
 });
 
 describe("voice relay", () => {
@@ -181,13 +171,13 @@ describe("voice relay", () => {
     expect(code).toBe(4401);
   });
 
-  it("lets an anonymous user dictate with hotwords and context, then enforces the daily quota", async () => {
+  it("drops legacy hints before recognition and enforces the daily quota", async () => {
     const token = await anonymousToken();
     const received = await dictate(token, { hotwords: ["CSV"], context: ["Which format?"] }, 5);
 
     expect(fake.headers["x-api-key"]).toBe("test-key");
     expect(fake.request.audio).toMatchObject({ format: "pcm", rate: 16000 });
-    expect(JSON.parse(fake.request.request.corpus.context)).toMatchObject({ hotwords: [{ word: "CSV" }] });
+    expect(fake.request.request).not.toHaveProperty("corpus");
     expect(fake.audioBytes).toBe(5 * 6400);
     expect(received[0]).toEqual({ type: "ready" });
     expect(received[1]).toEqual({ type: "partial", text: "导出订单" });
@@ -199,7 +189,7 @@ describe("voice relay", () => {
     expect(over).toEqual([{ type: "error", error: "voiceQuotaExceeded" }]);
   });
 
-  it("organizes the final text with the project's names when asked", async () => {
+  it("keeps project names and conversation out of transcript cleanup", async () => {
     const plain = await dictate(await anonymousToken(), { hotwords: ["exportCsv"] }, 1);
     expect(plain.at(-1)).toEqual({ type: "final", text: "导出订单为 CSV" });
     expect(llmRequests).toHaveLength(0);
@@ -208,8 +198,8 @@ describe("voice relay", () => {
     expect(asked.at(-1)).toEqual({ type: "final", text: "导出订单为 CSV", organized: "导出订单为 CSV file" });
     expect(llmRequests).toHaveLength(1);
     expect(llmRequests[0]).toMatchObject({ url: "/v1/chat/completions", auth: "Bearer llm-key", request: { model: "test-model" } });
-    expect(llmRequests[0].request.messages[1].content).toContain("exportCsv");
-    expect(llmRequests[0].request.messages[1].content).toContain("Which format?");
+    expect(llmRequests[0].request.messages[1].content).not.toContain("exportCsv");
+    expect(llmRequests[0].request.messages[1].content).not.toContain("Which format?");
   });
   it("limits how many recognitions one user runs at once", async () => {
     const token = await anonymousToken();

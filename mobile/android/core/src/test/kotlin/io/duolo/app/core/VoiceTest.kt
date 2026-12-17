@@ -9,6 +9,11 @@ import org.junit.Test
 
 /** 语音：热词和对话提示（和电脑端 hints.rs、iOS 的 VoiceTests 同一组样例）、识别接口的消息。 */
 class VoiceTest {
+    @Test
+    fun voiceRequestHasNoTaskData() {
+        assertEquals(Repo.json("mobile/contract/behavior.json").at("voiceStart"), voiceStart(true))
+    }
+
     private fun event(json: String) = TaskEvent.parse(Json.parseToJsonElement(json).jsonObject)
 
     @Test

@@ -63,6 +63,15 @@ public final class LocalStore: @unchecked Sendable {
     private var restartCounts: [String: Int64] = [:]
     private let countLock = NSLock()
 
+    /// Apply to the directory before opening SQLite. WAL, SHM and recovered files can be recreated at any time.
+    public static func preparePrivateDirectory(_ directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var directory = directory
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try directory.setResourceValues(attributes)
+    }
+
     public init(path: String?) throws {
         db = try Database(path: path)
         reader = try path.map { try Database(path: $0) } ?? db

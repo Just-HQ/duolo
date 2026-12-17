@@ -34,6 +34,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | Variable | Description | Default |
 |---|---|---|
 | `DATABASE_URL` | PostgreSQL connection string | `postgres://duolo:duolo@localhost:54329/duolo` |
+| `DATABASE_TLS_CA_FILE` | Path to the database CA. Enables TLS with certificate and hostname verification for both pool and relay, overriding the URL SSL mode. Enable TLS on the database first. | empty |
 | `BETTER_AUTH_SECRET` | Key that signs sessions. **Required in production** (`NODE_ENV=production`) | A fixed development value |
 | `PUBLIC_URL` | Public address | `http://localhost:8787` |
 | `PORT` / `HOST` | Address to listen on | `8787` / `0.0.0.0` |
@@ -84,7 +85,7 @@ Production runs in Docker behind APISIX and the host Nginx. The deploy script an
 | `PUT /v1/blobs/:id` | Keep an image sealed by the sending device (the body, `application/octet-stream`) for the device in the `Duolo-To` header, one of the user's. The key to open it goes only inside an end-to-end encrypted command (see `docs/design/attachments.md`). `id` is 16 to 64 of `A-Z a-z 0-9 _ -`; sending the same image again is fine, another one with a taken id gets `exists`. At most `BLOB_MAX_MB` each, `BLOB_QUOTA_MB` of a user's waiting (`blobQuotaExceeded`), 60 a minute per device. Kept as long as messages (`MAILBOX_TTL_DAYS`) |
 | `GET /v1/blobs/:id`, `DELETE /v1/blobs/:id` | The recipient (or the sender) takes a sealed image, and deletes it once it has it |
 | `GET /v1/connect` | WebSocket relay. The protocol is described in `src/relay.ts` |
-| `GET /v1/voice` | WebSocket voice recognition, anonymous sessions allowed. Audio goes to Doubao with the task's hot words and recent conversation. The protocol is described in `src/voice.ts` |
+| `GET /v1/voice` | WebSocket voice recognition, anonymous sessions allowed. Only audio goes to Doubao for recognition. Legacy task hints are discarded. The protocol is described in `src/voice.ts` |
 | `GET /`, `/privacy`, `/terms`, `/support` | The website at `PUBLIC_URL` (`src/site.ts`). The home and support pages use `site.*` in `locales/`; the privacy policy and terms are legal texts in `site/`, in English and Simplified Chinese only |
 | `GET /install.sh`, `/install.ps1` | The one-line installers (`curl -fsSL $PUBLIC_URL/install.sh \| sh`, `irm $env:PUBLIC_URL/install.ps1 \| iex`), served from `site/`. Their messages come from `install.*` in `locales/`, copied in by `scripts/install-messages.mjs`; tests in `test/install.test.ts` |
 

@@ -76,8 +76,11 @@ impl KeyPair {
     }
 
     /// 和一台手机之间的两把密钥。`phone_key` 是手机的公钥，`secret` 是配对时二维码里的密码。
-    pub fn channel(&self, phone_key: &[u8; 32], secret: &[u8]) -> Channel {
+    pub fn channel(&self, phone_key: &[u8; 32], secret: &[u8]) -> Option<Channel> {
         let shared = self.secret.diffie_hellman(&PublicKey::from(*phone_key));
+        if secret.len() != 32 || !shared.was_contributory() {
+            return None;
+        }
         let derive = |direction: &str| {
             let mut info = format!("duolo/v1 {direction}").into_bytes();
             info.extend_from_slice(&self.public.to_bytes());
@@ -88,7 +91,7 @@ impl KeyPair {
                 .expect("32 bytes is a valid HKDF-SHA256 length");
             key
         };
-        Channel { to_phone: derive("desktop->phone"), from_phone: derive("phone->desktop") }
+        Some(Channel { to_phone: derive("desktop->phone"), from_phone: derive("phone->desktop") })
     }
 }
 
@@ -243,12 +246,19 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_pairing_material() {
+        let desktop = KeyPair::generate();
+        assert!(desktop.channel(&[0; 32], &[1; 32]).is_none());
+        assert!(desktop.channel(&KeyPair::generate().public_bytes(), &[1; 8]).is_none());
+    }
+
+    #[test]
     fn derives_the_same_keys_as_the_phones() {
         let c = contract();
         let desktop = KeyPair::from_base64(s(&c["desktop"]["privateKey"])).unwrap();
         assert_eq!(desktop.public_base64(), s(&c["desktop"]["publicKey"]));
         let phone = key32(s(&c["phone"]["publicKey"])).unwrap();
-        let channel = desktop.channel(&phone, &from_base64(s(&c["secret"])).unwrap());
+        let channel = desktop.channel(&phone, &from_base64(s(&c["secret"])).unwrap()).unwrap();
         assert_eq!(base64(&channel.to_phone), s(&c["keys"]["desktopToPhone"]));
         assert_eq!(base64(&channel.from_phone), s(&c["keys"]["phoneToDesktop"]));
     }

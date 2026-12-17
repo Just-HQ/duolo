@@ -1,5 +1,6 @@
 {
   "comment": "必须一致的行为。timeline 的 fresh 是换账号时开的新会话（fresh_session），current 表示之后没再换过写代码的 Agent、还能接回原会话。timeline 的 account 是额度用完后怎么接着做的（account_switched、no_account_left）：note 是 switched（换了账号）、back（额度恢复后用原账号）、failed（没能启动）或 waiting（所有账号都用完了，resetsAt 是 Unix 毫秒）；开了新会话的换号由 fresh 说，不再单独一项。timeline 的 earlier 是 Duolo Bot 之前几次对话的段数（conversation_started 之前的，没有时是 0）。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
+  "voiceStart": { "type": "start", "organize": true },
   "preview": [
     { "in": "", "out": "" },
     { "in": "Done.", "out": "Done." },

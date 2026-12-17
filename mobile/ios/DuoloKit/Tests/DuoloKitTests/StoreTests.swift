@@ -21,6 +21,17 @@ private func texts(_ timeline: Timeline) -> [String] {
 }
 
 struct StoreTests {
+    @Test func privateDirectoryStaysExcludedAfterDatabaseReopen() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try LocalStore.preparePrivateDirectory(dir)
+        let path = dir.appending(path: "duolo.sqlite").path
+        _ = try store(at: path)
+        try LocalStore.preparePrivateDirectory(dir)
+        _ = try LocalStore(path: path)
+        #expect(try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    }
+
     @Test func anOpenTaskReadsOnlyTheEventsThatAreNew() throws {
         let store = try store()
         _ = try store.append(taskEvents(1...3), task: 3, latest: 3, for: "mac")

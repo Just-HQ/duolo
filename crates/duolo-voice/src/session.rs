@@ -47,7 +47,6 @@ pub fn start_cancellable(
             None => renew().map_err(user_error)?,
         },
         hotwords: hints.hotwords,
-        context: hints.context,
         organize,
     };
     let mic = Mic::start(control.clone());

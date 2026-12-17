@@ -23,7 +23,7 @@
 <h3>Messages between your phone and your computer</h3>
 <p>Your devices encrypt task lists, conversations, commands and image attachments end to end. Our relay sees device IDs, message IDs, delivery times and encrypted data. It cannot read the contents. We remove delivered messages after acknowledgment and clean up undelivered messages and images after seven days.</p>
 <h3>Voice input</h3>
-<p>When you use voice input, the audio you record is streamed through our server to our speech recognition provider, Volcengine (ByteDance), together with hint words from the open task (such as file and function names) and recent lines of the conversation, so that technical terms are recognized correctly. If you ask Duolo to tidy up what you said, the transcript and hints are also sent to a language model provider. The voice service does not store audio or transcripts. It records the seconds used per account each day to apply usage limits.</p>
+<p>When you use voice input, the audio you record is streamed through our server to our speech recognition provider, Volcengine (ByteDance). Current apps use task vocabulary locally. Updated servers discard task hints and recent conversation sent by older apps before forwarding audio. If you ask Duolo to tidy up what you said, the transcript is also sent to a language model provider. The voice service does not store audio or transcripts. It records the seconds used per account each day to apply usage limits.</p>
 <h3>Update checks</h3>
 <p>The desktop app checks GitHub for new releases of Duolo and of the agents you installed. Those requests go directly to GitHub and are covered by GitHub's privacy statement.</p>
 <h3>Demo workspace</h3>

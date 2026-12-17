@@ -55,6 +55,21 @@ export interface AccountConfig {
   reviewCode: string;
 }
 
+// Both the application pool and the relay LISTEN connection consume this URL.
+function databaseUrl(env: NodeJS.ProcessEnv): string {
+  const value = env.DATABASE_URL ?? "postgres://duolo:duolo@localhost:54329/duolo";
+  if (!env.DATABASE_TLS_CA_FILE) return value;
+  const url = new URL(value);
+  if (!url.hostname || url.searchParams.has("host") || url.searchParams.has("connectionString") ||
+      env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
+    throw new Error("A verified database connection requires a single trusted host and TLS verification");
+  }
+  url.searchParams.delete("ssl");
+  url.searchParams.set("sslmode", "verify-full");
+  url.searchParams.set("sslrootcert", env.DATABASE_TLS_CA_FILE);
+  return url.href;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const production = env.NODE_ENV === "production";
   const authSecret = env.BETTER_AUTH_SECRET ?? (production ? "" : "dev-secret-change-me-dev-secret-change-me");
@@ -64,7 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port,
     host: env.HOST ?? "0.0.0.0",
-    databaseUrl: env.DATABASE_URL ?? "postgres://duolo:duolo@localhost:54329/duolo",
+    databaseUrl: databaseUrl(env),
     publicUrl: env.PUBLIC_URL ?? `http://localhost:${port}`,
     authSecret,
     mailboxTtlMs: Number(env.MAILBOX_TTL_DAYS ?? 7) * 24 * 60 * 60 * 1000,

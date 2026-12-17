@@ -75,9 +75,12 @@ public final class VoiceStream: Sendable {
         }
     }
 
-    /// Starts recognition with these hints; send before the first sound.
+    static func voiceStart(organize: Bool) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["type": "start", "organize": organize])
+    }
+
     public func begin(_ hints: VoiceHints) {
-        let start = try? JSONSerialization.data(withJSONObject: ["type": "start", "hotwords": hints.hotwords, "context": hints.context, "organize": hints.organize])
+        let start = try? Self.voiceStart(organize: hints.organize)
         task.send(.string(String(decoding: start ?? Data(), as: UTF8.self))) { _ in }
     }
 

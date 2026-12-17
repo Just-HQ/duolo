@@ -58,11 +58,21 @@ def main():
         "source": "http_x_real_ip",
         "trusted_addresses": [proxy_address(args.proxy_container, args.proxy_network)],
     }
+    # With mTLS, the registered endpoints are gateway-local stunnel listeners.
+    # A missing peer must never fall back to plaintext on a protected fleet.
+    tunnel_file = args.template.with_name("tunnels.json")
+    tunnels = json.loads(tunnel_file.read_text()) if tunnel_file.exists() else None
     for priority, address in enumerate(reversed(args.nodes)):
-        with local_http.open(f"http://{address}:8787/health", timeout=5) as response:
+        host, port = str(address), 8787
+        if tunnels is not None:
+            host = str(ipaddress.IPv4Address(tunnels["bridge"]))
+            port = int(tunnels["ports"][str(address)])
+            if ipaddress.IPv4Address(host) not in args.proxy_network or not 1024 <= port <= 65535:
+                raise SystemExit("Invalid gateway tunnel endpoint")
+        with local_http.open(f"http://{host}:{port}/health", timeout=5) as response:
             if json.load(response).get("ok") is not True:
                 raise SystemExit(f"Unhealthy backend: {address}")
-        upstream["nodes"].append({"host": str(address), "port": 8787, "weight": 1, "priority": priority})
+        upstream["nodes"].append({"host": host, "port": port, "weight": 1, "priority": priority})
 
     labels = {"managed-by": "duolo-fleet"}
     updates = []
@@ -84,7 +94,7 @@ def main():
             print(request.full_url.rsplit("/admin/", 1)[1], response.status)
 
     # The Admin API acknowledges etcd writes before the proxy workers have picked them up.
-    primary = f"{args.nodes[0]}:8787"
+    primary = f"{host}:{port}"
     probe = Request("http://127.0.0.1:9080/health", headers={"Host": args.domain, "X-Duolo-Release-Probe": "1"})
     successes = 0
     for _ in range(40):

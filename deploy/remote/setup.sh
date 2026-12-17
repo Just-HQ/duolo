@@ -90,12 +90,15 @@ render_site() {
   [[ $cloudflare == 1 ]] && realip_line="    include $realip;"
   cat <<EOF
 # 由 Duolo 的 deploy/remote/setup.sh 生成，不要手改：重新运行 deploy.sh setup 会覆盖。
+log_format duolo_private '\$remote_addr [\$time_local] \$host "\$request_method \$uri \$server_protocol" \$status \$body_bytes_sent \$request_time';
 map \$http_upgrade \$duolo_connection_upgrade {
     default upgrade;
     ''      close;
 }
 
 server {
+    access_log /var/log/nginx/duolo.access.log duolo_private;
+    error_log /var/log/nginx/duolo.error.log crit;
     listen 80;
     server_name $domain www.$domain;
 $realip_line
@@ -111,18 +114,20 @@ EOF
     cat <<EOF
 
 server {
+    access_log /var/log/nginx/duolo.access.log duolo_private;
+    error_log /var/log/nginx/duolo.error.log crit;
     listen 443 ssl;
     server_name $domain;
 $realip_line
 $(tls "$domain")
     client_max_body_size 2m;
-    access_log /var/log/nginx/duolo.access.log;
-    error_log /var/log/nginx/duolo.error.log;
 $(acme)
 $(proxy)
 }
 
 server {
+    access_log /var/log/nginx/duolo.access.log duolo_private;
+    error_log /var/log/nginx/duolo.error.log crit;
     listen 443 ssl;
     server_name www.$domain;
 $(tls "$domain")
@@ -135,6 +140,8 @@ EOF
     cat <<EOF
 
 server {
+    access_log /var/log/nginx/duolo.access.log duolo_private;
+    error_log /var/log/nginx/duolo.error.log crit;
     listen 80;
     server_name $other www.$other;
 $(acme)
@@ -147,6 +154,8 @@ EOF
       cat <<EOF
 
 server {
+    access_log /var/log/nginx/duolo.access.log duolo_private;
+    error_log /var/log/nginx/duolo.error.log crit;
     listen 443 ssl;
     server_name $other www.$other;
 $(tls "$other")

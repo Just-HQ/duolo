@@ -1,18 +1,7 @@
-// 语音识别转发：电脑和手机把麦克风的声音发到这里，服务器转给豆包的流式语音识别，把识别出的文字发回去。
-// 识别服务的密钥只放在服务器上，客户端只用自己的登录凭据（匿名的也行），按用户每天限额。
-//
-// 和客户端之间（`GET /v1/voice`，WebSocket）：
-//   客户端 → {"type":"start","hotwords":[...],"context":[...],"organize":true}
-//                                                              热词（文件名、函数名……）、对话上下文（新的在前）、要不要整理，都可省
-//   客户端 → 二进制：16 kHz、16 位、单声道 PCM（小端），每块 100~200 ms
-//   客户端 → {"type":"stop"}                                   说完了
-//   服务器 → {"type":"ready"}                                  登录和额度没问题，可以识别（客户端可以先发 start 和声音，不用等它）
-//   服务器 → {"type":"partial","text":"..."}                   识别中，整段到目前为止的文字
-//   服务器 → {"type":"final","text":"...","organized":"..."}   最终结果（原话；要整理且整理出来了时带 organized），之后服务器关闭连接
-//   服务器 → {"type":"error","error":"voiceUnavailable"}       错误码，客户端按自己的语言显示，并退回本地识别
-//
-// 和豆包之间的二进制帧格式见 https://www.volcengine.com/docs/6561/1354869（实现参考 ottermind 的 voice-ws-proxy）。
-
+// The relay accepts PCM audio and an optional transcript cleanup flag.
+// Legacy clients can still send task hints. Never forward them to either provider.
+// Client: {"type":"start","organize":true}, PCM16 mono at 16 kHz, {"type":"stop"}.
+// Server: ready, partial, final (optionally organized), or error.
 import { randomUUID } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import WebSocket, { type RawData } from "ws";
@@ -22,12 +11,6 @@ import { organize, type OrganizeConfig } from "./organize.js";
 
 /** 一秒钟的 PCM 有多少字节（16 kHz × 16 位 × 单声道）。 */
 const BYTES_PER_SECOND = 16000 * 2;
-/** 热词：豆包双向流式最多 100 个 token，这里按词数和长度先截一下。 */
-const MAX_HOTWORDS = 40;
-const MAX_HOTWORD_CHARS = 40;
-/** 对话上下文：豆包限 800 token、20 轮，超出会自己截，这里先按字数截短，免得请求太大。 */
-const MAX_CONTEXT_ITEMS = 20;
-const MAX_CONTEXT_CHARS = 1500;
 /** 一次最长录多久，超过就当说完了。 */
 const MAX_SESSION_SECONDS = 5 * 60;
 /** 说完后最多等多久的最终结果。 */
@@ -48,35 +31,6 @@ export interface VoiceConfig {
 
 /** 客户端看到的错误码（文案在客户端）。 */
 export type VoiceError = "voiceUnavailable" | "voiceQuotaExceeded" | "voiceFailed" | "badRequest";
-
-export interface VoiceStart {
-  hotwords: string[];
-  context: string[];
-  /** 识别完后整理成指令。 */
-  organize?: boolean;
-}
-
-/** 把客户端给的热词和上下文清理、截短，拼成豆包的 `corpus.context`（一个 JSON 字符串）。 */
-export function corpusContext({ hotwords, context }: VoiceStart): string | undefined {
-  const words = [...new Set(hotwords.map((w) => w.trim()).filter((w) => w && w.length <= MAX_HOTWORD_CHARS))].slice(
-    0,
-    MAX_HOTWORDS,
-  );
-  const dialog: { text: string }[] = [];
-  let chars = 0;
-  for (const item of context.slice(0, MAX_CONTEXT_ITEMS)) {
-    const text = item.trim().slice(0, MAX_CONTEXT_CHARS - chars);
-    if (!text) continue;
-    dialog.push({ text });
-    chars += text.length;
-    if (chars >= MAX_CONTEXT_CHARS) break;
-  }
-  if (words.length === 0 && dialog.length === 0) return undefined;
-  return JSON.stringify({
-    ...(words.length ? { hotwords: words.map((word) => ({ word })) } : {}),
-    ...(dialog.length ? { context_type: "dialog_ctx", context_data: dialog } : {}),
-  });
-}
 
 // ---- 豆包的二进制帧 ----
 
@@ -202,7 +156,7 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
   let stopped = false;
   let done = false;
   let finalTimer: NodeJS.Timeout | undefined;
-  let started: VoiceStart | undefined;
+  let cleanupRequested = false;
   const pending: Buffer[] = [];
 
   const finish = (error?: VoiceError) => {
@@ -215,8 +169,8 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
       // The client's next session must see the usage from this one.
       await usage;
       if (error && !text) return fail(error);
-      const organized = started?.organize
-        ? await organize(config.organize, { text, hotwords: started.hotwords, context: started.context })
+      const organized = cleanupRequested
+        ? await organize(config.organize, { text })
         : undefined;
       send({ type: "final", text, ...(organized && organized !== text ? { organized } : {}) });
       client.close(1000);
@@ -242,13 +196,12 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
     if (audioBytes >= MAX_SESSION_SECONDS * BYTES_PER_SECOND) stop();
   };
 
-  const open = (start: VoiceStart) => {
-    started = start;
+  const open = (cleanup: boolean) => {
+    cleanupRequested = cleanup;
     upstream = new WebSocket(config.url, {
       headers: { "X-Api-Key": config.apiKey, "X-Api-Resource-Id": config.resourceId, "X-Api-Connect-Id": randomUUID() },
     });
     upstream.on("open", () => {
-      const context = corpusContext(start);
       const request = {
         user: { uid: user.id },
         audio: { format: "pcm", codec: "raw", rate: 16000, bits: 16, channel: 1 },
@@ -258,7 +211,6 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
           enable_nonstream: true,
           enable_itn: true,
           enable_punc: true,
-          ...(context ? { corpus: { context } } : {}),
         },
       };
       upstream!.send(encodeFrame("start", 1, Buffer.from(JSON.stringify(request))));
@@ -300,15 +252,14 @@ export async function serveVoice(client: WebSocket, user: VoiceUser, config: Voi
   const onMessage = (data: RawData, binary: boolean) => {
     if (done) return;
     if (binary) return sendAudio(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
-    let message: { type?: string; hotwords?: unknown; context?: unknown; organize?: unknown };
+    let message: { type?: string; organize?: unknown };
     try {
       message = JSON.parse(data.toString());
     } catch {
       return fail("badRequest");
     }
     if (message.type === "start" && !upstream) {
-      const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-      open({ hotwords: strings(message.hotwords), context: strings(message.context), organize: message.organize === true });
+      open(message.organize === true);
     } else if (message.type === "stop") {
       stop();
     }

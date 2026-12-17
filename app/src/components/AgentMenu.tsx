@@ -3,6 +3,7 @@ import { Check, ChevronRight, Copy, Download, LogIn } from "lucide-react";
 
 import { useT } from "../i18n";
 import { canSetUp, type AgentOption } from "../lib/agents";
+import { composing } from "../lib/platform";
 import { requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 
@@ -142,7 +143,8 @@ export function Popover({
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
-          onClose();
+          // An input method's Esc only drops its composition, and goes no further either.
+          if (!composing(e.nativeEvent)) onClose();
         }
       }}
     >

@@ -38,3 +38,13 @@ describe("terminal selection modifiers", () => {
     expect(forcesTerminalSelection({ altKey: false, shiftKey: true })).toBe(userAgent !== "Macintosh");
   });
 });
+
+describe("input method keys", () => {
+  it("include the key that ends a composition in WebKit, where isComposing is already false", async () => {
+    const { composing } = await import("./platform");
+    const key = (isComposing: boolean, keyCode: number) => ({ key: "Enter", isComposing, keyCode }) as KeyboardEvent;
+    expect(composing(key(true, 229))).toBe(true);
+    expect(composing(key(false, 229))).toBe(true);
+    expect(composing(key(false, 13))).toBe(false);
+  });
+});

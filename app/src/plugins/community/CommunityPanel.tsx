@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, MessageSquare, Newspaper, Settings, X } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
+import { composing } from "../../lib/platform";
 import type { PluginWindowProps } from "../../ui";
 import { communityApi, type Provider, type Status } from "./api";
 import { Chat, forgetAccount, forgetPictures } from "./Chat";
@@ -314,7 +315,7 @@ function CommunitySettings({ status, api, track, onDone, onSignIn }: {
             autoCapitalize="off"
             onChange={(e) => setSlug(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing && changed && !busy) run(() => api.setCommunity(slug));
+              if (e.key === "Enter" && !composing(e.nativeEvent) && changed && !busy) run(() => api.setCommunity(slug));
             }}
           />
           <button className="btn small" disabled={busy || !changed} onClick={() => run(() => api.setCommunity(slug))}>

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { ArrowRight, CircleDot, Search } from "lucide-react";
 import { errorMessage, useT } from "../../i18n";
 import type { IssueSummary } from "../../lib/api";
+import { composing } from "../../lib/platform";
 import { Popover, type PanelContext } from "../../ui";
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -69,7 +70,7 @@ export function IssueMenu({ ctx, repo, onPick, onClose }: {
           aria-label={t("issue.search")}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            if (e.key !== "Enter" || composing(e.nativeEvent)) return;
             e.preventDefault();
             if (direct) onPick(query.trim());
             else if (issues?.[0]) onPick(String(issues[0].number));

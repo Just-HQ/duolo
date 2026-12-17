@@ -15,6 +15,8 @@ npm = "@continuedev/cli"
 
 [start]
 prompt = "paste"
+# Plan mode: only the tools that read.
+review_args = ["--readonly"]
 
 [permissions]
 full = ["--allow", "*"]

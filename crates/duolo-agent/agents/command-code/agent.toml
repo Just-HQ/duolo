@@ -19,6 +19,8 @@ always_args = ["--trust"]
 prompt = "argument"
 # A first message starting with one of its own options would be read as that option.
 separator = "--"
+# Plan mode: explores and proposes, no edits.
+review_args = ["--permission-mode", "plan"]
 
 [permissions]
 full = ["--yolo"]

@@ -18,6 +18,8 @@ npm = "@gitlawb/openclaude"
 prompt = "argument"
 # A trailing option that takes a value would take the first message as it.
 separator = "--"
+# Plan mode: analyses only, no edits or commands.
+review_args = ["--permission-mode", "plan"]
 
 [permissions]
 full = ["--dangerously-skip-permissions"]

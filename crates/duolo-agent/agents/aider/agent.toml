@@ -22,6 +22,8 @@ always_args = ["--no-gitignore", "--no-check-update", "--no-show-release-notes"]
 prompt = "paste"
 # Its chat history is kept in the folder it runs in, and each task has its own.
 resume_args = ["--restore-chat-history"]
+# Ask mode: answers questions, edits nothing.
+review_args = ["--chat-mode", "ask"]
 
 [permissions]
 full = ["--yes-always"]

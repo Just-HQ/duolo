@@ -175,7 +175,8 @@ impl Engine {
         let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
         let instructions = text.as_deref().map(|text| plugin.chat_instructions_args(text)).unwrap_or_default();
         let session_meta = text.as_deref().and_then(|text| plugin.chat_instructions_meta(text));
-        let brief = self.prepare_bot_instructions(task.id, plugin, true, text.as_deref(), !instructions.is_empty())?;
+        let brief = self.prepare_bot_instructions(key, plugin, true, text.as_deref(), !instructions.is_empty())?;
+        let rebrief = Self::with_bot_brief(brief, None);
         launch.args.extend(instructions);
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         if protocol != Protocol::Acp {
@@ -244,6 +245,10 @@ impl Engine {
         }
         self.chats.insert(key, chat);
         self.changes.raise();
+        // Kept until the chat is ready, as the first message after the session's own note.
+        if let Some(brief) = rebrief.filter(|_| resumed) {
+            self.queue_message(key, brief);
+        }
         // A new session: it is the agent's once the chat has made it (see `chat_session`), so a first start that fails
         // is started over, not resumed.
         if !resumed && (agent.launched || agent.session.is_some() || agent.resume_note.is_some()) {

@@ -670,6 +670,9 @@ fn is_batch_path(program: &OsStr) -> bool {
 /// The command goes through cmd.exe, which cannot carry arguments with line breaks: a batch file that is not an
 /// npm shim (see [`npm_shim`]). Always false on other systems.
 pub fn runs_through_cmd(program: impl AsRef<OsStr>) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
     let program = resolve(program);
     is_batch_file(&program) && npm_shim(&program).is_none()
 }

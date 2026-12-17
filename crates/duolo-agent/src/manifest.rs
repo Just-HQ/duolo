@@ -641,6 +641,9 @@ impl Manifest {
         if let Some(text) = &self.start.instructions_file_text {
             ensure!(text.contains(INSTRUCTIONS), "instructions_file_text must contain {INSTRUCTIONS}");
         }
+        if let Some(chat) = self.chat.as_ref().filter(|c| c.instructions_meta.is_some()) {
+            ensure!(chat.protocol == "acp", "chat.instructions_meta is for the acp protocol only");
+        }
         if let Some(meta) = self.chat.as_ref().and_then(|c| c.instructions_meta.as_ref()) {
             let filled: Option<serde_json::Value> =
                 serde_json::from_str(&meta.replace(INSTRUCTIONS_JSON, "\"x\"")).ok();
@@ -768,6 +771,12 @@ mod tests {
         );
         fails(&format!("{MINIMAL}[start]\nsession_id_args = [\"--id\"]\n"), "session_id_args must contain");
         fails(&format!("{MINIMAL}[chat]\nprotocol = \"smoke-signals\"\n"), "unknown chat protocol");
+        fails(
+            &format!(
+                "{MINIMAL}[chat]\nprotocol = \"claude\"\ninstructions_meta = '{{\"rules\":{{instructions_json}}}}'\n"
+            ),
+            "for the acp protocol only",
+        );
         fails(&format!("{MINIMAL}[account]\nusage = \"\"\nhome_env = \"X\"\nhome = \"~/.x\"\n"), "provider id");
         fails(&format!("{MINIMAL}[account]\nusage = \"claude\"\n"), "needs account.home");
         fails(&format!("{MINIMAL}icon_color = \"red;}}\"\n"), "icon_color");

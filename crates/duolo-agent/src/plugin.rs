@@ -557,7 +557,8 @@ impl Plugin {
     }
 
     /// How Duolo's instructions reach it in chat mode (`chat`) or in its terminal, by what it declares. An
-    /// instructions file counts only where the folder is Duolo's own (Duolo Bot's).
+    /// instructions file counts only where the folder is Duolo's own (Duolo Bot's). Options don't count through a
+    /// Windows batch file, which carries none (see [`Plugin::launch`]).
     pub fn instructions_via(&self, chat: bool) -> InstructionsVia {
         let args = match (&self.manifest.chat, chat) {
             (Some(spec), true) => spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args),
@@ -565,7 +566,7 @@ impl Plugin {
         };
         let meta = chat && self.manifest.chat.as_ref().is_some_and(|c| c.instructions_meta.is_some());
         match () {
-            _ if !args.is_empty() => InstructionsVia::Options,
+            _ if !args.is_empty() && !process::runs_through_cmd(self.command()) => InstructionsVia::Options,
             _ if meta => InstructionsVia::Meta,
             _ if self.instructions_file().is_some() => InstructionsVia::File,
             _ => InstructionsVia::Message,

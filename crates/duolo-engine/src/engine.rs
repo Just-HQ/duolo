@@ -2175,7 +2175,8 @@ impl Engine {
         let passed = instructions.is_some()
             && !plugin.instructions_args("").is_empty()
             && !duolo_core::process::runs_through_cmd(plugin.command());
-        let brief = self.prepare_bot_instructions(task.id, plugin, false, text.as_deref(), passed)?;
+        let brief = self.prepare_bot_instructions(key, plugin, false, text.as_deref(), passed)?;
+        let rebrief = Self::with_bot_brief(brief, None).filter(|_| resume);
         let prompt = if resume { prompt } else { Self::with_bot_brief(brief, prompt) };
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
@@ -2212,7 +2213,7 @@ impl Engine {
             rules: Rules { approval: screen.approval.clone(), busy: screen.busy.clone() },
             on_output: Some(self.output_hook()),
         };
-        Ok((spec, launch.paste))
+        Ok((spec, launch.paste.or(rebrief)))
     }
 
     /// 启动前替用户信任任务的目录，Agent 就不会先停在"信任这个文件夹吗"上。用户添加项目就是信任它。

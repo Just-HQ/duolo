@@ -148,10 +148,7 @@ fn comparator_set(set: &str) -> Option<Vec<Bound>> {
             ">=" | "<=" | ">" | "<" | "=" | "^" | "~" => format!("{word}{}", words.next()?),
             _ => word.to_string(),
         };
-        let (op, rest) = match word.find(|c: char| c.is_ascii_digit() || matches!(c, 'x' | 'X' | '*' | 'v')) {
-            Some(at) => word.split_at(at),
-            None => return None,
-        };
+        let (op, rest) = word.split_at(word.find(|c: char| c.is_ascii_digit() || matches!(c, 'x' | 'X' | '*' | 'v'))?);
         let (v, given) = partial(rest)?;
         // `*`, `>=x`: any version.
         if given == 0 {

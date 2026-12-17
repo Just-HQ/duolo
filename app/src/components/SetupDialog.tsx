@@ -182,7 +182,7 @@ export function SetupDialog({
     if (!success && !(finished === "fix" && fresh?.installed)) {
       const why = exit.cause
         ? t(CAUSE[exit.cause], { agent: agent.name, need: exit.detail ?? "" })
-        : t(finished === "fix" ? "setup.notFound" : "setup.failed", { agent: agent.name });
+        : t("setup.failed");
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
     // 登录某个账号：只看这个账号登录好了没有。

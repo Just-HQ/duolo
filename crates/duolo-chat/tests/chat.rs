@@ -990,3 +990,38 @@ fn models_are_listed_from_the_handshake_alone() {
     // ACP lists them on a new session only: none without one.
     assert!(Chat::list_models(spec(Protocol::Acp, "models-acp.txt"), timeout).unwrap().is_empty());
 }
+
+/// The real agent's handshake lists its models; `cargo test -p duolo-chat --test chat real_models -- --ignored`.
+fn real_models(agent: &str) -> Vec<duolo_core::models::ModelInfo> {
+    let dir = std::env::temp_dir().join(format!("duolo-models-{agent}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
+    let launch = registry.get(&AgentKind(agent.into())).unwrap().chat().unwrap();
+    let spec = Spec {
+        protocol: Protocol::from_name(&launch.protocol).unwrap(),
+        program: launch.program,
+        args: launch.args,
+        env: launch.env,
+        env_remove: registry.env_remove(),
+        cwd: dir.clone(),
+        ..Spec::default()
+    };
+    let models = Chat::list_models(spec, Duration::from_secs(30)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!models.is_empty(), "{agent} listed no models");
+    models
+}
+
+#[test]
+#[ignore = "needs a logged-in claude"]
+fn real_models_claude() {
+    let models = real_models("claude");
+    eprintln!("{models:#?}");
+    assert!(models.iter().any(|m| m.default), "the default is marked");
+}
+
+#[test]
+#[ignore = "needs a logged-in codex"]
+fn real_models_codex() {
+    eprintln!("{:#?}", real_models("codex"));
+}

@@ -12,6 +12,7 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
+#[derive(Debug)]
 pub struct Key(HKEY);
 
 impl Drop for Key {

@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { MessageSquare, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, Clock, Folder, MessageSquare, Pencil, Play, Plus, Trash2 } from "lucide-react";
 
-import { useI18n } from "../i18n";
+import { useI18n, type Translate } from "../i18n";
 import type { AgentOption } from "../lib/agents";
 import { api, type Automation, type AutomationRun, type Snapshot } from "../lib/api";
+import {
+  automationKind,
+  needsLook,
+  runCounts,
+  runDuration,
+  runKind,
+  runsByDay,
+  runTime,
+} from "../lib/automations";
 import { findTask, plainLine, userProjects } from "../lib/format";
 import {
   describeSchedule,
@@ -17,7 +26,9 @@ import {
 } from "../lib/schedule";
 import { AgentIcon } from "./AgentIcon";
 import { AccountPicker } from "./AccountPicker";
+import { RunKindIcon } from "./StatusIcon";
 import { projectOn, taskOn } from "../lib/hosts";
+import { duration } from "../lib/usage";
 
 const ICON = { size: 14, strokeWidth: 1.75 };
 
@@ -52,8 +63,27 @@ function parsePlace(value: string): Place {
   return { kind: "none" };
 }
 
+/** Keep the UI threshold aligned with duolo_engine::automation::FAILURES_TO_PAUSE. */
+const FAILURES_TO_PAUSE = 3;
+/** Keep aligned with duolo_core::model::Automation::KEEP_RUNS. */
+const KEEP_RUNS = 20;
+/** Runs drawn as dots on a row of the list. */
+const LIST_RUNS = 10;
+
+/** How many runs came to each kind, in this order. */
+const COUNT_KEY = {
+  ok: "automation.count.ok",
+  attention: "automation.count.attention",
+  failed: "automation.count.failed",
+  running: "automation.count.running",
+  skipped: "automation.count.skipped",
+} as const;
+
+/** Which automations the list shows. */
+type Show = "all" | "look" | "paused";
+
 /**
- * Group schedules by project and show their run histories.
+ * The automations: a list that shows each one's state, and a page per automation with its settings and run history.
  * A schedule can send a prompt to an existing task or start a new one.
  * The desktop app executes schedules while it is running.
  */
@@ -78,7 +108,8 @@ export function AutomationsPage({
 }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState<Automation | "new" | null>(null);
-  const [removing, setRemoving] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const [show, setShow] = useState<Show>("all");
   // An automation without its own agent runs the default writer: show that one, not an empty icon.
   const [writer, setWriter] = useState("");
   useEffect(() => {
@@ -87,148 +118,153 @@ export function AutomationsPage({
   const scratch = snap.automationsProject;
   const projectName = (id: string) =>
     id === scratch ? t("automation.noProject") : (snap.projects.find((p) => p.id === id)?.name ?? id);
+  const opened = open == null ? undefined : snap.automations.find((a) => a.id === open);
 
   useEffect(() => {
-    if (!editing) return;
+    if (!editing && open == null) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
-      setEditing(null);
+      if (editing) setEditing(null);
+      else setOpen(null);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [editing]);
+  }, [editing, open]);
 
-  // Show standalone jobs first and keep the remaining projects in sidebar order.
-  const shown = snap.automations.filter((a) => filter == null || a.project === filter);
+  // Standalone jobs first, then the projects in sidebar order.
   const order = [scratch, ...userProjects(snap).map((p) => p.id)].filter((id): id is string => id != null);
-  const groups = [...new Set([...order, ...shown.map((a) => a.project)])]
-    .map((project) => ({ project, items: shown.filter((a) => a.project === project) }))
-    .filter((g) => g.items.length > 0);
+  const rank = (project: string) => (order.indexOf(project) + order.length + 1) % (order.length + 1);
+  const inProject = snap.automations
+    .filter((a) => filter == null || a.project === filter)
+    .sort((a, b) => rank(a.project) - rank(b.project));
+  const looking = inProject.filter(needsLook);
+  const paused = inProject.filter((a) => !a.enabled);
+  const shown = show === "look" ? looking : show === "paused" ? paused : inProject;
   const filters = [...new Set(snap.automations.map((a) => a.project))];
 
   const run = (id: number) =>
     api.runAutomation(id).then((tasks) => tasks[0] != null && onOpenTask(tasks[0]), onError);
 
   const defaultPlace = (): Place => {
-    const project = filter ?? currentProject;
+    const project = opened?.project ?? filter ?? currentProject;
     return project == null || project === scratch ? { kind: "none" } : { kind: "project", project };
   };
+
+  /** Where its runs go: a new task in a project each time, or a message in one task. */
+  const whereOf = (a: Automation) => {
+    if (a.task != null) {
+      const task = findTask(snap, a.task)?.task;
+      return task ? t("automation.inTask", { task: task.title }) : t("automation.taskGone");
+    }
+    return a.project === scratch ? t("automation.noProject") : t("automation.everyNewTask", { project: projectName(a.project) });
+  };
+
+  const segment = (value: Show, label: string, count?: number) => (
+    <button className={`automation-seg ${show === value ? "is-on" : ""}`} aria-pressed={show === value} onClick={() => setShow(value)}>
+      {value === "look" && count != null && count > 0 && <span className="automation-seg-dot" />}
+      {label}
+      {count != null && <span className="automation-seg-count">{count}</span>}
+    </button>
+  );
 
   return (
     <div className="automations-page">
       <div className="topbar" data-tauri-drag-region />
       <div className="automations-scroll">
         <div className="automations-body">
-          <div className="automations-head">
-            <h1 className="grow">{t("automation.title")}</h1>
-            {!editing && (
-              <button className="btn small" onClick={() => setEditing("new")}>
-                <Plus {...ICON} />
-                {t("automation.new")}
-              </button>
-            )}
-          </div>
-
           {editing ? (
-            <Editor
-              key={editing === "new" ? "new" : editing.id}
+            <>
+              <div className="automations-head">
+                <h1 className="grow">{editing === "new" ? t("automation.new") : editing.name}</h1>
+              </div>
+              <Editor
+                key={editing === "new" ? "new" : editing.id}
+                snap={snap}
+                automation={editing === "new" ? null : editing}
+                initialPlace={defaultPlace()}
+                agents={agents}
+                onDone={() => setEditing(null)}
+                onError={onError}
+              />
+            </>
+          ) : opened ? (
+            <Detail
+              automation={opened}
               snap={snap}
-              automation={editing === "new" ? null : editing}
-              initialPlace={defaultPlace()}
-              agents={agents}
-              onDone={() => setEditing(null)}
+              where={whereOf(opened)}
+              agent={agents.find((x) => x.id === (opened.agent ?? writer))?.name ?? opened.agent ?? writer}
+              agentKind={opened.agent ?? writer}
+              onBack={() => setOpen(null)}
+              onEdit={() => setEditing(opened)}
+              onRun={() => void run(opened.id)}
+              onOpenTask={onOpenTask}
               onError={onError}
             />
           ) : (
             <>
-              {filters.length >= 2 && (
-                <div className="handoff-agents">
-                  <button className={`chip ${filter == null ? "is-open" : ""}`} onClick={() => onFilter(null)}>
-                    {t("automation.all")}
-                  </button>
-                  {filters.map((id) => (
-                    <button key={id} className={`chip ${filter === id ? "is-open" : ""}`} onClick={() => onFilter(id)}>
-                      <span className="ellipsis">{projectName(id)}</span>
-                    </button>
-                  ))}
+              <div className="automations-head">
+                <h1 className="grow">{t("automation.title")}</h1>
+                <button className="btn small" onClick={() => setEditing("new")}>
+                  <Plus {...ICON} />
+                  {t("automation.new")}
+                </button>
+              </div>
+              {snap.automations.length > 0 && (
+                <div className="automations-toolbar">
+                  <div className="automation-segments">
+                    {segment("all", t("automation.all"), inProject.length)}
+                    {segment("look", t("automation.filterLook"), looking.length)}
+                    {segment("paused", t("automation.paused"), paused.length)}
+                  </div>
+                  <span className="grow" />
+                  {filters.length >= 2 && (
+                    <select
+                      className="text-input automation-project-filter"
+                      value={filter ?? ""}
+                      onChange={(e) => onFilter(e.target.value || null)}
+                    >
+                      <option value="">{t("automation.allProjects")}</option>
+                      {filters.map((id) => (
+                        <option key={id} value={id}>
+                          {projectName(id)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               )}
-              {groups.length === 0 && (
+              {snap.automations.length === 0 ? (
                 <div className="automations-empty">
                   <p>{t("automation.empty")}</p>
                   <p className="dim">{t("automation.askAgent")}</p>
                 </div>
+              ) : shown.length === 0 ? (
+                <div className="automations-empty">
+                  <p>{t("automation.noneShown")}</p>
+                </div>
+              ) : (
+                <div className="automation-table" role="list">
+                  <div className="automation-table-head" aria-hidden>
+                    <span />
+                    <span>{t("automation.name")}</span>
+                    <span>{t("automation.schedule")}</span>
+                    <span>{t("automation.nextRun")}</span>
+                    <span>{t("automation.lastRuns")}</span>
+                    <span />
+                  </div>
+                  {shown.map((a) => (
+                    <Row
+                      key={a.id}
+                      automation={a}
+                      where={whereOf(a)}
+                      onOpen={() => setOpen(a.id)}
+                      onRun={() => void run(a.id)}
+                      onError={onError}
+                    />
+                  ))}
+                </div>
               )}
-              {groups.map((g) => (
-                <section key={g.project} className="automation-group">
-                  <h2>{projectName(g.project)}</h2>
-                  <ul className="automation-list">
-                    {g.items.map((a) => (
-                      <li key={a.id} className={`automation-row ${a.enabled ? "" : "is-paused"}`}>
-                        <div className="automation-line">
-                          {a.task != null ? (
-                            <MessageSquare size={13} strokeWidth={1.75} className="dim" />
-                          ) : (
-                            <AgentIcon kind={a.agent ?? writer} size={13} />
-                          )}
-                          <span className="grow ellipsis automation-name" title={a.prompt}>
-                            {a.name}
-                          </span>
-                          {removing === a.id ? (
-                            <>
-                              <button className="btn small" onClick={() => setRemoving(null)}>
-                                {t("common.cancel")}
-                              </button>
-                              <button
-                                className="btn small primary danger"
-                                onClick={() => {
-                                  setRemoving(null);
-                                  api.removeAutomation(a.id).catch(onError);
-                                }}
-                              >
-                                {t("automation.remove")}
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button
-                                className="icon-btn"
-                                title={t("automation.runNow")}
-                                disabled={a.runRequested}
-                                onClick={() => void run(a.id)}
-                              >
-                                <Play {...ICON} />
-                              </button>
-                              <button className="icon-btn" title={t("automation.edit")} onClick={() => setEditing(a)}>
-                                <Pencil {...ICON} />
-                              </button>
-                              <button
-                                className="icon-btn"
-                                title={t("automation.remove")}
-                                onClick={() => setRemoving(a.id)}
-                              >
-                                <Trash2 {...ICON} />
-                              </button>
-                              <input
-                                type="checkbox"
-                                className="switch"
-                                checked={a.enabled}
-                                title={t(a.enabled ? "automation.pause" : "automation.resume")}
-                                onChange={(e) => api.setAutomationEnabled(a.id, e.target.checked).catch(onError)}
-                              />
-                            </>
-                          )}
-                        </div>
-                        <When automation={a} snap={snap} onOpenTask={onOpenTask} />
-                        {a.runs.slice(0, 3).map((r) => (
-                          <RunLine key={`${r.scheduledFor}-${r.at}`} run={r} snap={snap} onOpenTask={onOpenTask} />
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
               <p className="automation-note">{t("automation.note")}</p>
             </>
           )}
@@ -238,41 +274,292 @@ export function AutomationsPage({
   );
 }
 
-/** Keep the UI threshold aligned with duolo_engine::automation::FAILURES_TO_PAUSE. */
-const FAILURES_TO_PAUSE = 3;
-
-/** Schedule, next occurrence and optional task destination. */
-function When({ automation: a, snap, onOpenTask }: { automation: Automation; snap: Snapshot; onOpenTask(task: number): void }) {
-  const { t, locale } = useI18n();
-  const task = a.task != null ? findTask(snap, a.task)?.task : undefined;
-  return (
-    <div className="automation-when">
-      {describeSchedule(t, locale, a.cron)}
-      {" · "}
-      {!a.enabled
-        ? a.autoPaused
+/** The automation's state: paused, or what its latest run came to. */
+function StateOf({ automation: a, size = 14 }: { automation: Automation; size?: number }) {
+  const { t } = useI18n();
+  const kind = automationKind(a);
+  const label =
+    kind === "paused"
+      ? t("automation.paused")
+      : kind === "idle"
+        ? t("automation.noRuns")
+        : !a.enabled
           ? t("automation.autoPaused", { count: FAILURES_TO_PAUSE })
-          : t("automation.paused")
-        : a.nextRunAt != null
-          ? t("automation.next", { when: formatWhen(locale, a.nextRunAt) })
-          : t("automation.never")}
-      {a.task != null && " · "}
-      {a.task != null &&
-        (task ? (
-          <button className="link-btn" onClick={() => onOpenTask(task.id)}>
-            {t("automation.inTask", { task: task.title })}
-          </button>
-        ) : (
-          t("automation.taskGone")
-        ))}
+          : runLabel(t, a.runs.find((r) => runKind(r) !== "skipped")!);
+  return <RunKindIcon kind={kind} label={label} size={size} />;
+}
+
+/** What a run came to, in a word or two. */
+function runLabel(t: Translate, run: AutomationRun): string {
+  const kind = runKind(run);
+  if (kind === "skipped") return t("automation.skipped");
+  if (run.result) return t(`automation.result.${run.result.status}`);
+  return kind === "failed" ? t("automation.runFailedUnknown") : t("automation.result.running");
+}
+
+/** When it runs next, or why it doesn't. */
+function nextText(t: Translate, locale: string, a: Automation): string {
+  if (!a.enabled) return a.autoPaused ? t("automation.autoPaused", { count: FAILURES_TO_PAUSE }) : t("automation.paused");
+  return a.nextRunAt != null ? formatWhen(locale, a.nextRunAt) : t("automation.never");
+}
+
+/** One automation on the list: its state only; clicking it opens its page. */
+function Row({
+  automation: a,
+  where,
+  onOpen,
+  onRun,
+  onError,
+}: {
+  automation: Automation;
+  where: string;
+  onOpen(): void;
+  onRun(): void;
+  onError(err: unknown): void;
+}) {
+  const { t, locale } = useI18n();
+  return (
+    <div
+      role="listitem"
+      tabIndex={0}
+      className={`automation-row ${a.enabled ? "" : "is-paused"}`}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && e.target === e.currentTarget) onOpen();
+      }}
+    >
+      <StateOf automation={a} />
+      <span className="automation-cell">
+        <span className="automation-name ellipsis" title={a.prompt}>
+          {a.name}
+        </span>
+        <span className="automation-where ellipsis">{where}</span>
+      </span>
+      <span className="automation-schedule">{describeSchedule(t, locale, a.cron)}</span>
+      <span className={`automation-next ellipsis ${a.autoPaused && !a.enabled ? "is-bad" : ""}`}>{nextText(t, locale, a)}</span>
+      <span className="automation-dots">
+        {a.runs
+          .slice(0, LIST_RUNS)
+          .reverse()
+          .map((r, i) => (
+            <span
+              key={`${r.scheduledFor}-${r.at}-${i}`}
+              className={`automation-dot is-${runKind(r)}`}
+              title={`${formatWhen(locale, runTime(r))} · ${runLabel(t, r)}`}
+            />
+          ))}
+      </span>
+      <span className="automation-row-actions" onClick={(e) => e.stopPropagation()}>
+        <button className="icon-btn automation-run-now" title={t("automation.runNow")} disabled={a.runRequested} onClick={onRun}>
+          <Play {...ICON} />
+        </button>
+        <input
+          type="checkbox"
+          className="switch"
+          checked={a.enabled}
+          title={t(a.enabled ? "automation.pause" : "automation.resume")}
+          onChange={(e) => api.setAutomationEnabled(a.id, e.target.checked).catch(onError)}
+        />
+      </span>
     </div>
   );
 }
 
-/** Run time, destination and result, with the full summary in the tooltip. */
-function RunLine({ run, snap, onOpenTask }: { run: AutomationRun; snap: Snapshot; onOpenTask(task: number): void }) {
+/** One automation's page: what it does, where and when, and its runs by day. */
+function Detail({
+  automation: a,
+  snap,
+  where,
+  agent,
+  agentKind,
+  onBack,
+  onEdit,
+  onRun,
+  onOpenTask,
+  onError,
+}: {
+  automation: Automation;
+  snap: Snapshot;
+  where: string;
+  agent: string;
+  agentKind: string;
+  onBack(): void;
+  onEdit(): void;
+  onRun(): void;
+  onOpenTask(task: number): void;
+  onError(err: unknown): void;
+}) {
   const { t, locale } = useI18n();
-  const when = formatWhen(locale, run.manual ? run.at : run.scheduledFor);
+  const [removing, setRemoving] = useState(false);
+  const [skipped, setSkipped] = useState(true);
+  // The latest run that has something to read opens by itself.
+  const [expanded, setExpanded] = useState<number | null>(() => {
+    const i = a.runs.findIndex((r) => r.result != null);
+    return i < 0 ? null : runKey(a.runs[i]);
+  });
+  const counts = runCounts(a.runs);
+  const stats = (Object.keys(COUNT_KEY) as (keyof typeof COUNT_KEY)[])
+    .filter((k) => counts[k] > 0)
+    .map((k) => t(COUNT_KEY[k], { count: counts[k] }))
+    .join(" · ");
+  const visible = skipped ? a.runs : a.runs.filter((r) => runKind(r) !== "skipped");
+  const kind = automationKind(a);
+  const task = a.task != null ? findTask(snap, a.task)?.task : undefined;
+
+  return (
+    <>
+      <div className="automations-head">
+        <button className="icon-btn" title={t("automation.title")} onClick={onBack}>
+          <ChevronLeft {...ICON} />
+        </button>
+        <StateOf automation={a} size={16} />
+        <h1 className="grow ellipsis">{a.name}</h1>
+        {removing ? (
+          <>
+            <button className="btn small" onClick={() => setRemoving(false)}>
+              {t("common.cancel")}
+            </button>
+            <button
+              className="btn small primary danger"
+              onClick={() => {
+                onBack();
+                api.removeAutomation(a.id).catch(onError);
+              }}
+            >
+              {t("automation.remove")}
+            </button>
+          </>
+        ) : (
+          <>
+            <button className="btn small" disabled={a.runRequested} onClick={onRun}>
+              <Play {...ICON} />
+              {t("automation.runNow")}
+            </button>
+            <button className="icon-btn" title={t("automation.edit")} onClick={onEdit}>
+              <Pencil {...ICON} />
+            </button>
+            <button className="icon-btn" title={t("automation.remove")} onClick={() => setRemoving(true)}>
+              <Trash2 {...ICON} />
+            </button>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={a.enabled}
+              title={t(a.enabled ? "automation.pause" : "automation.resume")}
+              onChange={(e) => api.setAutomationEnabled(a.id, e.target.checked).catch(onError)}
+            />
+          </>
+        )}
+      </div>
+
+      <div className={`automation-meta ${kind === "failed" && !a.enabled ? "is-bad" : ""}`}>
+        <span>
+          <Clock {...ICON} />
+          {describeSchedule(t, locale, a.cron)}
+          {" · "}
+          {a.enabled && a.nextRunAt != null ? t("automation.next", { when: formatWhen(locale, a.nextRunAt) }) : nextText(t, locale, a)}
+        </span>
+        <span>
+          {a.task != null ? <MessageSquare {...ICON} /> : <Folder {...ICON} />}
+          {task ? (
+            <button className="link-btn" onClick={() => onOpenTask(task.id)}>
+              {where}
+            </button>
+          ) : (
+            where
+          )}
+        </span>
+        {a.task == null && (
+          <span>
+            <AgentIcon kind={agentKind} size={13} />
+            {agent}
+          </span>
+        )}
+      </div>
+
+      <div className="automation-section">
+        <span className="automation-section-label">{t("automation.prompt")}</span>
+        <div className="automation-prompt-text">{a.prompt}</div>
+      </div>
+
+      <div className="automation-section">
+        <div className="automation-history-head">
+          <h2>{t("automation.history")}</h2>
+          {a.runs.length > 0 && <span className="dim">{t("automation.runStats", { count: a.runs.length, stats })}</span>}
+          <span className="grow" />
+          {counts.skipped > 0 && (
+            <label className="automation-skip-toggle">
+              <input type="checkbox" checked={skipped} onChange={(e) => setSkipped(e.target.checked)} />
+              {t("automation.showSkipped")}
+            </label>
+          )}
+        </div>
+        {a.runs.length === 0 ? (
+          <p className="automation-preview">{t("automation.noRuns")}</p>
+        ) : (
+          <>
+            <div className="automation-strip">
+              {[...a.runs].reverse().map((r) => (
+                <span
+                  key={runKey(r)}
+                  className={`automation-bar is-${runKind(r)}`}
+                  title={`${formatWhen(locale, runTime(r))} · ${runLabel(t, r)}`}
+                />
+              ))}
+            </div>
+            {runsByDay(visible).map((day) => (
+              <section key={day.day} className="automation-day">
+                <h3>{dayLabel(t, locale, day.day)}</h3>
+                <ul className="automation-runs">
+                  {day.runs.map((r) => (
+                    <RunItem
+                      key={runKey(r)}
+                      run={r}
+                      snap={snap}
+                      open={expanded === runKey(r)}
+                      onToggle={() => setExpanded(expanded === runKey(r) ? null : runKey(r))}
+                      onOpenTask={onOpenTask}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </>
+        )}
+        <p className="automation-note">{t("automation.keepsRuns", { count: KEEP_RUNS })}</p>
+      </div>
+    </>
+  );
+}
+
+/** Tells runs apart: no two have the same time and start. */
+const runKey = (r: AutomationRun) => r.scheduledFor * 1_000_003 + r.at;
+
+/** Today, yesterday, or the date. */
+function dayLabel(t: Translate, locale: string, day: number): string {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+  if (day === today) return t("automation.today");
+  if (today - day <= 86_400 && today - day > 0) return t("automation.yesterday");
+  return new Date(day * 1000).toLocaleDateString(locale, { month: "short", day: "numeric", weekday: "short" });
+}
+
+/** One run: its time and result in a line; opened, the whole summary and its task. */
+function RunItem({
+  run,
+  snap,
+  open,
+  onToggle,
+  onOpenTask,
+}: {
+  run: AutomationRun;
+  snap: Snapshot;
+  open: boolean;
+  onToggle(): void;
+  onOpenTask(task: number): void;
+}) {
+  const { t, locale } = useI18n();
+  const kind = runKind(run);
   const task = findTask(snap, run.task)?.task;
   let text: string;
   switch (run.outcome) {
@@ -292,25 +579,37 @@ function RunLine({ run, snap, onOpenTask }: { run: AutomationRun; snap: Snapshot
           : t("automation.runFailedUnknown");
       break;
   }
-  const result = run.result;
-  const summary = result ? plainLine(result.summary) : "";
+  const summary = run.result ? plainLine(run.result.summary) : "";
+  const took = runDuration(run);
+  const opens = run.result != null || task != null;
   return (
-    <div className={`automation-run is-${run.outcome} ${result ? `is-${result.status}` : ""}`}>
-      <span className="automation-run-when">
-        {when}
-        {run.manual && ` · ${t("automation.manual")}`}
-      </span>
-      {result && <span className="automation-result">{t(`automation.result.${result.status}`)}</span>}
-      {task ? (
-        <button className="link-btn ellipsis" title={result?.summary} onClick={() => onOpenTask(task.id)}>
-          {summary || text}
-        </button>
-      ) : (
-        <span className="ellipsis" title={result?.summary}>
-          {summary || text}
+    <li className={`automation-run is-${kind} ${open ? "is-open" : ""}`}>
+      <button className="automation-run-line" disabled={!opens} aria-expanded={opens ? open : undefined} onClick={onToggle}>
+        <span className="automation-run-time">
+          {new Date(runTime(run) * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
         </span>
+        {kind !== "skipped" && <span className={`automation-chip is-${kind}`}>{runLabel(t, run)}</span>}
+        {run.manual && <span className="dim">{t("automation.manual")}</span>}
+        <span className="grow ellipsis">{open ? "" : summary || text}</span>
+        {took != null && <span className="dim">{t("automation.took", { duration: duration(t, took) })}</span>}
+      </button>
+      {open && (
+        <div className="automation-run-body">
+          {run.result?.summary ? <div className="automation-run-summary">{run.result.summary}</div> : <div>{text}</div>}
+          <div className="automation-run-foot">
+            {task ? (
+              <button className="btn small" onClick={() => onOpenTask(task.id)}>
+                {t("automation.openTask", { task: task.title })}
+                <ArrowUpRight {...ICON} />
+              </button>
+            ) : (
+              run.outcome === "started" && <span className="dim">{t("automation.taskGone")}</span>
+            )}
+            {run.result && <span className="dim">{t(run.result.reported ? "automation.reported" : "automation.recorded")}</span>}
+          </div>
+        </div>
       )}
-    </div>
+    </li>
   );
 }
 

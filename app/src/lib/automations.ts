@@ -1,0 +1,64 @@
+// How a scheduled task's runs read on the page: one kind per run (its color and icon), whether the automation wants a
+// look, and the history grouped by day. The phone apps read the overview's run statuses the same way.
+
+import type { Automation, AutomationRun } from "./api";
+
+/** What a run came to: the result the agent reported, still running, skipped, or not started at all (`failed`). */
+export type RunKind = "ok" | "attention" | "failed" | "running" | "skipped";
+
+export function runKind(run: AutomationRun): RunKind {
+  if (run.outcome === "skipped") return "skipped";
+  if (run.outcome === "failed") return "failed";
+  switch (run.result?.status) {
+    case "ok":
+      return "ok";
+    case "attention":
+    case "waiting":
+      return "attention";
+    case "failed":
+      return "failed";
+    default:
+      return "running";
+  }
+}
+
+/** When it ran (Unix seconds): a run started by hand at that moment, a scheduled one at its time. */
+export const runTime = (run: AutomationRun) => (run.manual ? run.at : run.scheduledFor);
+
+/** Wants a look: paused after failing, or its latest run found something, failed or waits for you. */
+export function needsLook(a: Automation): boolean {
+  const latest = a.runs[0] ? runKind(a.runs[0]) : null;
+  return a.autoPaused || latest === "attention" || latest === "failed";
+}
+
+/** The automation's own state, for its icon: paused, else what its latest run came to. */
+export function automationKind(a: Automation): RunKind | "paused" | "idle" {
+  if (!a.enabled) return a.autoPaused ? "failed" : "paused";
+  const latest = a.runs.find((r) => runKind(r) !== "skipped");
+  return latest ? runKind(latest) : "idle";
+}
+
+/** How many runs came to each kind. */
+export function runCounts(runs: AutomationRun[]): Record<RunKind, number> {
+  const counts: Record<RunKind, number> = { ok: 0, attention: 0, failed: 0, running: 0, skipped: 0 };
+  for (const r of runs) counts[runKind(r)] += 1;
+  return counts;
+}
+
+/** Runs (newest first) grouped by the local day they ran on, newest day first. */
+export function runsByDay(runs: AutomationRun[]): { day: number; runs: AutomationRun[] }[] {
+  const days: { day: number; runs: AutomationRun[] }[] = [];
+  for (const run of runs) {
+    const d = new Date(runTime(run) * 1000);
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
+    const last = days[days.length - 1];
+    if (last?.day === day) last.runs.push(run);
+    else days.push({ day, runs: [run] });
+  }
+  return days;
+}
+
+/** How long a run took (seconds): from its start to its result; null until it has one. */
+export function runDuration(run: AutomationRun): number | null {
+  return run.result && run.outcome === "started" ? Math.max(0, run.result.at - run.at) : null;
+}

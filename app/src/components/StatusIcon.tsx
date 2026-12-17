@@ -1,4 +1,5 @@
 import type { Review, Status, Task, TaskState } from "../lib/api";
+import type { RunKind } from "../lib/automations";
 import { statusKey } from "../lib/format";
 import { useT, type MessageKey } from "../i18n";
 
@@ -117,6 +118,22 @@ export function ReviewIcon({ review, size = 12 }: { review: Review; size?: numbe
             : "reviewed";
   const [tone, glyph] = LOOK[state];
   return <Badge tone={tone} glyph={glyph} label={t(`state.${state}` as MessageKey, { count: review.issues })} size={size} count={review.issues} />;
+}
+
+/** What an automation's run came to, or the automation's own state (paused, never ran); same colors as tasks. */
+const RUN_LOOK: Record<RunKind | "paused" | "idle", [Tone, Glyph]> = {
+  ok: ["pass", "checkCircleFill"],
+  attention: ["wait", "ask"],
+  failed: ["bad", "xCircleFill"],
+  running: ["write", "spin"],
+  skipped: ["faint", "skip"],
+  paused: ["gray", "skip"],
+  idle: ["faint", "draft"],
+};
+
+export function RunKindIcon({ kind, label, size = 14 }: { kind: RunKind | "paused" | "idle"; label: string; size?: number }) {
+  const [tone, glyph] = RUN_LOOK[kind];
+  return <Badge tone={tone} glyph={glyph} label={label} size={size} />;
 }
 
 /** 在干活的转圈（汇总里的数字、对话里的「正在处理」），在写是蓝色，在审是紫色。读屏念 `label`。 */

@@ -6,6 +6,7 @@ import type { AgentOption } from "../lib/agents";
 import { api, type Automation, type AutomationRun, type Snapshot } from "../lib/api";
 import {
   automationKind,
+  latestRun,
   needsLook,
   runCounts,
   runDuration,
@@ -123,7 +124,8 @@ export function AutomationsPage({
   useEffect(() => {
     if (!editing && open == null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // A dialog or menu above the page takes Esc; while composing with an input method, Esc only ends the composition.
+      if (e.key !== "Escape" || e.isComposing || document.querySelector(".context-menu, .dialog")) return;
       e.preventDefault();
       if (editing) setEditing(null);
       else setOpen(null);
@@ -141,7 +143,8 @@ export function AutomationsPage({
   const looking = inProject.filter(needsLook);
   const paused = inProject.filter((a) => !a.enabled);
   const shown = show === "look" ? looking : show === "paused" ? paused : inProject;
-  const filters = [...new Set(snap.automations.map((a) => a.project))];
+  // The projects with automations, and the one filtered to (opened from its menu) even without any.
+  const filters = [...new Set([...snap.automations.map((a) => a.project), ...(filter == null ? [] : [filter])])];
 
   const run = (id: number) =>
     api.runAutomation(id).then((tasks) => tasks[0] != null && onOpenTask(tasks[0]), onError);
@@ -285,7 +288,7 @@ function StateOf({ automation: a, size = 14 }: { automation: Automation; size?: 
         ? t("automation.noRuns")
         : !a.enabled
           ? t("automation.autoPaused", { count: FAILURES_TO_PAUSE })
-          : runLabel(t, a.runs.find((r) => runKind(r) !== "skipped")!);
+          : runLabel(t, latestRun(a)!);
   return <RunKindIcon kind={kind} label={label} size={size} />;
 }
 
@@ -540,7 +543,8 @@ function dayLabel(t: Translate, locale: string, day: number): string {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
   if (day === today) return t("automation.today");
-  if (today - day <= 86_400 && today - day > 0) return t("automation.yesterday");
+  // Not today minus 24 hours: a day changing the clocks is 23 or 25 hours long.
+  if (day === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime() / 1000) return t("automation.yesterday");
   return new Date(day * 1000).toLocaleDateString(locale, { month: "short", day: "numeric", weekday: "short" });
 }
 

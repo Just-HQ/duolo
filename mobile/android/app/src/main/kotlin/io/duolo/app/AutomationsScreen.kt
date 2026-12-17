@@ -150,13 +150,14 @@ fun AutomationsScreen(open: (Long) -> Unit) {
     val model = LocalModel.current
     val t = model.t
     var opened by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Kept above the detail page's return, so the filter is still there on coming back.
+    var show by rememberSaveable { mutableStateOf(Show.All) }
     val automation = opened?.let { id -> model.overview?.automations?.firstOrNull { it.id == id } }
     BackHandler(automation != null) { opened = null }
     if (automation != null) {
         AutomationDetail(automation, back = { opened = null }, open = open)
         return
     }
-    var show by rememberSaveable { mutableStateOf(Show.All) }
     val all = model.overview?.automations.orEmpty()
     val shown = when (show) {
         Show.All -> all

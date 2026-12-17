@@ -40,8 +40,8 @@ import Testing
     @Test func runsGroupByTheDayTheyRanOn() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        // 2026-12-16 23:40 and 17:20, 2026-12-15 17:20 in Shanghai.
-        let at: [Int64] = [1_797_412_800_000 + 22_800_000, 1_797_412_800_000, 1_797_326_400_000]
+        // 2026-12-16 23:40, a late run of 2026-12-15 17:20, then 2026-12-16 17:20 in Shanghai.
+        let at: [Int64] = [1_797_412_800_000 + 22_800_000, 1_797_326_400_000, 1_797_412_800_000]
         let json = "[" + at.map { #"{"at": \#($0), "status": "ok", "summary": ""}"# }.joined(separator: ",") + "]"
         let runs = try JSONDecoder().decode([AutomationRunOverview].self, from: Data(json.utf8))
         let days = RunHistory.byDay(runs, calendar: calendar)

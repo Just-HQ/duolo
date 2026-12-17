@@ -53,8 +53,8 @@ class AutomationTest {
 
     @Test
     fun runsGroupByTheDayTheyRanOn() {
-        // 2026-12-16 23:40 and 17:20, 2026-12-15 17:20 in Shanghai.
-        val at = listOf(1_797_412_800_000 + 22_800_000, 1_797_412_800_000, 1_797_326_400_000)
+        // 2026-12-16 23:40, a late run of 2026-12-15 17:20, then 2026-12-16 17:20 in Shanghai.
+        val at = listOf(1_797_412_800_000 + 22_800_000, 1_797_326_400_000, 1_797_412_800_000)
         val days = RunHistory.byDay(at.map { AutomationRunOverview(at = it, status = "ok") }, ZoneId.of("Asia/Shanghai"))
         assertEquals(listOf(2, 1), days.map { it.runs.size })
         assertEquals(16, days[0].day.dayOfMonth)

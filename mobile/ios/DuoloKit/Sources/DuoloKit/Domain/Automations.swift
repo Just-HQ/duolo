@@ -81,17 +81,18 @@ public struct RunDay: Sendable {
 }
 
 public enum RunHistory {
-    /// Runs (newest first) grouped by the day they ran on, newest day first.
+    /// Runs (newest first) grouped by the day they ran on, newest day first. A late run (started after its time) can
+    /// sit among another day's runs: it still goes to its own day.
     public static func byDay(_ runs: [AutomationRunOverview], calendar: Calendar = .current) -> [RunDay] {
         var days: [RunDay] = []
         for run in runs {
             let day = calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(run.at) / 1000))
-            if days.last?.day == day {
-                days[days.count - 1].runs.append(run)
+            if let i = days.firstIndex(where: { $0.day == day }) {
+                days[i].runs.append(run)
             } else {
                 days.append(RunDay(day: day, runs: [run]))
             }
         }
-        return days
+        return days.sorted { $0.day > $1.day }
     }
 }

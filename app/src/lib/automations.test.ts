@@ -84,6 +84,19 @@ describe("runsByDay", () => {
     expect(days.map((d) => d.day)).toEqual([day, before]);
     expect(days[0].runs).toHaveLength(2);
   });
+
+  it("keeps a late run with its own day when it sits among another day's runs", () => {
+    const late = new Date(2026, 11, 15, 23, 0).getTime() / 1000;
+    const early = new Date(2026, 11, 16, 0, 30).getTime() / 1000;
+    const runs = [
+      run({ scheduledFor: late, at: early + 7 * 3_600 }),
+      run({ manual: true, scheduledFor: 0, at: early }),
+      run({ scheduledFor: late - 3_600, at: late - 3_600 }),
+    ];
+    const days = runsByDay(runs);
+    expect(days.map((d) => d.runs.length)).toEqual([1, 2]);
+    expect(days[0].day).toBe(new Date(2026, 11, 16).getTime() / 1000);
+  });
 });
 
 describe("runCounts and runDuration", () => {

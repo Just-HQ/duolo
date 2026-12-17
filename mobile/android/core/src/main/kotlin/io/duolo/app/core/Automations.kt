@@ -68,14 +68,12 @@ val AutomationOverview.needsLook: Boolean
 data class RunDay(val day: LocalDate, val runs: List<AutomationRunOverview>)
 
 object RunHistory {
-    /** Runs (newest first) grouped by the day they ran on, newest day first. */
-    fun byDay(runs: List<AutomationRunOverview>, zone: ZoneId = ZoneId.systemDefault()): List<RunDay> {
-        val days = mutableListOf<RunDay>()
-        for (run in runs) {
-            val day = Instant.ofEpochMilli(run.at).atZone(zone).toLocalDate()
-            val last = days.lastOrNull()
-            if (last?.day == day) days[days.size - 1] = last.copy(runs = last.runs + run) else days += RunDay(day, listOf(run))
-        }
-        return days
-    }
+    /**
+     * Runs (newest first) grouped by the day they ran on, newest day first. A late run (started after its time) can sit
+     * among another day's runs: it still goes to its own day.
+     */
+    fun byDay(runs: List<AutomationRunOverview>, zone: ZoneId = ZoneId.systemDefault()): List<RunDay> =
+        runs.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
+            .map { (day, runs) -> RunDay(day, runs) }
+            .sortedByDescending { it.day }
 }

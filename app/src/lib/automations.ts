@@ -31,10 +31,13 @@ export function needsLook(a: Automation): boolean {
   return a.autoPaused || latest === "attention" || latest === "failed";
 }
 
+/** Its latest run that did run (not skipped). */
+export const latestRun = (a: Automation): AutomationRun | undefined => a.runs.find((r) => runKind(r) !== "skipped");
+
 /** The automation's own state, for its icon: paused, else what its latest run came to. */
 export function automationKind(a: Automation): RunKind | "paused" | "idle" {
   if (!a.enabled) return a.autoPaused ? "failed" : "paused";
-  const latest = a.runs.find((r) => runKind(r) !== "skipped");
+  const latest = latestRun(a);
   return latest ? runKind(latest) : "idle";
 }
 
@@ -45,17 +48,18 @@ export function runCounts(runs: AutomationRun[]): Record<RunKind, number> {
   return counts;
 }
 
-/** Runs (newest first) grouped by the local day they ran on, newest day first. */
+/** Runs (newest first) grouped by the local day they ran on, newest day first. A late run (started after its time)
+ * can sit among another day's runs: it still goes to its own day. */
 export function runsByDay(runs: AutomationRun[]): { day: number; runs: AutomationRun[] }[] {
-  const days: { day: number; runs: AutomationRun[] }[] = [];
+  const days = new Map<number, AutomationRun[]>();
   for (const run of runs) {
     const d = new Date(runTime(run) * 1000);
     const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
-    const last = days[days.length - 1];
-    if (last?.day === day) last.runs.push(run);
-    else days.push({ day, runs: [run] });
+    const list = days.get(day);
+    if (list) list.push(run);
+    else days.set(day, [run]);
   }
-  return days;
+  return [...days].map(([day, runs]) => ({ day, runs })).sort((a, b) => b.day - a.day);
 }
 
 /** How long a run took (seconds): from its start to its result; null until it has one. */

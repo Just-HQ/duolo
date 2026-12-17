@@ -22,6 +22,7 @@ import io.duolo.app.core.Feature
 import io.duolo.app.core.FindingOverview
 import io.duolo.app.core.FindingRevision
 import io.duolo.app.core.ReviewOverview
+import io.duolo.app.core.StoredReview
 import io.duolo.app.core.StoredRound
 import io.duolo.app.core.availability
 import io.duolo.app.core.Pending
@@ -102,7 +103,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     data class OpenedTask(
         val id: Long,
         val timeline: Timeline,
-        val review: String?,
+        val review: StoredReview?,
         val rounds: Map<Int, StoredRound> = emptyMap(),
         val unavailable: Set<Int> = emptySet(),
     )
@@ -947,6 +948,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         submit(Command.CancelReview(task.id, run))
     }
 
+    fun reviewOutput(task: TaskOverview, review: ReviewOverview): String? =
+        opened?.takeIf { it.id == task.id }?.review?.takeIf { it.finishedAt == review.finishedAt }?.output
+
     /** Sends the writer the open findings of [review] (only [items] when given), or the whole review when it has none; with
      *  a [fixer], that agent takes the task over to fix them. The computer words it; an older one gets the words from
      *  here, and only while it is online: a message waiting offline could reach the writer after the next round, with
@@ -959,7 +963,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         }
         val reviewer = review.reviewer?.let { kind -> overview?.agents?.firstOrNull { it.kind == kind }?.name } ?: task.reviewer.name
         val text = if (review.findings.isEmpty()) {
-            t("review.handoff", "agent" to reviewer) + "\n\n" + (opened?.takeIf { it.id == task.id }?.review ?: "")
+            val output = reviewOutput(task, review) ?: return
+            t("review.handoff", "agent" to reviewer) + "\n\n" + output
         } else {
             val lines = review.findings.filter { it.toSend && items?.contains(it.id) != false }
                 .map { f -> "${f.id}. [${f.severity}] ${f.location?.let { "$it — " } ?: ""}${f.text}" }

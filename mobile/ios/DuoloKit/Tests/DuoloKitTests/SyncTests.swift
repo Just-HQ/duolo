@@ -527,6 +527,28 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         try await until("filled") { try rig.store.lastSeq("mac", 3) == 4 }
     }
 
+    @Test func aNewReviewNeedsItsBodyEvenWhenTheEventsAreCurrent() async throws {
+        let rig = try Rig()
+        try await rig.online()
+        await rig.engine.open(3)
+        try rig.store.saveReview("Old", finishedAt: 10, task: 3, for: "mac")
+        rig.desktop(events(1...2, latest: 2), id: "e")
+        try await until("events") { try rig.store.lastSeq("mac", 3) == 2 }
+        let review = #","review":{"finishedAt":20,"ok":true,"verdict":"pass","issues":0,"summary":"New","round":2}"#
+        let row = task(3, v: "b", state: "passed", review: review)
+        func push(_ rev: Int) {
+            rig.desktop(#"{"v":1,"type":"overview","rev":\#(rev),"tasks":[\#(row)]}"#, id: "o\(rev)")
+        }
+        func requests() -> Int { rig.received.filter { $0["type"].string == "fetch" && $0["after"].int == 2 }.count }
+        push(1)
+        try await until("new review body requested") { requests() == 1 }
+        push(2)
+        try await until("o2") { rig.acked.contains("o2") }
+        #expect(requests() == 1)
+        rig.desktop(#"{"v":1,"type":"review","task":3,"finishedAt":20,"output":"New"}"#, id: "r")
+        try await until("new review") { try rig.store.review("mac", 3)?.output == "New" }
+    }
+
     @Test func aWatchedTaskBehindTheOverviewAsksForWhatItMissed() async throws {
         let rig = try Rig()
         try await rig.online()

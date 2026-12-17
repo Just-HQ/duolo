@@ -37,6 +37,8 @@ data class Computer(
     val desktopKey: String,
 )
 
+data class StoredReview(val finishedAt: Long, val output: String)
+
 /** An earlier round of a review as stored: null [review] when the computer no longer kept it. */
 data class StoredRound(val review: ReviewOverview?, val output: String)
 
@@ -385,8 +387,14 @@ class LocalStore(private val db: Db) {
         db.run("insert or replace into review (computer, task, finished_at, output) values (?, ?, ?, ?)", computer, task, finishedAt, output)
     }
 
-    fun review(computer: String, task: Long): String? = reading {
-        db.query("select output from review where computer = ? and task = ?", computer, task) { it.text(0) }.firstOrNull()
+    internal fun reviewTime(computer: String, task: Long): Long? = reading {
+        db.query("select finished_at from review where computer = ? and task = ?", computer, task) { it.long(0) }.firstOrNull()
+    }
+
+    fun review(computer: String, task: Long): StoredReview? = reading {
+        db.query("select finished_at, output from review where computer = ? and task = ?", computer, task) {
+            StoredReview(it.long(0), it.text(1))
+        }.firstOrNull()
     }
 
     // ---- Earlier review rounds ----

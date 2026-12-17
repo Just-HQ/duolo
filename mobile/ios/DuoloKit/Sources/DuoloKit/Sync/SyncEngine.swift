@@ -99,7 +99,7 @@ public actor SyncEngine {
     /// 预先取过对话的任务（见 `warmUp`）。
     private var warmed: Set<Int64> = []
     /// Watched tasks found behind the overview, asked for after the seq they had then, and when (`fetchMissing`).
-    private var missing: [Int64: (after: Int64, at: Int64)] = [:]
+    private var missing: [Int64: (after: Int64, review: Int64?, at: Int64)] = [:]
     /// The same gap is asked for again only after this long (ms): the answer may still be on its way.
     private static let missingAgain: Int64 = 10_000
     /// 预先取对话的任务数。
@@ -402,17 +402,18 @@ public actor SyncEngine {
         }
     }
 
-    /// A watched task the overview says has events this phone hasn't: the push of the last ones went missing (dropped as
-    /// too late on the computer, docs/design/realtime-sync.md A5), and nothing after them would show the gap. Asked for
-    /// what follows what is kept, once a while for the same gap: the overview says where a task is, the events are pulled
-    /// (as Orca's phone does).
+    /// A push can miss the last events. Even when they all arrived, the review body only comes with a fetch.
+    /// Ask once per gap or new review while a reply may be in flight.
     private func fetchMissing() async {
         guard let tasks = (try? store.overview(computer.id))?.tasks else { return }
         for task in watching() {
-            guard let seq = tasks.first(where: { $0.id == task })?.seq, opening[task] == nil,
-                  let last = try? store.lastSeq(computer.id, task), last > 0, seq > last else { continue }
-            if let asked = missing[task], asked.after == last, now() - asked.at < Self.missingAgain { continue }
-            missing[task] = (last, now())
+            guard let row = tasks.first(where: { $0.id == task }), opening[task] == nil,
+                  let last = try? store.lastSeq(computer.id, task) else { continue }
+            let review = task == focus ? row.review?.finishedAt : nil
+            let needsBody = review != nil && (try? store.reviewTime(computer.id, task)) != review
+            guard needsBody || (last > 0 && row.seq > last) else { continue }
+            if let asked = missing[task], asked.after == last, asked.review == review, now() - asked.at < Self.missingAgain { continue }
+            missing[task] = (last, review, now())
             await request(.fetch(task: task, after: last))
         }
     }

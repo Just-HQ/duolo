@@ -7,6 +7,7 @@ import SwiftUI
 struct HomeView: View {
     enum Route: Hashable {
         case task(Int64)
+        case automation(Int64)
     }
 
     enum Tab: Hashable {
@@ -74,6 +75,7 @@ struct HomeView: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .task(let id): TaskView(id: id)
+                case .automation(let id): AutomationDetailView(id: id) { path.append(.task($0)) }
                 }
             }
         }
@@ -111,7 +113,9 @@ struct HomeView: View {
             case "new": newTask = NewTask(text: DebugLaunch.value("duoloDraft") ?? "")
             case "tasks": tab = .tasks
             case "settings", "pair", "accounts": tab = .settings
-            case "automations": tab = .automations
+            case "automations":
+                tab = .automations
+                if let id = DebugLaunch.value("duoloAutomation").flatMap(Int64.init) { path = [.automation(id)] }
             case "tokens": tab = .tokens
             case "voice":
                 model.voice.begin(model) { _, _ in }
@@ -127,7 +131,7 @@ struct HomeView: View {
         case .settings:
             SettingsView()
         case .automations:
-            AutomationsView(open: show)
+            AutomationsView { path.append(.automation($0)) }
         case .tokens:
             TokensView(shown: shown == .tokens)
         case _ where model.overview == nil:

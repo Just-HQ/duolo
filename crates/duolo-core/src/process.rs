@@ -300,7 +300,8 @@ pub struct OneShot {
     /// sandbox, so a read-only run must not start them.
     pub mcp_servers: Option<FeatureGate>,
     /// Small files it is pointed at (name, content), e.g. a settings file that turns hooks off: written under
-    /// Duolo's data folder before it runs, and `{files}` in [`OneShot::env`] values is that folder.
+    /// Duolo's data folder before it runs, and `{files}` in [`OneShot::env`] values and in its arguments is that
+    /// folder.
     pub files: Vec<(String, String)>,
 }
 
@@ -585,7 +586,6 @@ impl Prompted {
         dir: Option<&std::path::Path>,
     ) -> Self {
         let mut cmd = command(one.program());
-        cmd.args(one.argv.iter().skip(1));
         for key in &one.env_remove {
             cmd.env_remove(key);
         }
@@ -607,6 +607,7 @@ impl Prompted {
                 }
             }
         }
+        cmd.args(one.argv.iter().skip(1).map(|arg| arg.replace("{files}", &folder)));
         let env: Vec<(String, String)> =
             one.env.iter().map(|(k, v)| (k.clone(), v.replace("{files}", &folder))).collect();
         // Asking the agent which features it has starts it: not when it would not be started anyway.
@@ -1236,6 +1237,20 @@ mod tests {
         prompted.cmd.stdout(Stdio::piped());
         let (child, _tree) = prompted.spawn().unwrap();
         assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap(), "hooks off");
+    }
+
+    /// `{files}` in an argument names the folder too (an agent file given by its path).
+    #[cfg(unix)]
+    #[test]
+    fn files_are_named_in_arguments() {
+        let base = tempfile::tempdir().unwrap();
+        let files = vec![("agent.md".to_string(), "read only".to_string())];
+        let argv = ["cat", "{files}/agent.md"].map(String::from).to_vec();
+        let one = OneShot { files, ..OneShot::from(argv) };
+        let mut prompted = Prompted::build(&one, None, false, Some(base.path()), None);
+        prompted.cmd.stdout(Stdio::piped());
+        let (child, _tree) = prompted.spawn().unwrap();
+        assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap(), "read only");
     }
 
     #[test]

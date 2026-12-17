@@ -20,3 +20,9 @@ npm = "@oh-my-pi/pi-coding-agent"
 [start]
 prompt = "argument"
 separator = "--"
+
+# Background review: print mode with only the tools that read (it is built on Pi), none of its extensions, skills or
+# rules, and no session saved. From its documentation (CLI reference); not yet run here.
+[review]
+args = ["-p", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--tools", "read,grep,glob"]
+separator = "--"

@@ -277,12 +277,14 @@ mod tests {
         let chat = plugin.chat().unwrap();
         assert_eq!((chat.protocol.as_str(), chat.program.as_str()), ("acp", "vibe-acp"));
         assert!(!plugin.chat_only());
+        assert!(plugin.reviews(), "in a terminal");
         assert!(!plugin.chat_continues_terminal(), "its terminal's sessions are unknown");
 
         let mut only = agent("Junie", "", PromptVia::Paste);
         only.acp = "\"/Apps/Junie/junie\" --acp=true".into();
         let plugin = load(dir.path(), &add_custom(dir.path(), &only, |_| false));
         assert!(plugin.chat_only());
+        assert!(!plugin.reviews(), "no terminal to review in");
         assert_eq!(plugin.command(), "/Apps/Junie/junie");
         let chat = plugin.chat().unwrap();
         assert_eq!(

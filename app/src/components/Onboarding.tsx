@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import { api, AUTONOMY, type Autonomy, type BotHome, type Check, type Snapshot } from "../lib/api";
 import { agentOptions, canSetUp, defaultChoice, rememberChoice, type AgentOption } from "../lib/agents";
 import { userProjects } from "../lib/format";
+import { pluginOf } from "../lib/plugins";
 import { usePairing, usePhones } from "../lib/phones";
 import { iconTone } from "../lib/pluginIcons";
 import { type ProjectAdder, tildify } from "../lib/projects";
@@ -82,9 +83,12 @@ export function Onboarding({
     const write = defaultChoice(env, defaults).writer;
     const reviewers = agentOptions(env).filter((a) => a.installed && !a.tooOld && a.reviews);
     setWriter(write);
-    // Another agent reviews when there is one: the configured reviewer first.
+    // Another agent reviews when there is one: the configured reviewer first, then one that only reads.
     const other = reviewers.filter((a) => a.id !== write);
-    setReviewer((other.find((a) => a.id === defaults.reviewer) ?? other[0] ?? reviewers[0])?.id ?? "");
+    const readOnly = (a: AgentOption) => pluginOf(a.id)?.reviewsReadOnly !== false;
+    setReviewer(
+      (other.find((a) => a.id === defaults.reviewer) ?? other.find(readOnly) ?? other[0] ?? reviewers[0])?.id ?? "",
+    );
   }, [env, defaults]);
 
   const projects = userProjects(snap);
@@ -261,6 +265,7 @@ function AgentStep({
                       <button
                         className={`onboard-role ${reviewer === a.id ? "is-on" : ""}`}
                         aria-pressed={reviewer === a.id}
+                        title={pluginOf(a.id)?.reviewsReadOnly === false ? t("review.notReadOnly", { agent: a.name }) : undefined}
                         onClick={() => pickReviewer(a.id)}
                       >
                         {t("onboard.roleReview")}

@@ -4,8 +4,9 @@ import { page } from "@vitest/browser/context";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../styles.css";
-import { api, type Task } from "../lib/api";
+import { api, type AgentPlugin, type Task } from "../lib/api";
 import type { AgentOption, EnvStatus } from "../lib/agents";
+import { loadPlugins } from "../lib/plugins";
 import { ReviewPanel } from "./ReviewPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,6 +30,7 @@ const task = {
     reviewer: { kind: "reviewer-a", name: "Reviewer A" },
     reason: null,
     staleBase: null,
+    overstepped: [],
     findings: [
       {
         id: 1,
@@ -180,6 +182,16 @@ describe("Re-review", () => {
     expect(start).toHaveBeenLastCalledWith(task.id, "agent-9");
     clickItem(openPicker(), [...document.querySelectorAll<HTMLElement>(".review-foot .menu-item")][0]);
     expect(start).toHaveBeenLastCalledWith(task.id, "reviewer-a");
+  });
+
+  it("marks a reviewer that can't be limited to reading", async () => {
+    const plugin = (id: string, reviewsReadOnly: boolean) => ({ id, reviews: true, reviewsReadOnly }) as unknown as AgentPlugin;
+    vi.spyOn(api, "agentPlugins").mockResolvedValue([plugin("reviewer-a", true), plugin("agent-1", false)]);
+    await loadPlugins();
+    renderPanel(many.slice(0, 2), "done", null);
+    const [reader, writer] = [...openPicker().querySelectorAll<HTMLElement>(".menu-item")];
+    expect(reader.querySelector("[title]")).toBeNull();
+    expect(writer.querySelector("[title]")?.getAttribute("title")).toContain("Reviewer 2 can't be limited to reading");
   });
 
   it("keeps every reviewer reachable from the top pane of a split at its shortest", () => {

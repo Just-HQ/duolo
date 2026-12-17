@@ -170,6 +170,7 @@ fn review_json(r: &Review) -> Value {
         "reason": r.reason,
         "findings": r.findings,
         "open_findings": r.findings.iter().filter(|f| f.open()).count(),
+        "overstepped": r.overstepped,
     })
 }
 

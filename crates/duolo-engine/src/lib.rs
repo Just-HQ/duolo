@@ -33,6 +33,7 @@ mod prompt;
 mod quota_wait;
 mod restart;
 mod review;
+mod reviewer;
 mod setup;
 mod shells;
 mod status;

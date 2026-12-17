@@ -3,7 +3,8 @@
 # Checked against 0.23.6 (`hermes chat --help`, its docs under website/docs/user-guide, real launches with a
 # DeepSeek key, the ACP handshake); Orca's integration was the reference.
 #
-# No background review or quick jobs: it has no read-only mode or tool allowlist to keep a reviewer from writing.
+# Reviews in the background with only its file tools ([review]); it has no read-only mode, so it is told not to change
+# anything and checked afterwards (may_write). No quick jobs.
 schema = 1
 id = "hermes"
 name = "Hermes"
@@ -31,6 +32,15 @@ session_id_args = ["--continue", "{session}", "--create-if-missing"]
 [permissions]
 # It only asks before dangerous commands and edits to instruction files (AGENTS.md and the like, even with --yolo).
 full = ["--yolo"]
+
+# Background review: answers once and exits (-Q), with only its file tools: no terminal, web or code execution. It has
+# no read-only toolset (may_write). No AGENTS.md, memory or preloaded skills (--ignore-rules), and tagged so it stays
+# out of the user's session list (--source tool). Checked on 0.23.6: it reviewed, marked what it couldn't run as
+# unverified and changed nothing.
+[review]
+args = ["chat", "-Q", "--oneshot", "-t", "file", "--ignore-rules", "--source", "tool"]
+prompt_flag = "--query="
+may_write = true
 
 [screen]
 # It reports its own status (OSC 7501: working, blocked, done, idle; seen in 0.23.6), so the words are a fallback.

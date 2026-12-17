@@ -184,12 +184,6 @@ impl Registry {
         self.iter().flat_map(|p| p.env_remove().iter().cloned()).collect()
     }
 
-    /// 后台审阅用的命令。
-    pub fn review(&self, kind: &AgentKind) -> Result<OneShot> {
-        let command = self.get(kind)?.review().ok_or(UserError::ReviewNotConfigured)?;
-        Ok(self.clean(command))
-    }
-
     /// 做小事用的命令：第一个装了的。和谁写代码无关，要的是快，内置的按快慢排。
     pub fn quick(&self) -> Option<OneShot> {
         let command = self.iter().filter(|p| p.is_installed()).find_map(Plugin::quick)?;

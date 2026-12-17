@@ -20,6 +20,7 @@ const mine: AgentPlugin = {
   color: null,
   reviews: false,
   chat: false,
+  reviewsReadOnly: false,
   accounts: false,
   permissions: ["full"],
   chatPermissions: [],

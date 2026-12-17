@@ -285,8 +285,13 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
   }, [env, onError]);
 
   /** 下拉框里要有当前值，哪怕它没装。 */
-  const options = (selected: string, filter: (id: string) => boolean = () => true) => {
+  const options = (selected: string, filter: (id: string) => boolean = () => true, reviewing = false) => {
     const list = installed.filter((a) => filter(a.id));
+    // A reviewer that can't be limited to reading says so: a native option holds no icon.
+    const label = (a: (typeof list)[number]) =>
+      reviewing && allPlugins().find((p) => p.id === a.id)?.reviewsReadOnly === false
+        ? t("settings.notReadOnly", { agent: a.name })
+        : a.name;
     const missing = selected && agentEnabled(selected) && !list.some((a) => a.id === selected);
     return (
       <>
@@ -297,7 +302,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
         )}
         {list.map((a) => (
           <option key={a.id} value={a.id}>
-            {a.name}
+            {label(a)}
           </option>
         ))}
       </>
@@ -415,7 +420,7 @@ function General({ env, onError, accessPath }: { env: Check[] | null; onError(er
               api.setDefaultReviewer(reviewer).catch(onError);
             }}
           >
-            {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true)}
+            {defaults && options(defaults.reviewer, (id) => allPlugins().find((p) => p.id === id)?.reviews ?? true, true)}
           </select>
         </label>
         <label className="settings-row">

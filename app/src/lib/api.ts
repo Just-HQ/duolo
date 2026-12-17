@@ -229,6 +229,8 @@ export interface Review {
   /** The base branch this round compared with, when the task has been based on another since: its verdict is not
    * about the current change. */
   staleBase: string | null;
+  /** What a reviewer that isn't read-only was found to have done though told not to. */
+  overstepped: string[];
 }
 
 /** 调度 bot 拆出来、等你批准的方案。 */
@@ -970,6 +972,8 @@ export interface AgentPlugin {
   reviews: boolean;
   /** 能不能在聊天模式下运行。 */
   chat: boolean;
+  /** It reviews with read-only tools; otherwise it is told not to change anything and checked afterwards. */
+  reviewsReadOnly: boolean;
   /** 能不能用多个账号。 */
   accounts: boolean;
   /** 在终端里能选的权限。 */

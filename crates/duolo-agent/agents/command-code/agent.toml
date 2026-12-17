@@ -19,6 +19,16 @@ always_args = ["--trust"]
 prompt = "argument"
 # A first message starting with one of its own options would be read as that option.
 separator = "--"
+# Plan mode: explores and proposes, no edits.
+review_args = ["--permission-mode", "plan"]
 
 [permissions]
 full = ["--yolo"]
+
+# Background review: print mode, which holds back some tools by itself, without plugins, skills, a saved session or
+# updating itself. From `command-code --help`; not yet run with an account.
+[review]
+may_write = true  # Nothing in these options keeps it from writing, so treat it as a reviewer that may.
+args = ["--no-session", "--no-plugins", "--no-skills", "--no-auto-update", "--skip-onboarding"]
+# -p takes the prompt as its value.
+prompt_flag = "--print="

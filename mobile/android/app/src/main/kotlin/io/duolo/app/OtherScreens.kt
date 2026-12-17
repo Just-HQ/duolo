@@ -345,10 +345,6 @@ private fun SettingsItem(icon: Int, label: String, note: Pair<String, Color>? = 
 /** 连续失败几次自动暂停，和 crates/duolo-engine/src/automation.rs 的 `FAILURES_TO_PAUSE` 一致。 */
 private const val FAILURES_TO_PAUSE = 3
 
-/** 要你看一下：连续失败被自动暂停了，或者最近一次发现问题、没做成、在等你。 */
-val AutomationOverview.needsLook: Boolean
-    get() = autoPaused || runs.firstOrNull()?.status in setOf("attention", "failed", "waiting", "error")
-
 /** 这次怎么样：有结果的说结果，没执行的说为什么。 */
 private fun AutomationRunOverview.label(t: Localizer) = when (status) {
     "ok", "attention", "failed", "waiting" -> t("automation.result.$status")

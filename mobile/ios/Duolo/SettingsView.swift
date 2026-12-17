@@ -179,13 +179,6 @@ extension AppModel {
     }
 }
 
-extension AutomationOverview {
-    /// 要你看一下：连续失败被自动暂停了，或者最近一次发现问题、没做成、在等你。
-    var needsLook: Bool {
-        autoPaused || ["attention", "failed", "waiting", "error"].contains(runs.first?.status ?? "")
-    }
-}
-
 extension AutomationRunOverview {
     /// 这次怎么样：有结果的说结果，没执行的说为什么。
     func label(_ t: Localizer) -> String {

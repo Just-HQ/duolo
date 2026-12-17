@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the last complete quarter hour of Duolo activity
+
+[Timer]
+OnCalendar=*-*-* *:00,15,30,45:05
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

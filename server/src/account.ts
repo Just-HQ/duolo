@@ -15,7 +15,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
 
@@ -30,8 +30,6 @@ const NATIVE_TTL_MS = 10 * 60 * 1000;
 /** Sign-ins an address may start or finish in ten minutes. */
 const NATIVE_LIMIT = 30;
 const NATIVE_WINDOW_MS = 10 * 60 * 1000;
-/** Providers signed in with in the browser; Apple signs in with the iPhone's own button. */
-const BROWSER_PROVIDERS = ["google", "github"];
 /** base64url of a SHA-256: the challenge (and the flow id, 32 random bytes). */
 const B64URL_32 = /^[A-Za-z0-9_-]{43}$/;
 
@@ -74,20 +72,32 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
 
   const publicUrl = config.publicUrl.replace(/\/$/, "");
 
+  const browserInput = z.object({
+    provider: z.enum(["google", "github"]).refine(provider => signInMethods(config).includes(provider)),
+    challenge: z.string().regex(B64URL_32),
+  });
+  function failed(request: FastifyRequest, reply: FastifyReply, status: 400 | 502) {
+    request.log.warn({ stage: status === 400 ? "invalid_input" : "provider_start" }, "native sign-in failed");
+    reply.header("cache-control", "no-store");
+    // Return browsers to the app's localized retry UI. Keep API errors for non-browser callers.
+    if (request.headers.accept?.includes("text/html")) return reply.redirect("duolo://signed-in?error=signInFailed");
+    return reply.status(status).send({ error: status === 400 ? "badRequest" : "server" });
+  }
+
   // The phone opens `start` by the name it pairs with, which may be another name for this server. The provider calls
   // back at `PUBLIC_URL`, and better-auth checks a cookie there that ties its answer to this browser, so the browser
   // goes on to `PUBLIC_URL` first. Always, as the server can't tell by which name it was reached (the gateway may
   // rewrite `Host`).
   app.get("/v1/account/native/start", async (request, reply) => {
-    const query = new URLSearchParams(request.query as Record<string, string>);
+    const input = browserInput.safeParse(request.query);
+    if (!input.success) return failed(request, reply, 400);
+    const query = new URLSearchParams(input.data);
     return reply.header("cache-control", "no-store").redirect(`${publicUrl}/v1/account/native/begin?${query}`);
   });
 
   app.get("/v1/account/native/begin", async (request, reply) => {
-    const query = z.object({ provider: z.string(), challenge: z.string().regex(B64URL_32) }).safeParse(request.query);
-    if (!query.success || !BROWSER_PROVIDERS.includes(query.data.provider) || !signInMethods(config).includes(query.data.provider)) {
-      return reply.status(400).send({ error: "badRequest" });
-    }
+    const query = browserInput.safeParse(request.query);
+    if (!query.success) return failed(request, reply, 400);
     if (!nativeLimit.allow(request.ip)) return reply.status(429).send({ error: "rateLimited" });
     const flow = b64url(randomBytes(32));
     await store.startNativeSignIn(flow, query.data.challenge, NATIVE_TTL_MS);
@@ -100,7 +110,8 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
       }),
     );
     const body = (await response.json().catch(() => null)) as { url?: string } | null;
-    if (!response.ok || !body?.url) return reply.status(502).send({ error: "server" });
+    if (!response.ok || !body?.url) return failed(request, reply, 502);
+    request.log.info({ provider: query.data.provider, stage: "redirect" }, "native sign-in");
     // The cookie that ties the provider's answer to this browser.
     reply.header("set-cookie", response.headers.getSetCookie());
     return reply.redirect(body.url);
@@ -111,7 +122,10 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
     const back = (params: Record<string, string>) =>
       reply.header("cache-control", "no-store").redirect(`duolo://signed-in?${new URLSearchParams({ flow, ...params })}`);
     const session = await auth.api.getSession({ headers: fromNodeHeaders(request.headers) });
-    if (!session || error) return back({ error: "signInFailed" });
+    if (!session || error) {
+      request.log.warn({ stage: error ? "provider_error" : "missing_session" }, "native sign-in failed");
+      return back({ error: "signInFailed" });
+    }
     const ctx = await auth.$context;
     // The browser's session ends here; the phone gets its own.
     await ctx.internalAdapter.deleteSession(session.session.token);
@@ -136,6 +150,7 @@ export function registerAccount(app: FastifyInstance, { config, auth, store, hub
       await ctx.internalAdapter.deleteSession(taken.token);
       return reply.status(403).send({ error: "signInFailed" });
     }
+    request.log.info({ stage: "exchange" }, "native sign-in");
     return { token: taken.token };
   });
 

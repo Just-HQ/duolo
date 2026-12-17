@@ -42,8 +42,9 @@ pub fn shorten(mut notice: Notice) -> Notice {
     }
 }
 
-/// How many pushes a phone gets within [`BURST_WINDOW_MS`]; more are held and summed up in one (the server allows a
-/// computer 30 pushes in 10 minutes and drops the rest).
+/// Keep the short burst responsive and leave headroom below the server's 60 attempts per ten minutes.
+const PER_MINUTE: usize = 5;
+const MINUTE_MS: u64 = 60_000;
 const BURST: usize = 3;
 pub const BURST_WINDOW_MS: u64 = 10_000;
 
@@ -56,6 +57,15 @@ pub struct Burst {
 }
 
 impl Burst {
+    fn room(&self, now: u64) -> usize {
+        let count = |window| self.recent.iter().rev().take_while(|&&at| now.saturating_sub(at) < window).count();
+        BURST.saturating_sub(count(BURST_WINDOW_MS)).min(PER_MINUTE.saturating_sub(count(MINUTE_MS)))
+    }
+
+    pub fn ready(&self, now: u64) -> bool {
+        self.holds() && self.room(now) > 0
+    }
+
     /// Whether reminders wait to be summed up: [`for_phone`] then has something to send without new ones.
     pub fn holds(&self) -> bool {
         !self.held.is_empty()
@@ -67,12 +77,12 @@ impl Burst {
 /// costs at most [`BURST`] pushes per window. Only for a phone that can read summaries (`summary`); older phones get
 /// them all.
 pub fn for_phone(burst: &mut Burst, now: u64, notices: &[Notice], summary: bool) -> Vec<Notice> {
-    while burst.recent.front().is_some_and(|&at| now.saturating_sub(at) >= BURST_WINDOW_MS) {
+    while burst.recent.front().is_some_and(|&at| now.saturating_sub(at) >= MINUTE_MS) {
         burst.recent.pop_front();
     }
     let mut due: Vec<Notice> = std::mem::take(&mut burst.held);
     due.extend_from_slice(notices);
-    let room = BURST.saturating_sub(burst.recent.len());
+    let room = burst.room(now);
     let out = if !summary || due.len() <= room {
         due
     } else if room == 0 {
@@ -83,7 +93,9 @@ pub fn for_phone(burst: &mut Burst, now: u64, notices: &[Notice], summary: bool)
         due.push(sum_up(&rest));
         due
     };
-    burst.recent.extend(std::iter::repeat_n(now, out.len()));
+    if summary {
+        burst.recent.extend(std::iter::repeat_n(now, out.len()));
+    }
     out
 }
 
@@ -211,8 +223,14 @@ mod tests {
         }
         assert!(burst.holds());
         let later = for_phone(&mut burst, 11_000, &[], true);
-        assert_eq!(later.len(), 3);
-        assert_eq!((later[2].reason.as_str(), later[2].done, later[2].waiting), ("summary", 1, 1));
+        assert_eq!(later.len(), 2);
+        assert_eq!((later[1].reason.as_str(), later[1].done, later[1].waiting), ("summary", 2, 1));
+        assert!(!burst.holds());
+        assert!(for_phone(&mut burst, 22_000, &five, true).is_empty());
+        assert!(!burst.ready(60_999));
+        assert!(burst.ready(61_000));
+        let drained = for_phone(&mut burst, 61_000, &[], true);
+        assert_eq!(drained.len(), 3);
         assert!(!burst.holds());
         // An older phone doesn't know summaries: it gets every task's own push.
         let mut old = Burst::default();

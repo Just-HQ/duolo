@@ -32,7 +32,7 @@ const TIMEOUT_MS = 5_000;
 
 export class Releases {
   private version: string | null = null;
-  private checkedAt = 0;
+  private retryAt = 0;
   private pending: Promise<string | null> | null = null;
 
   constructor(
@@ -57,26 +57,45 @@ export class Releases {
   async url(name: Package): Promise<string> {
     const file = PACKAGES[name];
     if (!file.includes("{v}")) return `${RELEASES}/download/${file}`;
-    const version = await this.latest();
+    // Serve the last good version while a single refresh is pending. Limit a cold redirect's wait, too.
+    const version = this.known() ?? await Promise.race([
+      this.latest(),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 500).unref()),
+    ]);
     return version ? `${REPO}/releases/download/v${version}/${file.replace("{v}", version)}` : RELEASES;
   }
 
   private stale() {
-    const age = this.now() - this.checkedAt;
-    return this.checkedAt === 0 || age > (this.version ? FRESH_MS : RETRY_MS);
+    return this.now() >= this.retryAt;
+  }
+
+  private async fetchVersion(): Promise<unknown> {
+    try {
+      const res = await this.fetcher(`${RELEASES}/download/latest.json`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return ((await res.json()) as { version?: unknown }).version;
+    } catch {
+      // Release assets and the API have different network paths. Only accept a published updater release.
+      const res = await this.fetcher("https://api.github.com/repos/OtterMind/duolo/releases/latest", {
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const release = (await res.json()) as { tag_name?: string; assets?: { name: string }[] };
+      if (!release.assets?.some(asset => asset.name === "latest.json")) return null;
+      return release.tag_name?.replace(/^v/, "");
+    }
   }
 
   private async read(): Promise<string | null> {
     try {
-      const res = await this.fetcher(`${RELEASES}/download/latest.json`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { version } = (await res.json()) as { version?: unknown };
+      const version = await this.fetchVersion();
       if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("no version in latest.json");
       this.version = version;
+      this.retryAt = this.now() + FRESH_MS;
     } catch (err) {
+      this.retryAt = this.now() + RETRY_MS;
       console.error(`[site] latest release: ${String(err)}`);
     }
-    this.checkedAt = this.now();
     return this.version;
   }
 }

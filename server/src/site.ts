@@ -580,6 +580,10 @@ export function registerSite(app: FastifyInstance, publicUrl: string, createDemo
     } });
   }
   app.get("/", (request, reply) => html(reply, home(ctx(request, reply))));
+  app.get("/robots.txt", async (_, reply) => reply.type("text/plain").send("User-agent: *\nDisallow: /v1/\nDisallow: /demo/\nDisallow: /review-demo\n"));
+  for (const alias of ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"]) {
+    app.get(alias, async (_, reply) => reply.redirect(alias === "/favicon.ico" ? "/favicon.png" : "/icon.png"));
+  }
   app.get("/download", (request, reply) => html(reply, downloads(ctx(request, reply))));
   // Straight to the file of the latest release (the release page when GitHub can't be reached).
   app.get<{ Params: { name: string } }>("/download/:name", async (request, reply) => {

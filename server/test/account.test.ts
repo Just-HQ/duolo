@@ -173,6 +173,11 @@ describe("accounts", () => {
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
     // `start`, by whatever name the phone uses, goes on to `begin` at `PUBLIC_URL`, where the provider calls back.
+    const malformed = await fetch(base + "/v1/account/native/start?provider=github", {
+      headers: { accept: "text/html" }, redirect: "manual",
+    });
+    expect(malformed.headers.get("location")).toBe("duolo://signed-in?error=signInFailed");
+    expect((await call("/v1/account/native/begin")).status).toBe(400);
     const hop = await call(`/v1/account/native/start?provider=github&challenge=${challenge}`);
     expect(hop.status).toBe(302);
     expect(hop.headers.get("location")).toBe(`http://localhost/v1/account/native/begin?provider=github&challenge=${challenge}`);
@@ -266,6 +271,7 @@ describe("accounts", () => {
     const refused = await send();
     expect(refused.status).toBe(429);
     expect(refused.json).toEqual({ error: "tooManyCodes" });
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
     expect((await call("/v1/auth/email-otp/send-verification-otp", { body: { email: "flooded@example.com", type: "sign-in" } })).status).toBe(429);
   });
 

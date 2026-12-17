@@ -90,6 +90,9 @@ public struct URLSessionTransport: RelayTransport {
 
     public func open(server: URL, token: String) async throws -> any RelayConnection {
         guard var parts = URLComponents(url: server.appending(path: "/v1/connect"), resolvingAgainstBaseURL: false) else { throw AppError.network }
+        if token.hasPrefix("demo_http_"), parts.path.hasSuffix("/demo/v1/connect"), let url = parts.url {
+            return DemoConnection(session: session, url: url, token: token)
+        }
         parts.scheme = parts.scheme == "http" ? "ws" : "wss"
         guard let url = parts.url else { throw AppError.network }
         var request = URLRequest(url: url, timeoutInterval: 20)
@@ -122,4 +125,59 @@ public struct URLSessionTransport: RelayTransport {
 
         func close() { task.cancel(with: .goingAway, reason: nil) }
     }
+}
+
+/// Demo computers have no unsolicited events. Serialize requests to preserve the order of the encrypted frames.
+private final class DemoConnection: RelayConnection {
+    private let outbox: AsyncStream<String>.Continuation
+    private let inbox: AsyncThrowingStream<String, Error>
+    private let worker: Task<Void, Never>
+
+    init(session: URLSession, url: URL, token: String) {
+        let requests = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingOldest(64))
+        let replies = AsyncThrowingStream.makeStream(of: String.self, bufferingPolicy: .bufferingOldest(64))
+        outbox = requests.continuation
+        inbox = replies.stream
+        outbox.yield(#"{"type":"hello"}"#)
+        worker = Task {
+            var code = 0
+            defer {
+                requests.continuation.finish()
+                replies.continuation.finish(throwing: RelayClosed(code: code))
+            }
+            do {
+                for await text in requests.stream {
+                    var request = URLRequest(url: url, timeoutInterval: 20)
+                    request.httpMethod = "POST"
+                    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = Data(text.utf8)
+                    let (data, response) = try await session.data(for: request)
+                    let status = (response as? HTTPURLResponse)?.statusCode
+                    if status == 401 { code = 4401 }
+                    guard status == 200 else { return }
+                    for frame in try JSONDecoder().decode([String].self, from: data) {
+                        guard case .enqueued = replies.continuation.yield(frame) else { return }
+                    }
+                }
+            } catch { return }
+        }
+    }
+
+    func send(_ text: String) async throws {
+        guard case .enqueued = outbox.yield(text) else { throw RelayClosed(code: 0) }
+    }
+
+    func receive() async throws -> String {
+        var iterator = inbox.makeAsyncIterator()
+        guard let text = try await iterator.next() else { throw RelayClosed(code: 0) }
+        return text
+    }
+
+    func close() {
+        outbox.finish()
+        worker.cancel()
+    }
+
+    deinit { close() }
 }

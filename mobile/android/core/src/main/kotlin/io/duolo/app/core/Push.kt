@@ -88,7 +88,7 @@ data class PushEnvelope(val id: String, val from: String, val body: String) {
         /** 从 FCM 的 data 里取；缺了哪一项都返回空。 */
         fun of(data: Map<String, String>): PushEnvelope? {
             val id = data["id"] ?: return null
-            val from = data["from"] ?: return null
+            val from = data["desktopId"] ?: data["from"] ?: return null
             val body = data["body"] ?: return null
             return PushEnvelope(id, from, body)
         }

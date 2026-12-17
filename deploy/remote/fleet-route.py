@@ -7,6 +7,7 @@ rollout omit the node being upgraded, then add it back after its health check.
 import argparse
 import ipaddress
 import json
+import subprocess
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -15,12 +16,26 @@ from urllib.request import ProxyHandler, Request, build_opener
 import yaml
 
 
+def proxy_address(container, network):
+    # Only the TLS proxy overwrites X-Real-IP. Other containers on the same bridge must not set the client's IP.
+    output = subprocess.check_output([
+        "docker", "inspect", "--type=container", "--format",
+        "{{range .NetworkSettings.Networks}}{{println .IPAddress}}{{end}}", container,
+    ], timeout=5)
+    addresses = [ipaddress.IPv4Address(ip) for ip in output.decode().split()]
+    matches = [str(ip) for ip in addresses if ip in network]
+    if len(matches) != 1:
+        raise SystemExit("Expected one Nginx proxy address on the APISIX network")
+    return matches[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--template", required=True, type=Path)
     parser.add_argument("--domain", required=True)
     parser.add_argument("--proxy-network", required=True, type=ipaddress.IPv4Network)
+    parser.add_argument("--proxy-container", default="nginx-proxy-manager-app-1")
     parser.add_argument("nodes", nargs="+", type=ipaddress.IPv4Address)
     args = parser.parse_args()
     if len(set(args.nodes)) != len(args.nodes):
@@ -39,6 +54,10 @@ def main():
         "vars": [["uri", "==", "/health"], ["http_x_duolo_release_probe", "==", "1"]],
         "headers": {"set": {"X-Duolo-Upstream": "$upstream_addr"}},
     }}
+    route["plugins"]["real-ip"] = {
+        "source": "http_x_real_ip",
+        "trusted_addresses": [proxy_address(args.proxy_container, args.proxy_network)],
+    }
     for priority, address in enumerate(reversed(args.nodes)):
         with local_http.open(f"http://{address}:8787/health", timeout=5) as response:
             if json.load(response).get("ok") is not True:

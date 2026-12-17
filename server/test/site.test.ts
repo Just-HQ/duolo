@@ -56,6 +56,37 @@ describe("site", () => {
     expect(await to("/download/__proto__")).toBe("/download");
   });
 
+  it("serves cached downloads while one background refresh is pending", async () => {
+    let now = 0;
+    let calls = 0;
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const releases = new Releases(async () => ++calls === 1 ? Response.json({ version: "1.0.0" }) : pending, () => now);
+    await releases.latest();
+    now = 601_000;
+    expect(await releases.url("mac")).toContain("/v1.0.0/");
+    expect(await releases.url("windows")).toContain("/v1.0.0/");
+    expect(calls).toBe(2);
+    finish(Response.json({ version: "1.0.1" }));
+    expect(await releases.latest()).toBe("1.0.1");
+  });
+
+  it("serves crawler metadata and icon aliases", async () => {
+    expect((await get("/robots.txt")).body).toContain("Disallow: /v1/");
+    expect((await get("/favicon.ico")).headers.location).toBe("/favicon.png");
+    expect((await get("/apple-touch-icon.png")).headers.location).toBe("/icon.png");
+  });
+
+  it("uses the published tag if the updater download times out", async () => {
+    const versions = new Releases(async url => {
+      if (String(url).startsWith("https://api.github.com/")) {
+        return Response.json({ tag_name: "v1.2.3", assets: [{ name: "latest.json" }] });
+      }
+      throw new Error("timeout");
+    });
+    expect(await versions.latest()).toBe("1.2.3");
+  });
+
   it("falls back to the release page when GitHub can't be reached", async () => {
     reachable = false;
     try {

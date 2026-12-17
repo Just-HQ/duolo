@@ -95,3 +95,17 @@ curl --fail "https://$DUOLO_DOMAIN/health"
 ```
 
 参数按主节点到备用节点排列。发布程序持有网关发布锁，按相反顺序逐台将节点移出上游、激活新版本、验证健康、恢复路由。激活失败时尝试切回该机上一版本，发布中止，其余健康节点继续服务。被重启节点上的长连接需要重连。旧版本保存在 `/opt/duolo/releases/`，应用回退不会回退数据库迁移。
+
+### Fleet checks
+
+The Duolo route uses the APISIX `real-ip` plugin. The release script resolves the Nginx container on
+`PROXY_NETWORK` and trusts its address alone to supply `X-Real-IP`. Keep the Nginx override of this header.
+After recreating the proxy, reapply the route with the current upstream list if the address changed.
+The gateway needs the current `remote/fleet-route.py` and access to Docker.
+
+On each backend, install `remote/fleet-report.py` in `/opt/duolo/` and the two `remote/duolo-report.*` units in
+`/etc/systemd/system/`. Run `systemctl daemon-reload` and `systemctl enable --now duolo-report.timer`.
+Check `journalctl -u duolo-report.service -p warning` for HTTP 5xx, throttling, rejected pushes, HTTP p95 above
+one second or disk usage at 80% or higher. Each report covers the previous quarter hour. Login redirects and
+exchanges are event counts, and a push marked sent means the provider accepted it. Reports contain no message bodies,
+account IDs or IP addresses. These warnings stay in the local journal.

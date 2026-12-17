@@ -1,0 +1,14 @@
+[Unit]
+Description=Summarize Duolo HTTP latency, push delivery, native login and disk usage
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/bin/python3 -B /opt/duolo/fleet-report.py
+Nice=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TimeoutStartSec=60

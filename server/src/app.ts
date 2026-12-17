@@ -32,8 +32,8 @@ import type { Pool } from "pg";
 /** 配对码有效期。 */
 const PAIRING_TTL_MS = 10 * 60 * 1000;
 
-/** 每台电脑十分钟内最多请求多少次推送。电脑端自己也会克制，这里防的是出错的客户端刷屏。 */
-const PUSH_LIMIT = 30;
+/** Per paired phone and computer. Leave headroom for the desktop's five notifications per minute. */
+const PUSH_LIMIT = 60;
 const PUSH_WINDOW_MS = 10 * 60 * 1000;
 /** 推送里的密文最长多少：APNs、FCM 的上限都是 4 KB，还要留出别的字段。 */
 const PUSH_MAX_BODY = 2048;
@@ -59,6 +59,7 @@ const VOICE_CONCURRENT = 3;
 
 /** 日志里的地址去掉令牌（`?token=`），访问日志不能变成登录凭据的副本。 */
 export function redactUrl(url: string) {
+  if (url.startsWith("/v1/auth/") || url.startsWith("/v1/account/native/")) return url.split("?", 1)[0];
   return url.replace(/([?&]token=)[^&#]*/gi, "$1[redacted]");
 }
 
@@ -124,8 +125,11 @@ export async function buildApp({
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/email-otp/send-verification-otp") {
         const email = (request.body as { email?: unknown } | undefined)?.email;
-        if (typeof email === "string" && !codeLimit.allow(email.trim().toLowerCase())) {
-          return reply.status(429).send({ error: "tooManyCodes" });
+        if (typeof email === "string") {
+          const address = email.trim().toLowerCase();
+          if (!codeLimit.allow(address)) {
+            return reply.header("Retry-After", codeLimit.retryAfter(address)).status(429).send({ error: "tooManyCodes" });
+          }
         }
       }
       const body = request.body === undefined ? undefined : JSON.stringify(request.body);
@@ -244,9 +248,14 @@ export async function buildApp({
     if (!target || target.userId !== me.userId || DESKTOP_PLATFORMS.includes(target.platform)) {
       return reply.status(404).send({ error: "notFound" });
     }
-    if (!pushLimit.allow(me.id)) return reply.status(429).send({ error: "rateLimited" });
     if (!target.push || hub.isOnline(target.id)) return { sent: false };
+    const pair = `${me.id}:${target.id}`;
+    if (!pushLimit.allow(pair)) {
+      return reply.header("Retry-After", pushLimit.retryAfter(pair)).status(429).send({ error: "rateLimited" });
+    }
     const result = await push.send(target.push, { id, from: me.id, body }, { collapse });
+    request.log.info({ provider: target.push.kind, result }, "push delivery");
+    if (result === "failed") return reply.status(424).send({ error: "server", sent: false });
     // 令牌失效（应用删了、换了手机）：删掉，手机下次打开会上报新的。
     if (result === "invalidToken") await store.clearPushToken(target.id, target.push.token);
     return { sent: result === "sent" };

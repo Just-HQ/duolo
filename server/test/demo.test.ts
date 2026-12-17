@@ -27,6 +27,15 @@ it("isolates demo phones, consumes each invite once, and answers encrypted reque
     const claim = () => app.inject({ method: "POST", url: "/demo/v1/pairings/claim", payload: { code: url.searchParams.get("code"),
       device: { name: "test", publicKey: pub.toString("base64"), platform: "android" } } });
     const { token, device, desktop } = (await claim()).json();
+    expect(token).toMatch(/^demo_http_/);
+    const headers = { authorization: "Bearer " + token };
+    expect((await app.inject({ method: "GET", url: "/demo/v1/account/options" })).json()).toEqual({ required: false, methods: [] });
+    expect((await app.inject({ method: "PUT", url: "/demo/v1/devices/me/push", headers, payload: { token: "test" } })).json()).toEqual({ ok: true });
+    const post = (payload: object) => app.inject({ method: "POST", url: "/demo/v1/connect", headers, payload });
+    const open = await post({ type: "hello" });
+    expect(JSON.parse(open.json()[0]).peers[0].id).toBe(desktop.id);
+    expect((await app.inject({ method: "GET", url: "/demo/v1/connect" })).statusCode).toBe(426);
+    expect((await app.inject({ method: "POST", url: "/demo/v1/connect", payload: { type: "hello" } })).statusCode).toBe(401);
     expect((await claim()).statusCode).toBe(404);
     const ws = new WebSocket(base.replace("http:", "ws:") + "/demo/v1/connect", { headers: { authorization: "Bearer " + token } });
     sockets.push(ws);
@@ -39,11 +48,14 @@ it("isolates demo phones, consumes each invite once, and answers encrypted reque
       return JSON.parse(queue.shift()!);
     }
     expect((await next()).peers[0].id).toBe(desktop.id);
-    function send(message: object) {
+    function seal(message: object) {
       const nonce = randomBytes(12), id = randomUUID(), text = Buffer.from(JSON.stringify({ v: 1, ...message }));
       const c = createCipheriv("chacha20-poly1305", key("phone->desktop"), nonce, { authTagLength: 16 });
       c.setAAD(Buffer.from(`duolo/v1\n${id}\n${device.id}\n${desktop.id}`), { plaintextLength: text.length });
-      ws.send(JSON.stringify({ type: "send", id, to: desktop.id, body: Buffer.concat([Buffer.from([1]), nonce, c.update(text), c.final(), c.getAuthTag()]).toString("base64") }));
+      return { type: "send", id, to: desktop.id, body: Buffer.concat([Buffer.from([1]), nonce, c.update(text), c.final(), c.getAuthTag()]).toString("base64") };
+    }
+    function send(message: object) {
+      ws.send(JSON.stringify(seal(message)));
     }
     async function receive() {
       let m = await next();
@@ -54,7 +66,12 @@ it("isolates demo phones, consumes each invite once, and answers encrypted reque
       c.setAuthTag(data.subarray(-16));
       return JSON.parse(Buffer.concat([c.update(data.subarray(13, -16)), c.final()]).toString());
     }
-    return { send, receive, token, device };
+    const sync = seal({ type: "sync" });
+    const reply = await post(sync);
+    expect(JSON.parse(reply.json()[0])).toEqual({ type: "sent", id: sync.id });
+    queue.push(...reply.json());
+    expect((await receive()).tasks[0].state).toBe("needs_you");
+    return { send, receive, token, device, post };
   }
   try {
     const a = await pair(), b = await pair();
@@ -72,6 +89,7 @@ it("isolates demo phones, consumes each invite once, and answers encrypted reque
     const unlink = (id: string) => app.inject({ method: "DELETE", url: "/demo/v1/devices/" + id, headers: { authorization: "Bearer " + a.token } });
     expect((await unlink(b.device.id)).statusCode).toBe(401);
     expect((await unlink(a.device.id)).statusCode).toBe(200);
+    expect((await a.post({ type: "hello" })).statusCode).toBe(401);
   } finally {
     for (const ws of sockets) ws.terminate();
     await app.close();

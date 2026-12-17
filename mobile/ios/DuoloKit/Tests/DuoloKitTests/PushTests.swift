@@ -26,9 +26,11 @@ import Testing
         #expect(keys().open(id: result["id"].string, from: "desktop-1", body: result["body"].string) == nil)
     }
 
-    @Test func readsTheEnvelopeFromThePush() {
-        let envelope = PushEnvelope(["aps": [String: Any](), "duolo": ["id": "p-1", "from": "desktop-1", "body": "x"]])
-        #expect(envelope?.id == "p-1" && envelope?.from == "desktop-1")
+    @Test func readsTheEnvelopeFromThePush() throws {
+        for item in behavior["pushEnvelope"]["cases"].array {
+            let envelope = PushEnvelope(["duolo": try item.decoded([String: String].self)])
+            #expect(envelope?.id == "p-1" && envelope?.from == "desktop-1" && envelope?.body == "x")
+        }
         #expect(PushEnvelope(["aps": [String: Any]()]) == nil)
     }
 

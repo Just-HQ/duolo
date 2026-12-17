@@ -163,6 +163,8 @@ export class ApnsSender implements PushSender {
     const existing = this.sessions.get(origin);
     if (existing && !existing.closed && !existing.destroyed) return existing;
     const session = http2.connect(origin);
+    // Retire idle connections before a NAT silently expires them. Active requests keep their own timeouts.
+    session.setTimeout(4 * 60_000, () => session.close());
     session.on("error", (err) => console.error("[push] apns connection:", err.message));
     session.on("close", () => this.sessions.get(origin) === session && this.sessions.delete(origin));
     // 闲着的连接不挡住进程退出。
@@ -305,12 +307,13 @@ export class FcmSender implements PushSender {
 
   async send(target: PushTarget, message: PushMessage): Promise<PushResult> {
     const token = await this.accessToken();
-    // 只发 data：通知由应用解开后自己显示，谷歌那边看不到要显示什么。
+    // FCM reserves "from". Keep the encrypted payload and the sender used by the phone for authentication.
+    const data = { id: message.id, desktopId: message.from, body: message.body };
     const res = await fetch(`${this.api}/v1/projects/${encodeURIComponent(this.account.project_id)}/messages:send`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({
-        message: { token: target.token, data: { ...message }, android: { priority: "HIGH", ttl: `${EXPIRE_SECONDS}s` } },
+        message: { token: target.token, data, android: { priority: "HIGH", ttl: `${EXPIRE_SECONDS}s` } },
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -318,7 +321,15 @@ export class FcmSender implements PushSender {
     const text = await res.text();
     if (res.status === 401) this.access = null;
     if (res.status === 404 || /UNREGISTERED|SENDER_ID_MISMATCH/.test(text)) return "invalidToken";
-    console.error(`[push] fcm answered ${res.status}`);
+    // Only log structured status codes. Provider messages can contain registration tokens.
+    const detail = (() => {
+      try {
+        const code = JSON.parse(text)?.error?.details?.find((d: { errorCode?: string }) => d?.errorCode)?.errorCode;
+        if (typeof code === "string" && /^[A-Z_]{1,48}$/.test(code)) return code;
+      } catch { /* Non-JSON gateway response. */ }
+      return "UNKNOWN";
+    })();
+    console.error(`[push] fcm answered ${res.status} ${detail}`);
     return "failed";
   }
 }
@@ -333,6 +344,11 @@ export class RateLimiter {
     private readonly limit: number,
     private readonly windowMs: number,
   ) {}
+
+  retryAfter(key: string, now = Date.now()) {
+    const times = this.hits.get(key);
+    return times && times.length >= this.limit ? Math.max(0, Math.ceil((times[0] + this.windowMs - now) / 1000)) : 0;
+  }
 
   allow(key: string, now = Date.now()) {
     const recent = (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs);

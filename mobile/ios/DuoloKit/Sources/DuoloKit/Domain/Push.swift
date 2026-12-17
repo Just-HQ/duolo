@@ -155,7 +155,8 @@ public struct PushEnvelope: Sendable {
     public let body: String
 
     public init?(_ userInfo: [AnyHashable: Any]) {
-        guard let d = userInfo["duolo"] as? [String: Any], let id = d["id"] as? String, let from = d["from"] as? String,
+        guard let d = userInfo["duolo"] as? [String: Any], let id = d["id"] as? String,
+            let from = (d["desktopId"] ?? d["from"]) as? String,
             let body = d["body"] as? String
         else { return nil }
         self.id = id

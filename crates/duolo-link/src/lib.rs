@@ -1027,7 +1027,11 @@ impl Link {
     /// Called on every snapshot, with no notices too: reminders held back in a burst go once a phone's window has room.
     pub fn notify(&self, notices: Vec<Notice>) {
         let generation = self.inner.remote_generation.load(Ordering::SeqCst);
-        if generation % 2 == 1 || (notices.is_empty() && !self.holds_pushes()) {
+        if generation % 2 == 1 {
+            return;
+        }
+        // Avoid starting a worker on every snapshot while a phone is still within its push window.
+        if notices.is_empty() && !self.shared().pushed.values().any(|burst| burst.ready(now_ms())) {
             return;
         }
         let link = self.clone();

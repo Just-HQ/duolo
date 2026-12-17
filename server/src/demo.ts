@@ -159,7 +159,7 @@ export function registerDemo(app: FastifyInstance, publicUrl: string) {
     let s: Session;
     try { s = session(invite, Buffer.from(device.publicKey, "base64"), device.platform); } catch { return reply.code(400).send({ error: "badRequest" }); }
     invites.delete(code);
-    const auth = randomBytes(32).toString("base64url");
+    const auth = "demo_http_" + randomBytes(32).toString("base64url");
     sessions.set(auth, s);
     return reply.header("cache-control", "no-store").send({ token: auth, device: { id: s.phone, name: device.name, platform: device.platform, online: true }, desktop: peer(s) });
   });
@@ -170,27 +170,61 @@ export function registerDemo(app: FastifyInstance, publicUrl: string) {
     s.socket?.close(4401);
     return { ok: true };
   });
-  app.get(prefix + "/connect", { websocket: true }, (socket, r) => {
+  app.get(prefix + "/account/options", async () => ({ required: false, methods: [] }));
+  // Demo sessions never store a push token or contact a notification provider.
+  app.route({
+    method: ["PUT", "DELETE"], url: prefix + "/devices/me/push",
+    handler(r, reply) {
+      expire();
+      if (!sessions.has(token(r))) return reply.code(401).send({ error: "unauthorized" });
+      return { ok: true };
+    },
+  });
+
+  const hello = (s: Session) => ({
+    type: "hello", device: { id: s.phone, name: s.name, platform: s.platform, online: true }, peers: [peer(s)],
+  });
+  function frames(s: Session, m: Fields): object[] {
+    if (m.type === "ping") return [{ type: "pong", at: Date.now() }];
+    if (m.type === "ack") return [];
+    if (m.type !== "send" || m.to !== s.desktop || typeof m.id !== "string" || m.id.length > 100 ||
+        typeof m.body !== "string" || m.body.length > 16384) return [{ type: "error", code: "badRequest" }];
+    const responses = s.workspace.handle(receive(s, m.id, m.body));
+    return [{ type: "sent", id: m.id }, ...responses.map(response => outgoing(s, response))];
+  }
+
+  // The simulated computer only ever replies to requests. A single POST per frame works through proxies
+  // that strip Upgrade, with the same encryption and ordering as the original WebSocket transport.
+  app.post<{ Body: Fields }>(prefix + "/connect", { bodyLimit: 20 * 1024 }, (r, reply) => {
     expire();
     const s = sessions.get(token(r));
-    if (!s) return socket.close(4401);
-    s.socket?.close(4000);
-    s.socket = socket;
-    const send = (m: object) => socket.send(JSON.stringify(m));
-    send({ type: "hello", device: { id: s.phone, name: s.name, platform: s.platform, online: true }, peers: [peer(s)] });
-    socket.on("close", () => { if (s.socket === socket) s.socket = undefined; });
-    socket.on("message", raw => {
-      if (s.socket !== socket || Date.now() >= s.expires) return socket.close(4401);
-      try {
-        const m = JSON.parse(raw.toString());
-        if (m.type === "ping") return send({ type: "pong", at: Date.now() });
-        if (m.type === "ack") return;
-        if (m.type !== "send" || m.to !== s.desktop || typeof m.id !== "string" || m.id.length > 100 || typeof m.body !== "string" || m.body.length > 16384) return send({ type: "error", code: "badRequest" });
-        const responses = s.workspace.handle(receive(s, m.id, m.body));
-        send({ type: "sent", id: m.id });
-        for (const response of responses) send(outgoing(s, response));
-      } catch { socket.close(1008); }
-    });
+    if (!s) return reply.code(401).send({ error: "unauthorized" });
+    reply.header("cache-control", "no-store");
+    try {
+      const response = r.body.type === "hello" ? [hello(s)] : frames(s, r.body);
+      return response.map(frame => JSON.stringify(frame));
+    } catch {
+      return reply.code(400).send({ error: "badRequest" });
+    }
+  });
+  app.route({
+    method: "GET", url: prefix + "/connect",
+    handler: (_, reply) => reply.header("Upgrade", "websocket").code(426).send({ error: "badRequest" }),
+    wsHandler(socket, r) {
+      expire();
+      const s = sessions.get(token(r));
+      if (!s) return socket.close(4401);
+      s.socket?.close(4000);
+      s.socket = socket;
+      socket.send(JSON.stringify(hello(s)));
+      socket.on("close", () => { if (s.socket === socket) s.socket = undefined; });
+      socket.on("message", raw => {
+        if (s.socket !== socket || Date.now() >= s.expires) return socket.close(4401);
+        try {
+          for (const frame of frames(s, JSON.parse(raw.toString()))) socket.send(JSON.stringify(frame));
+        } catch { socket.close(1008); }
+      });
+    },
   });
   return (locale: Locale) => {
     expire();

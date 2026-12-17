@@ -1,6 +1,9 @@
 package io.duolo.app.core
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -249,7 +252,48 @@ class OkHttpTransport(private val http: OkHttpClient) : RelayTransport {
     override suspend fun open(server: String, token: String): RelayConnection {
         // 令牌放请求头，不放地址里，免得进日志。
         val request = Request.Builder().url("$server/v1/connect").header("authorization", "Bearer $token").build()
+        if (token.startsWith("demo_http_") && request.url.encodedPath.endsWith("/demo/v1/connect")) {
+            return DemoConnection(http, request)
+        }
         return Connection(http, request)
+    }
+
+    // Only the demo computer replies synchronously. Serialize requests to preserve the relay's ordering.
+    private class DemoConnection(http: OkHttpClient, request: Request) : RelayConnection {
+        private val outbox = Channel<String>(64)
+        private val inbox = Channel<String>(64)
+        private val worker = CoroutineScope(Dispatchers.IO).launch {
+            var code = 0
+            try {
+                for (text in outbox) {
+                    val body = text.toRequestBody("application/json".toMediaType())
+                    val call = http.newCall(request.newBuilder().post(body).build())
+                    call.timeout().timeout(20, TimeUnit.SECONDS)
+                    val frames = call.await().use { response ->
+                        if (response.code == 401) code = 4401
+                        if (!response.isSuccessful) return@launch
+                        WireJson.decodeFromString<List<String>>(response.body?.string() ?: return@launch)
+                    }
+                    for (frame in frames) inbox.send(frame)
+                }
+            } catch (_: IOException) {
+                // Reconnect through the normal relay backoff.
+            } catch (_: IllegalArgumentException) {
+                // Invalid frame list.
+            } finally {
+                outbox.close()
+                inbox.close(RelayClosed(code))
+            }
+        }
+
+        init { send("""{"type":"hello"}""") }
+        override fun send(text: String) = outbox.trySend(text).isSuccess
+        override suspend fun receive(): String = inbox.receive()
+        override fun close() {
+            worker.cancel()
+            outbox.close()
+            inbox.close(RelayClosed(1001))
+        }
     }
 
     private class Connection(http: OkHttpClient, request: Request) : WebSocketListener(), RelayConnection {

@@ -222,7 +222,8 @@ describe("FCM", () => {
     expect(await sender.send(target("phone-token"), message)).toBe("sent");
     expect(assertions).toBe(1);
     expect(sent[0].auth).toBe("Bearer access-1");
-    expect(sent[0].body.message).toMatchObject({ token: "phone-token", data: message, android: { priority: "HIGH" } });
+    expect(sent[0].body.message).toMatchObject({ token: "phone-token", data: { id: message.id, desktopId: message.from, body: message.body }, android: { priority: "HIGH" } });
+    expect(sent[0].body.message.data).not.toHaveProperty("from");
     expect(sent[0].body.message.notification).toBeUndefined();
   });
 
@@ -241,6 +242,7 @@ class FakeSender implements PushSender {
   readonly sent: { target: PushTarget; message: PushMessage; options?: PushOptions }[] = [];
   async send(target: PushTarget, message: PushMessage, options?: PushOptions): Promise<PushResult> {
     this.sent.push({ target, message, ...(options?.collapse ? { options } : {}) });
+    if (target.token === "refused") return "failed";
     return target.token === "dead" ? "invalidToken" : "sent";
   }
 }
@@ -371,9 +373,23 @@ describe("push API", () => {
     expect((await push("n-10")).json).toEqual({ sent: false });
   });
 
-  it("rate-limits each computer", async () => {
-    let limited = 0;
-    for (let i = 0; i < 40; i++) if ((await push(`r-${i}`)).status === 429) limited++;
-    expect(limited).toBeGreaterThan(0);
+  it("distinguishes provider failure from an intentional skip", async () => {
+    await call("/v1/devices/me/push", { method: "PUT", token: phoneToken, body: { kind: "fcm", token: "refused" } });
+    expect(await push("failed")).toEqual({ status: 424, json: { error: "server", sent: false } });
+  });
+
+  it("counts only attempted deliveries and keeps another phone's budget separate", async () => {
+    await call("/v1/devices/me/push", { method: "DELETE", token: phoneToken });
+    for (let i = 0; i < 65; i++) expect((await push(`skip-${i}`)).status).toBe(200);
+    await call("/v1/devices/me/push", { method: "PUT", token: phoneToken, body: { kind: "fcm", token: "live" } });
+    for (let i = 0; i < 51; i++) expect((await push(`sent-${i}`)).json.sent).toBe(true);
+    for (let i = 0; i < 10; i++) await push(`more-${i}`);
+    expect((await push("limited")).status).toBe(429);
+    const pairing = await call("/v1/pairings", { token: macToken, method: "POST" });
+    const second = await call("/v1/pairings/claim", {
+      body: { code: pairing.json.code, device: { name: "Phone 2", platform: "android", publicKey: key("b") } },
+    });
+    await call("/v1/devices/me/push", { method: "PUT", token: second.json.token, body: { kind: "fcm", token: "second" } });
+    expect((await push("other", macToken, second.json.device.id)).json.sent).toBe(true);
   });
 });

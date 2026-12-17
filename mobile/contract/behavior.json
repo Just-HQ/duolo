@@ -202,6 +202,21 @@
     "comment": "第 n 次重连前等多久（毫秒），实际再乘 0.5～1 的随机数",
     "delays": [1000, 2000, 4000, 8000, 16000, 30000, 30000]
   },
+  "pushEnvelope": {
+    "comment": "FCM reserves from. Read desktopId first and accept the legacy APNs field too.",
+    "cases": [
+      { "id": "p-1", "desktopId": "desktop-1", "body": "x" },
+      { "id": "p-1", "from": "desktop-1", "body": "x" },
+      { "id": "p-1", "desktopId": "desktop-1", "from": "ignored", "body": "x" }
+    ]
+  },
+  "demoRelay": {
+    "comment": "Only for the isolated demo. POST one relay frame with bearer auth, receiving an ordered array of JSON strings. No polling. Older demo tokens use WebSocket.",
+    "tokenPrefix": "demo_http_",
+    "path": "/demo/v1/connect",
+    "open": { "type": "hello" },
+    "expired": 401
+  },
   "notifications": {
     "comment": "推送通知怎么显示（en）：标题是任务名，正文是状态名，有话时加上第一句（和列表第二行同一个截法）。解不开时显示 fallback。",
     "fallback": "mobile.push.fallback",

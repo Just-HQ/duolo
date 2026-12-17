@@ -35,7 +35,9 @@ class PushTest {
 
     @Test
     fun readsTheEnvelopeFromTheData() {
-        assertEquals(PushEnvelope("p-1", "desktop-1", "x"), PushEnvelope.of(mapOf("id" to "p-1", "from" to "desktop-1", "body" to "x")))
+        for (item in behavior.at("pushEnvelope").at("cases").jsonArray) {
+            assertEquals(PushEnvelope("p-1", "desktop-1", "x"), PushEnvelope.of(item.jsonObject.mapValues { it.value.string }))
+        }
         assertNull(PushEnvelope.of(mapOf("id" to "p-1")))
     }
 

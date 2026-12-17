@@ -439,6 +439,13 @@ fn run_of(state: &State, task: TaskId) -> Option<(RunRef, &AutomationRun)> {
         .map(|(automation, run)| (RunRef { automation, at: run.at }, run))
 }
 
+/// A run that started a task and will get no result: its task was closed before one came, or a later run went into
+/// the same task. Shown as stopped, not as still running.
+pub fn run_stopped(state: &State, run: &AutomationRun) -> bool {
+    let RunOutcome::Started { task } = run.outcome else { return false };
+    run.result.is_none() && (state.task(task).is_none() || run_of(state, task).is_some_and(|(r, _)| r.at != run.at))
+}
+
 /// 把结果记到这次执行上。
 fn set_result(state: &mut State, run: RunRef, result: RunResult) {
     if let Some(r) = state.automation_mut(run.automation).and_then(|a| a.runs.iter_mut().find(|r| r.at == run.at)) {
@@ -889,6 +896,33 @@ mod tests {
         let now = 4 * day;
         assert_eq!(quiet_tasks(&state, now, 3), vec![(TaskId(1), 0)], "有问题的、刚出结果的、不是定时任务建的都留着");
         assert!(quiet_tasks(&state, now, 0).is_empty());
+    }
+
+    /// A run with no result is still running while its task is there and it is the latest one sent into it; else stopped.
+    #[test]
+    fn runs_with_no_result_stop_with_their_task() {
+        let mut state = State::default();
+        let task: duolo_core::Task = serde_json::from_value(serde_json::json!({
+            "id": 1, "project": "shop", "title": "t", "prompt": "", "branch": "b", "base": "main",
+            "worktree": "/tmp/x", "created_at": 0, "agents": []
+        }))
+        .unwrap();
+        state.tasks.push(task);
+        let run = |at, task| AutomationRun {
+            scheduled_for: at,
+            at,
+            trigger: RunTrigger::Scheduled,
+            outcome: RunOutcome::Started { task: TaskId(task) },
+            result: None,
+        };
+        let mut a = automation("0 9 * * *", 0);
+        a.push_run(run(1, 1));
+        a.push_run(run(2, 1));
+        a.push_run(run(3, 2));
+        state.automations.push(a);
+        let runs = &state.automations[0].runs;
+        let stopped: Vec<bool> = runs.iter().map(|r| run_stopped(&state, r)).collect();
+        assert_eq!(stopped, [true, false, true], "an earlier run into the same task, a run whose task was closed");
     }
 
     /// The kept change count can be minutes old: a file added since keeps the task from being archived.

@@ -32,6 +32,7 @@ const started = (when: number, task: number, status: "ok" | "attention" | "faile
   code: null,
   params: {},
   result: result(status, summary, when + 420),
+  stopped: false,
 });
 
 const skipped = (when: number, code: string): AutomationRun => ({
@@ -43,6 +44,7 @@ const skipped = (when: number, code: string): AutomationRun => ({
   code,
   params: {},
   result: null,
+  stopped: false,
 });
 
 const automation = (over: Partial<Automation>): Automation => ({

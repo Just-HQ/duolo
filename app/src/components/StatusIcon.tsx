@@ -126,6 +126,7 @@ const RUN_LOOK: Record<RunKind | "paused" | "idle", [Tone, Glyph]> = {
   attention: ["wait", "ask"],
   failed: ["bad", "xCircleFill"],
   running: ["write", "spin"],
+  stopped: ["gray", "skip"],
   skipped: ["faint", "skip"],
   paused: ["gray", "skip"],
   idle: ["faint", "draft"],

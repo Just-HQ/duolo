@@ -12,6 +12,7 @@ const run = (over: Partial<AutomationRun> = {}): AutomationRun => ({
   code: null,
   params: {},
   result: null,
+  stopped: false,
   ...over,
 });
 
@@ -45,6 +46,7 @@ describe("runKind", () => {
 
   it("tells a run without a result from one that never started", () => {
     expect(runKind(run())).toBe("running");
+    expect(runKind(run({ stopped: true }))).toBe("stopped");
     expect(runKind(run({ outcome: "starting", task: null }))).toBe("running");
     expect(runKind(run({ outcome: "skipped", task: null, code: "busy" }))).toBe("skipped");
     expect(runKind(run({ outcome: "failed", task: null, code: "internal" }))).toBe("failed");
@@ -102,7 +104,7 @@ describe("runsByDay", () => {
 describe("runCounts and runDuration", () => {
   it("counts each kind and measures a run to its result", () => {
     const runs = [run({ result: result("ok") }), run({ result: result("ok") }), run({ outcome: "skipped", task: null })];
-    expect(runCounts(runs)).toEqual({ ok: 2, attention: 0, failed: 0, running: 0, skipped: 1 });
+    expect(runCounts(runs)).toEqual({ ok: 2, attention: 0, failed: 0, running: 0, stopped: 0, skipped: 1 });
     expect(runDuration(run({ result: result("ok", 1_420) }))).toBe(420);
     expect(runDuration(run())).toBeNull();
   });

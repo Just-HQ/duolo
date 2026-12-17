@@ -108,9 +108,12 @@ impl BranchCache {
 }
 
 /// One run of an automation as phones get it; `summary` false leaves its result's summary out.
-fn run_overview(r: &AutomationRun, summary: bool) -> AutomationRunOverview {
+fn run_overview(state: &duolo_core::State, r: &AutomationRun, summary: bool) -> AutomationRunOverview {
     let (status, reason, task) = match (&r.result, &r.outcome) {
         (Some(result), RunOutcome::Started { task }) => (result.status.code(), None, Some(*task)),
+        (None, RunOutcome::Started { task }) if duolo_engine::automation::run_stopped(state, r) => {
+            ("stopped", None, Some(*task))
+        }
         (None, RunOutcome::Started { task }) => ("running", None, Some(*task)),
         (_, RunOutcome::Starting) => ("running", None, None),
         (_, RunOutcome::Skipped { reason }) => ("skipped", Some(reason.clone()), None),
@@ -178,7 +181,7 @@ impl PhoneView {
                     .rev()
                     .take(AUTOMATION_RUNS)
                     .enumerate()
-                    .map(|(i, r)| run_overview(r, i < AUTOMATION_SUMMARIES))
+                    .map(|(i, r)| run_overview(state, r, i < AUTOMATION_SUMMARIES))
                     .collect(),
             })
             .collect()
@@ -1044,13 +1047,17 @@ mod tests {
                 reminded: false,
             }),
         };
-        let full = run_overview(&r, true);
+        let state = duolo_core::State::default();
+        let full = run_overview(&state, &r, true);
         assert_eq!(
             (full.at, full.task, full.status.as_str(), full.summary.as_str()),
             (100_000, Some(TaskId(7)), "ok", "All good.")
         );
-        let short = run_overview(&r, false);
+        let short = run_overview(&state, &r, false);
         assert_eq!((short.status.as_str(), short.summary.as_str()), ("ok", ""));
+        // Its task closed before a result came.
+        let stopped = run_overview(&state, &AutomationRun { result: None, ..r }, true);
+        assert_eq!(stopped.status, "stopped");
         assert_eq!(AUTOMATION_RUNS, Automation::KEEP_RUNS);
     }
 

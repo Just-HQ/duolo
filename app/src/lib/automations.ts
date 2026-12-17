@@ -3,8 +3,9 @@
 
 import type { Automation, AutomationRun } from "./api";
 
-/** What a run came to: the result the agent reported, still running, skipped, or not started at all (`failed`). */
-export type RunKind = "ok" | "attention" | "failed" | "running" | "skipped";
+/** What a run came to: the result the agent reported, still running, stopped (its task closed before a result),
+ * skipped, or not started at all (`failed`). */
+export type RunKind = "ok" | "attention" | "failed" | "running" | "stopped" | "skipped";
 
 export function runKind(run: AutomationRun): RunKind {
   if (run.outcome === "skipped") return "skipped";
@@ -18,7 +19,7 @@ export function runKind(run: AutomationRun): RunKind {
     case "failed":
       return "failed";
     default:
-      return "running";
+      return run.stopped ? "stopped" : "running";
   }
 }
 
@@ -43,7 +44,7 @@ export function automationKind(a: Automation): RunKind | "paused" | "idle" {
 
 /** How many runs came to each kind. */
 export function runCounts(runs: AutomationRun[]): Record<RunKind, number> {
-  const counts: Record<RunKind, number> = { ok: 0, attention: 0, failed: 0, running: 0, skipped: 0 };
+  const counts: Record<RunKind, number> = { ok: 0, attention: 0, failed: 0, running: 0, stopped: 0, skipped: 0 };
   for (const r of runs) counts[runKind(r)] += 1;
   return counts;
 }

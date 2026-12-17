@@ -47,7 +47,7 @@ extension Character {
 
 /// What a run came to (contract `automations.runKinds`): its color and icon.
 public enum RunKind: String, Sendable {
-    case ok, attention, failed, running, skipped
+    case ok, attention, failed, running, stopped, skipped
 
     /// From `AutomationRunOverview.status`; one not known yet reads as still running.
     public init(status: String) {
@@ -55,6 +55,7 @@ public enum RunKind: String, Sendable {
         case "ok": self = .ok
         case "attention", "waiting": self = .attention
         case "failed", "error": self = .failed
+        case "stopped": self = .stopped
         case "skipped": self = .skipped
         default: self = .running
         }

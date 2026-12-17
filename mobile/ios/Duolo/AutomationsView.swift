@@ -28,7 +28,7 @@ extension AutomationRunOverview {
     /// What this run came to: its result, or why it didn't run.
     func label(_ t: Localizer) -> String {
         switch status {
-        case "ok", "attention", "failed", "waiting": t("automation.result.\(status)")
+        case "ok", "attention", "failed", "waiting", "stopped": t("automation.result.\(status)")
         case "skipped": t("automation.skip.\(reason ?? "missed")")
         case "error": t("automation.runFailedUnknown")
         default: t("automation.result.running")
@@ -41,7 +41,7 @@ extension AutomationRunOverview {
         case .attention: Palette.wait
         case .failed: Palette.bad
         case .running: Palette.write
-        case .skipped: Palette.muted
+        case .stopped, .skipped: Palette.muted
         }
     }
 }
@@ -59,6 +59,7 @@ extension StatusStyle {
         case (_, .attention): (icon, fill, color) = (nil, StateFill.wait, Palette.wait)
         case (_, .failed): (icon, fill, color) = ("x-circle-fill", StateFill.bad, Palette.bad)
         case (_, .running): (icon, fill, color) = (nil, StateFill.write, Palette.write)
+        case (_, .stopped): (icon, fill, color) = ("skip", StateFill.gray, Palette.gray)
         case (_, .skipped): (icon, fill, color) = ("skip", StateFill.faint, Palette.gray)
         case (_, nil): (icon, fill, color) = ("issue-draft", StateFill.faint, Palette.gray)
         }
@@ -295,7 +296,7 @@ struct AutomationDetailView: View {
         let t = model.t
         let keys: [(RunKind, String)] = [
             (.ok, "automation.count.ok"), (.attention, "automation.count.attention"), (.failed, "automation.count.failed"),
-            (.running, "automation.count.running"), (.skipped, "automation.count.skipped"),
+            (.running, "automation.count.running"), (.stopped, "automation.count.stopped"), (.skipped, "automation.count.skipped"),
         ]
         return keys.compactMap { kind, key in
             let n = runs.filter { $0.kind == kind }.count

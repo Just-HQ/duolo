@@ -81,7 +81,7 @@ fun Schedule.text(t: Localizer): String {
 
 /** What this run came to: its result, or why it didn't run. */
 private fun AutomationRunOverview.label(t: Localizer) = when (status) {
-    "ok", "attention", "failed", "waiting" -> t("automation.result.$status")
+    "ok", "attention", "failed", "waiting", "stopped" -> t("automation.result.$status")
     "skipped" -> t("automation.skip.${reason ?: "missed"}")
     "error" -> t("automation.runFailedUnknown")
     else -> t("automation.result.running")
@@ -93,7 +93,7 @@ private val AutomationRunOverview.color: Color
         RunKind.ATTENTION -> palette.wait
         RunKind.FAILED -> palette.bad
         RunKind.RUNNING -> palette.write
-        RunKind.SKIPPED -> palette.muted
+        RunKind.STOPPED, RunKind.SKIPPED -> palette.muted
     }
 
 /** A run's icon, or a scheduled task's: paused, never ran ([kind] null), or what its latest run came to. */
@@ -107,6 +107,7 @@ private fun runStyle(kind: RunKind?, label: String, paused: Boolean = false): St
         kind == RunKind.ATTENTION -> Triple(null, f.wait, p.wait)
         kind == RunKind.FAILED -> Triple(R.drawable.ic_x_circle_fill, f.bad, p.bad)
         kind == RunKind.RUNNING -> Triple(null, f.write, p.write)
+        kind == RunKind.STOPPED -> Triple(R.drawable.ic_skip, f.gray, p.gray)
         kind == RunKind.SKIPPED -> Triple(R.drawable.ic_skip, f.faint, p.gray)
         else -> Triple(R.drawable.ic_issue_draft, f.faint, p.gray)
     }
@@ -281,7 +282,8 @@ private fun History(a: AutomationOverview, pick: (AutomationRunOverview) -> Unit
         } else {
             val stats = listOf(
                 RunKind.OK to "automation.count.ok", RunKind.ATTENTION to "automation.count.attention", RunKind.FAILED to "automation.count.failed",
-                RunKind.RUNNING to "automation.count.running", RunKind.SKIPPED to "automation.count.skipped",
+                RunKind.RUNNING to "automation.count.running", RunKind.STOPPED to "automation.count.stopped",
+                RunKind.SKIPPED to "automation.count.skipped",
             ).mapNotNull { (kind, key) -> a.runs.count { it.kind == kind }.takeIf { it > 0 }?.let { t(key, "count" to it) } }
             Label(t("automation.runStats", "count" to a.runs.size, "stats" to stats.joinToString(" · ")), size = 13.sp, color = palette.muted)
         }

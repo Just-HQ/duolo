@@ -445,6 +445,8 @@ export interface AutomationRun {
   params: Record<string, string>;
   /** 建的任务停下来后的结果：Agent 自己报告的（reported），或 Duolo 按状态记的。 */
   result: RunResult | null;
+  /** Started a task but will get no result: the task was closed first, or a later run went into it. */
+  stopped: boolean;
 }
 
 export interface RunResult {

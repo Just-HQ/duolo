@@ -41,7 +41,7 @@ sealed interface Schedule {
 
 /** What a run came to (contract `automations.runKinds`): its color and icon. */
 enum class RunKind {
-    OK, ATTENTION, FAILED, RUNNING, SKIPPED;
+    OK, ATTENTION, FAILED, RUNNING, STOPPED, SKIPPED;
 
     companion object {
         /** From [AutomationRunOverview.status]; one not known yet reads as still running. */
@@ -49,6 +49,7 @@ enum class RunKind {
             "ok" -> OK
             "attention", "waiting" -> ATTENTION
             "failed", "error" -> FAILED
+            "stopped" -> STOPPED
             "skipped" -> SKIPPED
             else -> RUNNING
         }

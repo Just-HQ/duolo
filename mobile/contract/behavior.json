@@ -550,6 +550,7 @@
       {"status": "waiting", "kind": "attention"},
       {"status": "failed", "kind": "failed"},
       {"status": "error", "kind": "failed"},
+      {"status": "stopped", "kind": "stopped"},
       {"status": "skipped", "kind": "skipped"},
       {"status": "running", "kind": "running"},
       {"status": "later", "kind": "running"}

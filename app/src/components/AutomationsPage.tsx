@@ -77,6 +77,7 @@ const COUNT_KEY = {
   attention: "automation.count.attention",
   failed: "automation.count.failed",
   running: "automation.count.running",
+  stopped: "automation.count.stopped",
   skipped: "automation.count.skipped",
 } as const;
 
@@ -297,6 +298,7 @@ function runLabel(t: Translate, run: AutomationRun): string {
   const kind = runKind(run);
   if (kind === "skipped") return t("automation.skipped");
   if (run.result) return t(`automation.result.${run.result.status}`);
+  if (kind === "stopped") return t("automation.result.stopped");
   return kind === "failed" ? t("automation.runFailedUnknown") : t("automation.result.running");
 }
 

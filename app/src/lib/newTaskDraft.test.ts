@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Project, Task } from "./api";
-import { reusableTask, selectAddedProject } from "./newTaskDraft";
+import { openTaskPanel, reusableTask, selectAddedProject } from "./newTaskDraft";
 
 it("only reuses a blank task if neither side has launch overrides", () => {
   const blank = {
@@ -28,4 +28,13 @@ it("selects the new project without remounting or redirecting a later draft", ()
   expect(selectAddedProject(later, 1, next)).toBe(later);
   expect(selectAddedProject(hidden, 1, next)).toBe(hidden);
   expect(selectAddedProject(null, 1, next)).toBeNull();
+});
+
+it("preserves the draft on a project switch but not after the original folder was replaced", () => {
+  const a: Project = { id: "a", name: "a", root: "/work/a", tasks: [], setup: null };
+  const b: Project = { id: "b", name: "b", root: "/work/b", tasks: [], setup: null };
+  const hidden = { project: a.id, root: a.root, visible: false, key: 1 };
+  expect(openTaskPanel(hidden, [a, b], undefined, b.id, 2)).toEqual({ ...hidden, visible: true });
+  expect(openTaskPanel(hidden, [a, b], b.id, null, 2)).toEqual({ project: b.id, root: b.root, visible: true, key: 1 });
+  expect(openTaskPanel(hidden, [{ ...a, root: "/other/a" }], a.id, null, 2)?.key).toBe(2);
 });

@@ -145,3 +145,60 @@ it("keeps clone cancellation accessible on Escape and when the welcome page remo
   await click(".clone-progress button");
   expect(adder.cancelClone).toHaveBeenCalledOnce();
 });
+
+it("finishes a pending clone in the reopened dialog", async () => {
+  let finish!: (id: string) => void;
+  clone.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+  const first = vi.fn();
+  const reopened = vi.fn();
+  function Dialog() {
+    const [visible, show] = useState(true);
+    const [again, reopen] = useState(false);
+    return <>
+      <button id="open" onClick={() => { reopen(true); show(true); }}>Open</button>
+      <AddProject adder={adder} visible={visible} onClose={() => show(false)} onAdded={(id) => {
+        (again ? reopened : first)(id);
+        show(false);
+      }} />
+    </>;
+  }
+  await act(async () => root.render(<Dialog />));
+  await click(github);
+  type("https://example.org/team/repo.git");
+  await click("[type=submit]");
+  key("Escape");
+  expect(host.querySelector(".scrim")).toBeNull();
+  await click("#open");
+  await act(async () => finish("repo"));
+  expect(first).not.toHaveBeenCalled();
+  expect(reopened).toHaveBeenCalledWith("repo");
+  expect(host.querySelector(".scrim")).toBeNull();
+});
+
+it("finishes a clone in the background if the dialog stays hidden", async () => {
+  let finish!: (id: string) => void;
+  clone.mockImplementationOnce(() => new Promise<string>((resolve) => { finish = resolve; }));
+  await click("#open");
+  await click(github);
+  type("https://example.org/team/repo.git");
+  await click("[type=submit]");
+  key("Escape");
+  await act(async () => finish("repo"));
+  expect(added).toHaveBeenCalledWith("repo");
+  expect(host.querySelector(".scrim")).toBeNull();
+});
+
+it("ignores an earlier request once another addition has started", async () => {
+  let first!: (id: string) => void;
+  let second!: (id: string) => void;
+  adder.choose.mockImplementationOnce(() => new Promise<string>((resolve) => { first = resolve; }))
+    .mockImplementationOnce(() => new Promise<string>((resolve) => { second = resolve; }));
+  await click("#open");
+  await click(".add-option");
+  await click(".add-option");
+  await act(async () => first("old"));
+  expect(added).not.toHaveBeenCalled();
+  expect(host.querySelector(".scrim")).toBeTruthy();
+  await act(async () => second("new"));
+  expect(added).toHaveBeenCalledWith("new");
+});

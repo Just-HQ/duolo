@@ -25,6 +25,18 @@ export interface TaskPanelState {
   key: number;
 }
 
+/** The sidebar and Add Project change the destination of the same live draft. A reused project id
+ * with a different root must never inherit a draft from the old folder. */
+export function openTaskPanel(
+  panel: TaskPanelState | null, projects: Project[], requested: string | undefined, fallback: string | null, key: number,
+): TaskPanelState | null {
+  const valid = panel && projects.some((p) => p.id === panel.project && p.root === panel.root);
+  const id = requested ?? (valid ? panel.project : fallback);
+  const target = projects.find((p) => p.id === id);
+  if (!target) return panel;
+  return { project: target.id, root: target.root, visible: true, key: valid ? panel.key : key };
+}
+
 /** Apply a completed project addition only to the draft that requested it, preserving its React key. */
 export function selectAddedProject(panel: TaskPanelState | null, key: number, project: Project) {
   if (!panel?.visible || panel.key !== key) return panel;

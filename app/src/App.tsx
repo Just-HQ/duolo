@@ -39,7 +39,7 @@ import { AutomationsPage } from "./components/AutomationsPage";
 import { TokenPage } from "./components/TokenPage";
 import { useAccountPlugins } from "./lib/accountPlugins";
 import { Notice } from "./components/Notice";
-import { reusableTask, selectAddedProject, type TaskPanelState } from "./lib/newTaskDraft";
+import { openTaskPanel, reusableTask, selectAddedProject, type TaskPanelState } from "./lib/newTaskDraft";
 import { NewTaskPanel } from "./components/NewTaskPanel";
 import { PaneGrid } from "./components/PaneGrid";
 import { PaneDragGhost } from "./components/PaneDragGhost";
@@ -343,16 +343,9 @@ export function App() {
   const newTask = useCallback(
     (project?: string) => {
       const projects = userProjects(snapRef.current);
-      const initial = project ?? currentProject();
+      const fallback = currentProject();
       const key = ++nextPanelKey.current;
-      setPanel((previous) => {
-        if (previous && (!project || previous.project === project) &&
-            projects.some((p) => p.id === previous.project && p.root === previous.root)) {
-          return { ...previous, visible: true };
-        }
-        const target = projects.find((p) => p.id === initial);
-        return target ? { project: target.id, root: target.root, visible: true, key } : previous;
-      });
+      setPanel((previous) => openTaskPanel(previous, projects, project, fallback, key));
     },
     [currentProject],
   );
@@ -396,8 +389,8 @@ export function App() {
   );
   // Remember which draft opened Add Project. A late clone must never replace a newer draft.
   const [addingProject, setAddingProject] = useState<{ known: string[]; draft?: number } | null>(null);
-  const activeAddition = useRef(addingProject);
-  activeAddition.current = addingProject;
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
   const openAddProject = useCallback(() => {
     const opening = { known: knownProjects(), draft: panel?.visible ? panel.key : undefined };
     setAddingProject((current) => current ?? opening);
@@ -1174,8 +1167,8 @@ export function App() {
         adder={adder}
         visible={addDialogProjects !== null}
         onAdded={(id) => {
-          // A dismissed operation has already refreshed the project list. Leave the current form alone.
-          if (activeAddition.current !== addingProject) return;
+          // A background clone has refreshed the list. Do not redirect a user who moved on while it was hidden.
+          if (viewRef.current !== view || panelRef.current !== panel) return;
           setAddingProject(null);
           const draft = addingProject?.draft;
           if (draft != null) {

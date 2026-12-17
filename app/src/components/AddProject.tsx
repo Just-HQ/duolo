@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Folder, FolderOpen, FolderPlus, Github, Plus } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
@@ -34,13 +34,23 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
     if (visible) formRef.current?.querySelector("input")?.focus();
   }, [visible, mode, adder.wslOffer]);
 
-  const done = (id: string | null) => {
+  // Each request owns its result. Reopening the same form changes where that result should land.
+  const pending = useRef<Promise<string | null> | null>(null);
+  const destination = useRef(onAdded);
+  useLayoutEffect(() => {
+    if (visible) destination.current = onAdded;
+  }, [visible, onAdded]);
+  const submit = async (request: Promise<string | null>) => {
+    pending.current = request;
+    const id = await request;
+    if (pending.current !== request) return;
+    pending.current = null;
     if (!id) return;
     setMode("list");
     setName("");
     setParent(null);
     setUrl("");
-    onAdded(id);
+    destination.current(id);
   };
 
   if (!visible) return null;
@@ -80,7 +90,7 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
         </label>
       )}
       <div className="add-options">
-        <button className="add-option" disabled={adder.busy} onClick={() => void adder.choose().then(done)}>
+        <button className="add-option" disabled={adder.busy} onClick={() => void submit(adder.choose())}>
           <FolderOpen {...ICON} />
           <span>{t("addProject.open")}</span>
         </button>
@@ -112,15 +122,15 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
           setName={setName}
           parent={adder.host ? null : parent}
           setParent={setParent}
-          onDone={done}
+          submit={submit}
         />
       )}
-      {activeMode === "clone" && !adder.host && <CloneRepo adder={adder} url={url} setUrl={setUrl} onDone={done} />}
+      {activeMode === "clone" && !adder.host && <CloneRepo adder={adder} url={url} setUrl={setUrl} submit={submit} />}
       {activeMode === "list" && adder.repos.length > 0 && (
         <div className="repo-list">
           <div className="repo-list-head">{t("addProject.found")}</div>
           {adder.repos.slice(0, 6).map((r) => (
-            <button key={r.path} className="repo" disabled={adder.busy} onClick={() => void adder.add(r.path).then(done)}>
+            <button key={r.path} className="repo" disabled={adder.busy} onClick={() => void submit(adder.add(r.path))}>
               <Folder size={14} strokeWidth={1.75} className="dim" />
               <span className="repo-name">{r.name}</span>
               <span className="meta ellipsis">{tildify(r.path)}</span>
@@ -142,21 +152,21 @@ export function AddProject({ adder, onAdded, visible = true, onClose }: Props) {
     >
       <div ref={dialog} tabIndex={-1} className="dialog add-project-dialog" role="dialog" aria-label={t("addProject.title")}>
         <h2>{t("addProject.title")}</h2>
-        {adder.wslOffer ? <WslOffer adder={adder} distro={adder.wslOffer.distro} onAdded={done} /> : form}
+        {adder.wslOffer ? <WslOffer adder={adder} distro={adder.wslOffer.distro} submit={submit} /> : form}
       </div>
     </div>
   );
 }
 
 function CreateFolder({
-  adder, name, setName, parent, setParent, onDone,
+  adder, name, setName, parent, setParent, submit,
 }: {
   adder: ProjectAdder;
   name: string;
   setName(name: string): void;
   parent: string | null;
   setParent(parent: string): void;
-  onDone(id: string | null): void;
+  submit(request: Promise<string | null>): void;
 }) {
   const t = useT();
   const home = useProjectsHome(adder.host);
@@ -168,7 +178,7 @@ function CreateFolder({
       className="add-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!adder.busy && name.trim()) void adder.create(name.trim(), parent).then(onDone);
+        if (!adder.busy && name.trim()) void submit(adder.create(name.trim(), parent));
       }}
     >
       <input
@@ -206,11 +216,11 @@ function CreateFolder({
   );
 }
 
-function CloneRepo({ adder, url, setUrl, onDone }: {
+function CloneRepo({ adder, url, setUrl, submit }: {
   adder: ProjectAdder;
   url: string;
   setUrl(url: string): void;
-  onDone(id: string | null): void;
+  submit(request: Promise<string | null>): void;
 }) {
   const t = useT();
   const home = useProjectsHome();
@@ -219,7 +229,7 @@ function CloneRepo({ adder, url, setUrl, onDone }: {
       className="add-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!adder.busy && url.trim()) void adder.clone(url.trim()).then(onDone);
+        if (!adder.busy && url.trim()) void submit(adder.clone(url.trim()));
       }}
     >
       <input
@@ -281,9 +291,12 @@ function CloneProgressRow({ progress, onCancel }: { progress: CloneProgress; onC
   );
 }
 
-function WslOffer({ adder, distro, onAdded }: { adder: ProjectAdder; distro: string; onAdded(id: string): void }) {
+function WslOffer({ adder, distro, submit }: {
+  adder: ProjectAdder;
+  distro: string;
+  submit(request: Promise<string | null>): void;
+}) {
   const t = useT();
-  const done = (id: string | null) => id && onAdded(id);
   return (
     <div className="add-project">
       <div className="add-form">
@@ -291,14 +304,14 @@ function WslOffer({ adder, distro, onAdded }: { adder: ProjectAdder; distro: str
         <p className="meta">{t("addProject.wslOfferBody", { distro })}</p>
         <div className="add-form-row">
           <span className="grow" />
-          <button className="btn small" disabled={adder.busy} onClick={() => void adder.answerWslOffer(false).then(done)}>
+          <button className="btn small" disabled={adder.busy} onClick={() => void submit(adder.answerWslOffer(false))}>
             {t("addProject.keepOnWindows")}
           </button>
           <button
             autoFocus
             className="btn primary small"
             disabled={adder.busy}
-            onClick={() => void adder.answerWslOffer(true).then(done)}
+            onClick={() => void submit(adder.answerWslOffer(true))}
           >
             {t("addProject.runInWsl")}
           </button>

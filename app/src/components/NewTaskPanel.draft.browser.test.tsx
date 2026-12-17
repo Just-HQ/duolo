@@ -8,7 +8,7 @@ import { api, type Image, type IssueDraft, type Project, type Snapshot, type Sur
 import { dropImages } from "../lib/images";
 import { loadPlugins } from "../lib/plugins";
 import { loadBundledPlugins } from "../lib/bundledPlugins";
-import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
+import { newTaskDraftKey, openTaskPanel, readNewTaskDraft, saveNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
 import type { Voice } from "../lib/voice";
 import { NewTaskPanel } from "./NewTaskPanel";
 
@@ -150,9 +150,11 @@ async function draftPanel() {
   roots.push(root);
   const create = vi.fn().mockResolvedValue(true);
   const addProject = vi.fn();
+  let panel = openTaskPanel(null, snap.projects, "a", null, 1)!;
   const draw = async (visible: boolean, project = "a") => {
+    panel = visible ? openTaskPanel(panel, snap.projects, project, null, panel.key + 1)! : { ...panel, visible: false };
     await act(async () => root.render(
-      <NewTaskPanel visible={visible} snap={snap} project={project} voice={voice} onProjectChange={() => {}}
+      <NewTaskPanel key={panel.key} visible={panel.visible} snap={snap} project={panel.project} voice={voice} onProjectChange={() => {}}
         setVoiceTarget={() => {}} env={null} defaults={null} onRefreshEnv={() => {}}
         onCreate={create} onAddProject={addProject} onError={() => {}} onClose={() => {}} />,
     ));
@@ -229,7 +231,7 @@ describe("new task panel draft", () => {
     expect(create.mock.calls[0][2]).toMatchObject({ repo: "/work/a/new", surface: "terminal" });
   });
 
-  it("returns from Add Project with the same draft and attachments on the new repo", async () => {
+  it.each(["project picker", "hidden panel"])("keeps the draft and attachments on a new repo from the %s", async (from) => {
     const { host, create, draw, click, addProject } = await draftPanel();
     const image = { id: "image-000000000001", mime: "image/png" } as Image;
     vi.spyOn(api, "saveImageFile").mockResolvedValue(image);
@@ -239,9 +241,14 @@ describe("new task panel draft", () => {
     await click(".account-picker:not(.model-picker) .menu-item:last-child");
     await click(".model-picker .chip");
     await click(".model-picker .menu-item:last-child");
-    await click(".new-task-where .chip");
-    await click(".new-task-where .menu-foot .menu-item");
-    expect(addProject).toHaveBeenCalledOnce();
+    await click(".segmented button:last-child");
+    if (from === "hidden panel") {
+      await draw(false);
+    } else {
+      await click(".new-task-where .chip");
+      await click(".new-task-where .menu-foot .menu-item");
+      expect(addProject).toHaveBeenCalledOnce();
+    }
     await draw(true, "b");
     expect(input(host).value).toBe("Keep this draft");
     expect(host.querySelector(".draft-image img")).toBeTruthy();
@@ -249,7 +256,7 @@ describe("new task panel draft", () => {
     enter(host);
     await act(async () => {});
     expect(create.mock.calls[0]).toMatchObject(["b", "Keep this draft", {
-      repo: "/work/b", account: "b", model: "custom", images: [image],
+      repo: "/work/b", account: "b", model: "custom", surface: "chat", images: [image],
     }]);
   });
 

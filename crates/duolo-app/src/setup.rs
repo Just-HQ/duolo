@@ -41,7 +41,8 @@ type Running = Arc<Mutex<Option<(u64, Option<Session>)>>>;
 pub struct Setup {
     running: Running,
     next: AtomicU64,
-    /// What the last install that failed printed, by agent: told to the agent or AI that fixes it.
+    /// What the last install printed, by agent: told to the agent or AI that fixes it when it failed, or its command
+    /// still can't be found.
     failed: Arc<Mutex<Option<(String, String)>>>,
 }
 
@@ -354,14 +355,14 @@ impl Run {
             let session = start_setup(&agents, kind, step, account, self.size, self.output.sink(self.size), &with)
                 .map_err(|e| e.to_string())?;
             let outcome = self.wait(session).ok_or_default()?;
+            let printed = self.output.text();
+            // Kept when it succeeds too: the command may still not be found, and what it printed says where it went.
+            *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES)));
             if outcome.success {
                 self.installed(&with);
-                lock(failed).take();
                 return Ok(outcome);
             }
-            let printed = self.output.text();
             let cause = install::diagnose(&printed);
-            *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES)));
             match (cause, &npm) {
                 (Some(Cause::NodeMissing | Cause::NodeTooOld | Cause::Permission), Some(_)) if !tried_own => {
                     self.output.say(&t(match cause {

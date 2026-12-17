@@ -1,9 +1,9 @@
 # Google Antigravity 的命令行（`agy`）。字段说明见 docs/agents.md，升级后还能用的做法见 docs/agent-compat.md。
 # 参数按 1.5.16 的 `agy --help` 核对过，做法参考 Orca 的实现（docs/site/content/docs/agents/antigravity*.mdx）。
 #
-# No [review] or [quick]: whether running `agy --print` in the background for the user fits the terms of a personal
-# subscription is not confirmed, and Orca too uses it only in the terminal and in chat. It reviews over its chat mode
-# (`agy acp`), and in the terminal in its read-only plan mode (review_args).
+# Reviews in the background with `agy --print` (its documented headless mode), only when the user picks it as the
+# reviewer; see [review]. No quick jobs ([quick]): those would run on the user's quota without them asking.
+# In the terminal it reviews in read-only plan mode (review_args).
 # No accounts either: `agy` has one sign-in per computer (in the system keychain), so another folder is no other account.
 schema = 1
 id = "antigravity"
@@ -29,6 +29,26 @@ resume_args = ["--continue"]
 resume_session_args = ["--conversation", "{session}"]
 # 当审阅者时用计划模式：只看、只写计划，不改文件。
 review_args = ["--mode", "plan"]
+
+# Background review, read-only whatever the user's settings.json says (checked against 1.5.32's `agy --help`,
+# its docs on permissions and headless mode, and `--settings` validation; not yet run to the end with an eligible
+# account):
+# - plan mode, though headless runs go ahead past the plan on their own, so the deny rules below are what holds:
+#   deny beats any allow rule and every mode. `request-review` soft-denies anything else headless would ask about.
+# - `--settings` only lasts this run and is never saved; no access outside the review copy.
+# - `--sandbox` contains any command that got through anyway; no slash commands or skills from the prompt.
+# - The copy's `.agents/` hooks only load in a trusted folder, and the copy is never trusted.
+# Its conversation is kept under the copy's folder, so `--continue` in the task's worktree doesn't pick it up.
+[review]
+args = [
+  "--mode", "plan",
+  "--sandbox",
+  "--disable-slash-commands",
+  "--settings", '{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"]}}',
+]
+# `-p` takes the next argument as the prompt, so the prompt is joined to the flag.
+prompt_flag = "--print="
+env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }
 
 [permissions]
 # 没有"什么都先问"的模式（默认的就是），不能选。

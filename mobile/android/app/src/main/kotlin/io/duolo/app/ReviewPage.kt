@@ -102,7 +102,7 @@ private fun ReviewContent(row: TaskRow) {
                 Label("${model.agentName(review.reviewer ?: row.task.reviewer.kind)} · ${style.label}", size = 14.sp, weight = FontWeight.Medium, color = style.color)
             }
             // The latest review's text when it has no numbered findings; when it found problems, handing it back to the writer.
-            model.opened?.takeIf { it.id == row.id }?.review?.let { output ->
+            model.reviewOutput(row.task, review)?.let { output ->
                 Markdown(reviewBody(output))
                 if (row.state is TaskRow.State.Issues) {
                     BigButton(t("review.sendToWriter", "agent" to row.task.writer.name), enabled = model.pending(row.id).isEmpty()) {

@@ -59,7 +59,7 @@ struct ReviewPage: View {
                 ReviewLine(
                     reviewer: review.reviewer ?? row.task.reviewer.kind, ok: review.ok || stale, verdict: stale ? "unknown" : review.verdict,
                     issues: review.issues)
-                if let output = model.opened?.review { reviewText(row, review, output) }
+                if let output = model.reviewOutput(row.task, review) { reviewText(row, review, output) }
             } else {
                 FindingsSection(task: row.task, review: review)
             }

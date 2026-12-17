@@ -463,6 +463,12 @@ public final class LocalStore: @unchecked Sendable {
         }
     }
 
+    func reviewTime(_ computer: String, _ task: Int64) throws -> Int64? {
+        try read { db in
+            try db.query("select finished_at from review where computer = ? and task = ?", .text(computer), .int(task)) { $0.int(0) }.first
+        }
+    }
+
     public func review(_ computer: String, _ task: Int64) throws -> (finishedAt: Int64, output: String)? {
         try read { db in
             try db.query("select finished_at, output from review where computer = ? and task = ?", .text(computer), .int(task)) {

@@ -1667,6 +1667,7 @@ disable = ["--disable", "{feature}"]
         assert_eq!(p.bin_dirs(), [process::home_dir().join(".x/bin")]);
         // `| sh` 写法在 Windows 上不能一键运行。
         assert_eq!(p.install_runnable().is_some(), !cfg!(windows));
+        assert_eq!(p.install(), p.install_runnable().unwrap_or_default());
         // 自己在 config.toml 里写的安装命令：装到哪、怎么升级还是插件说的。
         let changed = p.with(&AgentOverride { install: Some("npm i -g x".into()), ..Default::default() });
         assert_eq!(changed.install_runnable(), Some("npm i -g x"));

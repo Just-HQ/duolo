@@ -48,7 +48,7 @@ final class AppModel {
         /// Its timeline, read from the store a little at a time.
         var live: LiveTimeline
         var timeline: Timeline { live.timeline }
-        var review: String?
+        var review: (finishedAt: Int64, output: String)?
         /// Earlier rounds of its review fetched so far: the review (nil when the computer no longer kept it) and its text.
         var rounds: [Int: (review: ReviewOverview?, output: String)] = [:]
         /// Rounds the host the task is on couldn't be asked for: tried again on request.
@@ -695,10 +695,11 @@ final class AppModel {
         for round in row(id)?.task.review?.earlier ?? [] {
             if let stored = try? store.reviewRound(current.id, id, round) { rounds[round] = stored }
         }
-        next.review = (try? store.review(current.id, id))?.output
+        next.review = try? store.review(current.id, id)
         next.rounds = rounds
         next.unavailable = before.unavailable.subtracting(rounds.keys)
-        let same = !grew && next.review == before.review && next.unavailable == before.unavailable
+        let same = !grew && next.review?.finishedAt == before.review?.finishedAt && next.review?.output == before.review?.output
+            && next.unavailable == before.unavailable
             && rounds.mapValues(\.output) == before.rounds.mapValues(\.output)
         if !same { opened = next }
         // In the conversation now: no longer shown on its own.
@@ -745,6 +746,11 @@ final class AppModel {
         await submit(.cancelReview(task: task.id, run: run))
     }
 
+    func reviewOutput(_ task: TaskOverview, _ review: ReviewOverview) -> String? {
+        guard let opened, opened.id == task.id, let body = opened.review, body.finishedAt == review.finishedAt else { return nil }
+        return body.output
+    }
+
     /// Sends the writer the open findings of `review` (only `items` when given), or the whole review when it has none; with
     /// a `fixer`, that agent takes the task over to fix them. The computer words it; an older one gets the words from
     /// here, and only while it is online: a message waiting offline could reach the writer after the next round, with
@@ -761,7 +767,8 @@ final class AppModel {
         let reviewer = review.reviewer.flatMap { kind in overview?.agents.first { $0.kind == kind } }?.name ?? task.reviewer.name
         let text: String
         if review.findings.isEmpty {
-            text = t("review.handoff", ["agent": reviewer]) + "\n\n" + (opened?.id == task.id ? opened?.review ?? "" : "")
+            guard let output = reviewOutput(task, review) else { return }
+            text = t("review.handoff", ["agent": reviewer]) + "\n\n" + output
         } else {
             let lines = review.findings.filter { $0.toSend && items?.contains($0.id) != false }.map { f in
                 "\(f.id). [\(f.severity)] \(f.location.map { "\($0) — " } ?? "")\(f.text)"

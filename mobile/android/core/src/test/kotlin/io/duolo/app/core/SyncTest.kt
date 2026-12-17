@@ -924,6 +924,28 @@ class SyncTest {
     }
 
     @Test
+    fun aNewReviewNeedsItsBodyEvenWhenTheEventsAreCurrent() = test {
+        val rig = Rig()
+        rig.online()
+        rig.engine.open(3)
+        rig.store.saveReview("Old", 10, 3, "mac")
+        rig.desktop(events(1..2, 2), "e")
+        until("events") { rig.store.lastSeq("mac", 3) == 2L }
+        val review = ""","review":{"finishedAt":20,"ok":true,"verdict":"pass","issues":0,"summary":"New","round":2}"""
+        val row = task(3, "b", "passed", review)
+        fun push(rev: Int) = rig.desktop("""{"v":1,"type":"overview","rev":$rev,"tasks":[$row]}""", "o$rev")
+        fun requests() = rig.received.count { it.text("type") == "fetch" && it["after"]?.jsonPrimitive?.longOrNull == 2L }
+        push(1)
+        until("new review body requested") { requests() == 1 }
+        push(2)
+        until("o2") { "o2" in rig.acked }
+        assertEquals(1, requests())
+        rig.desktop("""{"v":1,"type":"review","task":3,"finishedAt":20,"output":"New"}""", "r")
+        until("new review") { rig.store.review("mac", 3) == StoredReview(20, "New") }
+        rig.engine.stop()
+    }
+
+    @Test
     fun aWatchedTaskBehindTheOverviewAsksForWhatItMissed() = test {
         val rig = Rig()
         rig.online()
@@ -1073,7 +1095,7 @@ class SyncTest {
             val done = rows.first { it.state == TaskRow.State.Passed }
             engine.open(done.id)
             until("events", 10_000) { store.lastSeq(computer.id, done.id) == done.task.seq }
-            until("review", 10_000) { store.review(computer.id, done.id)?.startsWith("[PASS]") == true }
+            until("review", 10_000) { store.review(computer.id, done.id)?.output?.startsWith("[PASS]") == true }
 
             // 新建一个任务，问它话；电脑离线时排队，上线后送达。
             engine.submit(Command.CreateTask("docs", "Kotlin was here"))

@@ -246,6 +246,14 @@ mod tests {
         println!("found {found:?}");
     }
 
+    #[test]
+    fn builtins_declare_an_install_command() {
+        for (id, _, text, _) in super::BUILTIN {
+            let install = super::Manifest::parse(text).unwrap().install;
+            assert!(!install.default.is_empty(), "{id} has no default install command");
+        }
+    }
+
     /// Built-in plugins in the order they are registered.
     fn builtin() -> Vec<&'static str> {
         super::BUILTIN.iter().map(|b| b.0).collect()

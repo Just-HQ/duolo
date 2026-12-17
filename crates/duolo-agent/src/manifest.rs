@@ -162,29 +162,30 @@ pub struct Install {
 }
 
 impl Install {
-    /// The install command run with one click: on Windows only one written for it (the default is usually shell,
-    /// `curl … | sh`, which PowerShell can't run, or Homebrew, which Windows doesn't have), unless the default works
-    /// everywhere (`npm install -g …`). None when there is none, and the command can only be copied.
+    /// Copy and one-click install must offer the same command on this platform.
     pub fn runnable(&self) -> Option<&str> {
         let command = self.command();
-        let posix_only = command.contains("| sh")
-            || command.contains("| bash")
-            || command.contains("|sh")
-            || command.starts_with("brew ");
-        let shell_only_here = cfg!(windows) && self.windows.is_none() && posix_only;
-        (!command.is_empty() && !shell_only_here).then_some(command)
+        (!command.is_empty()).then_some(command)
     }
 
-    /// 当前系统的安装命令。
     pub fn command(&self) -> &str {
-        let own = if cfg!(target_os = "macos") {
-            &self.macos
-        } else if cfg!(windows) {
-            &self.windows
-        } else {
-            &self.linux
-        };
+        if cfg!(windows) {
+            return self.windows_command();
+        }
+        let own = if cfg!(target_os = "macos") { &self.macos } else { &self.linux };
         own.as_deref().unwrap_or(&self.default)
+    }
+
+    fn windows_command(&self) -> &str {
+        if let Some(command) = &self.windows {
+            return command;
+        }
+        // Universal defaults such as npm work in PowerShell. Homebrew and POSIX installers do not.
+        let mut stages = self.default.split('|').map(|s| s.split_whitespace().next());
+        if stages.next() == Some(Some("brew")) || stages.any(|s| matches!(s, Some("sh" | "bash"))) {
+            return "";
+        }
+        &self.default
     }
 }
 
@@ -783,6 +784,18 @@ mod tests {
     use super::*;
 
     const MINIMAL: &str = "schema = 1\nid = \"aider\"\nname = \"Aider\"\ncommand = \"aider\"\n";
+
+    #[test]
+    fn windows_install_uses_native_or_portable_commands_only() {
+        for command in ["brew tap x && brew install x", "curl url | bash", "curl url|bash -s", "curl url |  sh"] {
+            let mut install = Install { default: command.into(), ..Default::default() };
+            assert_eq!(install.windows_command(), "");
+            install.windows = Some("winget install x".into());
+            assert_eq!(install.windows_command(), "winget install x");
+        }
+        let npm = Install { default: "npm install -g x".into(), ..Default::default() };
+        assert_eq!(npm.windows_command(), npm.default);
+    }
 
     #[test]
     fn minimal_manifest_uses_common_defaults() {

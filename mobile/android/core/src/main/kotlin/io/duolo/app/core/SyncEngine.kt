@@ -179,7 +179,8 @@ class SyncEngine(
     private val warmed = mutableSetOf<Long>()
 
     /** Watched tasks found behind the overview: asked for after the seq they had then, and when ([fetchMissing]). */
-    private val missing = mutableMapOf<Long, Pair<Long, Long>>()
+    private data class Missing(val after: Long, val review: Long?, val at: Long)
+    private val missing = mutableMapOf<Long, Missing>()
 
     /** 在等结果的实时命令（回答、打断）。 */
     private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
@@ -493,19 +494,20 @@ class SyncEngine(
         }
     }
 
-    /** A watched task the overview says has events this phone hasn't: the push of the last ones went missing (dropped as
-     *  too late on the computer, docs/design/realtime-sync.md A5), and nothing after them would show the gap. Asked for
-     *  what follows what is kept, once a while for the same gap: the overview says where a task is, the events are pulled
-     *  (as Orca's phone does). */
+    /** A push can miss the last events. Even when they all arrived, the review body only comes with a fetch.
+     *  Ask once per gap or new review while a reply may be in flight. */
     private fun fetchMissing() {
         val tasks = store.overview(computer.id)?.tasks ?: return
         for (task in watching()) {
-            val seq = tasks.firstOrNull { it.id == task }?.seq ?: continue
+            if (task in opening) continue
+            val row = tasks.firstOrNull { it.id == task } ?: continue
             val last = store.lastSeq(computer.id, task)
-            if (task in opening || last == 0L || seq <= last) continue
+            val review = if (task == focus) row.review?.finishedAt else null
+            val needsBody = review != null && store.reviewTime(computer.id, task) != review
+            if (!needsBody && (last == 0L || row.seq <= last)) continue
             val asked = missing[task]
-            if (asked != null && asked.first == last && now() - asked.second < MISSING_AGAIN_MS) continue
-            missing[task] = last to now()
+            if (asked != null && asked.after == last && asked.review == review && now() - asked.at < MISSING_AGAIN_MS) continue
+            missing[task] = Missing(last, review, now())
             request(PhoneMessage.Fetch(task, last))
         }
     }

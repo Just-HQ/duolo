@@ -1384,11 +1384,13 @@ impl Engine {
         if let Some(focus) = &focus {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
         }
-        // `review_command` in config.toml, else the reviewer's own read-only command, else the agent as it is.
+        // `review_command` in config.toml, else the reviewer's own command, else the agent as it is.
         let (runs, stream, account) = match &self.config.review_command {
             custom if !custom.is_empty() => {
-                let command = Box::new(self.agents.clean(custom.clone().into()));
-                (Reviewer::Command { command, stream: None, may_write: false }, None, None)
+                // The user's own: Duolo can't tell it only reads.
+                let mut command = Box::new(self.agents.clean(custom.clone().into()));
+                crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
+                (Reviewer::Command { command, stream: None, may_write: true }, None, None)
             }
             _ => {
                 let account = account.unwrap_or_else(|| self.chosen_account(&reviewer));

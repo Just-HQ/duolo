@@ -616,15 +616,16 @@ impl Plugin {
         }
     }
 
-    /// Its review command can only be asked not to change anything (`[review] may_write`): not one of the user's own.
+    /// Its review command can only be asked not to change anything (`[review] may_write`), or is one of the user's own,
+    /// which Duolo can't tell reads only.
     pub fn review_may_write(&self) -> bool {
-        self.review_command.is_none() && self.manifest.review.as_ref().is_some_and(|s| s.may_write)
+        self.review_command.is_some() || self.manifest.review.as_ref().is_some_and(|s| s.may_write)
     }
 
     /// It can review: with its review command, or in a terminal (`duolo_engine`'s `reviewer`), which a chat-only one
-    /// doesn't have.
+    /// doesn't have. Not the built-in shell, which would run the prompt as commands.
     pub fn reviews(&self) -> bool {
-        self.review().is_some() || !self.chat_only()
+        self.review().is_some() || !(self.chat_only() || self.kind().is_shell())
     }
 
     /// It reviews with a read-only command; otherwise it is told not to change anything and checked afterwards.
@@ -1319,6 +1320,8 @@ disable = ["--disable", "{feature}"]
         });
         assert!(custom.manifest.start.resume_args.is_empty(), "写成空的就是空的");
         assert_eq!(custom.review().unwrap(), OneShot::from(vec!["my-review".to_string()]));
+        assert!(custom.review_may_write(), "the user's own command may do anything");
+        assert!(!Plugin::new(Manifest::shell(), None).reviews(), "the shell would run the prompt");
     }
 
     #[test]

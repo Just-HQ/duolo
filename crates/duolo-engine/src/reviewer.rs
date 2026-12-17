@@ -87,7 +87,6 @@ pub(crate) struct Live {
     /// It has the prompt: given when it started, or pasted and sent.
     prompted: bool,
     quiet: Option<Instant>,
-    file: PathBuf,
     /// The file's last line, so that one already in the code under review is no conclusion.
     end: String,
 }
@@ -155,7 +154,6 @@ impl Interactive {
             asking: None,
             prompted,
             quiet: None,
-            file,
             end,
         })
     }
@@ -167,17 +165,17 @@ impl Interactive {
 }
 
 impl Live {
-    /// Looks at how far it is.
-    pub(crate) fn step(&mut self) -> Step {
-        let Self { session, screen, paste, pasted, asking, prompted, quiet, file, end } = self;
-        let written = std::fs::read_to_string(&*file).unwrap_or_default();
+    /// Looks at how far it is, with what it has written to its conclusion so far ([`read_conclusion`]).
+    pub(crate) fn step(&mut self, written: &str) -> Step {
+        let Self { session, screen, paste, pasted, asking, prompted, quiet, end } = self;
         if let Some(conclusion) = written.trim_end().strip_suffix(end.as_str()) {
             return Step::Done(conclusion.trim().to_string());
         }
         let state = session.state();
-        if let AgentState::Exited(_) = state {
-            // Done without the last line; or it never got to the conclusion, and its screen may say why.
-            if !written.trim().is_empty() {
+        if let AgentState::Exited(exit) = state {
+            // Done without the last line; or it never got to the conclusion (or failed partway, with part of it), and
+            // its screen may say why.
+            if exit.success && !written.trim().is_empty() {
                 return Step::Done(written.trim().to_string());
             }
             return Step::Failed(last_lines(&session.tail(40)));
@@ -195,6 +193,12 @@ impl Live {
             let text = paste.take().unwrap_or_default();
             if session.paste(&text).is_ok() {
                 *pasted = Some(Instant::now());
+            }
+        } else if !session.written() {
+            // Counted from when the paste reached the terminal, as for `Engine::submit`: an Enter right behind a big
+            // one would arrive as part of it.
+            if let Some(at) = pasted {
+                *at = Instant::now();
             }
         } else if pasted.take_if(|at| at.elapsed() >= ENTER_DELAY).is_some() {
             *prompted = session.write(b"\r").is_ok();
@@ -218,6 +222,24 @@ impl Live {
     pub(crate) fn stop(&mut self) {
         self.session.stop();
     }
+}
+
+/// At most this much of the conclusion is read.
+const CONCLUSION_LIMIT: u64 = 1 << 20;
+
+/// What the reviewer has written to its conclusion in `copy` so far. Only a plain file, and only so much of it: the
+/// reviewer may have put a link out of the copy there, or a pipe that would never end (read without the lock that
+/// cancelling takes, so that one could only hold up the review's own thread).
+pub(crate) fn read_conclusion(copy: &Path) -> String {
+    use std::io::Read;
+    let file = copy.join(CONCLUSION_FILE);
+    let file = file.as_path();
+    if !std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) {
+        return String::new();
+    }
+    let mut bytes = Vec::new();
+    let _ = std::fs::File::open(file).map(|f| f.take(CONCLUSION_LIMIT).read_to_end(&mut bytes));
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn last_lines(screen: &str) -> String {

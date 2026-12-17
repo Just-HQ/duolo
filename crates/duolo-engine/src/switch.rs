@@ -476,10 +476,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         std::fs::create_dir(&home).unwrap();
-        // Listed first, one that may write: it reviews in a terminal. Then one with a read-only review command.
-        let config =
-            "[agents.a-writer]\ncommand = \"sh\"\n[agents.b-reader]\ncommand = \"sh\"\nreview_command = [\"sh\"]\n";
-        std::fs::write(home.join("config.toml"), config).unwrap();
+        // Listed first, one that may write: it reviews in a terminal. Then one with a read-only `[review]` (one of the
+        // user's own `review_command` isn't taken to be).
+        for (id, review) in [("a-writer", ""), ("b-reader", "[review]\nargs = [\"-c\"]\n")] {
+            let plugin = home.join("agents").join(id);
+            std::fs::create_dir_all(&plugin).unwrap();
+            let manifest = format!("schema = 1\nid = \"{id}\"\nname = \"{id}\"\ncommand = \"sh\"\n{review}");
+            std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        }
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
         let original = AgentKind("claude".into());
         engine.set_default_reviewer(original.clone()).unwrap();

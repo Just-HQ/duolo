@@ -328,9 +328,10 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str, since: Option<&str>) -> Res
 /// At most this many of the files a reviewer changed are named.
 const CHANGED_SHOWN: usize = 10;
 
-/// Each file in the copy, by its path there: its size and when it was written. Not followed: a link may lead out of
-/// the copy. Left out: `.git` and what Duolo writes for the reviewer.
-type Files = BTreeMap<String, (u64, Option<std::time::SystemTime>)>;
+/// Each file in the copy, by its path there: its size, when it was written, what it is (a file or a link) and its
+/// permissions (a script made runnable changes neither of the others). Not followed: a link may lead out of the copy.
+/// Left out: `.git` and what Duolo writes for the reviewer.
+type Files = BTreeMap<String, (u64, Option<std::time::SystemTime>, std::fs::FileType, std::fs::Permissions)>;
 
 fn files_in(copy: &Path) -> Files {
     let mut files = Files::new();
@@ -348,7 +349,8 @@ fn files_in(copy: &Path) -> Files {
                 folders.push(path);
             } else {
                 let relative = path.strip_prefix(copy).unwrap_or(&path);
-                files.insert(relative.to_string_lossy().replace('\\', "/"), (meta.len(), meta.modified().ok()));
+                let file = (meta.len(), meta.modified().ok(), meta.file_type(), meta.permissions());
+                files.insert(relative.to_string_lossy().replace('\\', "/"), file);
             }
         }
     }
@@ -403,12 +405,13 @@ fn run_interactive(
     }
     let started = Instant::now();
     loop {
+        let written = crate::reviewer::read_conclusion(copy);
         let mut slot = lock();
         // Cancelled.
         let Some(Running::Interactive(live)) = slot.as_mut() else {
             return Err(Failed::said(t("review.didNotFinish")));
         };
-        let outcome = match live.step() {
+        let outcome = match live.step(&written) {
             Step::Working if started.elapsed() > TIMEOUT => Err(Failed::said(t("review.didNotFinish"))),
             Step::Working => {
                 drop(slot);
@@ -663,8 +666,8 @@ pub(crate) fn remove_leftovers(dir: &Path) {
 mod tests {
     use super::*;
 
-    /// Added, changed, removed and renamed files count, also in a dot folder that came with the code; not what an
-    /// agent keeps in one it created, nor `.git` or what Duolo writes.
+    /// Added, changed, removed and renamed files count, also in a dot folder that came with the code, and permissions
+    /// changed alone; not what an agent keeps in one it created, nor `.git` or what Duolo writes.
     #[test]
     fn what_a_reviewer_changed_in_its_copy() {
         let dir = tempfile::tempdir().unwrap();
@@ -679,12 +682,33 @@ mod tests {
         std::fs::rename(copy.join("src/c.rs"), copy.join("src/e.rs")).unwrap();
         std::fs::write(copy.join("new.rs"), "").unwrap();
         std::fs::write(copy.join(".github/ci.yml"), "changed").unwrap();
+        let mut permissions = std::fs::metadata(copy.join("src/d.rs")).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(copy.join("src/d.rs"), permissions).unwrap();
         std::fs::create_dir(copy.join(".aider")).unwrap();
         std::fs::write(copy.join(".aider/history"), "").unwrap();
         std::fs::write(copy.join(".git/config"), "changed").unwrap();
         std::fs::write(copy.join(CONCLUSION_FILE), "[PASS]").unwrap();
         let changed = changed_in_copy(copy, &before);
-        assert_eq!(changed, [".github/ci.yml", "new.rs", "src/a.rs", "src/b.rs", "src/c.rs", "src/e.rs"]);
+        assert_eq!(changed, [".github/ci.yml", "new.rs", "src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.rs"]);
+    }
+
+    /// A conclusion that is a link out of the copy, or a pipe nothing writes to, is no conclusion and doesn't hang.
+    #[cfg(unix)]
+    #[test]
+    fn a_conclusion_is_only_a_plain_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path();
+        std::fs::write(copy.join("secret"), "key").unwrap();
+        std::os::unix::fs::symlink(copy.join("secret"), copy.join(CONCLUSION_FILE)).unwrap();
+        assert_eq!(crate::reviewer::read_conclusion(copy), "");
+        std::fs::remove_file(copy.join(CONCLUSION_FILE)).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(copy.join(CONCLUSION_FILE)).status().unwrap();
+        assert!(made.success());
+        assert_eq!(crate::reviewer::read_conclusion(copy), "");
+        std::fs::remove_file(copy.join(CONCLUSION_FILE)).unwrap();
+        std::fs::write(copy.join(CONCLUSION_FILE), "[PASS] fine").unwrap();
+        assert_eq!(crate::reviewer::read_conclusion(copy), "[PASS] fine");
     }
 
     #[test]

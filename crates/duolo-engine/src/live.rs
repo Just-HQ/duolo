@@ -2397,6 +2397,63 @@ mod tests {
         engine.shutdown();
     }
 
+    /// One that failed partway, with part of its conclusion written and no last line, failed: half a review is none.
+    #[test]
+    fn a_hidden_reviewer_that_fails_after_writing_part_fails() {
+        let (_dir, mut engine, task) = scribe("printf '[PASS] Fine\\n' > DUOLO_CONCLUSION.md; exit 1");
+        let review = reviewed(&mut engine, task);
+        assert!(!review.ok, "{}", review.output);
+        engine.shutdown();
+    }
+
+    /// One that reads its input slowly gets Enter once the whole prompt has reached it, not along with the end of it,
+    /// where it would be part of the paste: as for `Engine::submit` (`a_delayed_enter_waits_for_a_slow_paste`), with
+    /// a prompt too big for the terminal to hold.
+    #[cfg(unix)]
+    #[test]
+    fn a_hidden_reviewer_that_reads_slowly_gets_its_enter_on_its_own() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let agent = dir.path().join("slow.pl");
+        // Enter read along with text is a new line ("|"); on its own, it sends what was typed: the prompt, from which
+        // it takes the conclusion's last line.
+        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> "; my $buf = "";
+            while (sysread(STDIN, my $chunk, 4096)) {
+              select(undef, undef, undef, 0.01);
+              my $typed = 0;
+              for my $c (split //, $chunk) {
+                if ($c eq "\r") { if ($typed) { $buf .= "|"; next }
+                  if ($buf !~ /\|/ && $buf =~ /(\[END OF REVIEW [0-9a-f]+\])/) {
+                    open(my $f, ">", "DUOLO_CONCLUSION.md"); print $f "[PASS] Fine\n$1\n"; close $f }
+                  print "\r\nSENT\r\n> "; $buf = ""; next }
+                $typed = 1; $buf .= $c;
+              }
+              print "\r\e[K> " . length($buf);
+            }"#;
+        std::fs::write(&agent, script).unwrap();
+        let plugin = dir.path().join("home/agents/slow");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"slow\"\nname = \"Slow\"\ncommand = \"perl\"\n\
+             [start]\nargs = [{agent:?}]\nprompt = \"paste\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\n"
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let task = engine.create_task(&project, "Export orders").unwrap();
+        engine.set_reviewer(task, duolo_core::AgentKind("slow".into())).unwrap();
+        engine.start_review_with(task, None, Some("x".repeat(200_000))).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while engine.poll_reviews().is_empty() {
+            assert!(Instant::now() < deadline, "the review did not finish");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let review = engine.state().task(task).unwrap().review.clone().unwrap();
+        assert!(review.ok, "{}", review.output);
+        assert_eq!(review.verdict(), duolo_core::Verdict::Pass, "{}", review.output);
+        engine.shutdown();
+    }
+
     /// Reviewing in the terminal needs a read-only way to start. The agent becomes the task's reviewer only when its
     /// background review is read-only too (`reader`'s `[review]`): `toy` would review in a hidden terminal there.
     #[test]

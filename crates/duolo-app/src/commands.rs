@@ -54,14 +54,13 @@ pub async fn environment(state: State<'_, AppState>) -> Res<Vec<CheckView>> {
         (engine.config().clone(), engine.available_agents())
     };
     config.voice = voice_config(&state);
-    let checks =
-        tauri::async_runtime::spawn_blocking(move || {
-            // Finds what was installed since (the registry's PATH on Windows; quick).
-            duolo_host::agent_path::refresh_quick();
-            check_environment(&config, &agents)
-        })
-        .await
-        .or_internal()?;
+    let checks = tauri::async_runtime::spawn_blocking(move || {
+        // Finds what was installed since (the registry's PATH on Windows; quick).
+        duolo_host::agent_path::refresh_quick();
+        check_environment(&config, &agents)
+    })
+    .await
+    .or_internal()?;
     Ok(checks.into_iter().map(Into::into).collect())
 }
 

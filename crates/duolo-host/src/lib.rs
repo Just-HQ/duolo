@@ -5,6 +5,7 @@
 //! docs/design/wsl-host.md) runs the same commands in `duolo serve`. Nothing here depends on Tauri.
 
 pub mod accounts;
+pub mod agent_path;
 pub mod bot_tools;
 pub mod client;
 pub mod commands;
@@ -17,7 +18,6 @@ mod pace;
 pub mod perf;
 pub mod phone;
 pub mod phone_theme;
-pub mod agent_path;
 pub mod plugins;
 pub mod quota_events;
 pub mod quota_wait;
@@ -31,10 +31,10 @@ mod state;
 pub mod tokens;
 pub mod tools;
 pub mod view;
-pub mod wsl;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win_registry;
+pub mod wsl;
 
 pub use error::{Error, Res};
 pub use state::HostState;

@@ -81,7 +81,8 @@ mod unix {
             "bash" => {
                 // Terminals on macOS start login shells (`.bash_profile`, else `.profile`); on Linux interactive ones.
                 let login = existing(".bash_profile").or_else(|| existing(".profile"));
-                let login = login.unwrap_or_else(|| home.join(if cfg!(target_os = "macos") { ".bash_profile" } else { ".profile" }));
+                let login = login
+                    .unwrap_or_else(|| home.join(if cfg!(target_os = "macos") { ".bash_profile" } else { ".profile" }));
                 vec![(home.join(".bashrc"), export.clone()), (login, export)]
             }
             "fish" => vec![(home.join(".config/fish/conf.d/duolo.fish"), format!("set -gx PATH \"{quoted}\" $PATH"))],
@@ -132,11 +133,8 @@ mod windows {
     fn install_dirs() -> Vec<PathBuf> {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
         let home = duolo_core::process::home_dir();
-        let mut dirs = vec![
-            home.join(".local").join("bin"),
-            home.join("scoop").join("shims"),
-            home.join(".bun").join("bin"),
-        ];
+        let mut dirs =
+            vec![home.join(".local").join("bin"), home.join("scoop").join("shims"), home.join(".bun").join("bin")];
         if let Some(roaming) = var("APPDATA") {
             dirs.push(roaming.join("npm"));
         }
@@ -153,14 +151,17 @@ mod windows {
     }
 
     pub(super) fn add(dir: &Path) -> io::Result<bool> {
-        let key = Key::open_writable(HKEY_CURRENT_USER, USER).ok_or_else(|| io::Error::other("cannot open Environment"))?;
+        let key =
+            Key::open_writable(HKEY_CURRENT_USER, USER).ok_or_else(|| io::Error::other("cannot open Environment"))?;
         let current = key.string_raw("Path").unwrap_or_default();
         let text = dir.display().to_string();
-        if current.split(';').any(|d| d.trim().trim_end_matches('\\').eq_ignore_ascii_case(text.trim_end_matches('\\'))) {
+        if current.split(';').any(|d| d.trim().trim_end_matches('\\').eq_ignore_ascii_case(text.trim_end_matches('\\')))
+        {
             return Ok(false);
         }
-        let current = current.trim_end_matches(';');
-        let path = if current.is_empty() { text } else { format!("{current};{text}") };
+        // First: an older copy the user installed elsewhere doesn't hide the one Duolo just installed.
+        let current = current.trim_start_matches(';');
+        let path = if current.is_empty() { text } else { format!("{text};{current}") };
         if !key.set_expandable("Path", &path) {
             return Err(io::Error::other("cannot write Path"));
         }
@@ -195,6 +196,29 @@ mod windows {
 mod tests {
     use super::unix::{add, profiles};
     use super::*;
+
+    /// The whole way, over the network: Duolo's Node for agents, npm installing a package with it into Duolo's
+    /// folder, and the command Duolo writes running it.
+    #[test]
+    #[ignore = "downloads Node.js and an npm package"]
+    fn installs_an_npm_package_with_its_own_node() {
+        use duolo_plugin_host::node;
+        let runtime = tempfile::tempdir().unwrap();
+        let dist = node::Dist::for_agents().unwrap();
+        let found = node::install(runtime.path(), &dist, &dist.url(), &node::HttpFetch, &mut |_, _| {}).unwrap();
+        let managed = Managed::in_runtime(runtime.path(), found);
+        let install = duolo_engine::install::npm_install("npm install -g cowsay@1.6.0").unwrap();
+        let (program, args, env) = managed.npm_command(&install, None);
+        let status = std::process::Command::new(program).args(args).envs(env).status().unwrap();
+        assert!(status.success());
+        assert!(managed.write_commands().unwrap().contains(&"cowsay".to_string()));
+        let out = std::process::Command::new(managed.bin.join("cowsay"))
+            .arg("moo")
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("moo"), "runs without any node on the PATH");
+    }
 
     #[test]
     fn adds_the_folder_to_the_users_shell_once() {

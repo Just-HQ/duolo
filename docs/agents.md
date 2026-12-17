@@ -26,6 +26,13 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 连着远程主机时，添加、移除、ACP Registry 都可以对那台主机做（主机命令 `agent_plugins`、`add_agent`、`remove_agent`、
 `acp_registry`、`add_acp_agent`，写进主机的 `~/.duolo/agents`、下载主机那个系统的版本）。远程项目新建任务、换 Agent 时，
 列的是那台主机上的 Agent 和它在主机上的检查结果（`agent_checks`）；一键安装和登录只在本机做，主机上的只给出命令。
+
+**One-click install** reads only the plugin's `[install]` (docs/design/agent-auto-setup.md): when the command is just
+`npm install -g <packages>`, Duolo asks npm for the packages' `engines.node` before running it, and installs with its own
+Node (`duolo_plugin_host::node::AGENTS_VERSION`, into `~/.duolo/runtime/npm`, commands in `~/.duolo/runtime/bin`, which
+goes on the user's PATH) when the user's Node is missing or too old, or npm's global folder can't be written; npm tries
+`registry.npmmirror.com` when its registry can't be reached. So a plugin never writes the Node it needs: npm says. A
+plugin that has a PowerShell installer writes `windows = …`; one with only `| bash` can only be copied on Windows.
 还可以填一条 **ACP 命令**（`[chat]`，聊天模式用）；只填 ACP 命令、不填终端命令的是"只有聊天模式"的 Agent（`[chat].only`）。
 两种都填的，Duolo 不知道它两边的会话：聊天模式里开始过的对话不切回终端（`UserError::TerminalCannotContinue`，终端会从头开始、重发需求），
 终端里开始过的也不切到聊天模式（写上 `[chat].continues_terminal = false`，在关掉终端之前就说明原因）。

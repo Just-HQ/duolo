@@ -14,7 +14,7 @@ use duolo_core::{process, t, tf, AgentKind, UserError};
 use duolo_engine::install::{self, Cause, Managed, NodeNeed, NPM_MIRROR};
 use duolo_engine::{
     helpers, npm_install_of, start_fix, start_login_command, start_setup, Account, AccountSource, InstallWith,
-    Registry, Session, SetupStep, Size,
+    OutputSink, Registry, Session, SetupStep, Size,
 };
 use duolo_host::agent_path;
 use duolo_plugin_host::node;
@@ -88,7 +88,7 @@ struct Output {
 }
 
 impl Output {
-    fn sink(&self) -> Box<dyn FnMut(&[u8]) + Send> {
+    fn sink(&self) -> OutputSink {
         let this = self.clone();
         Box::new(move |bytes: &[u8]| this.write(bytes))
     }
@@ -191,9 +191,17 @@ pub fn setup_start(
             (SetupStep::Install | SetupStep::Update, ..) => run.install(&kind, step, account.as_ref(), &failed),
             _ => {
                 let agents = run.agents();
-                start_setup(&agents, &kind, step, account.as_ref(), run.size, run.output.sink(), &InstallWith::default())
-                    .map_err(|e| e.to_string())
-                    .and_then(|session| run.wait(session).ok_or_default())
+                start_setup(
+                    &agents,
+                    &kind,
+                    step,
+                    account.as_ref(),
+                    run.size,
+                    run.output.sink(),
+                    &InstallWith::default(),
+                )
+                .map_err(|e| e.to_string())
+                .and_then(|session| run.wait(session).ok_or_default())
             }
         };
         let mut outcome = match outcome {
@@ -208,7 +216,8 @@ pub fn setup_start(
         if !run.current() {
             return;
         }
-        if !outcome.success && matches!(step, SetupStep::Install | SetupStep::Update) {
+        // Who else could install it, should it still be missing (the UI checks).
+        if matches!(step, SetupStep::Install | SetupStep::Update | SetupStep::Fix) {
             let engine = run.app.state::<AppState>();
             let (agents, writer) = {
                 let engine = engine.engine();
@@ -297,7 +306,10 @@ impl Run {
             // Installed by Duolo before: updated the same way, never by the user's npm.
             let ours = process::find(plugin.command()).is_some_and(|p| p.starts_with(agent_path::managed_bin(&paths)));
             if ours {
-                with.managed = Some(self.managed(&paths)?);
+                with.managed = Some(match self.managed(&paths) {
+                    Ok(managed) => managed,
+                    Err(err) => return Ok(self.download_failed(&err)),
+                });
             } else if step == SetupStep::Install {
                 self.output.say(&t("setup.checkingNode"));
                 let ranges = install::node_ranges(&npm.packages);
@@ -310,7 +322,10 @@ impl Run {
                             }
                             _ => t("setup.nodeMissingUsingOwn"),
                         });
-                        with.managed = Some(self.managed(&paths)?);
+                        with.managed = Some(match self.managed(&paths) {
+                            Ok(managed) => managed,
+                            Err(err) => return Ok(self.download_failed(&err)),
+                        });
                     }
                     NodeNeed::TooOld { need, .. } | NodeNeed::Missing { need } => {
                         *lock(failed) = Some((kind.0.clone(), self.output.text()));
@@ -342,7 +357,10 @@ impl Run {
                         Some(Cause::Permission) => "setup.permissionUsingOwn",
                         _ => "setup.nodeMissingUsingOwn",
                     }));
-                    with.managed = Some(self.managed(&paths)?);
+                    with.managed = Some(match self.managed(&paths) {
+                        Ok(managed) => managed,
+                        Err(err) => return Ok(self.download_failed(&err)),
+                    });
                     tried_own = true;
                 }
                 (Some(Cause::Network), Some(_)) if !tried_mirror => {
@@ -362,6 +380,11 @@ impl Run {
                 (None, _) => return Ok(outcome),
             }
         }
+    }
+
+    fn download_failed(&self, err: &str) -> Outcome {
+        self.output.say(err);
+        Outcome::failed("nodeDownload", None)
     }
 
     /// Duolo's own Node for agents, downloaded the first time; where it installs with it.
@@ -401,7 +424,9 @@ impl Run {
         if let Some(managed) = &with.managed {
             match managed.write_commands() {
                 Ok(_) => match agent_path::add_to_user_path(&managed.bin) {
-                    Ok(true) => self.output.say(&tf("setup.addedToPath", &[("dir", &managed.bin.display().to_string())])),
+                    Ok(true) => {
+                        self.output.say(&tf("setup.addedToPath", &[("dir", &managed.bin.display().to_string())]))
+                    }
                     Ok(false) => {}
                     Err(err) => self.output.say(&tf(
                         "setup.addToPathFailed",
@@ -435,7 +460,8 @@ fn fix_prompt(agents: &Registry, kind: &AgentKind, failed: &Mutex<Option<(String
     let plugin = agents.get(kind).ok();
     let name = plugin.as_ref().map_or_else(|| kind.0.clone(), |p| p.name().to_string());
     let command = plugin.as_ref().map_or_else(|| kind.0.clone(), |p| p.command().to_string());
-    let install = plugin.as_ref().map(|p| p.install().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| "-".into());
+    let install =
+        plugin.as_ref().map(|p| p.install().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| "-".into());
     let output = lock(failed).as_ref().filter(|(agent, _)| *agent == kind.0).map(|(_, o)| o.clone());
     let system = format!("{} {} ({})", platform_name(), std::env::consts::ARCH, std::env::consts::OS);
     let node = install::user_node().unwrap_or_else(|| "-".into());

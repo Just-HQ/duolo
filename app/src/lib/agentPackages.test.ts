@@ -39,3 +39,13 @@ it("updates open agent pickers on package changes while keeping historical label
   state.changed();
   await vi.waitFor(() => expect(choices()).toEqual(["bundled", "local"]));
 });
+
+it("starts with the agent whose desktop app is installed when none is", async () => {
+  await Promise.all([loadBundledPlugins(), loadPlugins()]);
+  const checks = [
+    { agent: "bundled", kind: "agent", ok: false, app: "" },
+    { agent: "local", kind: "agent", ok: false, app: "Local Desktop" },
+  ] as Check[];
+  expect(defaultChoice(checks, { writer: "bundled" }).writer).toBe("local");
+  expect(defaultChoice([{ ...checks[0], ok: true }, checks[1]], { writer: "bundled" }).writer).toBe("bundled");
+});

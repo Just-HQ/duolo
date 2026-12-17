@@ -1,6 +1,16 @@
 # 让 Agent 自己装好、用起来：先自己修，再让本机的 AI 修，最后才让用户用 AI 修（方案）
 
-状态（2026-12-17）：讨论稿，还没开始写代码。基于 origin/main `3da3e7b8`。
+状态（2026-12-17）：已实现（P0、P1、P2），基于 origin/main `3da3e7b8`。和讨论稿不同的地方：
+- 用户定了：Duolo 自己装的 Agent 要在用户自己的终端里也能用。所以 `~/.duolo/runtime/bin` 会加进用户的 PATH：
+  macOS、Linux 上写进 shell 的配置文件（zsh 的 `.zshrc`，bash 的 `.bashrc` 和 `.bash_profile`/`.profile`，fish 的
+  `conf.d/duolo.fish`，其他 shell 写 `.profile`；带一行说明，已经有了就不再写），Windows 上写进用户的 `Path`（注册表，
+  并通知正在运行的程序）。不再是"不写用户的 shell 配置"。
+- 第二级没有新建任务：任务要放在项目里，装 Agent 不属于任何项目。改为在同一个安装窗口的终端里启动帮忙的 Agent，
+  用户一样能看到每一步并回答它的问题。只选启动时就能带上第一句话的 Agent（不用等画面准备好再粘贴）。
+- 安装命令本来就用 `-ExecutionPolicy Bypass` 运行，PowerShell 执行策略那条规则不需要。
+- 客户端里自带的 CLI（1.1 的最后一条）没有做：按讨论稿，默认不做。
+- Windows 上客户端的路径（`{LOCALAPPDATA}/Programs/<名字>/<名字>.exe`，Electron 应用的默认安装位置）还没在真机上逐个核实；
+  写错了只是少一条提示。
 
 ## 为什么做
 

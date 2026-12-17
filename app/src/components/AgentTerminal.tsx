@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type Task } from "../lib/api";
 import { isLive } from "../lib/format";
+import { onSetupReady, requestSetup } from "../lib/setup";
 import { requestShell } from "../lib/shellPanel";
 import { onTerminalFontSizeChange } from "../lib/terminalFont";
 import * as terminals from "../lib/terminals";
@@ -25,6 +26,8 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
   const [failure, setFailure] = useState<string | null>(null);
   // It failed to start because the user removed this agent (Settings): starting it again won't help.
   const [gone, setGone] = useState(false);
+  // Its command isn't on this computer: offer to install it (then it starts by itself).
+  const [missing, setMissing] = useState(false);
   const live = isLive(agent.status);
   const ended = agent.status === "exited" || agent.status === "failed";
   // Quit right after starting: it most likely could not start, and what it printed may be lost (macOS).
@@ -84,11 +87,18 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
       terminals.terminalFor(ref)?.term.focus();
     } catch (err) {
       setGone(errorCode(err) === "unknownAgent");
+      setMissing(errorCode(err) === "commandNotFound" && task.host == null);
       setFailure(errorMessage(t, err));
     } finally {
       setStarting(false);
     }
   }, [task.id, agent.id, t]);
+
+  // Installed from here: start it.
+  useEffect(
+    () => onSetupReady((kind) => missing && kind === agent.kind && void start()),
+    [missing, agent.kind, start],
+  );
 
   // Clear the previous error if the agent was started elsewhere.
   useEffect(() => {
@@ -121,9 +131,16 @@ export function AgentTerminal({ task, agent, onHandoff, onError }: {
               </button>
             )
           ) : (
-            <button className="btn primary" onClick={() => void start()}>
-              {t("task.retryStart")}
-            </button>
+            <>
+              {missing && (
+                <button className="btn primary" onClick={() => requestSetup(agent.kind)}>
+                  {t("task.installAgent", { agent: agent.name })}
+                </button>
+              )}
+              <button className={missing ? "btn" : "btn primary"} onClick={() => void start()}>
+                {t("task.retryStart")}
+              </button>
+            </>
           )}
         </div>
       )}

@@ -75,7 +75,9 @@ export function defaultChoice(env: Check[] | null, configured: { writer: string 
   const installed = options.filter((a) => a.installed).map((a) => a.id);
   const usable = (id: string | undefined) => !!id && agentEnabled(id) && (env === null || installed.includes(id));
   const last = loadLast();
-  const writer = [last?.writer, configured?.writer, installed[0], options[0]?.id].find(usable) ?? options[0]?.id ?? "";
+  // None installed: the one whose desktop app is (the user has its account), to install first.
+  const fallback = options.find((a) => a.app && !a.tooOld && agentEnabled(a.id)) ?? options[0];
+  const writer = [last?.writer, configured?.writer, installed[0]].find(usable) ?? fallback?.id ?? "";
   return { writer };
 }
 

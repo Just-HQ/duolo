@@ -65,7 +65,8 @@ pub fn node_ranges(packages: &[String]) -> Vec<(String, String)> {
 
 fn engines_node(package: &str) -> Option<String> {
     let (name, tag) = name_and_tag(package);
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).user_agent("duolo").build().into();
+    let agent: ureq::Agent =
+        ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).user_agent("duolo").build().into();
     [NPM_REGISTRY, NPM_MIRROR].iter().find_map(|registry| {
         let mut response = agent.get(&format!("{registry}/{name}/{tag}")).call().ok()?;
         let manifest: serde_json::Value = response.body_mut().read_json().ok()?;
@@ -78,8 +79,13 @@ fn engines_node(package: &str) -> Option<String> {
 pub enum NodeNeed {
     Met,
     /// No `node` (or `npm`) found.
-    Missing { need: String },
-    TooOld { have: String, need: String },
+    Missing {
+        need: String,
+    },
+    TooOld {
+        have: String,
+        need: String,
+    },
 }
 
 /// The ranges joined as one, to show the user (`^24.22.3 || >=26.13.1`); the strictest first.
@@ -248,7 +254,11 @@ impl Managed {
 
     /// The program, arguments and environment that install `install` with this Node into [`Managed::prefix`],
     /// from `registry` when given. Its Node comes first on the PATH, so the packages' install scripts use it too.
-    pub fn npm_command(&self, install: &NpmInstall, registry: Option<&str>) -> (String, Vec<String>, Vec<(String, String)>) {
+    pub fn npm_command(
+        &self,
+        install: &NpmInstall,
+        registry: Option<&str>,
+    ) -> (String, Vec<String>, Vec<(String, String)>) {
         let mut args = vec![self.npm_cli().unwrap_or_default().display().to_string(), "install".into(), "-g".into()];
         args.extend(["--prefix".into(), self.prefix.display().to_string()]);
         args.extend(install.options.iter().cloned());
@@ -303,7 +313,8 @@ impl Managed {
         for entry in std::fs::read_dir(&self.bin)?.flatten() {
             let path = entry.path();
             let text = std::fs::read_to_string(&path).unwrap_or_default();
-            let mark = |l: &str| l.strip_prefix(TARGET_MARK).or_else(|| l.strip_prefix(TARGET_MARK_CMD)).map(str::to_string);
+            let mark =
+                |l: &str| l.strip_prefix(TARGET_MARK).or_else(|| l.strip_prefix(TARGET_MARK_CMD)).map(str::to_string);
             let Some(target) = text.lines().find_map(mark) else { continue };
             if !Path::new(target.trim()).exists() {
                 std::fs::remove_file(&path)?;
@@ -389,13 +400,26 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "asks npm's registry"]
+    fn asks_npm_which_node_packages_need() {
+        let dsh = npm_install("npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui").unwrap();
+        let ranges = node_ranges(&dsh.packages);
+        assert_eq!(ranges.len(), 2, "{ranges:?}");
+        assert!(matches!(node_need(Some("22.12.0"), &ranges), NodeNeed::TooOld { .. }));
+        assert!(meets("24.24.0", &ranges), "{ranges:?}");
+    }
+
+    #[test]
     fn compares_the_users_node_with_what_packages_need() {
         let ranges = vec![
             ("@deepseek-ai/dsh".to_string(), "^24.22.3 || >=26.13.1".to_string()),
             ("@deepseek-harness-tui/dsh-tui".to_string(), "^22.19 || >=24".to_string()),
         ];
         let need = "^24.22.3 || >=26.13.1, ^22.19 || >=24".to_string();
-        assert_eq!(node_need(Some("22.12.0"), &ranges), NodeNeed::TooOld { have: "22.12.0".into(), need: need.clone() });
+        assert_eq!(
+            node_need(Some("22.12.0"), &ranges),
+            NodeNeed::TooOld { have: "22.12.0".into(), need: need.clone() }
+        );
         assert_eq!(node_need(None, &ranges), NodeNeed::Missing { need });
         assert_eq!(node_need(Some("24.24.0"), &ranges), NodeNeed::Met);
         assert_eq!(node_need(Some("1.0.0"), &[]), NodeNeed::Met, "no package says");
@@ -434,10 +458,41 @@ mod tests {
         let prefix = managed.prefix.display().to_string();
         assert_eq!(
             args[1..],
-            ["install", "-g", "--prefix", &prefix, "--allow-scripts=koffi", &format!("--registry={NPM_MIRROR}"), "@deepseek-ai/dsh"]
+            [
+                "install",
+                "-g",
+                "--prefix",
+                &prefix,
+                "--allow-scripts=koffi",
+                &format!("--registry={NPM_MIRROR}"),
+                "@deepseek-ai/dsh"
+            ]
         );
         let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
         assert!(std::env::split_paths(path).next() == node.parent().map(Path::to_path_buf), "its Node first");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn commands_run_with_its_own_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let node_dir = dir.path().join("node");
+        std::fs::create_dir_all(&node_dir).unwrap();
+        std::fs::write(node_dir.join("node.exe"), "").unwrap();
+        let managed = Managed::in_runtime(dir.path(), node_dir.join("node.exe"));
+        let package = managed.prefix.join("node_modules").join("tool");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("cli.js"), "#!/usr/bin/env node\n").unwrap();
+        // As npm's cmd-shim writes it.
+        let shim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
+                    CALL :find_dp0\r\n\"%_prog%\"  \"%dp0%\\node_modules\\tool\\cli.js\" %*\r\n";
+        std::fs::write(managed.npm_bin().join("tool.cmd"), shim.replace("_prog", "node")).unwrap();
+        assert_eq!(managed.write_commands().unwrap(), ["tool"]);
+        let ours = managed.bin.join("tool.cmd");
+        let (node, script) = process::npm_shim(&ours).expect("Duolo starts node itself");
+        assert_eq!(node, managed.node);
+        assert_eq!(std::fs::canonicalize(script).unwrap(), std::fs::canonicalize(package.join("cli.js")).unwrap());
+        assert!(managed.bin.join("tool").is_file(), "and the sh script for Git Bash");
     }
 
     #[cfg(unix)]

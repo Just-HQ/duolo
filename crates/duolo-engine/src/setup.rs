@@ -191,17 +191,15 @@ mod tests {
         assert_eq!(args, ["-lc", "echo hi"]);
         // 没有这个插件时什么也不运行。
         let size = Size::new(10, 40);
-        assert!(
-            start_setup(
-                &agents,
-                &AgentKind("gone".into()),
-                SetupStep::Login,
-                None,
-                size,
-                Box::new(|_| {}),
-                &InstallWith::default()
-            )
-            .is_err()
-        );
+        assert!(start_setup(
+            &agents,
+            &AgentKind("gone".into()),
+            SetupStep::Login,
+            None,
+            size,
+            Box::new(|_| {}),
+            &InstallWith::default()
+        )
+        .is_err());
     }
 }

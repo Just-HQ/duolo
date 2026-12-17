@@ -159,4 +159,41 @@ describe("SetupDialog", () => {
       stop();
     }
   });
+  // An npm agent Duolo couldn't install even with its own Node: the dialog says why, and another agent on this
+  // computer installs it in the same window, or the user copies what happened for their own AI.
+  it("hands an install Duolo couldn't fix to another agent, or to the user's AI", async () => {
+    mockIPC(() => undefined, { shouldMockEvents: true });
+    const start = vi.spyOn(api, "setupStart").mockResolvedValueOnce({ run: 5, account: null });
+    vi.spyOn(api, "setupStop").mockResolvedValue();
+    vi.spyOn(api, "setupResize").mockResolvedValue();
+    vi.spyOn(api, "setupAiPrompt").mockResolvedValue("Please help me install Reviewer A");
+    const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    const env = [agent("writer-agent", "Writer", true), { ...agent("reviewer-a", "Reviewer A", false), app: "Reviewer Desktop" }];
+    const option = agentOptions(env)[1];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root!.render(<SetupDialog agent={option} step="install" checkEnv={async () => env} onClose={() => {}} />));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await act(() =>
+      emit("setup-exit", { run: 5, success: false, cause: "nodeUnfixable", detail: ">=30", helpers: ["writer-agent"] }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Reviewer A needs Node.js >=30"));
+    const button = (text: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>(".setup-help button")].find((b) => b.textContent === text);
+    expect(button("Open Reviewer Desktop"), "its desktop app can be asked too").toBeDefined();
+
+    act(() => button("Copy for your AI")!.click());
+    await vi.waitFor(() => expect(copied).toHaveBeenCalledWith("Please help me install Reviewer A"));
+    expect(document.body.textContent).toContain("Paste it into Reviewer Desktop");
+
+    start.mockResolvedValueOnce({ run: 6, account: null });
+    act(() => button("Let Writer install it")!.click());
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(start.mock.calls[1][1]).toBe("fix");
+    expect(start.mock.calls[1][7]).toBe("writer-agent");
+    expect(document.querySelector(".setup-title")?.textContent).toContain("Writer is installing Reviewer A");
+    // Closed while events are still mocked: it stops listening.
+    act(() => root!.unmount());
+    root = null;
+    await settle();
+  });
 });

@@ -46,6 +46,8 @@ irm "$site/install.ps1" | iex
 
 还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli)、[Antigravity](https://antigravity.google/docs/cli)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[GitHub Copilot](https://github.com/github/copilot-cli)、[Qwen Code](https://github.com/QwenLM/qwen-code)、[DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/)、[Hermes](https://hermes-agent.nousresearch.com/docs/)、[Kimi Code](https://www.kimi.com/code)、[Kilo Code](https://kilo.ai/docs/cli)、[goose](https://goose-docs.ai)、[CodeBuddy](https://www.codebuddy.ai/cli)、[Cline](https://docs.cline.bot/cline-cli/overview)。Cursor CLI、Droid、Kiro、Qoder CLI（及 Qoder CLI CN）、Auggie、Devin、Amp、Aider、Crush、OpenClaude、oh-my-pi、MiMo Code、MiniMax Code、Mistral Vibe、Muse Code、Rovo Dev、Command Code、Continue、Codebuff、Freebuff、Ante、Autohand、Prime Agent、Reasonix、jcode 和 OpenClaw 也是内置的，属于基础支持：Duolo 负责启动、把第一句话交给它、设置权限；状态取自它自己的报告，或者终端标题里的转圈。列表外的命令行 Agent 在「设置 → Agent → 添加 Agent」里加，[ACP Registry](https://agentclientprotocol.com/get-started/registry) 里的 Agent 在那里点一下就能加。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
 
+Agent 装不上时，Duolo 先自己修：用 npm 装的 Agent 要的 Node.js 比你的新（或者你没装 Node.js），就用 Duolo 自带的 Node.js 来装，不动你的，并把它的命令加进你的 PATH，在你自己的终端里也能用；连不上 npm 的服务器时换镜像再试。还是不行，可以让电脑上已经能用的另一个 Agent 在同一个窗口里帮你装（每一步都先问你），或者把出错的情况复制下来，粘给你自己的 AI（ChatGPT、Claude 等）。回到 Duolo 时会自动重新检查。只装了桌面客户端（ChatGPT、Claude、Cursor、Antigravity、Kiro、Qoder……）？Agent 列表会把对应的 Agent 排在前面：用的是同一个账号。
+
 <details>
 <summary><b>各 Agent 的安装命令，以及从源码构建</b></summary>
 

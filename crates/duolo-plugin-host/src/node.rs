@@ -83,7 +83,12 @@ impl Dist {
         Self::from_table(AGENTS_VERSION, AGENTS_DISTS, std::env::consts::OS, std::env::consts::ARCH)
     }
 
-    fn from_table(version: &'static str, table: &[(&str, &str, &str, &str, u64)], os: &str, arch: &str) -> Option<Self> {
+    fn from_table(
+        version: &'static str,
+        table: &[(&str, &str, &str, &str, u64)],
+        os: &str,
+        arch: &str,
+    ) -> Option<Self> {
         table.iter().find(|(o, a, ..)| *o == os && *a == arch).map(|(os, _, platform, sha256, size)| Self {
             version,
             platform: platform.to_string(),
@@ -467,7 +472,8 @@ mod tests {
         let runtime = tempfile::tempdir().unwrap();
         let bytes = tar_gz(&format!("node-v{AGENTS_VERSION}-linux-x64"));
         let dist = Dist { version: AGENTS_VERSION, ..dist(Archive::TarGz, &bytes) };
-        let path = install(runtime.path(), &dist, "https://example.test/node", &fake(Ok(bytes)), &mut |_, _| {}).unwrap();
+        let path =
+            install(runtime.path(), &dist, "https://example.test/node", &fake(Ok(bytes)), &mut |_, _| {}).unwrap();
         assert!(path.starts_with(version_dir(runtime.path(), AGENTS_VERSION)));
         assert_eq!(installed(runtime.path()), None, "the plugins' Node is another one");
         assert_eq!(installed_version(runtime.path(), AGENTS_VERSION), Some(path));

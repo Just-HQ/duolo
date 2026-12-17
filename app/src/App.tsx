@@ -23,7 +23,7 @@ import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
 import { AddProjectDialog } from "./components/AddProject";
-import { agentOptions, type AgentChoice, type AgentOption } from "./lib/agents";
+import { agentOptions, noAgentInstalled, type AgentChoice, type AgentOption } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
@@ -97,6 +97,14 @@ export function App() {
   const { env, status: envStatus, check: checkEnv } = useEnvironment();
   /** Checks the environment again, e.g. after the user installed Claude or Codex. Returns nothing: it is also run as an effect. */
   const refreshEnv = useCallback(() => void checkEnv(), [checkEnv]);
+  // With no agent installed yet, the user may be installing one elsewhere (a terminal, their AI's steps): check again
+  // whenever they come back to the window.
+  const none = noAgentInstalled(env);
+  useEffect(() => {
+    if (!none) return;
+    window.addEventListener("focus", refreshEnv);
+    return () => window.removeEventListener("focus", refreshEnv);
+  }, [none, refreshEnv]);
   /** 配置里默认的写代码和审阅 Agent。 */
   const [agentDefaults, setAgentDefaults] = useState<AgentChoice | null>(null);
   const [view, setView] = useState<View>({ kind: "empty" });

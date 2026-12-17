@@ -3,6 +3,7 @@ import { ChevronDown, GitBranch } from "lucide-react";
 import { errorMessage, useT } from "../i18n";
 import { api, type PrTarget, type Task } from "../lib/api";
 import { useModalFocus } from "../lib/modal";
+import { composing } from "../lib/platform";
 import { BranchMenu } from "./BranchMenu";
 
 /** Close with Escape or a click on the scrim. */
@@ -11,7 +12,7 @@ function Dialog({ title, onDone, children }: { title: string; onDone(): void; ch
   useModalFocus(box);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !composing(e)) {
         e.preventDefault();
         onDone();
       }

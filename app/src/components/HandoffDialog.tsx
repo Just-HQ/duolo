@@ -5,6 +5,7 @@ import type { AgentOption } from "../lib/agents";
 import type { Task } from "../lib/api";
 import { writerOf } from "../lib/format";
 import { useModalFocus } from "../lib/modal";
+import { composing } from "../lib/platform";
 import { AgentIcon } from "./AgentIcon";
 
 export interface Handoff {
@@ -66,7 +67,7 @@ export function HandoffDialog({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !composing(e)) {
         e.preventDefault();
         onDone();
       }
@@ -125,7 +126,7 @@ export function HandoffDialog({
             placeholder={t("handoff.requestPlaceholder")}
             onChange={(e) => setRequest(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) void run();
+              if (e.key === "Enter" && !composing(e.nativeEvent)) void run();
             }}
           />
         </label>

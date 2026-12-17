@@ -327,12 +327,17 @@ fn nvm_node(home: &Path) -> Option<PathBuf> {
         .collect();
     let read = |alias: &str| std::fs::read_to_string(nvm.join("alias").join(alias)).ok().map(|t| t.trim().to_string());
     let mut wanted = read("default");
-    // An alias naming another one, up to a few steps as nvm writes them: `lts/*` names `lts/jod`, which names `v22.…`.
-    for _ in 0..4 {
-        match wanted.as_deref().and_then(read) {
-            Some(other) => wanted = Some(other),
-            None => break,
+    // An alias naming another one, as nvm writes them: `lts/*` names `lts/jod`, which names `v22.…`. One that comes
+    // round again (edited by hand) prefers none, as in nvm and Orca.
+    let mut seen = Vec::new();
+    while let Some(alias) = wanted.clone().filter(|_| seen.len() < 10) {
+        if seen.contains(&alias) {
+            wanted = None;
+            break;
         }
+        let Some(next) = read(&alias) else { break };
+        seen.push(alias);
+        wanted = Some(next);
     }
     let prefix = wanted.map(|w| version(&w)).filter(|v| !v.is_empty());
     let matches = |name: &&String| prefix.as_ref().is_none_or(|p| version(name).starts_with(p));
@@ -555,6 +560,11 @@ mod tests {
         std::fs::write(home.path().join(".nvm/alias/default"), "lts/*").unwrap();
         std::fs::write(home.path().join(".nvm/alias/lts/*"), "lts/old").unwrap();
         assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
+        // Aliases naming each other: none preferred, the newest.
+        std::fs::write(home.path().join(".nvm/alias/lts/*"), "lts/old").unwrap();
+        std::fs::write(home.path().join(".nvm/alias/lts/old"), "lts/*").unwrap();
+        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")));
+        std::fs::write(home.path().join(".nvm/alias/lts/old"), "v9.1.0").unwrap();
         // One it doesn't have: the newest.
         std::fs::write(home.path().join(".nvm/alias/default"), "18").unwrap();
         assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v22.3.1/bin")));

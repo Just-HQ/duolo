@@ -107,9 +107,9 @@ export function matches(e: KeyboardEvent, mac: string): boolean {
 export const modKey = (e: KeyboardEvent | MouseEvent) => (isMac ? e.metaKey : e.ctrlKey);
 
 /**
- * Whether the key goes to an input method: ↵ picking a candidate (say, pinyin mode's raw "codex"), Esc dropping the
- * composition. WebKit (macOS, Linux) ends the composition before that key's keydown, so `isComposing` is already
- * false there and only keyCode 229 tells.
+ * Whether the key goes to an input method: ↵ picking a candidate (say, the raw letters of "hello" typed in pinyin
+ * mode), Esc dropping the composition. WebKit (macOS, Linux) ends the composition before that key's keydown, so
+ * `isComposing` is already false there and only keyCode 229 tells.
  */
 export const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
 

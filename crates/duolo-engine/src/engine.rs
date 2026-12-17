@@ -681,12 +681,13 @@ impl Engine {
             .copied()
             .collect();
         for key in gone {
+            // Hand over before dropping the chat so messages still queued inside it are not lost.
+            let successor = self.writer_key(key.task).ok();
+            self.hand_over(key, successor);
             self.sessions.remove(&key);
             self.chats.remove(&key);
             self.resuming.remove(&key);
             self.session_ids.remove(&key);
-            let successor = self.writer_key(key.task).ok();
-            self.hand_over(key, successor);
         }
     }
 

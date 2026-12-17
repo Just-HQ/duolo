@@ -1365,4 +1365,63 @@ submit_delay_ms = 400
         engine.record_history(key, vec![Entry::User("#94 stopped".into())]);
         assert_eq!(engine.events_since(task, 0).unwrap().len(), before);
     }
+
+    #[test]
+    fn switching_a_busy_chat_hands_over_its_queued_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../duolo-chat/tests/fixtures");
+        for (id, fixture) in [("fake", "permission.txt"), ("fake2", "three-turns.txt")] {
+            let plugin = dir.path().join("home/agents").join(id);
+            std::fs::create_dir_all(&plugin).unwrap();
+            let manifest = format!(
+                "schema = 1\nid = {id:?}\nname = {id:?}\ncommand = {:?}\n\
+                 [start]\ninstructions_file = \"AGENTS.md\"\n\
+                 [chat]\nprotocol = \"acp\"\nargs = [\"chat::tests::fake_agent\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
+                 env = {{ {} = {:?} }}\n",
+                exe.display().to_string(),
+                duolo_chat::testing::FIXTURE_ENV,
+                fixtures.join(fixture).display().to_string(),
+            );
+            std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        }
+        crate::engine::tests::own_permissions(&dir.path().join("home"));
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let bot = engine.open_bot_in(dir.path()).unwrap();
+        engine.set_bot_agent(AgentKind("fake".into())).unwrap();
+        let old = engine.writer_key(bot).unwrap();
+        engine.start_agent(old).unwrap();
+        engine.submit(old, "Run the tests").unwrap();
+
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the old chat to be busy on its turn", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+        });
+
+        let next = {
+            let mut e = engine.lock().unwrap();
+            e.submit(old, "And the import").unwrap();
+            assert!(!e.live.pending.contains_key(&old), "queued inside Chat, not live.pending");
+            e.set_bot_agent(AgentKind("fake2".into())).unwrap();
+            e.writer_key(bot).unwrap()
+        };
+        assert_ne!(next, old);
+
+        let events = wait_for(&engine, "the new chat to answer the handed-over message", |events| {
+            events.iter().any(|e| {
+                matches!(&e.kind, EventKind::Message { speaker: Speaker::Agent, agent, text, .. }
+                    if *agent == next.agent && text == "One.")
+            })
+        });
+        let sent = events
+            .iter()
+            .filter(|e| {
+                matches!(&e.kind, EventKind::Message { speaker: Speaker::User, agent, text, .. }
+                    if *agent == next.agent && text == "And the import")
+            })
+            .count();
+        assert_eq!(sent, 1, "the queued message reaches the new chat exactly once: {events:#?}");
+        engine.lock().unwrap().shutdown();
+    }
 }

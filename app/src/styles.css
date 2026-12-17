@@ -2324,6 +2324,9 @@ body.is-dragging-pane * {
 }
 /* Let the header lay out its original controls directly whenever they fit. */
 .task-toolbar, .toolbar-entry { display: contents; }
+/* Squeezed there, a labelled button wraps a character per line and the toolbar never looks crowded, so nothing moves
+   into More: the controls keep their size and the title gives way first. */
+.task-toolbar:not([data-constrained]) > .toolbar-entry > * { flex: none; white-space: nowrap; }
 .topbar:has(> .task-toolbar[data-constrained]) > .grow { display: none; }
 .task-toolbar[data-constrained] {
   display: flex;

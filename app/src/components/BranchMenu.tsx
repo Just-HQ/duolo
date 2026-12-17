@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Cloud, GitBranch, Search } from "lucide-react";
 import { useT } from "../i18n";
+import { composing } from "../lib/platform";
 import { Popover } from "./AgentMenu";
 
 /**
@@ -43,7 +44,7 @@ export function BranchMenu({
           placeholder={t("newTask.searchBranches")}
           aria-label={t("newTask.searchBranches")}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && list[0] && onPick(list[0])}
+          onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && list[0] && onPick(list[0])}
         />
       </div>
       <div className="menu-list">

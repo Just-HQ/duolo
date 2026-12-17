@@ -12,7 +12,7 @@ import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
 import { pendingItems } from "../lib/pending";
 import { botAskShown } from "../lib/botAsk";
-import { kbd } from "../lib/platform";
+import { composing, kbd } from "../lib/platform";
 import { useTalkKey } from "../lib/voiceSwitch";
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { pastedImages, useImageDraft } from "../lib/images";
@@ -276,7 +276,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   const stop = () => void run({ type: "interrupt", task: task.id });
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing || picker.onKey(e)) return;
+    if (composing(e.nativeEvent) || picker.onKey(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void send();

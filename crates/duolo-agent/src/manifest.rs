@@ -16,6 +16,9 @@ pub(crate) const SESSION: &str = "{session}";
 pub(crate) const SETTINGS: &str = "{settings}";
 /// `instructions_args` 里换成给 Agent 的补充说明。
 pub(crate) const INSTRUCTIONS: &str = "{instructions}";
+/// Like [`INSTRUCTIONS`], quoted as a JSON string (also a TOML basic string), for an option that takes a value of
+/// its own syntax (Codex's `-c key=value`).
+pub(crate) const INSTRUCTIONS_JSON: &str = "{instructions_json}";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -216,7 +219,12 @@ pub struct StartSpec {
     pub review_env: std::collections::BTreeMap<String, String>,
     /// 写代码时给 Agent 补充说明的参数（追加到它的系统提示里，不替换），`{instructions}` 换成说明。
     /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
+    /// `{instructions_json}` is the same text quoted as a JSON string.
     pub instructions_args: Vec<String>,
+    /// An instructions file the agent reads from its working directory on its own (e.g. `AGENTS.md`). Where
+    /// `instructions_args` can't carry them and the folder is Duolo's own (Duolo Bot's), Duolo writes the
+    /// instructions there instead.
+    pub instructions_file: Option<String>,
     /// No longer used: the database is a plugin, its tools reach agents through `mcp_server_args`. Still read,
     /// so declarations written for older versions load.
     pub database_args: Vec<String>,
@@ -611,9 +619,14 @@ impl Manifest {
         let chat_instructions = self.chat.as_ref().and_then(|c| c.instructions_args.as_ref());
         for instructions in [Some(&self.start.instructions_args), chat_instructions].into_iter().flatten() {
             ensure!(
-                instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),
-                "instructions_args must contain {INSTRUCTIONS}"
+                instructions.is_empty()
+                    || instructions.iter().any(|a| a.contains(INSTRUCTIONS) || a.contains(INSTRUCTIONS_JSON)),
+                "instructions_args must contain {INSTRUCTIONS} or {INSTRUCTIONS_JSON}"
             );
+        }
+        if let Some(name) = &self.start.instructions_file {
+            let plain = !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':']);
+            ensure!(plain, "instructions_file: {name:?} must be a plain file name");
         }
         for files in [&self.review, &self.quick].into_iter().flatten().map(|h| &h.files) {
             for name in files.keys() {

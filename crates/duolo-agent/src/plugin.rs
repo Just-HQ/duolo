@@ -1,7 +1,7 @@
 //! 一个可以用的 Agent：声明加上用户在 config.toml 里的修改。
 
 use duolo_core::process::{self, FeatureGate, OneShot};
-use duolo_core::{AgentKind, AgentOverride, AgentRole, Permission};
+use duolo_core::{AgentKind, AgentOverride, AgentRole, Permission, Surface};
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,8 @@ use duolo_core::text::{is_older, version_in};
 use crate::accounts::{self, Account};
 use crate::hooks::{self, HookEvent};
 use crate::manifest::{
-    HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, INSTRUCTIONS, SESSION, SETTINGS,
+    HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, INSTRUCTIONS, INSTRUCTIONS_JSON, SESSION,
+    SETTINGS,
 };
 use crate::transcript::{self, Home, Sessions, Watch};
 use crate::trust;
@@ -543,7 +544,30 @@ impl Plugin {
 
     /// 带上补充说明的参数（`instructions_args` 里的 `{instructions}` 换成 `text`）；没声明时为空。
     pub fn instructions_args(&self, text: &str) -> Vec<String> {
-        self.manifest.start.instructions_args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
+        fill_instructions(&self.manifest.start.instructions_args, text)
+    }
+
+    /// The instructions file it reads from its working directory (`[start].instructions_file`).
+    pub fn instructions_file(&self) -> Option<&str> {
+        self.manifest.start.instructions_file.as_deref()
+    }
+
+    /// How it runs as Duolo Bot, which works only from the instructions it is given: in chat mode when that
+    /// takes them, else in its terminal. None when neither does (an instructions file counts, the bot's folder
+    /// being Duolo's own).
+    pub fn bot_surface(&self) -> Option<Surface> {
+        let file = self.instructions_file().is_some();
+        let chat = self
+            .manifest
+            .chat
+            .as_ref()
+            .map(|c| c.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args));
+        match chat {
+            Some(args) if file || !args.is_empty() => Some(Surface::Chat),
+            _ if self.chat_only() => None,
+            _ if file || !self.manifest.start.instructions_args.is_empty() => Some(Surface::Terminal),
+            _ => None,
+        }
     }
 
     /// 在聊天模式下启动它的命令；只能在终端里用时为 None。
@@ -605,7 +629,7 @@ impl Plugin {
             return Vec::new();
         }
         let args = spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args);
-        args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
+        fill_instructions(args, text)
     }
 
     /// 后台审阅的命令；不支持审阅时为 None。
@@ -774,6 +798,13 @@ impl Plugin {
 /// 客户端的路径：`~` 换成家目录，`{变量名}` 换成环境变量（没有这个变量时整个路径不算）。
 /// The window of a context `found` answered by `model` (see [`Plugin::context`]): the record's own, else the declared
 /// one while the context isn't past it. `capped`: the agent's `context_window_cap_env` is on.
+/// `args` with the instructions in place of `{instructions}`, and quoted as a JSON string in place of
+/// `{instructions_json}`.
+fn fill_instructions(args: &[String], text: &str) -> Vec<String> {
+    let json = serde_json::Value::from(text).to_string();
+    args.iter().map(|a| a.replace(INSTRUCTIONS_JSON, &json).replace(INSTRUCTIONS, text)).collect()
+}
+
 fn window_for(
     spec: &crate::manifest::TranscriptSpec,
     found: transcript::Context,
@@ -1058,6 +1089,44 @@ mod tests {
         assert_eq!(chat(""), ["--system", "hi"]);
         assert!(chat("instructions_args = []").is_empty());
         assert_eq!(chat("instructions_args = [\"--append\", \"{instructions}\"]"), ["--append", "hi"]);
+    }
+
+    /// `{instructions_json}` quotes the text, so an option of its own syntax (Codex's `-c`) reads it whole.
+    #[test]
+    fn instructions_json_quotes_the_text() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n\
+                    instructions_args = [\"-c\", \"developer_instructions={instructions_json}\"]\n";
+        let plugin = Plugin::new(Manifest::parse(text).unwrap(), None);
+        assert_eq!(
+            plugin.instructions_args("say \"hi\"\nthen go"),
+            ["-c", r#"developer_instructions="say \"hi\"\nthen go""#]
+        );
+        assert!(Manifest::parse(
+            "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\ninstructions_args = [\"-c\"]\n"
+        )
+        .is_err());
+    }
+
+    /// Duolo Bot runs where the agent gets its instructions: chat mode first, then the terminal; an instructions
+    /// file serves both.
+    #[test]
+    fn bot_surface_is_where_the_instructions_get_through() {
+        let surface = |start: &str, chat: &str| {
+            let text = format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n{start}\n{chat}");
+            Plugin::new(Manifest::parse(&text).unwrap(), None).bot_surface()
+        };
+        let args = "instructions_args = [\"--system\", \"{instructions}\"]";
+        let acp = "[chat]\nprotocol = \"acp\"";
+        assert_eq!(surface(args, acp), Some(Surface::Chat));
+        assert_eq!(surface(args, &format!("{acp}\ninstructions_args = []")), Some(Surface::Terminal));
+        assert_eq!(surface(args, ""), Some(Surface::Terminal));
+        assert_eq!(surface("instructions_file = \"AGENTS.md\"", acp), Some(Surface::Chat));
+        assert_eq!(surface("", acp), None);
+        assert_eq!(surface("", ""), None);
+        assert!(Manifest::parse(
+            "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\ninstructions_file = \"../x\"\n"
+        )
+        .is_err());
     }
 
     /// Its ACP Registry entry: one id, or several.

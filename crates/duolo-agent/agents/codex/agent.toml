@@ -51,6 +51,9 @@ separator = "--"
 resume_args = ["resume", "--last"]
 resume_session_args = ["resume", "{session}"]
 review_args = ["--sandbox", "read-only"]
+# Added to its developer instructions; a value given with -c is TOML, which the JSON-quoted text is. The same option
+# works after `app-server` in chat mode. Checked on 0.177.3.
+instructions_args = ["-c", "developer_instructions={instructions_json}"]
 
 [permissions]
 ask = ["-a", "on-request", "-s", "read-only"]

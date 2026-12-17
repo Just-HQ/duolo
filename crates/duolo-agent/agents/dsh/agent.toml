@@ -29,6 +29,9 @@ resume_args = ["--continue"]
 resume_session_args = ["--resume", "{session}"]
 # The read-only sandbox; it asks before anything else.
 review_env = { DSH_PERMISSION_MODE = "read-only" }
+# No option adds to its system prompt, but every profile (terminal and ACP) reads AGENTS.md from the project root,
+# which is the working directory outside a git repository (@deepseek-ai/dsh-agent-instructions 0.2.2-rc.5).
+instructions_file = "AGENTS.md"
 
 # Its permission presets come from the environment (see @deepseek-ai/dsh-base's cordis.patch.yml).
 [permissions.env]

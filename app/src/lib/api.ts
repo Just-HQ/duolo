@@ -619,8 +619,10 @@ export type SetupStep = "install" | "update" | "login" | "chatLogin" | "fix";
 export interface SetupExit {
   run: number;
   success: boolean;
-  /** Why it failed, when Duolo knows: what it already tried did not fix it. */
+  /** Why it failed, when Duolo knows. */
   cause?: "nodeMissing" | "nodeTooOld" | "nodeUnfixable" | "nodeDownload" | "permission" | "network";
+  /** Whether Duolo tried what fixes that cause (its own Node, the mirror) before giving up. */
+  retried?: boolean;
   /** The Node it needs (`nodeUnfixable`). */
   detail?: string;
   /** Agents on this computer that could install it instead, the default writer first. */

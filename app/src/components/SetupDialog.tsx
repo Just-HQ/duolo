@@ -35,6 +35,19 @@ const CAUSE = {
   network: "setup.cause.network",
 } as const satisfies Record<NonNullable<SetupExit["cause"]>, string>;
 
+/** The same causes when Duolo had nothing to try for them (an install command that isn't npm, say). */
+const CAUSE_ALONE = {
+  nodeMissing: "setup.causeAlone.nodeMissing",
+  nodeTooOld: "setup.causeAlone.nodeTooOld",
+  permission: "setup.causeAlone.permission",
+  network: "setup.causeAlone.network",
+} as const;
+
+const causeKey = (exit: Omit<SetupExit, "run">) => {
+  const cause = exit.cause!;
+  return !exit.retried && cause in CAUSE_ALONE ? CAUSE_ALONE[cause as keyof typeof CAUSE_ALONE] : CAUSE[cause];
+};
+
 /**
  * One-click install, update and sign-in: runs the commands the plugin declares in a terminal in the window (as T3
  * Code and Orca do). One not installed is installed first (one too old updated with its own command), then checked;
@@ -76,12 +89,18 @@ export function SetupDialog({
   /** The last environment check: the names of the agents that could help. */
   const [env, setEnv] = useState<Check[] | null>(null);
   const [copied, setCopied] = useState(false);
+  /** What "Copy for your AI" copies, fetched when the install fails: the click must write it at once (WebKit). */
+  const [aiPrompt, setAiPrompt] = useState<string | null>(null);
+  /** Helpers asked already: each is offered once, so two can't take turns. */
+  const asked = useRef(new Set<string>());
   const host = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!host.current) return;
     const { step } = run;
+    setCopied(false);
+    setAiPrompt(null);
     const term = new Terminal({
       fontFamily: terminalFamily(),
       fontSize: 12.5,
@@ -180,9 +199,7 @@ export function SetupDialog({
     // Another agent may have installed it, whatever it ended with.
     const installing = finished === "install" || finished === "update" || finished === "fix";
     if (!success && !(finished === "fix" && fresh?.installed)) {
-      const why = exit.cause
-        ? t(CAUSE[exit.cause], { agent: agent.name, need: exit.detail ?? "" })
-        : t("setup.failed");
+      const why = exit.cause ? t(causeKey(exit), { agent: agent.name, need: exit.detail ?? "" }) : t("setup.failed");
       return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
     // 登录某个账号：只看这个账号登录好了没有。
@@ -214,6 +231,16 @@ export function SetupDialog({
     if (phase.kind === "done") done.current?.focus();
   }, [phase.kind]);
 
+  const offersHelp = phase.kind === "failed" && phase.helpers !== undefined;
+  useEffect(() => {
+    if (!offersHelp) return;
+    let current = true;
+    void api.setupAiPrompt(agent.id).then((text) => current && setAiPrompt(text), () => {});
+    return () => {
+      current = false;
+    };
+  }, [offersHelp, run]);
+
   const onClose = () => {
     if (added.current) void api.removeAccount(agent.id, added.current).catch(() => {});
     close();
@@ -221,14 +248,16 @@ export function SetupDialog({
 
   const nameOf = (id: string | undefined) => agentOptions(env).find((a) => a.id === id)?.name ?? id ?? "";
   // Another agent installs it, in this terminal: the first that hasn't tried yet.
-  const helper = phase.kind === "failed" ? phase.helpers?.find((id) => id !== run.helper) : undefined;
+  const helper = phase.kind === "failed" ? phase.helpers?.find((id) => !asked.current.has(id)) : undefined;
   const askHelper = (id: string) => {
+    asked.current.add(id);
     setPhase({ kind: "running" });
     setRun((r) => ({ step: "fix", helper: id, n: r.n + 1 }));
   };
   const copyForAi = async () => {
+    if (aiPrompt === null) return;
     try {
-      await navigator.clipboard.writeText(await api.setupAiPrompt(agent.id));
+      await navigator.clipboard.writeText(aiPrompt);
       setCopied(true);
     } catch (err) {
       setPhase({ kind: "failed", why: errorMessage(t, err), helpers: phase.kind === "failed" ? phase.helpers : [] });
@@ -291,7 +320,7 @@ export function SetupDialog({
                 {t("setup.askHelper", { helper: nameOf(helper), agent: agent.name })}
               </button>
             )}
-            <button className="btn small" onClick={() => void copyForAi()}>
+            <button className="btn small" disabled={aiPrompt === null} onClick={() => void copyForAi()}>
               <Copy size={13} strokeWidth={1.75} />
               {t(copied ? "setup.aiPromptCopied" : "setup.copyForAi")}
             </button>

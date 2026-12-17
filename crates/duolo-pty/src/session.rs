@@ -186,7 +186,8 @@ impl Session {
         let pair = native_pty_system().openpty(spec.size.to_pty()).context("cannot open a pseudo terminal")?;
 
         let program = duolo_core::process::resolve(&spec.program);
-        let mut cmd = if let Some((node, script)) = duolo_core::process::npm_shim(&program) {
+        let shim = duolo_core::process::npm_shim(&program);
+        let mut cmd = if let Some((node, script)) = &shim {
             // An npm shim only runs node on the package's script: started directly, arguments with line breaks
             // (an agent's instructions) get through, which cmd.exe cannot pass.
             let mut cmd = CommandBuilder::new(node);
@@ -228,6 +229,12 @@ impl Session {
         }
         for (key, value) in &spec.env {
             cmd.env(key, value);
+        }
+        if let Some((node, _)) = &shim {
+            let path = cmd.get_env("PATH").map(std::ffi::OsStr::to_os_string).or_else(|| std::env::var_os("PATH"));
+            if let Some(path) = duolo_core::process::path_with_node(node, path.unwrap_or_default()) {
+                cmd.env("PATH", path);
+            }
         }
         let child = pair
             .slave

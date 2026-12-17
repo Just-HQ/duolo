@@ -181,9 +181,11 @@ describe("SetupDialog", () => {
       [...document.querySelectorAll<HTMLButtonElement>(".setup-help button")].find((b) => b.textContent === text);
     expect(button("Open Reviewer Desktop"), "its desktop app can be asked too").toBeDefined();
 
+    // Fetched once it failed: the click writes it at once, as WebKit only allows within the click.
+    await vi.waitFor(() => expect(button("Copy for your AI")!.disabled).toBe(false));
     act(() => button("Copy for your AI")!.click());
-    await vi.waitFor(() => expect(copied).toHaveBeenCalledWith("Please help me install Reviewer A"));
-    expect(document.body.textContent).toContain("Paste it into Reviewer Desktop");
+    expect(copied).toHaveBeenCalledWith("Please help me install Reviewer A");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Paste it into Reviewer Desktop"));
 
     start.mockResolvedValueOnce({ run: 6, account: null });
     act(() => button("Let Writer install it")!.click());
@@ -191,6 +193,15 @@ describe("SetupDialog", () => {
     expect(start.mock.calls[1][1]).toBe("fix");
     expect(start.mock.calls[1][7]).toBe("writer-agent");
     expect(document.querySelector(".setup-title")?.textContent).toContain("Writer is installing Reviewer A");
+
+    // Writer couldn't either, for a reason Duolo had nothing to try for: said as it is, and Writer isn't offered again.
+    await act(() =>
+      emit("setup-exit", { run: 6, success: false, cause: "network", retried: false, helpers: ["writer-agent"] }),
+    );
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't reach the download server."));
+    expect(document.body.textContent).not.toContain("nor the mirror");
+    expect(button("Let Writer install it"), "each helper is asked once").toBeUndefined();
+    expect(document.body.textContent, "copied before the retry").not.toContain("Paste it into Reviewer Desktop");
     // Closed while events are still mocked: it stops listening.
     act(() => root!.unmount());
     root = null;

@@ -7,6 +7,7 @@
 //! another agent on this computer may install it (`fix`), and last the user can copy what happened to their own AI
 //! (`setup_ai_prompt`).
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -24,7 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{AppState, OrInternal, Res};
 
-/// The event a run ends with: `{ "run", "success", "cause"?, "detail"?, "helpers" }` (see [`Outcome`]).
+/// The event a run ends with: `{ "run", "success", "cause"?, "retried", "detail"?, "helpers" }` (see [`Outcome`]).
 const EXIT_EVENT: &str = "setup-exit";
 /// The most of a run's output kept, to recognize why it failed and to tell an AI.
 const KEEP_OUTPUT: usize = 64 * 1024;
@@ -65,6 +66,8 @@ struct Outcome {
     /// `network`.
     #[serde(skip_serializing_if = "Option::is_none")]
     cause: Option<&'static str>,
+    /// Whether Duolo tried what fixes that cause (its own Node, the mirror) before giving up.
+    retried: bool,
     /// What goes with the cause: the Node it needs, what went wrong downloading.
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
@@ -78,7 +81,7 @@ impl Outcome {
     }
 
     fn failed(cause: &'static str, detail: Option<String>) -> Self {
-        Self { success: false, cause: Some(cause), detail, helpers: Vec::new() }
+        Self { success: false, cause: Some(cause), retried: true, detail, helpers: Vec::new() }
     }
 }
 
@@ -86,7 +89,7 @@ impl Outcome {
 #[derive(Clone)]
 struct Output {
     channel: Channel<InvokeResponseBody>,
-    kept: Arc<Mutex<Vec<u8>>>,
+    kept: Arc<Mutex<VecDeque<u8>>>,
     /// Anything shown yet.
     shown: Arc<AtomicBool>,
 }
@@ -108,7 +111,7 @@ impl Output {
         self.shown.store(true, Ordering::Relaxed);
         let _ = self.channel.send(InvokeResponseBody::Raw(bytes.to_vec()));
         let mut kept = lock(&self.kept);
-        kept.extend_from_slice(bytes);
+        kept.extend(bytes);
         let over = kept.len().saturating_sub(KEEP_OUTPUT);
         kept.drain(..over);
     }
@@ -119,7 +122,7 @@ impl Output {
     }
 
     fn text(&self) -> String {
-        install::plain_text(&lock(&self.kept))
+        install::plain_text(lock(&self.kept).make_contiguous())
     }
 
     fn clear(&self) {
@@ -228,16 +231,24 @@ pub fn setup_start(
         if !run.current() {
             return;
         }
-        // Who else could install it, should it still be missing (the UI checks).
+        // Who else could install it, should it still be missing (the UI checks); only agents the user hasn't turned
+        // off.
         if matches!(step, SetupStep::Install | SetupStep::Update | SetupStep::Fix) {
             let engine = run.app.state::<AppState>();
             let (agents, writer) = {
                 let engine = engine.engine();
-                (engine.agents().clone(), engine.config().writer.clone())
+                (engine.available_agents(), engine.config().writer.clone())
             };
             outcome.helpers = helpers(&agents, &writer, &kind).into_iter().map(|k| k.0).collect();
         }
-        lock(&run.running).take();
+        // A newer run may have started meanwhile: its slot (and terminal) stays.
+        {
+            let mut running = lock(&run.running);
+            if running.as_ref().is_none_or(|(id, _)| *id != run.id) {
+                return;
+            }
+            running.take();
+        }
         let mut event = serde_json::to_value(&outcome).unwrap_or_default();
         event["run"] = id.into();
         let _ = app.emit(EXIT_EVENT, event);
@@ -363,6 +374,8 @@ impl Run {
                 return Ok(outcome);
             }
             let cause = install::diagnose(&printed);
+            // Only npm run by Duolo takes the mirror: an update runs the agent's own command otherwise.
+            let mirror_applies = step == SetupStep::Install || with.managed.is_some();
             match (cause, &npm) {
                 (Some(Cause::NodeMissing | Cause::NodeTooOld | Cause::Permission), Some(_)) if !tried_own => {
                     self.output.say(&t(match cause {
@@ -375,7 +388,7 @@ impl Run {
                     });
                     tried_own = true;
                 }
-                (Some(Cause::Network), Some(_)) if !tried_mirror => {
+                (Some(Cause::Network), Some(_)) if !tried_mirror && mirror_applies => {
                     self.output.say(&tf("setup.tryingMirror", &[("mirror", &NPM_MIRROR)]));
                     with.registry = Some(NPM_MIRROR.into());
                     tried_mirror = true;
@@ -387,7 +400,9 @@ impl Run {
                         Cause::Permission => "permission",
                         Cause::Network => "network",
                     };
-                    return Ok(Outcome::failed(name, None));
+                    // Said as it is when nothing could be tried (not npm, or no mirror for this command).
+                    let retried = if cause == Cause::Network { tried_mirror } else { tried_own };
+                    return Ok(Outcome { retried, ..Outcome::failed(name, None) });
                 }
                 (None, _) => return Ok(outcome),
             }

@@ -23,9 +23,9 @@ pub fn managed_bin(paths: &Paths) -> PathBuf {
     managed(paths, PathBuf::new()).bin
 }
 
-/// At start, before anything looks for an agent.
+/// At start, before anything looks for an agent. What Duolo installed comes first, as on the user's PATH.
 pub fn start(paths: &Paths) {
-    duolo_core::process::add_search_dirs([managed_bin(paths)]);
+    duolo_core::process::add_first_search_dirs([managed_bin(paths)]);
     #[cfg(windows)]
     windows::refresh();
 }
@@ -79,8 +79,10 @@ mod unix {
                 vec![(dot.join(".zshrc"), export)]
             }
             "bash" => {
-                // Terminals on macOS start login shells (`.bash_profile`, else `.profile`); on Linux interactive ones.
-                let login = existing(".bash_profile").or_else(|| existing(".profile"));
+                // Terminals on macOS start login shells, which read the first of `.bash_profile`, `.bash_login` and
+                // `.profile`; on Linux interactive ones.
+                let login =
+                    existing(".bash_profile").or_else(|| existing(".bash_login")).or_else(|| existing(".profile"));
                 let login = login
                     .unwrap_or_else(|| home.join(if cfg!(target_os = "macos") { ".bash_profile" } else { ".profile" }));
                 vec![(home.join(".bashrc"), export.clone()), (login, export)]
@@ -151,8 +153,9 @@ mod windows {
     }
 
     pub(super) fn add(dir: &Path) -> io::Result<bool> {
-        let key =
-            Key::open_writable(HKEY_CURRENT_USER, USER).ok_or_else(|| io::Error::other("cannot open Environment"))?;
+        // Windows says no more than that: what the user reads is Duolo's own sentence.
+        let refused = || io::Error::other(duolo_core::t("setup.registryRefused"));
+        let key = Key::open_writable(HKEY_CURRENT_USER, USER).ok_or_else(refused)?;
         let current = key.string_raw("Path").unwrap_or_default();
         let text = dir.display().to_string();
         if current.split(';').any(|d| d.trim().trim_end_matches('\\').eq_ignore_ascii_case(text.trim_end_matches('\\')))
@@ -163,7 +166,7 @@ mod windows {
         let current = current.trim_start_matches(';');
         let path = if current.is_empty() { text } else { format!("{text};{current}") };
         if !key.set_expandable("Path", &path) {
-            return Err(io::Error::other("cannot write Path"));
+            return Err(refused());
         }
         announce();
         Ok(true)
@@ -282,5 +285,9 @@ mod tests {
         assert_eq!(odd[0].1, "export PATH=\"/a \\\"\\$b\\`:$PATH\"");
         let bash = profiles(home.path(), "/bin/bash", dir);
         assert_eq!(bash[0].0, home.path().join(".bashrc"));
+        // The login profile bash reads: a `.bash_login` of the user's isn't hidden behind a new `.bash_profile`.
+        std::fs::write(home.path().join(".bash_login"), "").unwrap();
+        std::fs::write(home.path().join(".profile"), "").unwrap();
+        assert_eq!(profiles(home.path(), "/bin/bash", dir)[1].0, home.path().join(".bash_login"));
     }
 }

@@ -243,6 +243,7 @@ carry over, so you get this handoff instead."
         let writer = AgentSpec { prompt, surface, ..AgentSpec::new(0, kind, AgentRole::Writer) };
         // The account chosen for the task goes with it, while the same kind of agent writes.
         let account = parent.account.clone().filter(|a| a.agent == writer.kind);
+        let model = parent.model.clone().filter(|m| m.agent == writer.kind);
         let task = Task {
             id: new_id,
             project: parent.project,
@@ -273,6 +274,7 @@ carry over, so you get this handoff instead."
             inbox_by_bot: Vec::new(),
             answers: Vec::new(),
             account,
+            model,
         };
         Ok(NewTask { task, repo, like: Some(parent.worktree) })
     }

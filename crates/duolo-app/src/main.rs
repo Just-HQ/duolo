@@ -433,6 +433,7 @@ fn main() {
             setup::setup_ai_prompt,
             commands::open_agent_app,
             commands::agent_accounts,
+            commands::agent_models,
             commands::choose_account,
             commands::remove_account,
             commands::reset_usage_limit,

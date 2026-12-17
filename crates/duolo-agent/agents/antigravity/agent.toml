@@ -101,3 +101,9 @@ registry = "antigravity-acp"
 args = ["acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }
+
+# Choosing the model a task runs on (docs/agents.md). `agy models` prints an id, a tab and its name per line; a chat session's `models` has the same ids.
+[models]
+args = ["--model", "{model}"]
+list = ["models"]
+format = "tsv"

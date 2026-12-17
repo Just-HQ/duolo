@@ -1,0 +1,6 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"userAgent":"codex"}}
+>> {"jsonrpc":"2.0","id":2,"method":"model/list","params":{}}
+<< {"jsonrpc":"2.0","id":2,"result":{"data":[{"id":"gpt-a","model":"gpt-a","displayName":"GPT-A","description":"Most capable","isDefault":true,"hidden":false},{"id":"gpt-b","model":"gpt-b","displayName":"GPT-B","description":"Faster","isDefault":false,"hidden":false},{"id":"gpt-old","model":"gpt-old","displayName":"GPT-Old","isDefault":false,"hidden":true}],"nextCursor":null}}
+>> {"jsonrpc":"2.0","id":3,"method":"thread/start","params":{}}
+<< {"jsonrpc":"2.0","id":3,"result":{"thread":{"id":"t-1"}}}

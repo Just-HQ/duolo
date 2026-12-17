@@ -69,3 +69,9 @@ protocol = "acp"
 # Its entry in the ACP Registry, which Settings then doesn't offer again.
 registry = "kilo"
 args = ["acp"]
+
+# Choosing the model a task runs on (docs/agents.md). `kilo models` prints a `provider/model` id per line.
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]
+list = ["models"]

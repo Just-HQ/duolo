@@ -205,6 +205,7 @@ impl Engine {
             })
             && self.chat_never_started(key.task);
         let resumed = !fresh && agent.launched && !empty_session;
+        let model = self.chosen_model(key);
         let mut spec = Spec {
             tool_bridge: None,
             protocol,
@@ -226,6 +227,10 @@ impl Engine {
             permission: prefs.permission,
             changes: Some(self.changes()),
             authenticate: self.authenticate.remove(&key),
+            acp_model_list: None,
+            allow_unlisted_model: model.is_some()
+                && self.accounts.used.get(&key).is_some_and(|account| !plugin.strict_models(account)),
+            model,
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {
@@ -354,6 +359,8 @@ impl Engine {
                         self.record(key.task, event_of(key, entry));
                     }
                     Update::Failed(error) => self.agent_failed(key, &error),
+                    Update::Models(models) => self.chat_models(key, models),
+                    Update::ModelRefused(model) => self.model_unavailable(key, model),
                 }
             }
         }

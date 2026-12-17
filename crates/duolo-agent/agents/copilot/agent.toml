@@ -85,3 +85,7 @@ protocol = "acp"
 registry = "github-copilot-cli"
 # Not swapping itself for a newer download holds in chat mode too.
 args = ["--acp", "--no-auto-update"]
+
+# Choosing the model a task runs on (docs/agents.md). No list: its ACP session offers none.
+[models]
+args = ["--model", "{model}"]

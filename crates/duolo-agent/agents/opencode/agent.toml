@@ -82,3 +82,9 @@ protocol = "acp"
 registry = ["opencode", "opencode-v2"]
 args = ["acp"]
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
+
+# Choosing the model a task runs on (docs/agents.md). `opencode models` prints a `provider/model` id per line.
+[models]
+args = ["--model", "{model}"]
+flags = ["-m"]
+list = ["models"]

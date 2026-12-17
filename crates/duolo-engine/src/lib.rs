@@ -26,6 +26,7 @@ pub mod home;
 pub mod hooks;
 pub mod install;
 mod live;
+pub mod models;
 pub mod ops;
 pub mod patrol;
 mod permissions;

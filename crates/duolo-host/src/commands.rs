@@ -542,6 +542,36 @@ host_commands! {
         host.engine().set_task_account(TaskId(task), account.as_deref(), restart)
     }
 
+    /// The models `agent` offers with `account` (an account's folder; none: the one chosen for the agent). `refresh`:
+    /// `never` answers at once from the cache, `stale` lists them again first when the cache may be out of date,
+    /// `now` lists them again first (seconds, outside the engine's lock).
+    fn agent_models(host, agent: String, account: Option<String>, refresh: String) -> view::ModelsView {
+        let refresh = match refresh.as_str() {
+            "now" => duolo_engine::models::Refresh::Now,
+            "stale" => duolo_engine::models::Refresh::IfStale,
+            _ => duolo_engine::models::Refresh::Never,
+        };
+        let kind = AgentKind(agent);
+        let (cache, target) = {
+            let engine = host.engine();
+            (engine.model_cache().clone(), engine.model_target(&kind, account.as_deref())?)
+        };
+        if refresh != duolo_engine::models::Refresh::Never {
+            launches();
+        }
+        let list = cache.list(&target, refresh);
+        let can_list = target.can_list();
+        let stale = can_list && list.as_ref().is_none_or(|l| target.stale(l));
+        Ok(view::ModelsView {
+            account: target.account_id(),
+            terminal: list.as_ref().is_some_and(|l| l.terminal),
+            checked_at: list.as_ref().map(|l| l.checked_at),
+            models: list.map(|l| l.models).unwrap_or_default(),
+            can_list,
+            stale,
+        })
+    }
+
     /// Forks a new task: a new worktree from the current code, where `kind` continues with the handoff notes and
     /// `request`; the original task keeps going. Returns the new task.
     /// A new task as the desktop's new-task panel asks for it (on a remote host too). Returns its number.
@@ -560,6 +590,7 @@ host_commands! {
         permission: Option<Permission>,
         images: Option<Vec<duolo_core::Image>>,
         account: Option<String>,
+        model: Option<String>,
     ) -> u64 {
         check_project_access(&project_root(host, &project)?)?;
         launches();
@@ -576,6 +607,7 @@ host_commands! {
             permission,
             origin: None,
             images: images.unwrap_or_default(),
+            model,
         };
         Ok(ops::create_task(&host.engine, &ProjectId(project), &prompt, &opts)?.0)
     }

@@ -69,3 +69,9 @@ home_env = "PI_CODING_AGENT_DIR"
 # pi 给自己的子进程设置的标记；从 pi 里启动 Duolo 时不传下去。
 [env]
 remove = ["PI_CODING_AGENT"]
+
+[models]
+args = ["--model", "{model}"]
+list = ["--mode", "rpc", "--no-session"]
+list_stdin = '{"type":"get_available_models","id":"models"}'
+format = "pi"

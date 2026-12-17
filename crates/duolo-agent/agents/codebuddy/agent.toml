@@ -89,3 +89,7 @@ registry = "codebuddy-code"
 args = ["--acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { DISABLE_AUTOUPDATER = "1" }
+
+# Choosing the model a task runs on (docs/agents.md). No list read yet.
+[models]
+args = ["--model", "{model}"]

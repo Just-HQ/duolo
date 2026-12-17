@@ -131,6 +131,7 @@ impl Interactive {
             instructions: None,
             permission: self.permission,
             args: &self.args,
+            model: None,
         });
         let screen = self.plugin.screen();
         let mut env: Vec<_> = launch.env.into_iter().chain(self.env.iter().cloned()).collect();

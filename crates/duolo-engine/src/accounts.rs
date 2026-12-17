@@ -266,6 +266,7 @@ impl Engine {
         }
         // 链接只删链接本身，不会删到默认文件夹里的对话记录。
         std::fs::remove_dir_all(&dir)?;
+        self.models.forget(kind, Some(id));
         if self.accounts.chosen.get(&kind.0).map(String::as_str) == Some(id) {
             let mut chosen = self.accounts.chosen.clone();
             chosen.remove(&kind.0);

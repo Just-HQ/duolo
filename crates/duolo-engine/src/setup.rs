@@ -114,6 +114,7 @@ pub fn start_fix(
         instructions: None,
         permission: Permission::Ask,
         args: &[],
+        model: None,
     });
     if launch.paste.is_some() {
         return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());

@@ -51,3 +51,8 @@ instructions_meta = '{"kiro":{"steering":[{"name":"duolo","inclusion":"always","
 protocol = "acp"
 args = ["acp"]
 registry = "kiro"
+
+[models]
+args = ["--model", "{model}"]
+list = ["chat", "--list-models", "--format", "json"]
+format = "kiro"

@@ -65,6 +65,8 @@ enum Cmd {
         reviewer: Option<String>,
         #[arg(long)]
         account: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
     },
     Switch {
         task: u64,
@@ -431,6 +433,7 @@ fn localized_command() -> clap::Command {
                 .mut_arg("writer", |a| a.help(t("cli.help.writer")))
                 .mut_arg("reviewer", |a| a.help(t("cli.help.reviewer")))
                 .mut_arg("account", |a| a.help(t("cli.help.account")))
+                .mut_arg("model", |a| a.help(t("cli.help.model")))
         })
         .mut_subcommand("switch", |c| {
             c.about(t("cli.help.switch"))
@@ -809,7 +812,7 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf("cli.projectAdded", &[("id", &id)]));
             Ok(())
         }
-        Some(Cmd::New { prompt, project, issue, writer, reviewer, account }) => {
+        Some(Cmd::New { prompt, project, issue, writer, reviewer, account, model }) => {
             let mut engine = open_engine(paths)?;
             let project = match project {
                 Some(id) => known_project(&engine, id)?,
@@ -817,7 +820,8 @@ fn run(cli: Cli) -> Result<()> {
             };
             let writer = writer.map(AgentKind);
             let account = account.map(|given| account_named(&engine, writer.as_ref(), &given)).transpose()?;
-            let mut opts = TaskOptions { writer, reviewer: reviewer.map(AgentKind), account, ..Default::default() };
+            let mut opts =
+                TaskOptions { writer, reviewer: reviewer.map(AgentKind), account, model, ..Default::default() };
             let mut prompt = prompt.join(" ");
             if let Some(input) = issue {
                 // 从 issue 建：issue 的内容是需求，命令行上另外写的话接在后面。

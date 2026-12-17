@@ -62,6 +62,8 @@ pub struct TaskOptions {
     pub images: Vec<duolo_core::Image>,
     /// The account the writer uses (`Account::id`), see [`Task::account`]; None: the one chosen for its kind.
     pub account: Option<String>,
+    /// The model the writer uses, as the agent takes it, see [`Task::model`]; None: the agent's own default.
+    pub model: Option<String>,
 }
 
 /// `repo` is a repository's root inside the project folder `root`, or it is `NoRepository`. Compared by real path:
@@ -75,6 +77,12 @@ pub(crate) fn check_repo_in(root: &Path, repo: &Path) -> Result<()> {
         return Err(UserError::NoRepository.into());
     }
     Ok(())
+}
+
+/// The model chosen for a new task's writer, `kind`.
+fn model_of(opts: &TaskOptions, kind: &AgentKind) -> Option<duolo_core::TaskModel> {
+    let id = opts.model.as_deref().map(str::trim).filter(|m| !m.is_empty())?;
+    Some(duolo_core::TaskModel { agent: kind.clone(), id: id.to_string() })
 }
 
 /// 新任务的标题：选项里给了就用它，否则取需求的第一行。
@@ -292,6 +300,8 @@ pub struct Engine {
     sizes: HashMap<AgentKey, Size>,
     /// 多个账号，见 `accounts.rs`。
     pub(crate) accounts: crate::accounts::Accounts,
+    /// The models each kind of agent offers, see `models.rs`.
+    pub(crate) models: crate::models::ModelCache,
     agent_packages: Box<dyn Fn(&str) -> bool + Send + Sync>,
     /// Whether voice input is on, read from the settings file again only when the file changed (the terminal UI
     /// asks on every frame).
@@ -379,6 +389,7 @@ impl Engine {
         let last_reviewer = settings.reviewer.clone().map(AgentKind);
         let last_surface = settings.surface;
         let changes = std::sync::Arc::new(duolo_core::wake::Signal::new());
+        let models = crate::models::ModelCache::new(paths.models_file());
         Ok(Self {
             tools: Default::default(),
             paths,
@@ -408,6 +419,7 @@ impl Engine {
             pane: Size::new(24, 80),
             sizes: HashMap::new(),
             accounts: crate::accounts::Accounts::new(&settings),
+            models,
             agent_packages: Box::new(|_| true),
             voice: std::sync::Mutex::new((None, settings.voice_enabled())),
             dispatch: std::sync::Mutex::new((None, settings.dispatch_enabled())),
@@ -993,6 +1005,7 @@ impl Engine {
             inbox_by_bot: Vec::new(),
             answers: Vec::new(),
             account: opts.account.clone().map(|id| duolo_core::TaskAccount { agent: writer_kind.clone(), id }),
+            model: model_of(opts, &writer_kind),
         };
         Ok(NewTask { task, repo, like: None })
     }
@@ -1043,6 +1056,7 @@ impl Engine {
             inbox_by_bot: Vec::new(),
             answers: Vec::new(),
             account: opts.account.clone().map(|id| duolo_core::TaskAccount { agent: writer_kind.clone(), id }),
+            model: model_of(opts, &writer_kind),
         };
         Ok(NewTask { task, repo: folder, like: None })
     }
@@ -1900,6 +1914,7 @@ impl Engine {
         let assigned = (!resumed && can_assign).then(|| uuid::Uuid::new_v4().to_string());
         self.use_account(key);
         let (mut spec, paste_later) = self.session_spec(key, fresh, assigned.as_deref())?;
+        let unavailable = self.terminal_model(key).unavailable;
         spec.env.extend(self.tool_session(key));
         self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
@@ -1907,6 +1922,9 @@ impl Engine {
         self.sessions.insert(key, session);
         self.changes.raise();
         self.forget_sent_images(key);
+        if let Some(model) = unavailable {
+            self.model_unavailable(key, model);
+        }
         if !resumed {
             // 需求已经随启动交给 Agent 了，排队的消息里有同样的话就不再发一遍。
             let prompt = self.state.task(key.task).map(|t| t.prompt.clone()).unwrap_or_default();
@@ -2257,6 +2275,7 @@ impl Engine {
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));
+        let model = self.terminal_model(key).model;
         let start = Start {
             role: agent.role,
             resume,
@@ -2266,6 +2285,7 @@ impl Engine {
             instructions: instructions.as_deref(),
             permission: prefs.permission,
             args: &args,
+            model: model.as_deref(),
         };
         let launch = plugin.launch(start);
         let screen = plugin.screen();

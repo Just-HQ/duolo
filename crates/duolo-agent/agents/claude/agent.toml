@@ -176,3 +176,7 @@ args = [
 resume_session_args = ["--resume", "{session}"]
 resume_args = ["--continue"]
 env = { DISABLE_AUTOUPDATER = "1" }
+
+# Choosing the model a task runs on (docs/agents.md). The list comes from the chat protocol's handshake (`initialize`); its ids go to `--model` as they are.
+[models]
+args = ["--model", "{model}"]

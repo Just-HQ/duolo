@@ -1,0 +1,43 @@
+# Factory's Droid (`droid`).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# Checked against 1.28.0 (`droid --help`, signed out).
+schema = 1
+id = "droid"
+name = "Droid"
+command = "droid"
+icon_color = "#ef6f2e"
+
+[install]
+default = "curl -fsSL https://app.factory.ai/cli | sh"
+windows = "irm https://app.factory.ai/cli/windows | iex"
+bin_dirs = ["~/.local/bin"]
+update_args = ["update"]
+
+[start]
+prompt = "argument"
+separator = "--"
+# --last: the newest session in this folder, and each task has its own.
+resume_args = ["--resume", "--last"]
+resume_session_args = ["--resume", "{session}"]
+instructions_args = ["--append-system-prompt", "{instructions}"]
+
+# Its autonomy levels: low edits files, medium also runs reversible commands, high runs anything.
+[permissions]
+edits = ["--auto", "low"]
+auto = ["--auto", "medium"]
+full = ["--auto", "high"]
+
+# Background review: `droid exec` without --auto runs read-only (reads files, changes nothing). From
+# `droid exec --help` (1.28.0); not yet run with an account.
+[review]
+args = ["exec", "--disable-builtin-skills"]
+separator = "--"
+
+[chat]
+# Chat mode: `--output-format acp` answers the ACP handshake in 1.28 (real_chat_commands); the ACP Registry's
+# 1.34 entry names `acp-daemon`, not yet checked here.
+protocol = "acp"
+args = ["exec", "--output-format", "acp"]
+registry = "factory-droid"

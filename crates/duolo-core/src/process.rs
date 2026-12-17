@@ -21,6 +21,39 @@ const KILL_WAIT: Duration = Duration::from_secs(2);
 /// may be reading it, and changing it then isn't safe.
 static EXTRA_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
+/// Programs found where a desktop app carries them when nowhere else (the Codex CLI in Codex's app), used only when
+/// the user installed none of their own. Only to find that program: the app's folder isn't put on any PATH, as it
+/// holds other programs too. Looked up when asked, as Orca does: the app may be installed or updated (a Store app's
+/// folder is named by its version) while Duolo runs.
+static FALLBACKS: RwLock<Vec<Fallback>> = RwLock::new(Vec::new());
+
+/// How long where a fallback was found (or not) is trusted before looking again (Orca's figure).
+const FALLBACK_TTL: Duration = Duration::from_secs(30);
+
+type Locate = Box<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
+struct Fallback {
+    program: OsString,
+    /// Where the program may be, in order.
+    locate: Locate,
+    /// The last answer, and when.
+    found: Mutex<Option<(Instant, Option<PathBuf>)>>,
+}
+
+impl Fallback {
+    fn find(&self) -> Option<PathBuf> {
+        let mut found = self.found.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, path)) = found.as_ref() {
+            if at.elapsed() < FALLBACK_TTL && path.as_ref().is_none_or(|p| p.is_file()) {
+                return path.clone();
+            }
+        }
+        let path = (self.locate)().into_iter().find(|p| p.is_file());
+        *found = Some((Instant::now(), path.clone()));
+        path
+    }
+}
+
 /// What the user's login shell sets, when it was read after other threads started (`duolo_host::shell_env::start`):
 /// given to the processes started from then on, not set in this process (changing its environment then isn't safe).
 #[derive(Default)]
@@ -120,6 +153,28 @@ pub fn add_search_dirs(dirs: impl IntoIterator<Item = PathBuf>) {
     }
 }
 
+/// Finds `program` at the first of the paths `locate` gives that exists, when it is found nowhere else; replaces
+/// what was given for it before. See [`FALLBACKS`].
+pub fn set_fallback(program: impl Into<OsString>, locate: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static) {
+    let fallback = Fallback { program: program.into(), locate: Box::new(locate), found: Mutex::new(None) };
+    let mut fallbacks = FALLBACKS.write().unwrap_or_else(|p| p.into_inner());
+    fallbacks.retain(|f| f.program != fallback.program);
+    fallbacks.push(fallback);
+}
+
+/// Whether `program` is found only where a desktop app carries it ([`set_fallback`]): it isn't the user's own to
+/// update there.
+pub fn found_in_app(program: impl AsRef<OsStr>) -> bool {
+    let program = program.as_ref();
+    find(program).is_some_and(|path| fallback(program).as_ref() == Some(&path))
+}
+
+fn fallback(program: &OsStr) -> Option<PathBuf> {
+    let same = |name: &OsStr| if cfg!(windows) { name.eq_ignore_ascii_case(program) } else { name == program };
+    let fallbacks = FALLBACKS.read().unwrap_or_else(|p| p.into_inner());
+    fallbacks.iter().find(|f| same(&f.program)).and_then(Fallback::find)
+}
+
 /// A child's PATH: the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`]. Otherwise a command
 /// found in those directories still can't find the others it runs itself (`#!/usr/bin/env node` looking for node).
 /// None when it would be this process's own (inherited as it is).
@@ -138,11 +193,54 @@ pub fn find(program: impl AsRef<OsStr>) -> Option<PathBuf> {
     let program = program.as_ref();
     let late = shell_env().path.clone();
     let in_late = late.and_then(|path| which::which_in(program, Some(path), std::env::current_dir().ok()?).ok());
-    in_late.or_else(|| which::which(program).ok()).or_else(|| {
-        let extra = EXTRA_DIRS.read().unwrap_or_else(|p| p.into_inner());
-        let paths = (!extra.is_empty()).then(|| std::env::join_paths(extra.iter()).ok()).flatten()?;
-        which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok()
-    })
+    in_late
+        .or_else(|| which::which(program).ok())
+        .or_else(|| {
+            let extra = EXTRA_DIRS.read().unwrap_or_else(|p| p.into_inner());
+            let paths = (!extra.is_empty()).then(|| std::env::join_paths(extra.iter()).ok()).flatten()?;
+            which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok()
+        })
+        .or_else(|| fallback(program))
+}
+
+/// Where a Microsoft Store app is installed, by its package family (`OpenAI.Codex_2p2nqsd0c76g0`): the newest
+/// version's folder under `WindowsApps`, which can't be listed but can be read. None elsewhere, or when it isn't
+/// installed for this user.
+pub fn store_package_root(family: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use crate::win_registry::Key;
+        use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
+        // Only `Packages` is there on every Windows (some have no `Families` beside it).
+        const PACKAGES: &str =
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+        let packages = Key::open(HKEY_CURRENT_USER, PACKAGES)?;
+        let mut names: Vec<String> =
+            packages.subkeys().into_iter().filter(|name| package_family(name).as_deref() == Some(family)).collect();
+        // `Name_1.2.3.0_x64__publisher`: the newest version first.
+        let version = |name: &String| -> Vec<u64> {
+            name.split('_').nth(1).unwrap_or_default().split('.').filter_map(|n| n.parse().ok()).collect()
+        };
+        names.sort_by_key(|name| std::cmp::Reverse(version(name)));
+        names.iter().find_map(|name| {
+            let root = packages.child(name)?.string("PackageRootFolder")?;
+            Some(PathBuf::from(root.trim())).filter(|dir| dir.is_dir())
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = family;
+        None
+    }
+}
+
+/// A package's family from its full name: `Name_1.2.3.0_x64__publisher` (name, version, architecture, resource,
+/// publisher) → `Name_publisher`.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn package_family(full_name: &str) -> Option<String> {
+    let parts: Vec<&str> = full_name.split('_').collect();
+    let [name, _, _, _, publisher] = parts[..] else { return None };
+    Some(format!("{name}_{publisher}"))
 }
 
 /// The full path of an executable; the name as given when it isn't found.
@@ -202,7 +300,8 @@ pub struct OneShot {
     /// sandbox, so a read-only run must not start them.
     pub mcp_servers: Option<FeatureGate>,
     /// Small files it is pointed at (name, content), e.g. a settings file that turns hooks off: written under
-    /// Duolo's data folder before it runs, and `{files}` in [`OneShot::env`] values is that folder.
+    /// Duolo's data folder before it runs, and `{files}` in [`OneShot::env`] values and in its arguments is that
+    /// folder.
     pub files: Vec<(String, String)>,
 }
 
@@ -487,7 +586,6 @@ impl Prompted {
         dir: Option<&std::path::Path>,
     ) -> Self {
         let mut cmd = command(one.program());
-        cmd.args(one.argv.iter().skip(1));
         for key in &one.env_remove {
             cmd.env_remove(key);
         }
@@ -509,6 +607,7 @@ impl Prompted {
                 }
             }
         }
+        cmd.args(one.argv.iter().skip(1).map(|arg| arg.replace("{files}", &folder)));
         let env: Vec<(String, String)> =
             one.env.iter().map(|(k, v)| (k.clone(), v.replace("{files}", &folder))).collect();
         // Asking the agent which features it has starts it: not when it would not be started anyway.
@@ -670,6 +769,9 @@ fn is_batch_path(program: &OsStr) -> bool {
 /// The command goes through cmd.exe, which cannot carry arguments with line breaks: a batch file that is not an
 /// npm shim (see [`npm_shim`]). Always false on other systems.
 pub fn runs_through_cmd(program: impl AsRef<OsStr>) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
     let program = resolve(program);
     is_batch_file(&program) && npm_shim(&program).is_none()
 }
@@ -859,6 +961,44 @@ mod tests {
         // 子进程也找得到。
         let path = search_path().unwrap();
         assert!(std::env::split_paths(&path).any(|d| d == dir.path()));
+    }
+
+    /// A program a desktop app carries: found only by its name, and only when nothing else is; its folder stays off
+    /// the PATH.
+    #[test]
+    fn falls_back_to_a_program_inside_an_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = |n: &str| if cfg!(windows) { format!("{n}.exe") } else { n.to_string() };
+        let (old, new) = (dir.path().join("1.0").join(name("inside")), dir.path().join("2.0").join(name("inside")));
+        let versions = std::sync::Arc::new(Mutex::new(vec![old.clone()]));
+        let locate = std::sync::Arc::clone(&versions);
+        set_fallback("duolo-test-fallback", move || locate.lock().unwrap().clone());
+        assert_eq!(find("duolo-test-fallback"), None, "the app isn't installed");
+        assert!(!found_in_app("duolo-test-fallback"));
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "").unwrap();
+        // Not found is trusted a while; found again once looked for again (here: given anew).
+        set_fallback("duolo-test-fallback", {
+            let versions = std::sync::Arc::clone(&versions);
+            move || versions.lock().unwrap().clone()
+        });
+        assert_eq!(find("duolo-test-fallback"), Some(old.clone()));
+        assert!(found_in_app("duolo-test-fallback"));
+        assert_eq!(find("inside"), None, "only by the name it was given for");
+        // The app updated: its old folder is gone, the new one is found at once.
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "").unwrap();
+        std::fs::remove_file(&old).unwrap();
+        *versions.lock().unwrap() = vec![new.clone()];
+        assert_eq!(find("duolo-test-fallback"), Some(new));
+        let path = search_path().unwrap_or_default();
+        assert!(!std::env::split_paths(&path).any(|d| d == dir.path()));
+        assert_eq!(store_package_root("Duolo.NoSuchApp_0000000000000"), None);
+        let codex = package_family("OpenAI.Codex_26.1212.5555.0_x64__2p2nqsd0c76g0");
+        assert_eq!(codex.as_deref(), Some("OpenAI.Codex_2p2nqsd0c76g0"));
+        let runtime = package_family("OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt");
+        assert_eq!(runtime.as_deref(), Some("OpenAI.CodexPrimaryRuntime.v26-1123-915-0_3k8sg7r9htsxt"));
+        assert_eq!(package_family("Not.A.Package"), None);
     }
 
     #[test]
@@ -1100,6 +1240,20 @@ mod tests {
         prompted.cmd.stdout(Stdio::piped());
         let (child, _tree) = prompted.spawn().unwrap();
         assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap(), "hooks off");
+    }
+
+    /// `{files}` in an argument names the folder too (an agent file given by its path).
+    #[cfg(unix)]
+    #[test]
+    fn files_are_named_in_arguments() {
+        let base = tempfile::tempdir().unwrap();
+        let files = vec![("agent.md".to_string(), "read only".to_string())];
+        let argv = ["cat", "{files}/agent.md"].map(String::from).to_vec();
+        let one = OneShot { files, ..OneShot::from(argv) };
+        let mut prompted = Prompted::build(&one, None, false, Some(base.path()), None);
+        prompted.cmd.stdout(Stdio::piped());
+        let (child, _tree) = prompted.spawn().unwrap();
+        assert_eq!(String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap(), "read only");
     }
 
     #[test]

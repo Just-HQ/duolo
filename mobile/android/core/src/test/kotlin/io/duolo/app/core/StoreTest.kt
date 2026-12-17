@@ -21,6 +21,15 @@ private fun texts(timeline: Timeline) = timeline.items.mapNotNull { (it as? Time
 
 class StoreTest {
     @Test
+    fun iconsAreKeptByTheirHash() {
+        val store = store()
+        val icon = AgentIcon("toy", "3f2a9c0b1d4e5f60", 16.0, 16.0, listOf(IconPath("M0 0h4v4z", evenOdd = true)))
+        assertNull(store.agentIcon(icon.icon))
+        store.saveAgentIcon(icon)
+        assertEquals(icon, store.agentIcon(icon.icon))
+    }
+
+    @Test
     fun anOpenTaskReadsOnlyTheEventsThatAreNew() {
         val store = store()
         store.append(taskEvents(1..3), 3, 3, "mac")

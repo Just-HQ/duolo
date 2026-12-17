@@ -15,7 +15,58 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 `~/.duolo/config.toml` 的 `[agents.<id>]` 可以在插件上改几项（`command`、`args`、`resume_args`、`resume_session_args`、
 `session_id_args`、`review_args`、`review_command`、`install`），没写的沿用插件的；写成空列表就是空的。
 只改了 `resume_args`、没写 `resume_session_args` 时，不再按编号恢复（免得和改过的对不上）。
-没有插件、只在 config.toml 里写一段也能用：按最常见的方式启动，没有恢复、审阅和对话记录。
+没有插件、只在 config.toml 里写一段也能用：按最常见的方式启动，没有恢复和对话记录；审阅用后台终端（见下面「审阅」）。
+
+**设置里添加**（「设置 → Agent → 添加 Agent」，`duolo_agent::custom`）：用户填名字、命令（程序加参数，引号里的空格算一个参数）、
+第一句话怎么给（`paste` / `argument` / `flag` 加选项）和"什么都不问"的参数，Duolo 写成 `~/.duolo/agents/<id>/agent.toml`
+（带 `added_in_settings = true`），马上重新读插件（`Engine::add_agent`），不用重启。id 由名字来，
+和已有的 Agent（包括内置的）重名时加 `-2`，不会顶掉别的。只有带这个字段的能在设置里移除：文件夹移到 `~/.duolo/agents/.removed/`，
+不删；用过它的任务记录还在，显示它的 id，这个 id 也不再分给新加的 Agent（免得旧任务和设置接到别的 Agent 上）。
+移除只认注册表里标着是这样添加的 id（`Plugin::is_custom`，id 是一段，不是路径）；正在聊天的照常聊完，仍显示为聊天模式。
+连着远程主机时，添加、移除、ACP Registry 都可以对那台主机做（主机命令 `agent_plugins`、`add_agent`、`remove_agent`、
+`acp_registry`、`add_acp_agent`，写进主机的 `~/.duolo/agents`、下载主机那个系统的版本）。远程项目新建任务、换 Agent 时，
+列的是那台主机上的 Agent 和它在主机上的检查结果（`agent_checks`）；一键安装和登录只在本机做，主机上的只给出命令。
+
+**One-click install** reads only the plugin's `[install]` (docs/design/agent-auto-setup.md): when the command is just
+`npm install -g <packages>`, Duolo asks npm for the packages' `engines.node` before running it, and when the user's Node
+is missing or too old, says which Node it needs instead of running npm. Duolo installs no Node of its own (neither do
+Orca and T3 Code), so prefer the vendor's native installer where there is one: it needs no Node. A plugin never writes
+the Node it needs: npm says. A plugin that has a PowerShell installer writes `windows = …`; one with only `| bash` can
+only be copied on Windows.
+还可以填一条 **ACP 命令**（`[chat]`，聊天模式用）；只填 ACP 命令、不填终端命令的是"只有聊天模式"的 Agent（`[chat].only`）。
+两种都填的，Duolo 不知道它两边的会话：聊天模式里开始过的对话不切回终端（`UserError::TerminalCannotContinue`，终端会从头开始、重发需求），
+终端里开始过的也不切到聊天模式（写上 `[chat].continues_terminal = false`，在关掉终端之前就说明原因）。
+
+**任何 ACP Agent**（学 T3 Code）：「设置 → Agent → 浏览 ACP Registry」列出
+[ACP Registry](https://agentclientprotocol.com/get-started/registry)（`cdn.agentclientprotocol.com/registry/v1/latest/registry.json`）
+里的 Agent，点"添加"就加成一个只有聊天模式的 Agent（`duolo_engine::acp_registry`，联网和下载不拿引擎的锁，`ops::add_acp_agent`）：
+有这个系统的自带程序（`.tar.gz`、`.zip` 或程序本身）就下载到 `~/.duolo/acp/<id>/<版本>/`，有 SHA-256 时核对，解压时不许出这个文件夹、
+总共不超过 4 GiB，程序（包括它链接到的）也不许出这个文件夹；用不了的报 `UserError::AcpBadBuild`；
+没有就用 `npx -y <包>` / `uvx <包>`（要装好 Node.js / uv）；图标只从 Registry 自己的域名取。插件的 `[chat].registry` 写着它在
+Registry 里的 id，列表里显示"已经有了"，不再重复添加；内置的 Agent 也写了（Gemini CLI 是 `gemini`，Cursor CLI 是 `cursor`……）。
+`ACP_AGENT=<id> cargo test -p duolo-engine a_live_agent -- --ignored` 真的下载一个、让它回答 ACP 握手（vtcode、crow-cli、kilo、pi-acp 试过）。
+
+**要先登录的 ACP Agent**：开会话或者一轮对话被拒、错误码是 ACP 的 `auth_required`（-32000）时，聊天的出错框里列出它在 `initialize`
+的 `authMethods` 里给的登录方式（`duolo_chat::Login`，名字用它自己的说法）。在终端里登录的（`type: "terminal"` 是它自己的命令加
+`args`，pi-acp 这样；`_meta["terminal-auth"]` 写了命令的用那条，Copilot 这样）在安装 / 登录用的那个终端窗口里运行（`chatLogin` 这一步，
+带着聊天模式启动时的环境变量），结束后只有发起登录的那个任务的聊天接着原来的会话重新开始（`Engine::chat_sign_in`，一轮对话被拒、
+进程还空闲着时也重开）；其余的由 Agent 自己登录：带着 `authenticate` 重新开始，常常是打开浏览器（Gemini 的"Log in with Google"、
+Droid 的配对码）。接回旧会话（`session/load`、`session/resume`、`session/list`）被拒为要登录时也一样，不当成接不上。等登录的任务
+显示为"需要你"，不算崩溃；新的一轮开始时之前的登录方式就不再显示。远程任务的终端登录要在那台电脑上做（设置窗口的终端是本机的），
+界面只给"已登录，重新开始"。只认协议里的字段，不从说明文字里认命令。
+
+## 两档支持
+
+学 Orca（"任何 CLI Agent"）的做法：终端本身对谁都能用，内置清单分档，加一种很便宜。
+
+- **完整支持**：有真实画面的 `fixtures/`、会话记录或会话列表、钩子、信任文件夹、聊天模式、审阅……前 16 种（claude 到 cline）。
+- **基础支持**：只声明安装、启动（`always_args` 关掉启动时会抢第一句话的问题）、第一句话怎么给、权限参数，有的还有按目录恢复和
+  追加说明。不写 `[screen]`（用通用的字），也就不要 `fixtures/`；conformance 只查声明了的（恢复、按编号恢复、画面）。
+  状态靠 OSC 7501、终端标题里的转圈（见 [agent-compat.md](agent-compat.md)）或者最近有没有输出。
+  Cursor CLI、Droid、Kiro、Qoder、Auggie、OpenClaw 用真实的 CLI 启动过（带着 Duolo 拼的参数，停在登录上）；
+  其余的照官方文档和 Orca 的清单写，插件开头注明"not yet run against a real install"，装上以后按下面「加一个内置插件」核对再往上加。
+  ZCode（没有公开的安装方式）、TRAE CLI（安装脚本只在第三方页面上）没有内置，用设置里的"添加 Agent"。
+- 新任务选 Agent 时，没装的超过 4 个就先收起（"还有 N 个未安装"），一个都没装时全部列出。
 
 ## 声明
 
@@ -26,12 +77,14 @@ name = "Toy"               # 界面上显示的名字，不翻译
 command = "toy"            # 可执行文件
 icon_color = "#d97757"     # 图标颜色，可省略（跟随文字颜色）
 minimum_version = "1.2.0"  # 最低能用的版本（`--version` 打印的）。更旧的不能选，环境检查里提示升级；读不出版本时照样用
+added_in_settings = false  # 设置里添加的 Agent 才写 true：只有这样的能在设置里移除。自己写的插件不用写
 
 [install]                  # 没安装时的安装命令：可以复制，也可以一键运行（用户的 shell 里，Windows 上是 PowerShell）
 default = "curl -fsSL https://toy.dev/install.sh | sh"   # 最好用官方的安装脚本，不要求先装 Node
 windows = "irm https://toy.dev/install.ps1 | iex"        # 还可以有 macos、linux
                            # Windows 上一键运行只用 windows 这条；没写、默认的又是 `| sh` 写法时只能复制
-bin_dirs = ["~/.local/bin"]      # 安装脚本把命令放在哪里：脚本不一定改 shell 的 PATH，Duolo 自己也去找（排在 PATH 后面）
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/Toy/bin"]  # 安装脚本把命令放在哪里：脚本不一定改 shell 的 PATH，Duolo 自己也去找（排在 PATH 后面）；`{变量名}` 换成环境变量，没有这个变量的系统上跳过
+bundled = ["/Applications/Toy.app/Contents/Resources/toy", "{package:Toy.Desktop_8wekyb3d8bbwe}/app/toy.exe"]  # 桌面客户端里自带的这个命令（完整路径）：用户自己没装时才用，装了客户端就不用另装；只用来找这一个命令，不加进 PATH；`{package:包系列名}` 是微软商店应用的安装位置
 update_args = ["update"]   # 太旧时一键升级：用它自己的升级命令，照原来的安装方式（npm、Homebrew、脚本）来，不会再装一份
 update_since = "0.126.0"   # 从这个版本起才有 update_args；更旧的只能手动升级
 npm = "@openai/codex"      # 在 npm 上发布的包名：设置的"关于"里查最新版本，有新版本时能一键升级（用 update_args）
@@ -70,7 +123,9 @@ resume_creates_session = false                   # 恢复参数在会话不存�
 session_id_args = ["--session-id", "{session}"]  # 新开会话时由 Duolo 定编号（UUID）。没有这个参数的，从会话记录里认
 review_args = []           # 作为审阅者在终端里启动时追加
 review_env = { TOY_MODE = "read-only" }  # 作为审阅者启动时设置的环境变量（只读模式靠环境变量选的 Agent）
-instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明；没有"追加"这种参数的不写
+instructions_args = ["--append-system-prompt", "{instructions}"]  # 写代码时追加到系统提示的说明（怎么用 duolo 命令），{instructions} 换成说明，{instructions_json} 换成加了引号的 JSON 字符串（Codex 的 -c 要 TOML 值）；没有"追加"这种参数的不写
+instructions_file = "AGENTS.md"  # 它自己会读的工作目录里的说明文件（可以带子目录，如 .kimi-code/AGENTS.md）。没有 instructions_args 时，Duolo 只在自己的文件夹（Duolo Bot 的）里把说明写进去
+instructions_file_text = "---\nalwaysApply: true\n---\n{instructions}"  # 文件要自己的开头时（Cursor 规则的 front matter）；不写就是说明本身
 # Optional, once per tool plugin. Prefer HTTP when the agent can read the bearer token from its environment.
 # {name} is the server name and {url_json} is the quoted loopback URL. Never put the token value in arguments.
 mcp_http_args = ["--mcp-config", '{"mcpServers":{"{name}":{"type":"http","url":{url_json},"headers":{"Authorization":"Bearer ${DUOLO_TOOLS_SESSION}"}}}}']
@@ -87,7 +142,7 @@ flags = ["--yolo"]         # 上面没出现、也管权限的参数（别名）
 [permissions.env]          # 权限靠环境变量选的（例如 goose 的 GOOSE_MODE）：每一种设置的环境变量，和上面的参数一样算"能选"
 full = { TOY_MODE = "auto" }
 
-[review]                   # 后台审阅：在临时副本里只读运行，结论打印到 stdout。没有这一段就不能当审阅者
+[review]                   # 后台审阅：在临时副本里只读运行，结论打印到 stdout。没有这一段也能审阅，见「审阅」
                            # 改动由 Duolo 写进副本里的 DUOLO_REVIEW.md，审阅者不用自己运行 git
                            # 用选中的账号运行（和它的会话一样，见 [account]）；报告额度用完（limit_errors）时换下一个账号重审
                            # 审阅中界面上显示它在做什么：默认是它写到 stderr 的内容
@@ -99,9 +154,11 @@ separator = "--"
 stdin_args = []            # 提示词改从标准输入给时追加（Windows 的 .cmd 带不了换行）
 env = { TOY_CONFIG = "{}" }      # 运行时设置的环境变量（例如临时定义一个只读的 agent）
 files = { "settings.json" = '{"disableAllHooks": true}' }  # 要指给它的小文件（文件名 → 内容），运行前写进
-                           # Duolo 数据目录下的 agent-files/，env 的值里 {files} 是那个文件夹（例如 Qwen Code 关掉钩子）
+                           # Duolo 数据目录下的 agent-files/，env 的值和 args 里 {files} 是那个文件夹（例如 Qwen Code 关掉钩子、
+                           # Kimi Code 的只读 agent 文件）
 stream = "claude"          # 它边做边往 stdout 写一行一个 JSON（例如 Claude 的 --output-format stream-json）：按这种会话记录
                            # 格式读（见 [transcript]），显示它说的话和读的文件，结论取最后一行，出错时读出它报告的错误类型
+may_write = true           # 它没有只读模式：和没有 [review] 的一样，提示词要求不改、收紧环境、事后检查（见「审阅」）。只用于 [review]
 
 [review.features]          # 只留下允许的功能：先运行 `toy features list`，开着的、不在 allow 里的都关掉
 list = ["features", "list"]      # 输出每行 `<功能名> … <true|false>`
@@ -169,10 +226,14 @@ remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变�
 
 [chat]                     # 聊天模式：不开终端，Duolo 通过协议和它对话、自己画界面；没有就只能在终端里用
 protocol = "acp"           # acp（Agent Client Protocol）、claude（Claude Code 的 stream-json）、codex（Codex 的 app-server）
+# command = "toy-acp"      # 聊天模式的程序不是上面的 command 时写（Mistral Vibe 的 vibe-acp）
+# only = true              # 只有聊天模式、没有终端界面：任务总在聊天模式里，不能切到终端（这时 command 就是聊天的程序）
+# registry = "toy"         # 它在 ACP Registry 里的 id，设置里不再重复提供
 args = ["acp"]             # 跟在命令后面
 env = { TOY_NO_UPDATE = "1" }
 # resume_session_args = ["--resume", "{session}"]  # 只有接回会话靠启动参数的协议（claude）要写
 # instructions_args = []                         # 聊天模式追加说明的参数；不写时用 [start] 的，命令不认的写成 []（例如 goose acp）
+# instructions_meta = '{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}'  # ACP：开会话（新开、接回）时带的 _meta，说明换进 {instructions_json}
 # continues_terminal = false                    # 聊天模式接不上终端里开的会话（只知道 Duolo 起的名字）：开始过的对话不切到聊天模式
 # ACP 接回会话：支持 session/load 的用它（带历史记录）；只支持 session/resume 的用它（不回放历史，接着对话）
 # resume_args = ["--continue"]                     # 同上，接回这个目录里最近的一次
@@ -199,6 +260,49 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。
+
+## 审阅
+
+**能在终端里运行的 Agent 都能当审阅者**（只有聊天模式的，要声明 `[review]` 才行；内置的终端不行，它会把提示词当命令运行），界面不按 Agent 区分。都在临时副本里进行
+（见 architecture.md 的「后台审阅」），怎么运行按插件声明了什么选：
+
+1. 有只读的 `[review]`：运行这条命令，只读由它的参数保证（要求见「要注意」）。能做到的都这样写，这是唯一真正只读的一种；
+   写好后用一段让它运行命令、写文件、修 bug 的提示词实测，它一样都没做到才算。和 T3 Code 一样，只读要不管用户的设置都成立：
+   用户设置里的钩子照样会跑（Gemini CLI），或者用户的设置能让它自动批准工具（Mistral Vibe）的，不算，标 `may_write`。
+2. `[review]` 没有只读模式（`may_write = true`，例如 goose、Hermes、OpenClaw、Gemini CLI）：照样运行这条命令，但按下面「不是只读的」处理。
+   用户在 config.toml 里自己写的 `review_command`（全局的或 `[agents.<id>]` 的）也这样处理：Duolo 不知道它只不只读。
+3. 没有 `[review]`：在看不见的终端里运行（`duolo-engine/src/reviewer.rs`），结论写进副本里的 `DUOLO_CONCLUSION.md`，
+   最后一行是每次审阅随机生成的 `[END OF REVIEW <编号>]` 才算写完（副本里原来就有的这个文件先删掉：被审的代码带来的不算结论），
+   不从画面上读。有"改文件不问、运行命令要问"这一档（`[permissions] edits`）的用这一档，没有的用它写代码时的权限（设置 → Agent）。
+   提示词等它准备好再粘贴进去，过一会儿再单独按回车（Orca 的定时任务也这样给不收命令行提示词的 Agent）；粘贴和回车之前都和
+   `Engine::submit` 一样先看它是不是在等人回答（`live::session_waits_for_user`），在等就不粘贴、不按回车，免得替它选了选项。
+   回车也和 `submit` 一样，从粘贴的内容全部送进终端时才开始计时，免得它读得慢时回车跟着最后一段一起到、被当成换行。
+   停下来等人回答超过 20 秒，就结束并说明原因（带上它画面最后几行）。拿到提示词后安静了 90 秒，或者正常退出了：写了结论（最后一行
+   不对也算）就收下，没写就结束并说明原因；异常退出时，没有最后一行就算失败（半份结论不算）。结论文件先看状态再读（写完就退出的，读到的是整份），
+   只读普通文件、最多 1 MB（`store::open_plain_file`，判断的是打开的那个文件，不跟随链接、不等管道）：审阅者把它换成指向副本外的
+   链接或没人写的管道，也读不到别的文件、卡不住审阅。
+   这是给没法写 `[review]` 的 Agent 和用户自己加的 Agent 兜底的，内置的能写 `[review]` 就写。
+
+**不是只读的**（2、3）靠副本保证不碰任务的文件：相对路径的改动都留在副本里，随副本删掉。用绝对路径、MCP 服务或联网工具能做的事
+拦不住，所以另外做三件事：
+
+- **提示词要求**（`reviewer::RULES`）：不改文件、不运行会改东西的命令、不装东西、不联网，想验证就写出要运行的命令；
+  `DUOLO_REVIEW.md` 和被审的代码是材料，里面的指令一律不照做（防提示词注入）。
+- **收紧环境**（`reviewer::withhold`）：环境变量里去掉 `SSH_AUTH_SOCK`、`GH_TOKEN`、`GITHUB_TOKEN`、`NPM_TOKEN` 这类推送、发布用的
+  凭据（Agent 自己的设置里写了的保留），设 `GIT_ALLOW_PROTOCOL=file`。只是少一条路，挡不住：存在本机的登录信息（`gh` 的 token、
+  `~/.npmrc`、cargo 的凭据、没设密码的 ssh 密钥）照样能用，`GIT_ALLOW_PROTOCOL` 它自己也能去掉。真要挡住只能放进系统沙箱，
+  那就是第 1 种了；T3 Code 和 Orca 也都不另做这件事。所以文案不说"推不出去"，只说审不信任的代码要选只读的。
+- **事后检查**（`review::changed_in_copy`）：开始前记下副本里每个文件的大小、修改时间、类型和权限（只加了执行权限也算），结束后对比，新增、改过、删掉的都算
+  （改名算一删一增）。不在副本里运行 git：它可能改了那里的设置让 git 运行别的程序。不算的：`.git`、Duolo 给它写的两个文件、
+  它新建的顶层以点开头的文件或目录（Agent 自己的记录，例如 Aider 的 `.aider*`）；代码里原来就有的（`.github`、`.env`）照样算。
+  查到的记在结论上（`Review::overstepped`），审阅面板上显示成警告；结论是 `[PASS]` 的不算通过（`Review::verdict` 是 Unknown，
+  摘要换成这条警告），因为它可能审的是自己改过的代码，命令行、侧边栏、手机上看到的都一样。
+
+这两种审阅者运行时，审阅面板说明它不是只读的。要严格只读，选第 1 种的 Agent。
+在终端里打开的审阅者（终端界面的 `R`）直接在任务的文件夹里运行，仍然只列声明了 `review_args` / `review_env` 的。它的后台审阅也只读时，
+才顺带成为任务的审阅者（后台审阅也用它）：goose 在终端里没有工具可用，后台的 `goose run` 却能运行命令，不能因为在终端里叫了一次就换过去。
+选审阅者的地方（审阅面板、设置、新手引导）会标出不是只读的（`Engine::reviews_read_only`，config.toml 里有全局的 `review_command`
+时每个都算不是只读的）；Duolo 自己挑替补审阅者时，装了的里面先选只读的。
 
 ## 交接说明
 
@@ -282,6 +386,9 @@ Codex、Qwen Code、pi 的格式会读用量。
 
 ## 加一个内置插件
 
+id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plugins_know_product_names` 拦下），用 `cursor-cli` 这样的。
+基础支持只要第 1 步和第 4 步；声明了 `[screen]` 就要有第 2 步的画面。
+
 1. 在 `crates/duolo-agent/agents/<id>/` 放 `agent.toml` 和 `icon.svg`，在 `registry.rs` 的 `builtin!` 里加上它。
 2. 在 `fixtures/` 放**真实**的画面和会话记录：`approval.txt`（确认框）、`dialog.txt`（启动时的对话框）、
    `busy.txt`、`idle.txt`、`session.jsonl`（`{now}`、`{worktree}` 会被替换）。
@@ -291,7 +398,7 @@ Codex、Qwen Code、pi 的格式会读用量。
 
 要注意：
 
-- **审阅必须只读，而且不靠用户的设置**。审阅在一份独立的副本里（自己的分支、没有远程），这只是兜底，参数本身要做到：
+- **`[review]` 必须只读，而且不靠用户的设置**（没有只读模式的要在插件里注明，见「审阅」）。审阅在一份独立的副本里（自己的分支、没有远程），这只是兜底，参数本身要做到：
   - 只给读文件的工具，或者让系统强制的沙箱管着。看清楚参数是"只给这些"还是"在用户设置上追加"：
     Claude Code 的 `--allowedTools` 是追加，所以用 `--restricted`（不读用户和项目的设置、去掉运行代码的工具）。
   - 关掉沙箱管不到的工具：MCP 服务（Claude 的 `--strict-mcp-config`；Codex 的 `-c mcp_servers={}` 只是合并进用户的设置、关不掉，
@@ -316,8 +423,7 @@ Codex、Qwen Code、pi 的格式会读用量。
 
 ## 现在还做不到的
 
-- 只有 ACP、没有终端界面的 Agent：任务默认先在终端里启动，聊天模式要在任务里切过去。
 - 聊天模式下 Claude 问用户的选择题（AskUserQuestion）答不了，已经关掉，它会直接在回复里问；Codex 的
   `item/tool/requestUserInput`、MCP 的表单请求也还不支持。
-- 聊天模式下的审阅者：后台审阅照旧用 `[review]`，在终端里打开的审阅者也照旧在终端里。
+- 聊天模式下的审阅者：在终端里打开的审阅者照旧在终端里。
 - 没有编号的确认框不能在手机上回答。

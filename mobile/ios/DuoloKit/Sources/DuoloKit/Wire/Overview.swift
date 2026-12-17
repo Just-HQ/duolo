@@ -11,13 +11,16 @@ public struct AgentOption: Codable, Hashable, Sendable {
     public var reviews: Bool?
     /// In `Overview.agents`: installed only on a remote host, not on the computer; never offered for the computer's tasks.
     public var elsewhere: Bool = false
+    /// For an agent added in the computer's Settings: the hash of its icon (`AgentIcon`), which the app hasn't built in.
+    public var icon: String?
 
-    public init(kind: String, name: String, color: String? = nil, reviews: Bool? = nil, elsewhere: Bool = false) {
+    public init(kind: String, name: String, color: String? = nil, reviews: Bool? = nil, elsewhere: Bool = false, icon: String? = nil) {
         self.kind = kind
         self.name = name
         self.color = color
         self.reviews = reviews
         self.elsewhere = elsewhere
+        self.icon = icon
     }
 
     public init(from decoder: Decoder) throws {
@@ -27,6 +30,7 @@ public struct AgentOption: Codable, Hashable, Sendable {
         color = try c.decodeIfPresent(String.self, forKey: .color)
         reviews = try c.decodeIfPresent(Bool.self, forKey: .reviews)
         elsewhere = try c.value(.elsewhere, or: false)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
     }
 }
 

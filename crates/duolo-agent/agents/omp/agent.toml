@@ -1,0 +1,30 @@
+# oh-my-pi (`omp`), built on Pi.
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "omp"
+name = "oh-my-pi"
+command = "omp"
+
+[install]
+# The official scripts install its native build (checked against its SHA-256), no Node or Bun needed.
+default = "curl -fsSL https://omp.sh/install | sh"
+windows = "irm https://omp.sh/install.ps1 | iex"
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/omp"]
+update_args = ["update"]
+npm = "@oh-my-pi/pi-coding-agent"
+
+[start]
+# Pi's option (OMP is built on Pi). Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_args = ["--append-system-prompt", "{instructions}"]
+prompt = "argument"
+separator = "--"
+
+# Background review: print mode with only the tools that read (it is built on Pi), none of its extensions, skills or
+# rules, and no session saved. From its documentation (CLI reference); not yet run here.
+[review]
+args = ["-p", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--tools", "read,grep,glob"]
+separator = "--"

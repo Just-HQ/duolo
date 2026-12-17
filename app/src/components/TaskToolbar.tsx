@@ -29,7 +29,7 @@ import {
 import { errorMessage, useT } from "../i18n";
 import { api, type Agent, type Permission, type Surface, type Task, type TaskAction } from "../lib/api";
 import { elapsed, isLive } from "../lib/format";
-import { isMac, kbd, matches } from "../lib/platform";
+import { composing, isMac, kbd, matches } from "../lib/platform";
 import { pluginShortcutAllowed } from "../lib/shortcuts";
 import { requestShell } from "../lib/shellPanel";
 import { actionId, clickable, statusOf, type ActionStatus } from "../lib/pluginActions";
@@ -138,7 +138,7 @@ export function TaskToolbar(props: Props) {
       const e = (event as CustomEvent<KeyboardEvent>).detail;
       const pane = toolbar.current?.closest(".pane");
       if (pane?.closest(".panes.is-split") && !pane.classList.contains("is-active")) return;
-      if (e.defaultPrevented || e.isComposing || e.repeat || document.querySelector('[aria-modal="true"], .scrim, .context-menu')) return;
+      if (e.defaultPrevented || composing(e) || e.repeat || document.querySelector('[aria-modal="true"], .scrim, .context-menu')) return;
       const eligible = [...shown.filter(isPluginEntry).map((entry) => entry.action), ...pluginMenu(actions, context, task.grants)];
       const action = eligible.find((a) => pluginShortcutAllowed(a.shortcut) && matches(e, a.shortcut));
       if (!action || !clickable(statusOf(statuses, task.id, action.id))) return;

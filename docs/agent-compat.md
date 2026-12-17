@@ -51,7 +51,8 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 |---|---|---|
 | OSC 7501 | `duolo-pty/src/status.rs` | 回答 Agent 的询问 `ESC ] 7501 ; ?`，之后它报告 idle / working / done / blocked / error。收到过报告就只看报告，只有一个例外（见下） |
 | 钩子 | `duolo-core/src/hook.rs`、`duolo-agent/src/hooks.rs` | 请求授权时的工具和命令、准确的会话编号（见下面第 5 节） |
-| 画面上的字 | 插件的 `[screen]` | 只在它不报告、或者还没开始报告时用（启动时的对话框期间两个 Agent 都还不报告） |
+| 终端标题 | `duolo-pty/src/title.rs` | 不报告 OSC 7501、但在标题里转圈（盲文点 U+2800–28FF、四分之一圆 U+25D0–25D3，和 Orca 认的一样）的程序：标题在转就是在工作，停了就是空闲，代替"最近 1.5 秒有没有输出"（停在输入框上还在重绘的 TUI 以前会一直算在工作）。转圈 3 秒没变算停了（程序退出后留下的旧标题）。没转过圈的（普通 shell）照旧按输出判断 |
+| 画面上的字 | 插件的 `[screen]` | 只在它不报告、或者还没开始报告时用（启动时的对话框期间两个 Agent 都还不报告）；确认框的字比标题优先 |
 
 例外：报告 working，画面底部却停着确认框（有 `[screen].approval` 的字样，没有 `[screen].busy` 的转圈）超过 2 秒，算在等用户；
 这时也不替用户发消息（`Session::state`、`Engine::accepts_message`）。Claude Code 2.1.311 的 auto 模式拿不准、弹框问用户时
@@ -118,6 +119,8 @@ Codex 回复里的会话编号要和要接的一致，Claude Code 的接回参�
 
 ### 4. 只读审阅：只给允许的
 
+（这里说的是声明了 `[review]` 的 Agent；没声明的怎么审、能拦住什么，见 agents.md 的「审阅」。）
+
 - Claude：`--restricted`（不读用户和项目的设置、去掉运行代码的工具）+ `--strict-mcp-config` + 只给 Read、Grep、Glob。
 - Codex：系统强制的只读沙箱；功能用白名单——先运行 `codex features list`，开着的、不在 `allow` 里的一律关掉
   （插件的 `[review.features]`，`duolo_core::process::FeatureGate`）。以后新加的功能默认关着。
@@ -167,7 +170,7 @@ pi 1.6.0 没登录模型服务，只验证了启动、参数、状态报告，�
 | 信任文件夹 | `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），每个任务目录 | `~/.codex/config.toml`（或 `$CODEX_HOME`），主仓库 | 不问 | 只有仓库里有 `.pi/` 的设置、扩展时问，认画面 | 不问 | `~/.gemini/antigravity-cli/settings.json` 的 `trustedWorkspaces`（或 `$GEMINI_HOME` 下），每个任务目录 |
 | 升级提示 | `DISABLE_AUTOUPDATER=1` | `-c check_for_update_on_startup=false` | `OPENCODE_DISABLE_AUTOUPDATE=true` | `PI_SKIP_VERSION_CHECK=1` | 没见过启动时的升级提示 | `AGY_CLI_DISABLE_AUTO_UPDATE=1`（关掉后台自动更新） |
 | 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"：认出来，不发消息；手机上回答不了 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 | 还没实测（账号没通过资格检查），先靠它报告的 `blocked` 状态 |
-| 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | 不做后台审阅（`--print` 的使用条款没确认）；终端里当审阅者用 `--mode plan` |
+| 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | `--print` 加 plan 模式、`--sandbox`、不读斜杠命令，`--settings` 里拒绝写文件、命令、MCP、联网，不出副本（只在用户选它当审阅者时跑）；终端里当审阅者用 `--mode plan` |
 | 钩子 | `SessionStart`、`PermissionRequest` | 不用 | 不用 | 不用 | 不用 | 不用（它的钩子写在全局的 `~/.gemini/config/hooks.json`） |
 | 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.92 | 1.5.16 |
 | 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 没有 | ACP（`grok agent stdio`） | ACP（`agy acp`，握手和新建会话实测通过） |
@@ -211,7 +214,7 @@ Grok 1.0.92 要注意的（实测）：
 | 确认框 | 带编号 | 带编号（双线框，`▸` 是光标） | 带编号 | 不带编号 | 不带编号，回车是"允许" | 带编号 |
 | 权限怎么选 | 环境变量 `DSH_PERMISSION_MODE`（`[permissions.env]`） | `--yolo` | `--approval-mode` | `--auto` | 环境变量 `GOOSE_MODE` | `--allow-all` |
 | 当审阅者（终端里） | `DSH_PERMISSION_MODE=read-only` | 不能（没有只读模式） | `--approval-mode plan` | `--agent plan` | `GOOSE_MODE=chat`（不给工具） | `--plan` |
-| 后台审阅、起名 | 不做 | 不做 | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 不做 | 不做 | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
+| `[review]`、起名 | 只做审阅：headless 配置加只读沙箱、从不询问（实测运行命令、写文件都被沙箱拒绝） | 只做审阅：只给文件工具（`-t file`），没有只读模式（`may_write`） | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 只做审阅：和 OpenCode 一样的临时只读 agent（`KILO_CONFIG_CONTENT`） | 只做审阅：`goose run`，只带 developer 扩展，没有只读模式（`may_write`） | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
 | 最低版本 | 0.20.0 | 0.23.0 | 0.16.0 | 不设 | 不设 | 1.0.88 |
 | 聊天模式 | ACP（`dsh-tui dsh --profile acp`），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
 
@@ -221,7 +224,8 @@ Grok 1.0.92 要注意的（实测）：
   在终端里开始的对话不能切到聊天模式（`[chat].continues_terminal = false`，切换时说明原因，对话留在终端里），不会新开会话重发任务。
   goose 改为用它的会话列表认出真正的编号，终端、聊天模式都按编号接回。
   编号要启动几秒后才认得出来，在那之前不切到聊天模式（说明原因，对话留在终端里），免得新开会话重发任务；
-  终端里永远认不出编号的（Antigravity）照旧由聊天模式接回这个目录里最近的一次（同一个非 Git 项目里同时开多个任务时可能接错，不处理）。
+  终端里永远认不出编号的（Antigravity）照旧由聊天模式接回这个目录里最近的一次（同一个非 Git 项目里同时开多个任务时可能接错，不处理）；
+  但终端也只能按编号接回的（Cursor CLI）不切：聊天模式接不上时终端也接不回来，在关掉终端之前就说明原因，对话留在终端里。
 - Hermes 的确认框即使 `--yolo` 也会问（危险命令、改 AGENTS.md 这类说明文件）。
 - goose 加载扩展要 20 秒左右，第一句话等它报告空闲后再粘贴（`prompt = "paste"`）。
 - Copilot 的账号和 `gh` 共用；ACP 的问能不能做有"允许一次 / 总是允许 / 拒绝"三项。
@@ -248,8 +252,10 @@ Grok 1.0.92 要注意的（实测）：
   没登录时启动停在登录页（设了 `CODEBUDDY_API_KEY` 的除外）。
 - Cline 聊天模式里没登录 Cline 账号时，这一轮会被拒（JSON-RPC 错误），聊天界面回到空闲并显示它说的原因。
 
-还没接的（要用户先登录，CLI 已经装在测试机上，ACP 握手都通了）：Cursor（`cursor-agent login`）、Droid（`droid` 里登录，
-或 `FACTORY_API_KEY`）、Kiro（`kiro-cli login` 或 `KIRO_API_KEY`）、Auggie（`auggie auth login`）、Qoder（`qodercli login`）。
+Cursor（`cursor-agent acp`）、Droid（`droid exec --output-format acp`）、Kiro（`kiro-cli acp`）、Auggie（`auggie --acp`）、
+Qoder（`qodercli --acp`）的聊天模式按 ACP Registry 给的命令接上了，`real_chat_commands` 的 ACP 握手都通过；还没登录，没跑过真实的对话
+（要用户先登录：`cursor-agent login`、`droid` 里登录或 `FACTORY_API_KEY`、`kiro-cli login` 或 `KIRO_API_KEY`、`auggie auth login`、
+`qodercli login`）。Devin、Autohand、Muse、Mistral Vibe 的终端接不回会话，切换会丢对话，没接聊天模式，要用聊天就从 ACP Registry 加。
 Devin CLI 3000.16.16 在测试机上启动后不输出任何东西（连 `--help` 也是），原因还没查清。
 
 ### 和 Orca 比

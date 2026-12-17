@@ -44,7 +44,9 @@ irm "$site/install.ps1" | iex
 
 **即将支持：** winget 和 apt 软件源。
 
-还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli)、[Antigravity](https://antigravity.google/docs/cli)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[GitHub Copilot](https://github.com/github/copilot-cli)、[Qwen Code](https://github.com/QwenLM/qwen-code)、[DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/)、[Hermes](https://hermes-agent.nousresearch.com/docs/)、[Kimi Code](https://www.kimi.com/code)、[Kilo Code](https://kilo.ai/docs/cli)、[goose](https://goose-docs.ai)、[CodeBuddy](https://www.codebuddy.ai/cli)、[Cline](https://docs.cline.bot/cline-cli/overview)。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
+还需要 git，以及至少一个 Agent CLI：[Claude Code](https://docs.claude.com/en/docs/claude-code)、[Codex](https://github.com/openai/codex)、[OpenCode](https://opencode.ai)、[pi](https://pi.dev)、[Grok](https://x.ai/cli)、[Antigravity](https://antigravity.google/docs/cli)、[Gemini CLI](https://github.com/google-gemini/gemini-cli)、[GitHub Copilot](https://github.com/github/copilot-cli)、[Qwen Code](https://github.com/QwenLM/qwen-code)、[DeepSeek Harness](https://deepseek-harness.github.io/deepseek-harness/)、[Hermes](https://hermes-agent.nousresearch.com/docs/)、[Kimi Code](https://www.kimi.com/code)、[Kilo Code](https://kilo.ai/docs/cli)、[goose](https://goose-docs.ai)、[CodeBuddy](https://www.codebuddy.ai/cli)、[Cline](https://docs.cline.bot/cline-cli/overview)。Cursor CLI、Droid、Kiro、Qoder CLI（及 Qoder CLI CN）、Auggie、Devin、Amp、Aider、Crush、OpenClaude、oh-my-pi、MiMo Code、MiniMax Code、Mistral Vibe、Muse Code、Rovo Dev、Command Code、Continue、Codebuff、Freebuff、Ante、Autohand、Prime Agent、Reasonix、jcode 和 OpenClaw 也是内置的，属于基础支持：Duolo 负责启动、把第一句话交给它、设置权限；状态取自它自己的报告，或者终端标题里的转圈。列表外的命令行 Agent 在「设置 → Agent → 添加 Agent」里加，[ACP Registry](https://agentclientprotocol.com/get-started/registry) 里的 Agent 在那里点一下就能加。Duolo 可以替你一键安装 Claude Code 和 Codex，并用你已有的 Claude 或 ChatGPT 账号登录。
+
+用 npm 装的 Agent，Duolo 装之前先查它要哪个版本的 Node.js：你没装或者版本太旧，就直接告诉你到 nodejs.org 装哪个版本，不让 npm 报一句看不懂的错。装不上时，Duolo 认得出原因的（没装 Node.js、Node.js 太旧、没有权限、连不上网）会直接说；还可以让电脑上已经能用的另一个 Agent 在同一个窗口里帮你装（每一步都先问你），或者把出错的情况复制下来，粘给你自己的 AI（ChatGPT、Claude 等）。回到 Duolo 时会自动重新检查。只装了桌面客户端（ChatGPT、Claude、Cursor、Antigravity、Kiro、Qoder……）？Agent 列表会把对应的 Agent 排在前面：用的是同一个账号。装了 Codex 或 ChatGPT 客户端的，Duolo 直接用客户端里自带的 Codex 命令行，不用另外装。
 
 <details>
 <summary><b>各 Agent 的安装命令，以及从源码构建</b></summary>
@@ -83,8 +85,8 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 
 ### Agent
 
-- **原生 CLI 嵌入**：右侧就是 Agent 本身（Claude Code、Codex、Gemini CLI、GitHub Copilot、OpenCode、Grok 等十多种），Duolo 不改变它们的任何行为，每个任务都可以换。
-- **终端或聊天**：Claude Code、Codex 和支持 ACP 协议的 Agent（OpenCode、Grok、Antigravity、Gemini CLI、GitHub Copilot、Qwen Code、DeepSeek Harness、Hermes、Kimi Code、Kilo Code、goose、CodeBuddy 和 Cline）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务顶栏的图标上切换，接着同一个会话；新任务沿用上次的选择。
+- **原生 CLI 嵌入**：右侧就是 Agent 本身（Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok 等四十多种），Duolo 不改变它们的任何行为，每个任务都可以换。
+- **终端或聊天**：Claude Code、Codex 和支持 ACP 协议的 Agent（OpenCode、Grok、Antigravity、Gemini CLI、GitHub Copilot、Qwen Code、DeepSeek Harness、Hermes、Kimi Code、Kilo Code、goose、CodeBuddy、Cline、Cursor CLI、Droid、Kiro、Qoder CLI 和 Auggie）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务顶栏的图标上切换，接着同一个会话；新任务沿用上次的选择。
 - **交给另一个 Agent**：点任务顶栏的"交给…"（或者在侧边栏右键任务），选择由谁在同一个文件夹里接力，或者分出新任务接着做。分出的新任务把现在的代码（包括没提交的改动）复制到自己的分支，原来的 Agent 继续做原任务，两边并行。不管哪种，新的 Agent 都会拿到需求、最近的对话和你补充的一句话，并先看一遍现在的改动。一天之内换回原来的 Agent，它会接着自己原来的会话，并被告知这期间发生了什么。命令行用 `duolo handoff <任务> --to codex [--fork] [补充的话]`。终端界面里按 `t`。
 - **启动时不停下来问**：在任务里启动 Agent 之前，Duolo 先在 Claude Code（`~/.claude.json`）和 Codex（`~/.codex/config.toml`，按仓库记）里把这个文件夹记为已信任，并关掉它们启动时的升级提示，它们就不会停下来问。Claude 的那一项在任务关闭时删掉。
 - **导入历史会话**：在桌面端侧边栏打开项目的「⋯」菜单，选择「导入历史会话」。也可以点新建任务面板里的历史图标，或按 ⌘K 搜索。选原来的项目文件夹或仓库和已安装的 Agent，按标题或会话 ID 搜索，选中后点「导入并继续」。建议先关掉原客户端，避免两边同时写入。Duolo 在终端里按原 ID 接着聊，直接使用原文件夹和当前分支，跳过项目初始化，不新建工作树。关闭任务会保留原文件夹和会话记录。
@@ -96,13 +98,13 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 
 ### 审阅、合并和 PR
 
-- **审阅改动**。从任务顶栏或侧边栏右键菜单打开审阅面板。写代码的 Agent 支持原生代码审阅时（目前是 Codex），可以先让它自审。把问题交回去修改，确认修复结果后，选另一个 Agent 审阅全部改动并核对修复。也可以直接选其他 Agent 审阅。每次审阅都在临时只读副本里进行，包括没提交的改动和新文件。自审会保留你原来的审阅者偏好。审阅者每报告一条问题，桌面面板就会显示一条预览。审阅结束后，再从最终清单中勾选要修复的问题。终端界面按 `r` 用默认审阅者，按 `R` 自选。
+- **审阅改动**。从任务顶栏或侧边栏右键菜单打开审阅面板。写代码的 Agent 支持原生代码审阅时（目前是 Codex），可以先让它自审。把问题交回去修改，确认修复结果后，选另一个 Agent 审阅全部改动并核对修复。也可以直接选其他 Agent 审阅。能在终端里运行的 Agent 都能审阅。每次审阅都在临时副本里进行，包括没提交的改动和新文件，审完就删掉。大多数 Agent 只用只读工具审；少数没法限制成只读的，会要求它们不做改动，并去掉环境变量里推送、发布用的凭据（电脑上保存的登录信息仍然能用）。审完检查它们改了什么，查到的在审阅面板上显示成警告，改了文件的审阅者给出的通过不算通过。选审阅者的地方会用盾牌图标标出它们，审阅进行时面板上也会说明。审不信任的代码时请选只读的审阅者；Duolo 自己挑替补审阅者时，也优先选只读的。自审会保留你原来的审阅者偏好。审阅者每报告一条问题，桌面面板就会显示一条预览。审阅结束后，再从最终清单中勾选要修复的问题。终端界面按 `r` 用默认审阅者，按 `R` 自选。
 - **审阅按轮次，会收敛**：打开任务，右边直接显示它的审阅；侧边栏第二行显示谁审的、到了哪一步。审阅者先给结论（通过、n 个要修，或者做法要重想），再把问题逐条编号，分 P0（合并后会出错）、P1、P2。默认只交回 P0，别的勾上也能一起发，还可以选谁来修：原来写代码的，或者让别的 Agent 接手。写代码的 Agent 先逐条判断再修，逐条回应（改了，或者不改和理由），用 `duolo review reply <编号> fixed|declined "说明"` 记下。它说不改的由你定（同意不改，或者还是要改），然后复审：审阅者核对修好没有、看上次以来的改动，之前各轮定了不改的不再提。命令行：`duolo review [任务] [-r codex] [--reason "为什么"]`，以及 `duolo review send <任务> [--items 1,3] [--to <agent>]`。
 - **改动、合并、提 PR**：点任务顶栏的 diff 图标打开“改动”：任务从基准分支分出来之后改过的每个文件（包括没提交的和新文件），各自的 +/−，点一个看它的 diff。点行号在这一行留言（按住 ⇧ 点可以选几行），攒几条后一起发给写代码的 Agent，带着文件路径、行号和那几行代码。“合并到基准分支”先提交没提交的改动（提交信息可以改），再合并。不会拿你自己的工作目录冒险：它有未提交的改动、正在合并或 rebase、会覆盖没加进 git 或被忽略的文件、或者合并会有冲突时，Duolo 什么都不动，告诉你为什么；基准分支有了新提交时，先问你要不要建合并提交。“提 PR”推送分支，用 GitHub 命令行（`gh`）创建 pull request，标题和说明默认是任务的标题和需求。命令行：`duolo diff`、`duolo merge`、`duolo pr`，针对当前所在的任务或者给出的任务编号。
 
 ### Duolo Bot
 
-- **Duolo Bot**：侧边栏最上面置顶一个调度 bot，管所有项目的任务。告诉它要做什么，它把活拆成几个任务（前后有依赖的放在一个任务里，由同一个 Agent 分步做完；只有互不相关的才并行），自己直接派出去，每个任务在自己的 worktree 里开工，并用一句话告诉你派给了谁。对话就是普通的对话：要你处理的事（等批准的方案、等你选的任务、等你定的审阅）放在 bot 的侧栏里，从输入框上方的"N 件待你确认"、顶栏的按钮或 ⌘⇧Y 打开，每件点开就地展开成表单；侧栏里还有队伍（进行中的方案、最近的需求、待跟进）和它能做什么。大方案（3 个以上新任务或跨多个项目）和对外的事等你批准。可以问它进度、让它接着在某个任务上做，或者问哪些任务可以归档。除了任务和定时任务，方案里还可以放动作，比如清理任务的构建产物、归档任务；方案等你批准时可以把不要的项勾掉。bot 能自己做多少是 设置 → 通用 → Duolo Bot 里的一个选项：每次都问、自主（默认）、放开；合并、推送、开 PR、装插件永远先问你。能做什么（输入框左边的 +，或者 ⌘K 里的"Duolo Bot 首页"）列出"做一个插件""腾磁盘空间"这样的快捷入口和每日巡检：Duolo 每天找出没在用、构建产物（`node_modules`、`target` 等被 git 忽略的构建目录）占磁盘的任务工作目录，值得处理时才告诉 bot，不花 token。插件来自插件目录：在 设置 → 插件 → 发现 里搜索、安装（或者用 `duolo plugin search`、`duolo plugin add <id 或 git 地址>`），也可以让 bot 推荐（安装是要你批准的动作，会运行程序的插件在你同意它要的权限之前保持关闭），或者让 bot 帮你做一个：它把插件建成项目、派 Agent 去写、加载好给你试，还能分享给团队或提交到[官方插件目录](https://github.com/OtterMind/duolo-plugins)。插件也能给 bot 加新的工具。bot 能给自己设提醒（到某个时间，或者等某个任务停下来）好主动跟进，还会把你的工作习惯记在一份你能改的 `memory.md` 里。bot 不写代码，它用的是 `duolo status`、`duolo plan propose`、`duolo send <任务> "一句话"`、`duolo answer <任务> <编号>`、`duolo review`、`duolo action ls|run`、`duolo patrol run` 和 `duolo wake add|ls|rm`，你也可以自己用（不是 bot 提的方案，你自己或别的任务里的 Agent 提的，都等你批准）。
+- **Duolo Bot**：侧边栏最上面置顶一个调度 bot，管所有项目的任务。告诉它要做什么，它把活拆成几个任务（前后有依赖的放在一个任务里，由同一个 Agent 分步做完；只有互不相关的才并行），自己直接派出去，每个任务在自己的 worktree 里开工，并用一句话告诉你派给了谁。对话就是普通的对话：要你处理的事（等批准的方案、等你选的任务、等你定的审阅）放在 bot 的侧栏里，从输入框上方的"N 件待你确认"、顶栏的按钮或 ⌘⇧Y 打开，每件点开就地展开成表单；侧栏里还有队伍（进行中的方案、最近的需求、待跟进）和它能做什么。大方案（3 个以上新任务或跨多个项目）和对外的事等你批准。可以问它进度、让它接着在某个任务上做，或者问哪些任务可以归档。除了任务和定时任务，方案里还可以放动作，比如清理任务的构建产物、归档任务；方案等你批准时可以把不要的项勾掉。bot 能自己做多少是 设置 → 通用 → Duolo Bot 里的一个选项：每次都问、自主（默认）、放开；合并、推送、开 PR、装插件永远先问你。同一处还能选 bot 用哪个 Agent：默认用你的默认 Agent。装了的 Agent 都能选：多数能把 bot 的说明放进系统提示或它会读的文件里；少数不行的标着“说明放在对话里”，每次新对话先请它读说明，可能没那么守规矩。换了以后在新 Agent 上开始新对话，bot 仍能翻看上一段对话。能做什么（输入框左边的 +，或者 ⌘K 里的"Duolo Bot 首页"）列出"做一个插件""腾磁盘空间"这样的快捷入口和每日巡检：Duolo 每天找出没在用、构建产物（`node_modules`、`target` 等被 git 忽略的构建目录）占磁盘的任务工作目录，值得处理时才告诉 bot，不花 token。插件来自插件目录：在 设置 → 插件 → 发现 里搜索、安装（或者用 `duolo plugin search`、`duolo plugin add <id 或 git 地址>`），也可以让 bot 推荐（安装是要你批准的动作，会运行程序的插件在你同意它要的权限之前保持关闭），或者让 bot 帮你做一个：它把插件建成项目、派 Agent 去写、加载好给你试，还能分享给团队或提交到[官方插件目录](https://github.com/OtterMind/duolo-plugins)。插件也能给 bot 加新的工具。bot 能给自己设提醒（到某个时间，或者等某个任务停下来）好主动跟进，还会把你的工作习惯记在一份你能改的 `memory.md` 里。bot 不写代码，它用的是 `duolo status`、`duolo plan propose`、`duolo send <任务> "一句话"`、`duolo answer <任务> <编号>`、`duolo review`、`duolo action ls|run`、`duolo patrol run` 和 `duolo wake add|ls|rm`，你也可以自己用（不是 bot 提的方案，你自己或别的任务里的 Agent 提的，都等你批准）。
 
 ### 状态、通知和数据安全
 
@@ -117,11 +119,15 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 
 ### 定时任务
 
-- **定时任务**：点侧边栏顶部的闹钟打开定时任务页面，让 Duolo 按时间表做事（每天、工作日、每周、每小时，或者任意 cron）。每个定时任务选在哪里做：每次在某个项目里新建任务交给你选的 Agent、发进一个已有的任务接着对话，或者不指定项目（任务放在单独的 Automations 项目里）。也可以直接在任务里跟 Agent 说"每个工作日 9 点……"，它会用 Duolo 的 `duolo` 命令建好（目前 Claude 知道这个命令）。可以立即运行、暂停，也能看到最近几次各建了什么任务、为什么跳过。它建的任务带一个闹钟图标，标题带上运行时间。Agent 做完时报告结果和总结：发现问题、失败、等你处理的马上告诉调度 bot，正常的每天早上 9 点由 bot 汇总成一段日报。也可以让调度 bot 管理定时任务：它能直接暂停、修改、立即运行，新建和删除写进方案，等你批准。连续失败 3 次会自动暂停；结果正常又没改代码的任务过 3 天自动归档；新建时可以从常用模板开始；手机端菜单里也能看定时任务、暂停或立即运行。Duolo 开着时才执行（关掉窗口也算开着）；退出了 Duolo 的话，再次打开时补跑一次 12 小时内错过的；上一次还没做完时，这次跳过。命令行：`duolo automation add "修掉最不稳定的测试" --cron "0 9 * * 1-5"`（加 `--here` 发进当前任务、`--no-project` 不指定项目），还有 `ls`、`show`、`edit`、`run`、`pause`、`resume`、`rm`。
+- **定时任务**：点侧边栏顶部的闹钟打开定时任务页面，让 Duolo 按时间表做事（每天、工作日、每周、每小时，或者任意 cron）。每个定时任务选在哪里做：每次在某个项目里新建任务交给你选的 Agent、发进一个已有的任务接着对话，或者不指定项目（任务放在单独的 Automations 项目里）。也可以直接在任务里跟 Agent 说"每个工作日 9 点……"，它会用 Duolo 的 `duolo` 命令建好（目前 Claude 知道这个命令）。列表上每个定时任务只显示状态（时间表、下一次、最近几次的小圆点），可以只看要你看的或已暂停的；点进去看它的设置和按天分组的最近 20 次执行记录，点一次执行看完整的总结和它建的任务。列表上和详情里都能立即运行、暂停。它建的任务带一个闹钟图标，标题带上运行时间。Agent 做完时报告结果和总结：发现问题、失败、等你处理的马上告诉调度 bot，正常的每天早上 9 点由 bot 汇总成一段日报。也可以让调度 bot 管理定时任务：它能直接暂停、修改、立即运行，新建和删除写进方案，等你批准。连续失败 3 次会自动暂停；结果正常又没改代码的任务过 3 天自动归档；新建时可以从常用模板开始；手机端的定时任务一格也一样列出来，点进去能暂停、立即运行、看执行记录。Duolo 开着时才执行（关掉窗口也算开着）；退出了 Duolo 的话，再次打开时补跑一次 12 小时内错过的；上一次还没做完时，这次跳过。命令行：`duolo automation add "修掉最不稳定的测试" --cron "0 9 * * 1-5"`（加 `--here` 发进当前任务、`--no-project` 不指定项目），还有 `ls`、`show`、`edit`、`run`、`pause`、`resume`、`rm`。
 
 ### 手机
 
 - **手机**：设置 → 手机里显示二维码，用手机上的 Duolo 扫一下，离开电脑也能看任务进度、回答 Agent 的提问、新建任务；打开就是和 Duolo Bot 的对话，标题下一行说有几个任务在干活（点开看每一个），等你处理的事都在输入框上方一个入口里，完整的任务列表在下一层；任务在等你或者做完了时手机上会收到通知。任务菜单里可以把任务转交给另一个 Agent（在原任务里接手或者分出新任务），或者请它审阅；菜单里的"AI 账号"能看各个账号的额度、换账号、开关用完自动切换。任务里出现的 `http://localhost:3000` 这种链接点一下（或者输入端口），就能在手机上打开开发服务器的网页：由电脑请求它本机的这个端口，经同一条加密连接传过来。只能访问这台电脑的 localhost，设置 → 手机里可以关掉；不会自动热更新，点刷新即可。消息和通知都在手机和电脑之间端到端加密，Duolo 服务器（[server/](../server/README.zh-CN.md)）只负责转发。
+
+### 社区
+
+- **社区。** 侧边栏底部的对话气泡按钮在窗口右侧打开 Duolo 的社区，和任务并排；再点一下收起，拖左边缘可以调宽。它是 [ReadmeX](https://readmex.ai) 上的一个群聊，和 ReadmeX 网站、手机 App 里是同一个群。谁都能看；要发言，在浏览器里用 GitHub 或 Google 登录 ReadmeX，或者用 ReadmeX 发到邮箱的验证码登录（自动填上次的邮箱），再加入社区。可以回复消息、写 `@Readmex` 问 ReadmeX 的 AI、删除自己的消息；消息里的链接在浏览器里打开。面板开着、窗口在前台时每隔几秒收一次新消息，收起后完全不联网。"AI Trending"标签列出 ReadmeX 当天最热的 AI 新闻，点一条在浏览器里看。齿轮里可以改面板显示哪个 ReadmeX 社区（`readmex.ai/c/<名字>` 里的名字），也可以退出登录。登录状态存在系统钥匙串里，只发给 readmex.ai。它是内置插件"社区"：在设置 → 插件里关掉，按钮就没了。
 
 ### 语音
 
@@ -182,7 +188,7 @@ organize = false   # 让服务器整理口头语和改口（默认不整理）
 
 ### 接入别的 Agent
 
-每种 Agent 都是一个插件：一份说明怎么启动、恢复、审阅它的 `agent.toml`，放在 `~/.duolo/agents/<id>/`。写法见 [docs/agents.md](agents.md)。Agent 升级后 Duolo 怎么还能用（状态报告、不让启动对话框出现、版本检查、钩子）见 [docs/agent-compat.md](agent-compat.md)。
+「设置 → Agent」里的**添加 Agent**：填名字、打开它交互界面的命令、第一句话怎么给（准备好后输入、作为最后一个参数、跟在 `--prompt=` 这样的选项后面），还可以填让它什么都不问的参数，以及聊天模式用的 ACP 命令（只填这一条的话，它只能在聊天模式下运行；两条都填的，对话在哪种模式里开始就留在哪种模式里）。加好后和内置的一样用；在那里加的也能在那里移除（文件夹移到 `~/.duolo/agents/.removed/` 留着）。**浏览 ACP Registry** 列出支持 Agent Client Protocol 的 Agent；点**添加**会把它适用于这个系统的程序下载到 `~/.duolo/acp/`（或者用 `npx`、`uvx` 运行，需要装好 Node.js 或 uv），之后它只在聊天模式下运行。Duolo 已经有的显示为"已经有了"。连着 WSL 或别的主机时，在这一页下面选加到哪里：主机有自己的 Agent，在它的项目里新建任务时列的是那台主机上的 Agent。聊天模式下的 Agent 要你先登录时，出错的地方会列出它给的登录方式：在终端里登录的会在 Duolo 的登录窗口里打开，登录完就可以接着聊；其余的由 Agent 自己登录，常常是在浏览器里。每种 Agent 都是一个插件：一份说明怎么启动、恢复、审阅它的 `agent.toml`，放在 `~/.duolo/agents/<id>/`，添加 Agent 写的就是它。写法见 [docs/agents.md](agents.md)。Agent 升级后 Duolo 怎么还能用（状态报告、不让启动对话框出现、版本检查、钩子）见 [docs/agent-compat.md](agent-compat.md)。
 
 ## 多语言
 

@@ -693,6 +693,30 @@ pub fn created_by(engine: &Mutex<Engine>, origin: &str) -> Option<CommandResult>
     Some(started_result(engine, id))
 }
 
+/// Settings → Agents: the agents in the ACP Registry, each with the agent here that already stands for it.
+pub fn acp_registry(engine: &Mutex<Engine>) -> Result<Vec<crate::acp_registry::Listing>> {
+    let entries = crate::acp_registry::fetch()?;
+    let engine = lock(engine);
+    let here = |id: &str| engine.agents().iter().find(|p| p.stands_for(id)).map(|p| p.kind());
+    Ok(entries.iter().map(|e| crate::acp_registry::Listing { added: here(&e.id), ..e.listing() }).collect())
+}
+
+/// Settings → Agents: adds the ACP Registry's agent `id`, which runs only in chat mode, downloading its build
+/// first (without the lock). An agent here that already stands for it is returned instead.
+pub fn add_acp_agent(engine: &Mutex<Engine>, id: &str) -> Result<AgentKind> {
+    let entries = crate::acp_registry::fetch()?;
+    let entry = entries.iter().find(|e| e.id == id).ok_or(UserError::AcpNotListed { agent: id.into() })?;
+    let builds = {
+        let engine = lock(engine);
+        if let Some(plugin) = engine.agents().iter().find(|p| p.stands_for(id)) {
+            return Ok(plugin.kind());
+        }
+        engine.paths().acp_builds()
+    };
+    let agent = crate::acp_registry::prepare(&builds, entry)?;
+    lock(engine).add_new_agent(&agent, Some(id))
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::path::Path;

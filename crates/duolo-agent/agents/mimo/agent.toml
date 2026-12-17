@@ -1,0 +1,35 @@
+# Xiaomi's MiMo Code (`mimo`), built on OpenCode.
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "mimo"
+name = "MiMo Code"
+command = "mimo"
+icon_color = "#ff6900"
+
+[install]
+default = "curl -fsSL https://mimo.xiaomi.com/install | bash"
+windows = "irm https://mimo.xiaomi.com/install.ps1 | iex"
+update_args = ["upgrade"]
+npm = "@mimo-ai/cli"
+
+[account]
+login_args = ["auth", "login"]
+
+[start]
+prompt = "flag"
+prompt_flag = "--prompt="
+
+# Background review, the way OpenCode's works (it is built on it): a one-off agent with every tool off but reading and
+# searching, and edits, commands, the web and folders outside the copy denied; no outside plugins. Its variables are
+# named MIMOCODE_*. From `mimo run --help` and the names in its build; not yet run with an account.
+[review]
+args = ["run", "--pure", "--agent", "duolo-review"]
+separator = "--"
+
+[review.env]
+MIMOCODE_DISABLE_AUTOUPDATE = "true"
+MIMOCODE_CONFIG_CONTENT = '{"agent":{"duolo-review":{"mode":"primary","description":"Duolo read-only review","tools":{"*":false,"read":true,"grep":true,"glob":true,"list":true},"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny","doom_loop":"deny"}}}}'

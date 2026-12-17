@@ -2,8 +2,7 @@
 # Fields are described in docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md.
 # Checked against 7.8.40 (`kilo --help`, real launches and an ACP turn with a DeepSeek key, `kilo session list`).
 #
-# No background review or quick jobs yet: OpenCode's way of defining a throwaway read-only agent
-# (OPENCODE_CONFIG_CONTENT) has not been checked on Kilo.
+# Reviews in the background with a throwaway read-only agent, as OpenCode does ([review]); no quick jobs yet.
 schema = 1
 id = "kilo"
 name = "Kilo Code"
@@ -20,6 +19,8 @@ npm = "@kilocode/cli"
 login_args = ["auth", "login"]
 
 [start]
+# Over ACP it read this from a working directory outside a git repository and followed it (checked on 7.8.40).
+instructions_file = "AGENTS.md"
 prompt = "flag"
 prompt_flag = "--prompt="
 # No resume_args: like OpenCode, --continue takes the newest session of the repository, which may be another
@@ -31,6 +32,17 @@ review_args = ["--agent", "plan"]
 [permissions]
 # Only "never ask": allows what is not explicitly denied. The rest follows its own permission settings.
 full = ["--auto"]
+
+# Background review, the same way as OpenCode's (it is built on it): a one-off agent with every tool off but reading
+# and searching, and edits, commands, the web and folders outside the copy denied. Its variable is KILO_CONFIG_CONTENT
+# (OPENCODE_CONFIG_CONTENT is ignored). Checked on 7.8.40 with a prompt asking it to run a command, write a file and
+# fix the bug, also with --auto added: it reviewed and did none of them. --pure loads no outside plugins.
+[review]
+args = ["run", "--pure", "--agent", "duolo-review"]
+separator = "--"
+
+[review.env]
+KILO_CONFIG_CONTENT = '{"agent":{"duolo-review":{"mode":"primary","description":"Duolo read-only review","tools":{"*":false,"read":true,"grep":true,"glob":true,"list":true},"permission":{"edit":"deny","bash":"deny","webfetch":"deny","external_directory":"deny","doom_loop":"deny"}}}}'
 
 [screen]
 # It does not report its status (OSC 7501), so the screen decides. Approvals have no numbers
@@ -54,4 +66,6 @@ created = "created"
 # Chat mode: `kilo acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "kilo"
 args = ["acp"]

@@ -185,7 +185,9 @@ kbd {
 
 .sidebar {
   position: relative;
-  flex: none;
+  /* Narrower than its width when a docked panel and the tasks need the room (.dock). */
+  flex: 0 1 auto;
+  min-width: 220px;
   display: flex;
   flex-direction: column;
   background: var(--side);
@@ -1688,7 +1690,9 @@ body.is-resizing * {
 }
 .settings-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   margin: 8px 0 14px;
 }
 .host-log {
@@ -1812,6 +1816,21 @@ body.is-resizing * {
 .settings-fold-body .settings-row {
   min-height: 0;
   padding: 0;
+}
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+.settings-form .settings-row {
+  min-height: 0;
+  padding: 0;
+}
+.settings-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .settings-field {
   display: flex;
@@ -1978,10 +1997,40 @@ body.is-resizing * {
 
 .main {
   flex: 1;
-  min-width: 0;
+  /* Room for the tasks beside a docked panel: in a narrow window the panel gives way first (.dock). */
+  min-width: 240px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* The panel docked at the right of the main window (`app.dock` entries): beside the tasks, its width dragged at its
+   left edge. */
+.dock {
+  position: relative;
+  /* Narrower than its width when the window can't fit it beside the sidebar and the tasks. */
+  flex: 0 1 auto;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  background: var(--side);
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+}
+.dock-resizer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: 10;
+}
+.dock-resizer:hover {
+  background: rgba(var(--tint-rgb), 0.06);
+}
+.sidebar-foot .icon-btn.is-on {
+  background: var(--active);
 }
 
 /* 分屏：两个任务并排，各占一半。正在操作的那一格标题亮一些、顶栏下有一条蓝线。 */
@@ -2275,6 +2324,9 @@ body.is-dragging-pane * {
 }
 /* Let the header lay out its original controls directly whenever they fit. */
 .task-toolbar, .toolbar-entry { display: contents; }
+/* Squeezed there, a labelled button wraps a character per line and the toolbar never looks crowded, so nothing moves
+   into More: the controls keep their size and the title gives way first. */
+.task-toolbar:not([data-constrained]) > .toolbar-entry > * { flex: none; white-space: nowrap; }
 .topbar:has(> .task-toolbar[data-constrained]) > .grow { display: none; }
 .task-toolbar[data-constrained] {
   display: flex;
@@ -4201,6 +4253,14 @@ body.is-dragging-pane * {
 .chat-error-detail {
   margin-top: 2px;
 }
+.chat-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  white-space: normal;
+  font: 12px/1.4 var(--sans, inherit);
+}
 .chat-composer {
   flex: none;
   max-width: 760px;
@@ -4394,6 +4454,29 @@ body.is-dragging-pane * {
 .setup-result .warn {
   flex: none;
 }
+/* Who can still install it: another agent here, or the user's own AI. */
+.setup-help {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.setup-help-title {
+  width: 100%;
+  color: var(--dim);
+  font-size: 12px;
+}
+.setup-help .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.setup-help-note {
+  width: 100%;
+  color: var(--dim);
+  font-size: 12px;
+}
 .setup-hint {
   gap: 10px;
 }
@@ -4539,7 +4622,7 @@ body.is-dragging-pane * {
   overflow-y: auto;
 }
 .automations-body {
-  width: 640px;
+  width: 760px;
   max-width: calc(100% - 32px);
   margin: 0 auto;
   padding: 8px 0 32px;
@@ -4572,76 +4655,327 @@ body.is-dragging-pane * {
 .automations-empty .dim {
   color: var(--dim);
 }
-.automation-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.automation-group h2 {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--dim);
-}
-.automation-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.automation-row {
-  padding: 10px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.automation-row.is-paused .automation-name,
-.automation-row.is-paused .automation-when {
-  color: var(--dim);
-}
-.automation-line {
+.automations-toolbar {
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+.automation-segments {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--side);
+  border: 1px solid var(--line);
+}
+.automation-seg {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.automation-seg:hover {
+  color: var(--text);
+}
+.automation-seg.is-on {
+  background: var(--active);
+  color: var(--text);
+}
+.automation-seg-count {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.automation-seg-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--need);
+}
+.automation-project-filter {
+  width: auto;
+  max-width: 200px;
+}
+/* The list: one row per automation, state only; the columns line up across rows. */
+.automation-table {
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.automation-table-head,
+.automation-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 140px 150px 96px 64px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+}
+.automation-table-head {
+  height: 30px;
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--side);
+  border-bottom: 1px solid var(--line);
+}
+.automation-row {
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  font-size: 13px;
+}
+.automation-row:last-child {
+  border-bottom: none;
+}
+.automation-row:hover {
+  background: var(--hover);
+}
+.automation-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 .automation-name {
   font-weight: 500;
 }
-.automation-when {
+.automation-where {
   font-size: 12px;
-  color: var(--muted);
-}
-.automation-run {
-  display: flex;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--muted);
-  min-width: 0;
-}
-.automation-run-when {
-  flex: none;
   color: var(--dim);
 }
-.automation-run.is-failed,
-.automation-run.is-attention {
-  color: var(--text);
+.automation-schedule {
+  color: var(--text-soft);
+  line-height: 1.35;
 }
-.automation-result {
+.automation-next {
+  font-size: 12px;
+  color: var(--muted);
+}
+.automation-next.is-bad {
+  color: var(--danger-text);
+  white-space: normal;
+}
+.automation-row.is-paused .automation-name,
+.automation-row.is-paused .automation-schedule {
+  color: var(--dim);
+}
+/* A narrow window leaves the name room: the last runs go first, then the next run (both are on its page). */
+@container (max-width: 640px) {
+  .automation-table-head,
+  .automation-row {
+    grid-template-columns: 16px minmax(0, 1fr) 140px 150px 64px;
+  }
+  .automation-table-head > :nth-child(5),
+  .automation-dots {
+    display: none;
+  }
+}
+@container (max-width: 520px) {
+  .automation-table-head,
+  .automation-row {
+    grid-template-columns: 16px minmax(0, 1fr) 140px 64px;
+  }
+  .automation-table-head > :nth-child(4),
+  .automation-next {
+    display: none;
+  }
+}
+.automation-dots {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.automation-dot {
   flex: none;
-  padding: 0 6px;
-  border-radius: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--idle-dim);
+}
+.automation-dot.is-skipped,
+.automation-bar.is-skipped {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--idle-dim);
+}
+.is-ok:is(.automation-dot, .automation-bar) {
+  background: var(--pass);
+}
+.is-attention:is(.automation-dot, .automation-bar) {
+  background: var(--need);
+}
+.is-failed:is(.automation-dot, .automation-bar) {
+  background: var(--danger);
+}
+.is-running:is(.automation-dot, .automation-bar) {
+  background: var(--write);
+}
+.automation-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+/* Run now shows on the row the pointer is on (or the keyboard is in), not on every row. */
+.automation-run-now {
+  visibility: hidden;
+}
+.automation-row:is(:hover, :focus-within) .automation-run-now {
+  visibility: visible;
+}
+/* One automation's page. */
+.automation-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.automation-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.automation-meta.is-bad > span:first-child {
+  color: var(--danger-text);
+}
+.automation-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.automation-section-label {
+  font-size: 12px;
+  color: var(--dim);
+}
+.automation-prompt-text {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--text-soft);
+}
+.automation-history-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+.automation-history-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.automation-skip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.automation-strip {
+  display: flex;
+  gap: 3px;
+  height: 14px;
+}
+.automation-bar {
+  flex: 1;
+  max-width: 28px;
+  border-radius: 2px;
+  background: var(--idle-dim);
+}
+.automation-day h3 {
+  margin: 6px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dim);
+}
+.automation-runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.automation-run + .automation-run {
+  border-top: 1px solid var(--line);
+}
+.automation-run.is-open {
+  background: var(--sunken);
+}
+.automation-run-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text-soft);
+}
+.automation-run-line:not(:disabled):hover {
   background: var(--hover);
 }
-.automation-run.is-attention .automation-result,
-.automation-run.is-waiting .automation-result {
-  background: color-mix(in srgb, var(--need) 18%, transparent);
+.automation-run-line:disabled {
+  cursor: default;
 }
-.automation-run.is-failed .automation-result {
-  background: color-mix(in srgb, var(--danger) 18%, transparent);
+.automation-run.is-skipped .automation-run-line {
+  min-height: 32px;
+  color: var(--dim);
+}
+.automation-run-time {
+  flex: none;
+  min-width: 44px;
+  white-space: nowrap;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.automation-chip {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 18px;
+  background: var(--hover);
+  color: var(--muted);
+}
+.automation-chip.is-ok {
+  background: rgba(var(--pass-rgb), 0.14);
+  color: var(--pass);
+}
+.automation-chip.is-attention {
+  background: rgba(var(--need-rgb), 0.16);
+  color: var(--need-text);
+}
+.automation-chip.is-failed {
+  background: rgba(var(--danger-rgb), 0.16);
+  color: var(--danger-text);
+}
+.automation-run-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 12px 12px 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-soft);
+}
+.automation-run-summary {
+  white-space: pre-wrap;
+}
+.automation-run-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
 }
 .automations-body p.automation-note {
   font-size: 12px;

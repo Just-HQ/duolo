@@ -1,7 +1,7 @@
 //! 一个可以用的 Agent：声明加上用户在 config.toml 里的修改。
 
 use duolo_core::process::{self, FeatureGate, OneShot};
-use duolo_core::{AgentKind, AgentOverride, AgentRole, Permission};
+use duolo_core::{AgentKind, AgentOverride, AgentRole, Permission, Surface};
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,8 @@ use duolo_core::text::{is_older, version_in};
 use crate::accounts::{self, Account};
 use crate::hooks::{self, HookEvent};
 use crate::manifest::{
-    HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, INSTRUCTIONS, SESSION, SETTINGS,
+    HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, INSTRUCTIONS, INSTRUCTIONS_JSON, SESSION,
+    SETTINGS,
 };
 use crate::transcript::{self, Home, Sessions, Watch};
 use crate::trust;
@@ -23,6 +24,8 @@ pub struct Plugin {
     package: Option<&'static str>,
     /// config.toml 里整条换掉的审阅命令。
     review_command: Option<Vec<String>>,
+    /// An agent added in Settings: its icon as phones draw it (they have only the built-in ones).
+    phone_icon: Option<duolo_core::wire::AgentIconOverview>,
 }
 
 /// 在终端里启动它要知道的事。
@@ -70,7 +73,11 @@ pub struct ChatLaunch {
 
 impl Plugin {
     pub(crate) fn new(manifest: Manifest, icon: Option<String>) -> Self {
-        Self { manifest, icon, package: None, review_command: None }
+        let phone_icon = icon
+            .as_deref()
+            .filter(|_| manifest.added_in_settings)
+            .and_then(|svg| crate::icon::shapes(&manifest.id, svg));
+        Self { manifest, icon, package: None, review_command: None, phone_icon }
     }
 
     /// 套用 config.toml 里 `[agents.<id>]` 的修改，没写的沿用原来的。
@@ -174,9 +181,25 @@ impl Plugin {
         self.manifest.install.npm.as_deref()
     }
 
-    /// 官方安装脚本放命令的目录。
+    /// The folders official install scripts put the command in; one naming a variable this system lacks is left out.
     pub fn bin_dirs(&self) -> Vec<std::path::PathBuf> {
-        self.manifest.install.bin_dirs.iter().map(|d| expand(d)).collect()
+        self.manifest.install.bin_dirs.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
+    }
+
+    /// Its command is the one a desktop app carries (found nowhere else): updating it there isn't the user's to do,
+    /// and installing the CLI of their own puts a newer one ahead of it (as Orca does).
+    pub fn runs_from_app(&self) -> bool {
+        self.has_app_commands() && process::found_in_app(self.command())
+    }
+
+    /// Desktop apps may carry the command, see `[install].bundled`.
+    pub fn has_app_commands(&self) -> bool {
+        !self.manifest.install.bundled.is_empty()
+    }
+
+    /// Where desktop apps carry the command, see `[install].bundled`; those this system can't have are left out.
+    pub fn app_commands(&self) -> Vec<std::path::PathBuf> {
+        self.manifest.install.bundled.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
     }
 
     /// 太旧时一键升级的命令：`version` 是装的版本，比 `update_since` 还旧（或读不出来）时为 None。
@@ -328,6 +351,14 @@ impl Plugin {
         apps.iter().find(|app| app.paths().iter().any(|p| expand(p).exists())).map(|app| app.name.as_str())
     }
 
+    /// Where that desktop app can be started from: a `.app` on macOS, a program elsewhere. None when only its folder
+    /// says it is installed (a Windows Store app's `Packages` folder), which opening would only show.
+    pub fn installed_app_path(&self) -> Option<std::path::PathBuf> {
+        let apps = &self.manifest.account.as_ref()?.apps;
+        let opens = |p: &std::path::Path| if cfg!(target_os = "macos") { p.exists() } else { p.is_file() };
+        apps.iter().flat_map(|app| app.paths().iter().map(|p| expand(p))).find(|p| opens(p))
+    }
+
     /// 单色的 SVG 图标。
     pub fn icon(&self) -> Option<&str> {
         self.icon.as_deref()
@@ -390,14 +421,23 @@ impl Plugin {
     }
 
     /// The option that carries the extra instructions (e.g. `--append-system-prompt`), to recognize an agent that
-    /// does not know it.
+    /// does not know it. A setting passed through a general option (Codex's `-c developer_instructions=…`) is named
+    /// by its key: the general option is refused for other reasons too.
     pub fn instructions_option(&self) -> Option<&str> {
-        self.manifest.start.instructions_args.iter().find(|a| a.starts_with('-')).map(String::as_str)
+        let args = &self.manifest.start.instructions_args;
+        let at = args.iter().position(|a| a.contains("{instructions"))?;
+        let name = args[at].split_once('=').map(|(name, _)| name).filter(|name| !name.contains('{'));
+        name.or_else(|| args[..at].iter().rev().find(|a| a.starts_with('-')).map(String::as_str))
     }
 
     /// 本机找得到它的命令（不保证能运行）。
     pub fn is_installed(&self) -> bool {
         process::find(self.command()).is_some()
+    }
+
+    /// Its first message goes in as it starts (an argument or an option), not pasted once its screen is ready.
+    pub fn takes_first_message(&self) -> bool {
+        self.manifest.start.prompt != PromptVia::Paste && !process::runs_through_cmd(self.command())
     }
 
     /// 在终端里启动它的命令。
@@ -537,7 +577,55 @@ impl Plugin {
 
     /// 带上补充说明的参数（`instructions_args` 里的 `{instructions}` 换成 `text`）；没声明时为空。
     pub fn instructions_args(&self, text: &str) -> Vec<String> {
-        self.manifest.start.instructions_args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
+        fill_instructions(&self.manifest.start.instructions_args, text)
+    }
+
+    /// The instructions file it reads from its working directory (`[start].instructions_file`).
+    pub fn instructions_file(&self) -> Option<&str> {
+        self.manifest.start.instructions_file.as_deref()
+    }
+
+    /// How Duolo's instructions reach it in chat mode (`chat`) or in its terminal, by what it declares. An
+    /// instructions file counts only where the folder is Duolo's own (Duolo Bot's). Options don't count through a
+    /// Windows batch file, which carries none (see [`Plugin::launch`]).
+    pub fn instructions_via(&self, chat: bool) -> InstructionsVia {
+        let args = match (&self.manifest.chat, chat) {
+            (Some(spec), true) => spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args),
+            _ => &self.manifest.start.instructions_args,
+        };
+        let meta = chat && self.manifest.chat.as_ref().is_some_and(|c| c.instructions_meta.is_some());
+        match () {
+            _ if !args.is_empty() && !process::runs_through_cmd(self.command()) => InstructionsVia::Options,
+            _ if meta => InstructionsVia::Meta,
+            _ if self.instructions_file().is_some() => InstructionsVia::File,
+            _ => InstructionsVia::Message,
+        }
+    }
+
+    /// How it runs as Duolo Bot, which works from the instructions it is given: where they reach it best (chat
+    /// mode on a tie), and how they do.
+    pub fn bot_surface(&self) -> (Surface, InstructionsVia) {
+        let chat = self.chat().is_some().then(|| (Surface::Chat, self.instructions_via(true)));
+        let terminal = (!self.chat_only()).then(|| (Surface::Terminal, self.instructions_via(false)));
+        match (chat, terminal) {
+            (Some(chat), Some(terminal)) if terminal.1 < chat.1 => terminal,
+            (Some(chat), _) => chat,
+            (None, terminal) => terminal.unwrap_or((Surface::Terminal, InstructionsVia::Message)),
+        }
+    }
+
+    /// The `_meta` that opens an ACP session with the instructions (`[chat].instructions_meta`).
+    pub fn chat_instructions_meta(&self, text: &str) -> Option<serde_json::Value> {
+        let meta = self.manifest.chat.as_ref()?.instructions_meta.as_ref()?;
+        serde_json::from_str(&meta.replace(INSTRUCTIONS_JSON, &serde_json::Value::from(text).to_string())).ok()
+    }
+
+    /// What Duolo writes in [`Plugin::instructions_file`]: `text` in `instructions_file_text`, or alone.
+    pub fn instructions_file_text(&self, text: &str) -> String {
+        match &self.manifest.start.instructions_file_text {
+            Some(template) => template.replace(INSTRUCTIONS, text),
+            None => text.to_string(),
+        }
     }
 
     /// 在聊天模式下启动它的命令；只能在终端里用时为 None。
@@ -545,12 +633,33 @@ impl Plugin {
         let spec = self.manifest.chat.as_ref()?;
         Some(ChatLaunch {
             protocol: spec.protocol.clone(),
-            program: self.command().to_string(),
+            program: spec.command.clone().unwrap_or_else(|| self.command().to_string()),
             args: spec.args.clone(),
             resume_session_args: spec.resume_session_args.clone(),
             resume_args: spec.resume_args.clone(),
             env: spec.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         })
+    }
+
+    /// It runs only in chat mode (`[chat].only`): it has no terminal interface.
+    pub fn chat_only(&self) -> bool {
+        self.manifest.chat.as_ref().is_some_and(|c| c.only)
+    }
+
+    /// It stands for the ACP Registry's agent `id` (`[chat].registry`).
+    pub fn stands_for(&self, id: &str) -> bool {
+        self.manifest.chat.as_ref().is_some_and(|c| c.registry.iter().any(|r| r == id))
+    }
+
+    /// Added in Settings → Agents (or from the ACP Registry there), so it can be removed there.
+    pub fn is_custom(&self) -> bool {
+        self.manifest.added_in_settings
+    }
+
+    /// The icon of an agent added in Settings, for phones; none for a built-in one (they have it) or one they
+    /// couldn't draw alike.
+    pub fn phone_icon(&self) -> Option<&duolo_core::wire::AgentIconOverview> {
+        self.phone_icon.as_ref()
     }
 
     /// Duolo comes to know the session of a conversation in the terminal: it picks the id, or finds it in the
@@ -578,15 +687,32 @@ impl Plugin {
             return Vec::new();
         }
         let args = spec.instructions_args.as_ref().unwrap_or(&self.manifest.start.instructions_args);
-        args.iter().map(|a| a.replace(INSTRUCTIONS, text)).collect()
+        fill_instructions(args, text)
     }
 
-    /// 后台审阅的命令；不支持审阅时为 None。
+    /// Its read-only background review command. None: it reviews without one (`duolo_engine`'s `reviewer`).
     pub fn review(&self) -> Option<OneShot> {
         match &self.review_command {
             Some(argv) => Some(OneShot::from(argv.clone())),
             None => self.manifest.review.as_ref().map(|spec| self.headless(spec)),
         }
+    }
+
+    /// Its review command can only be asked not to change anything (`[review] may_write`), or is one of the user's own,
+    /// which Duolo can't tell reads only.
+    pub fn review_may_write(&self) -> bool {
+        self.review_command.is_some() || self.manifest.review.as_ref().is_some_and(|s| s.may_write)
+    }
+
+    /// It can review: with its review command, or in a terminal (`duolo_engine`'s `reviewer`), which a chat-only one
+    /// doesn't have. Not the built-in shell, which would run the prompt as commands.
+    pub fn reviews(&self) -> bool {
+        self.review().is_some() || !(self.chat_only() || self.kind().is_shell())
+    }
+
+    /// It reviews with a read-only command; otherwise it is told not to change anything and checked afterwards.
+    pub fn reviews_read_only(&self) -> bool {
+        self.review().is_some() && !self.review_may_write()
     }
 
     /// An overridden review command need not understand the plugin's native subcommand.
@@ -812,7 +938,41 @@ impl Plugin {
     }
 }
 
-/// 客户端的路径：`~` 换成家目录，`{变量名}` 换成环境变量（没有这个变量时整个路径不算）。
+/// How Duolo's instructions reach an agent, the surest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InstructionsVia {
+    /// Options that add them to its system prompt (`instructions_args`).
+    Options,
+    /// The `_meta` of the ACP session (`[chat].instructions_meta`).
+    Meta,
+    /// A file it reads from its working directory (`instructions_file`).
+    File,
+    /// None of these: Duolo Bot is asked to read them in the conversation.
+    Message,
+}
+
+/// `args` with the instructions in place of `{instructions}`, and quoted as a JSON string in place of
+/// `{instructions_json}`. Each arg is read once, so a placeholder in the text itself stays as it is.
+fn fill_instructions(args: &[String], text: &str) -> Vec<String> {
+    let json = serde_json::Value::from(text).to_string();
+    args.iter()
+        .map(|arg| {
+            let mut filled = String::new();
+            let mut rest = arg.as_str();
+            while let Some(at) = rest.find(INSTRUCTIONS_JSON).into_iter().chain(rest.find(INSTRUCTIONS)).min() {
+                let (placeholder, value) = match rest[at..].starts_with(INSTRUCTIONS_JSON) {
+                    true => (INSTRUCTIONS_JSON, json.as_str()),
+                    false => (INSTRUCTIONS, text),
+                };
+                filled.push_str(&rest[..at]);
+                filled.push_str(value);
+                rest = &rest[at + placeholder.len()..];
+            }
+            filled + rest
+        })
+        .collect()
+}
+
 /// The window of a context `found` answered by `model` (see [`Plugin::context`]): the record's own, else the declared
 /// one while the context isn't past it. `capped`: the agent's `context_window_cap_env` is on.
 fn window_for(
@@ -840,6 +1000,8 @@ fn window_of(windows: &std::collections::BTreeMap<String, u64>, model: &str) -> 
         .map(|(_, w)| *w)
 }
 
+/// A declared path: `~` is the home folder, `{VAR}` an environment variable, `{package:<family>}` where that
+/// Microsoft Store app is installed. Empty when one of them isn't there.
 fn expand(path: &str) -> std::path::PathBuf {
     let mut out = String::new();
     let mut rest = path;
@@ -851,7 +1013,12 @@ fn expand(path: &str) -> std::path::PathBuf {
     while let Some(start) = rest.find('{') {
         let Some(len) = rest[start..].find('}') else { break };
         out.push_str(&rest[..start]);
-        match process::var_os(&rest[start + 1..start + len]).and_then(|value| value.into_string().ok()) {
+        let name = &rest[start + 1..start + len];
+        let value = match name.strip_prefix("package:") {
+            Some(family) => process::store_package_root(family).map(|dir| dir.display().to_string()),
+            None => process::var_os(name).and_then(|value| value.into_string().ok()),
+        };
+        match value {
             Some(value) => out.push_str(&value),
             None => return std::path::PathBuf::new(),
         }
@@ -1101,6 +1268,100 @@ mod tests {
         assert_eq!(chat("instructions_args = [\"--append\", \"{instructions}\"]"), ["--append", "hi"]);
     }
 
+    /// `{instructions_json}` quotes the text, so an option of its own syntax (Codex's `-c`) reads it whole.
+    #[test]
+    fn instructions_json_quotes_the_text() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n\
+                    instructions_args = [\"-c\", \"developer_instructions={instructions_json}\"]\n";
+        let plugin = Plugin::new(Manifest::parse(text).unwrap(), None);
+        assert_eq!(
+            plugin.instructions_args("say \"hi\"\nthen go"),
+            ["-c", r#"developer_instructions="say \"hi\"\nthen go""#]
+        );
+        // A placeholder in the text is text: the quoted value stays whole.
+        assert_eq!(
+            plugin.instructions_args("run \"{instructions}\""),
+            ["-c", r#"developer_instructions="run \"{instructions}\"""#]
+        );
+        // Its other settings go through `-c` too: a refused one is not the instructions'.
+        assert_eq!(plugin.instructions_option(), Some("developer_instructions"));
+        let claude =
+            Plugin::new(
+                Manifest::parse(&text.replace(
+                    "\"-c\", \"developer_instructions={instructions_json}\"",
+                    "\"--append\", \"{instructions}\"",
+                ))
+                .unwrap(),
+                None,
+            );
+        assert_eq!(claude.instructions_option(), Some("--append"));
+        assert!(Manifest::parse(
+            "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\ninstructions_args = [\"-c\"]\n"
+        )
+        .is_err());
+    }
+
+    /// Duolo Bot runs where the agent gets its instructions best: options, then the session's `_meta`, then an
+    /// instructions file, then the conversation; chat mode on a tie.
+    #[test]
+    fn bot_surface_is_where_the_instructions_get_through_best() {
+        use InstructionsVia::*;
+        let surface = |start: &str, chat: &str| {
+            let text = format!("schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n{start}\n{chat}");
+            Plugin::new(Manifest::parse(&text).unwrap(), None).bot_surface()
+        };
+        let args = "instructions_args = [\"--system\", \"{instructions}\"]";
+        let acp = "[chat]\nprotocol = \"acp\"";
+        let meta = format!("{acp}\ninstructions_meta = '{{\"rules\":{{instructions_json}}}}'");
+        assert_eq!(surface(args, acp), (Surface::Chat, Options));
+        assert_eq!(surface(args, &format!("{acp}\ninstructions_args = []")), (Surface::Terminal, Options));
+        assert_eq!(surface(args, ""), (Surface::Terminal, Options));
+        assert_eq!(surface("instructions_file = \"AGENTS.md\"", acp), (Surface::Chat, File));
+        assert_eq!(surface("instructions_file = \"AGENTS.md\"", &meta), (Surface::Chat, Meta));
+        assert_eq!(surface("", acp), (Surface::Chat, Message));
+        assert_eq!(surface("", ""), (Surface::Terminal, Message));
+        assert_eq!(surface("", &format!("{acp}\nonly = true")), (Surface::Chat, Message));
+    }
+
+    #[test]
+    fn instructions_meta_and_file_text_carry_the_instructions() {
+        let plugin = |start: &str, chat: &str| {
+            let text = format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[start]\n{start}\n[chat]\nprotocol = \"acp\"\n{chat}"
+            );
+            Manifest::parse(&text).map(|m| Plugin::new(m, None))
+        };
+        let meta = plugin("", "instructions_meta = '{\"a\":{\"append\":{instructions_json}}}'").unwrap();
+        assert_eq!(meta.chat_instructions_meta("say \"hi\""), Some(serde_json::json!({"a": {"append": "say \"hi\""}})));
+        assert!(plugin("", "instructions_meta = '{\"a\":1}'").is_err(), "no instructions in it");
+        assert!(plugin("", "instructions_meta = '[{instructions_json}]'").is_err(), "not an object");
+
+        let file = "instructions_file = \".cursor/rules/bot.mdc\"\ninstructions_file_text = \"---\\nalwaysApply: true\\n---\\n{instructions}\"";
+        let cursor = plugin(file, "").unwrap();
+        assert_eq!(cursor.instructions_file(), Some(".cursor/rules/bot.mdc"));
+        assert_eq!(cursor.instructions_file_text("Hi"), "---\nalwaysApply: true\n---\nHi");
+        assert_eq!(plugin("instructions_file = \"AGENTS.md\"", "").unwrap().instructions_file_text("Hi"), "Hi");
+        for outside in ["../x", "/x", "a/../x", "a//x", "C:x", "a\\\\x"] {
+            assert!(plugin(&format!("instructions_file = \"{outside}\""), "").is_err(), "{outside}");
+        }
+        assert!(plugin("instructions_file = \"x\"\ninstructions_file_text = \"no\"", "").is_err());
+    }
+
+    /// Its ACP Registry entry: one id, or several.
+    #[test]
+    fn it_stands_for_its_registry_ids() {
+        let plugin = |registry: &str| {
+            let text = format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[chat]\nprotocol = \"acp\"\n{registry}"
+            );
+            Plugin::new(Manifest::parse(&text).unwrap(), None)
+        };
+        assert!(!plugin("").stands_for("x"));
+        assert!(plugin("registry = \"x\"").stands_for("x"));
+        let both = plugin("registry = [\"x\", \"x-v2\"]");
+        assert!(both.stands_for("x") && both.stands_for("x-v2") && !both.stands_for("y"));
+    }
+
     /// An agent that reads its permission mode from the environment (DeepSeek Harness).
     #[test]
     fn permission_levels_can_set_the_environment() {
@@ -1329,6 +1590,8 @@ disable = ["--disable", "{feature}"]
         });
         assert!(custom.manifest.start.resume_args.is_empty(), "写成空的就是空的");
         assert_eq!(custom.review().unwrap(), OneShot::from(vec!["my-review".to_string()]));
+        assert!(custom.review_may_write(), "the user's own command may do anything");
+        assert!(!Plugin::new(Manifest::shell(), None).reviews(), "the shell would run the prompt");
     }
 
     #[test]
@@ -1396,7 +1659,7 @@ disable = ["--disable", "{feature}"]
     #[test]
     fn update_follows_its_own_updater() {
         let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[install]\ndefault = \"curl -fsSL https://x.dev/i.sh | sh\"\n\
-                    bin_dirs = [\"~/.x/bin\"]\nupdate_args = [\"update\"]\nupdate_since = \"1.2.0\"\n";
+                    bin_dirs = [\"~/.x/bin\", \"{DUOLO_NO_SUCH_VAR}/x/bin\"]\nupdate_args = [\"update\"]\nupdate_since = \"1.2.0\"\n";
         let p = Plugin::new(Manifest::parse(text).unwrap(), None);
         assert_eq!(p.update_command(Some("1.3.0")).unwrap(), ["x", "update"]);
         assert!(p.update_command(Some("1.1.9")).is_none(), "更旧的还没有这个命令");
@@ -1408,6 +1671,8 @@ disable = ["--disable", "{feature}"]
         let changed = p.with(&AgentOverride { install: Some("npm i -g x".into()), ..Default::default() });
         assert_eq!(changed.install_runnable(), Some("npm i -g x"));
         assert_eq!(changed.update_command(Some("1.3.0")).unwrap(), ["x", "update"]);
+        let brew = changed.with(&AgentOverride { install: Some("brew install x".into()), ..Default::default() });
+        assert_eq!(brew.install_runnable().is_some(), !cfg!(windows), "no Homebrew on Windows");
     }
 
     /// An argument only newer versions take is left out for an older one, which would refuse to run with it; kept

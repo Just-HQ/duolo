@@ -2,8 +2,8 @@
 # docs/agent-compat.md. Checked against 0.72.0 (`gemini --help`, real launches with a picked session id, a resumed
 # session and an ACP turn).
 #
-# No background review or quick jobs yet: running it in the background on the user's behalf spends their quota,
-# and with a Google sign-in the terms for that have not been checked.
+# Background reviews run only when the user picks it as the reviewer, in its documented headless mode ([review]).
+# No quick jobs: those would run on the user's quota without them asking.
 schema = 1
 id = "gemini"
 name = "Gemini CLI"
@@ -20,6 +20,8 @@ home = "."
 home_env = "GEMINI_CLI_HOME"
 
 [start]
+# Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_file = "GEMINI.md"
 prompt = "flag"
 prompt_flag = "--prompt-interactive="
 # No resume_args: "latest" is the newest session of the project, and sessions are kept per project, not per
@@ -34,6 +36,17 @@ ask = ["--approval-mode", "default"]
 edits = ["--approval-mode", "auto_edit"]
 full = ["--approval-mode", "yolo"]
 flags = ["--yolo", "-y"]
+
+# Background review: headless (-p) in plan mode, its read-only mode, with no extensions or MCP servers. In a folder
+# nobody trusted (the copy) it falls back to its default mode, and headless runs leave out the tools that would ask.
+# Hooks from the user's settings still run (unlike Qwen Code's, its system settings files are skipped unless root owns
+# them), and they may do anything: so it isn't read-only whatever the user's settings say, and is told not to change
+# anything and checked afterwards (may_write). From `gemini --help` and its settings code (0.72.0), which accepts
+# these before asking to sign in; not yet run with an account.
+[review]
+args = ["--approval-mode", "plan", "-e", "none", "--allowed-mcp-server-names", "none", "-o", "text"]
+prompt_flag = "--prompt="
+may_write = true
 
 # "Do you trust the files in this folder?": a TRUST_FOLDER record for the task's folder in trustedFolders.json,
 # added only when no rule covers it (a folder the user distrusts stays so), removed when the task is closed. The
@@ -62,4 +75,6 @@ interrupt = "\u001B"
 # Chat mode: `gemini --acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "gemini"
 args = ["--acp"]

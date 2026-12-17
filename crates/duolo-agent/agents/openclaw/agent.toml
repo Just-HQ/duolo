@@ -1,0 +1,29 @@
+# OpenClaw (`openclaw tui`), its terminal UI connected to its own gateway.
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# Checked against 2026.3.2 (`openclaw tui --help`).
+schema = 1
+id = "openclaw"
+name = "OpenClaw"
+command = "openclaw"
+icon_color = "#ff5a4f"
+
+[install]
+default = "npm install -g openclaw@latest"
+npm = "openclaw"
+
+[start]
+args = ["tui"]
+# Sent once it is connected.
+prompt = "flag"
+prompt_flag = "--message="
+
+# One turn of its embedded agent in the review's copy: its terminal UI works in the gateway's own workspace instead.
+# It has no read-only mode (may_write): it is told not to change anything and checked afterwards (docs/agents.md).
+# Checked against 2026.10.9 (`openclaw agent exec --help`). 2026.3.2 has no `agent exec`: there the review fails with
+# its error, which says so.
+[review]
+args = ["agent", "exec", "--timeout", "1800"]
+separator = "--"
+may_write = true

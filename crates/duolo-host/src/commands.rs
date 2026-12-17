@@ -133,6 +133,14 @@ host_commands! {
         Ok(crate::wsl::drive_mounts(&std::fs::read_to_string("/proc/mounts")?))
     }
 
+    /// The desktop's language, for a remote host: what it says for the user and the language its agents reply in
+    /// follow the desktop, not the host's own settings or system.
+    fn set_locale(host, locale: String) -> () {
+        duolo_core::i18n::set_locale(&locale);
+        host.engine().set_reply_language(duolo_core::i18n::language_name(duolo_core::i18n::locale()));
+        Ok(())
+    }
+
     fn add_project(host, path: String) -> String {
         check_project_access(Path::new(&path))?;
         Ok(host.engine().add_project(Path::new(&path))?.0)
@@ -244,6 +252,48 @@ host_commands! {
     /// Where new folders and clones go by default (shown to the user).
     fn projects_home(_host) -> String {
         Ok(projects_dir().display().to_string())
+    }
+
+    /// The agents on this host: names, icons and what each can do.
+    fn agent_plugins(host) -> Vec<view::PluginView> {
+        let engine = host.engine();
+        Ok(engine.agents().iter().map(|plugin| view::PluginView::new(plugin, &engine)).collect())
+    }
+
+    /// Whether each agent on this host is installed, signed in and new enough (runs their `--version` at once).
+    fn agent_checks(host) -> Vec<view::CheckView> {
+        let (config, agents) = {
+            let engine = host.engine();
+            (engine.config().clone(), engine.available_agents())
+        };
+        crate::agent_path::refresh_quick();
+        let checks = duolo_engine::check_environment(&config, &agents);
+        Ok(checks.into_iter().filter(|c| c.kind == duolo_engine::CheckKind::Agent).map(Into::into).collect())
+    }
+
+    /// An agent's icon for phones (`Plugin::phone_icon`): asked of the host the agent was added on.
+    fn agent_icon(host, kind: String) -> Option<duolo_core::wire::AgentIconOverview> {
+        Ok(host.engine().agents().get(&AgentKind(kind)).ok().and_then(|p| p.phone_icon().cloned()))
+    }
+
+    /// Settings → Agents: adds an agent of the user's own on this host; returns its id.
+    fn add_agent(host, agent: duolo_engine::CustomAgent) -> String {
+        Ok(host.engine().add_agent(&agent)?.0)
+    }
+
+    /// Settings → Agents: the agents in the ACP Registry, those for this host's system marked. Reads the network.
+    fn acp_registry(host) -> Vec<duolo_engine::acp_registry::Listing> {
+        ops::acp_registry(&host.engine)
+    }
+
+    /// Settings → Agents: adds an agent from the ACP Registry, downloading its build for this host; returns its id.
+    fn add_acp_agent(host, id: String) -> String {
+        Ok(ops::add_acp_agent(&host.engine, &id)?.0)
+    }
+
+    /// Settings → Agents: removes an agent added there.
+    fn remove_agent(host, agent: String) -> () {
+        host.engine().remove_agent(&AgentKind(agent))
     }
 
     /// An agent's accounts on this host and whether each is signed in (asked of each at once: it reads the keychain).
@@ -412,15 +462,14 @@ host_commands! {
         Ok(automation::next_run(&cron, duolo_core::text::now_secs()))
     }
 
-    /// When the command isn't found, reads the login shell's PATH again and tries once more: it may not have been
-    /// read at startup, or the agent was just installed.
+    /// When the command isn't found, reads the PATH again (the login shell's, Windows's registry) and tries once more:
+    /// it may not have been read at startup, or the agent was just installed.
     fn start_agent(host, task: u64, agent: u32) -> () {
         launches();
         let result = host.engine().start_agent(key(task, agent));
-        #[cfg(unix)]
         if let Err(err) = &result {
             let not_found = err.chain().any(|e| matches!(e.downcast_ref(), Some(UserError::CommandNotFound { .. })));
-            if not_found && crate::shell_env::refresh_path() {
+            if not_found && crate::agent_path::refresh_path() {
                 return host.engine().start_agent(key(task, agent));
             }
         }
@@ -470,6 +519,20 @@ host_commands! {
     fn restart_agent(host, task: u64) -> () {
         launches();
         host.engine().restart_agent(TaskId(task))
+    }
+
+    /// Signs the task's chat-mode writer in with a method it carries out itself (ACP's `authenticate`), then opens its
+    /// session again.
+    fn chat_sign_in(host, task: u64, method: String) -> () {
+        launches();
+        host.engine().chat_sign_in(TaskId(task), &method)
+    }
+
+    /// The task's chat-mode writer could not pick its earlier session up: starts a new one, told the task and the
+    /// conversation so far.
+    fn chat_new_session(host, task: u64) -> () {
+        launches();
+        host.engine().chat_new_session(TaskId(task))
     }
 
     /// The account the task's writer uses (an account's folder; none: the one chosen for the agent), from its next
@@ -828,6 +891,48 @@ mod tests {
         // camelCase keys, as the UI sends them; a missing Option is None.
         let err = dispatch(&host, "file_diff", json!({ "task": 9, "from": "a", "to": "b", "path": "x" })).unwrap();
         assert!(err.unwrap_err().chain().any(|e| e.downcast_ref::<UserError>().is_some()));
+    }
+
+    /// Settings → Agents works on a remote host as on this computer: added there, listed with its checks, removed.
+    #[test]
+    fn agents_are_added_and_removed_on_the_host() {
+        let (dir, host) = host();
+        let agent =
+            json!({ "agent": { "name": "Toy", "command": "toy-agent-not-installed --tui", "prompt": "paste" } });
+        let id = dispatch(&host, "add_agent", agent).unwrap().unwrap();
+        assert_eq!(id, json!("toy"));
+        assert!(dir.path().join(".duolo/agents/toy/agent.toml").is_file());
+        let plugins = dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap();
+        let toy = plugins.as_array().unwrap().iter().find(|p| p["id"] == "toy").expect("listed");
+        assert_eq!(toy["custom"], json!(true));
+        let checks = dispatch(&host, "agent_checks", json!(null)).unwrap().unwrap();
+        let checks = checks.as_array().unwrap();
+        assert!(checks.iter().all(|c| c["kind"] == "agent"), "only agents: {checks:?}");
+        assert!(checks.iter().any(|c| c["agent"] == "toy" && c["ok"] == false));
+        dispatch(&host, "remove_agent", json!({ "agent": "toy" })).unwrap().unwrap();
+        let plugins = dispatch(&host, "agent_plugins", json!(null)).unwrap().unwrap();
+        assert!(!plugins.as_array().unwrap().iter().any(|p| p["id"] == "toy"));
+    }
+
+    /// An agent added with an icon (from the ACP Registry) has it sent to phones: its hash in the overview, the shapes
+    /// when asked. A built-in agent's icon is in the phone apps already.
+    #[test]
+    fn phones_get_the_icon_of_an_agent_added_in_settings() {
+        let (_dir, host) = host();
+        let svg = r#"<svg viewBox="0 0 16 16"><path d="M0 0h16v16z"/></svg>"#;
+        let agent = duolo_engine::NewAgent {
+            name: "Toy".into(),
+            acp: Some(vec!["toy-acp".into()]),
+            icon: Some(svg.into()),
+            ..Default::default()
+        };
+        let kind = host.engine().add_new_agent(&agent, None).unwrap();
+        let hash = crate::phone::agent_option(&host.engine(), &kind).icon.expect("a hash");
+        let icon = dispatch(&host, "agent_icon", json!({ "kind": kind.0 })).unwrap().unwrap();
+        assert_eq!((icon["icon"].as_str(), icon["kind"].as_str()), (Some(hash.as_str()), Some("toy")));
+        assert_eq!(icon["paths"], json!([{ "d": "M0 0h16v16z" }]));
+        assert_eq!(crate::phone::agent_option(&host.engine(), &AgentKind("claude".into())).icon, None);
+        assert_eq!(dispatch(&host, "agent_icon", json!({ "kind": "claude" })).unwrap().unwrap(), json!(null));
     }
 
     #[test]

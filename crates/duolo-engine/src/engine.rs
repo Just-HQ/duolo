@@ -22,7 +22,8 @@ use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
 
 use crate::diffs::{Diffs, Need};
 use crate::live::LiveState;
-use crate::review::ReviewJob;
+use crate::review::{ReviewJob, Reviewer};
+use crate::reviewer::Interactive;
 use crate::status::{AgentStatus, Summary};
 
 /// 关闭任务时 worktree 改成的名字：`.closing-<Unix 秒>-<任务编号>`。
@@ -256,6 +257,8 @@ pub struct Engine {
     pub(crate) sessions: HashMap<AgentKey, Session>,
     /// 在聊天模式下运行的 Agent（见 `chat.rs`）。一个 Agent 只会在 `sessions`、`chats` 之一里。
     pub(crate) chats: HashMap<AgentKey, Chat>,
+    /// The sign-in method chat mode carries out at its next start (`Engine::chat_sign_in`).
+    pub(crate) authenticate: HashMap<AgentKey, String>,
     /// 每次启动进程都分配一个新编号，界面据此判断要不要重新订阅输出。
     pub(crate) session_ids: HashMap<AgentKey, u64>,
     next_session_id: u64,
@@ -301,8 +304,8 @@ pub struct Engine {
     /// The git files [`Engine::outside_stamp`] looks at for each task, and what it saw there last.
     refs_paths: std::sync::Mutex<HashMap<TaskId, RefsLook>>,
     pub(crate) diffs: Diffs,
-    /// 正在关闭的任务：不再启动它的 Agent。
-    closing: HashSet<TaskId>,
+    /// Tasks being closed: their agents start no more.
+    pub(crate) closing: HashSet<TaskId>,
     /// 事件流和远程命令用到的状态，见 `live.rs`。
     pub(crate) live: LiveState,
     /// Hooks that may change a new task's request or a message before it is used (see `hooks.rs`).
@@ -387,6 +390,7 @@ impl Engine {
             notices,
             sessions: HashMap::new(),
             chats: HashMap::new(),
+            authenticate: HashMap::new(),
             session_ids: HashMap::new(),
             next_session_id: 1,
             resuming: HashSet::new(),
@@ -481,6 +485,41 @@ impl Engine {
         &self.agents
     }
 
+    /// Adds an agent of the user's own (Settings → Agents) as a plugin in `~/.duolo/agents` and loads it, with an
+    /// id no other agent has. Returns that id.
+    pub fn add_agent(&mut self, agent: &duolo_agent::custom::CustomAgent) -> Result<AgentKind> {
+        let agent = agent.to_new()?;
+        self.add_new_agent(&agent, None)
+    }
+
+    /// Writes an agent to add (typed in, or from the ACP Registry) and loads it.
+    pub fn add_new_agent(&mut self, agent: &duolo_agent::custom::NewAgent, id_hint: Option<&str>) -> Result<AgentKind> {
+        let agents = &self.agents;
+        let taken = |id: &str| id == AgentKind::SHELL || agents.get(&AgentKind(id.into())).is_ok();
+        let id = duolo_agent::custom::add(&self.paths.agents(), agent, id_hint, taken)?;
+        self.reload_agents();
+        Ok(AgentKind(id))
+    }
+
+    /// Removes an agent added in Settings → Agents (its folder is kept aside, see `duolo_agent::custom::remove`).
+    /// Running sessions of it go on; new ones can't start.
+    pub fn remove_agent(&mut self, kind: &AgentKind) -> Result<()> {
+        if !self.agents.get(kind).is_ok_and(|p| p.is_custom()) {
+            return Err(UserError::AgentNotRemovable { kind: kind.0.clone() }.into());
+        }
+        duolo_agent::custom::remove(&self.paths.agents(), &kind.0)?;
+        self.reload_agents();
+        Ok(())
+    }
+
+    /// Reads the agent plugins again: the built-in ones, `~/.duolo/agents` and config.toml. Mistakes in them were
+    /// reported at startup, and what Settings writes is checked before; they are not reported again.
+    fn reload_agents(&mut self) {
+        self.agents = Registry::load(&self.config, &self.paths.agents()).0;
+        // Phones are offered the agents in the overview.
+        self.changes.raise();
+    }
+
     pub fn available_agents(&self) -> Registry {
         self.agents.selecting(|p| p.package().is_none_or(|id| self.package_enabled(id)))
     }
@@ -499,9 +538,12 @@ impl Engine {
             let available = self.available_agents();
             let choices: Vec<_> = available
                 .iter()
-                .filter(|p| !reviewing || !self.config.review_command.is_empty() || p.review().is_some())
+                .filter(|p| !reviewing || !self.config.review_command.is_empty() || p.reviews())
                 .collect();
-            if let Some(plugin) = choices.iter().find(|p| p.is_installed()).or_else(|| choices.first()) {
+            // Installed first, then a reviewer that only reads; the first of those otherwise.
+            if let Some(plugin) =
+                choices.iter().min_by_key(|p| (!p.is_installed(), reviewing && !self.reviews_read_only(&p.kind())))
+            {
                 return plugin.kind();
             }
         }
@@ -643,12 +685,13 @@ impl Engine {
             .copied()
             .collect();
         for key in gone {
+            // Hand over before dropping the chat so messages still queued inside it are not lost.
+            let successor = self.writer_key(key.task).ok();
+            self.hand_over(key, successor);
             self.sessions.remove(&key);
             self.chats.remove(&key);
             self.resuming.remove(&key);
             self.session_ids.remove(&key);
-            let successor = self.writer_key(key.task).ok();
-            self.hand_over(key, successor);
         }
     }
 
@@ -1218,14 +1261,16 @@ impl Engine {
     }
 
     /// Starts `kind` in the terminal to review the task, read-only (its `review_args` / `review_env`); an agent
-    /// that has no read-only way to start is refused. It becomes the task's reviewer only when it can also
-    /// review in the background, which the task's reviewer is used for as well.
+    /// that has no read-only way to start is refused. It becomes the task's reviewer only when its background review
+    /// is read-only too: the task's reviewer runs those as well, and one that only read here mustn't turn into one
+    /// that may write there.
     pub fn start_reviewer_with(&mut self, task: TaskId, kind: AgentKind) -> Result<AgentKey> {
         self.needs_git(task)?;
-        if !self.available_agent(&kind)?.reviews_in_terminal() {
+        let plugin = self.available_agent(&kind)?;
+        if !plugin.reviews_in_terminal() {
             return Err(UserError::ReviewNotConfigured.into());
         }
-        if self.reviews_in_background(&kind) {
+        if !self.config.review_command.is_empty() || plugin.reviews_read_only() {
             self.set_reviewer(task, kind.clone())?;
         }
         let agent_id = self.update(|state| {
@@ -1242,9 +1287,39 @@ impl Engine {
         Ok(key)
     }
 
-    /// `kind` can review in the background: its own review command, or the custom one from config.toml.
+    /// `kind` can review in the background: with its review command, in a terminal ([`crate::reviewer`]), or with the
+    /// custom one from config.toml.
     pub fn reviews_in_background(&self, kind: &AgentKind) -> bool {
-        !self.config.review_command.is_empty() || self.agents.get(kind).is_ok_and(|p| p.review().is_some())
+        !self.config.review_command.is_empty() || self.agents.get(kind).is_ok_and(Plugin::reviews)
+    }
+
+    /// `kind` reviews in the background with a read-only command of its own: not with the custom one from config.toml,
+    /// which Duolo can't tell only reads.
+    pub fn reviews_read_only(&self, kind: &AgentKind) -> bool {
+        self.config.review_command.is_empty() && self.agents.get(kind).is_ok_and(Plugin::reviews_read_only)
+    }
+
+    /// How `kind` reviews without a read-only review command, as `account`.
+    fn interactive_reviewer(&self, task: &Task, kind: &AgentKind, account: &Account) -> Result<Interactive> {
+        let plugin = self.agents.get(kind)?.clone();
+        if !plugin.reviews() {
+            return Err(UserError::ReviewNotConfigured.into());
+        }
+        let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
+        let env: Vec<_> = settings.env_for(&kind.0).into_iter().chain(plugin.account_vars(account)).collect();
+        let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(env.iter().cloned()));
+        // Edits without asking, to write its conclusion; asks to run commands, which ends the review. Only an agent
+        // without that mode gets the permission it has for writing.
+        let permission = if plugin.permissions().contains(&Permission::Edits) {
+            Permission::Edits
+        } else {
+            settings.permission_for(&kind.0)
+        };
+        let args = settings.args_for(&kind.0);
+        let project = self.state.project(&task.project).map(|p| p.root.clone());
+        let repo = task.repo.clone().or(project).unwrap_or_else(|| task.worktree.clone());
+        let home = plugin.home_for(&home, account);
+        Ok(Interactive { plugin, permission, args, env, env_remove: self.agents.env_remove(), home, repo })
     }
 
     // ---- 后台审阅 ----
@@ -1323,23 +1398,40 @@ impl Engine {
         if let Some(focus) = &focus {
             prompt = format!("{prompt}\n\n{}", REVIEW_FOCUS.replace("{focus}", focus));
         }
-        // config.toml 里写了 review_command 时用它，否则用审阅 Agent 自己的只读审阅命令。
-        let (mut command, stream, account) = match &self.config.review_command {
-            custom if !custom.is_empty() => (self.agents.clean(custom.clone().into()), None, None),
+        // `review_command` in config.toml, else the reviewer's own command, else the agent as it is.
+        let (runs, stream, account) = match &self.config.review_command {
+            custom if !custom.is_empty() => {
+                // The user's own: Duolo can't tell it only reads.
+                let mut command = Box::new(self.agents.clean(custom.clone().into()));
+                crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
+                (Reviewer::Command { command, stream: None, may_write: true }, None, None)
+            }
             _ => {
                 let account = account.unwrap_or_else(|| self.chosen_account(&reviewer));
                 let plugin = self.agents.get(&reviewer)?;
                 let command = if self_review {
-                    self.agents.clean(plugin.self_review().ok_or(UserError::ReviewNotConfigured)?)
+                    Some(plugin.self_review().ok_or(UserError::ReviewNotConfigured)?)
                 } else {
-                    self.agents.review(&reviewer)?
+                    plugin.review()
                 };
-                (command, plugin.review_stream(), Some(account))
+                match command {
+                    Some(command) => {
+                        let mut command = self.agents.clean(command);
+                        command.env.extend(self.vars_for(&reviewer, &account));
+                        let may_write = plugin.review_may_write();
+                        if may_write {
+                            crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
+                        }
+                        let stream = plugin.review_stream();
+                        (Reviewer::Command { command: Box::new(command), stream, may_write }, stream, Some(account))
+                    }
+                    None => {
+                        let agent = self.interactive_reviewer(task, &reviewer, &account)?;
+                        (Reviewer::Interactive(Box::new(agent)), None, Some(account))
+                    }
+                }
             }
         };
-        if let Some(account) = &account {
-            command.env.extend(self.vars_for(&reviewer, account));
-        }
         if let Some(stream) = stream.filter(|_| self.config.review_prompt == DEFAULT_REVIEW_PROMPT) {
             let instructions = if self_review {
                 stream.native_review_instructions().unwrap_or(REVIEW_PROGRESS)
@@ -1348,8 +1440,11 @@ impl Engine {
             };
             prompt = format!("{prompt}\n\n{instructions}");
         }
+        if runs.may_write() {
+            prompt = format!("{prompt}\n\n{}", crate::reviewer::RULES);
+        }
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
-        let mut job = ReviewJob::spawn(&command, stream, &prompt, task.worktree.clone(), copy, fork, since)?;
+        let mut job = ReviewJob::spawn(runs, &prompt, task.worktree.clone(), copy, fork, since)?;
         job.account = account.map(|a| a.id());
         job.reviewer = Some(reviewer.clone());
         job.self_review = self_review;
@@ -1613,6 +1708,7 @@ impl Engine {
                     }
                 }
                 review.commit = job.commit().filter(|_| ok);
+                review.overstepped = job.overstepped();
                 review.reviewer = job.reviewer.clone();
                 review.self_review = job.self_review;
                 review.reason = job.reason.clone();
@@ -1818,7 +1914,7 @@ impl Engine {
             self.took_request(key, paste_later.is_some());
         }
         if let Some(text) = paste_later {
-            self.queue_message(key, text);
+            self.queue_first(key, text);
         }
         self.unsettle(key);
         self.session_ids.insert(key, self.next_session_id);
@@ -1843,7 +1939,7 @@ impl Engine {
         // 换回来的 Agent 接回了原来的会话：准备好之后先告诉它这期间发生了什么。重新开始的话交接说明里都有了。
         let spec = self.state.task(key.task).and_then(|t| t.agent(key.agent));
         if let Some(note) = spec.and_then(|a| a.resume_note.clone()).filter(|_| resumed) {
-            self.queue_message(key, note);
+            self.queue_first(key, note);
         }
         // 重新开始的不再是以前那次会话：记下定好的编号，定不了的等读到新的会话记录再记。
         let stale = self
@@ -2148,10 +2244,16 @@ impl Engine {
         let prompt = prompt.map(|p| if images.is_empty() { p } else { plugin.with_image_refs(&p, &images) });
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
-        let instructions = self.instructions(task.id).filter(|_| {
-            agent.role == AgentRole::Writer
-                && !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o))
-        });
+        let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
+        let instructions =
+            text.clone().filter(|_| !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o)));
+        // Through a Windows batch file the options carry none (see `Plugin::launch`).
+        let passed = instructions.is_some()
+            && !plugin.instructions_args("").is_empty()
+            && !duolo_core::process::runs_through_cmd(plugin.command());
+        let brief = self.prepare_bot_instructions(key, plugin, false, text.as_deref(), passed)?;
+        let rebrief = Self::with_bot_brief(brief, None).filter(|_| resume);
+        let prompt = if resume { prompt } else { Self::with_bot_brief(brief, prompt) };
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));
@@ -2187,7 +2289,7 @@ impl Engine {
             rules: Rules { approval: screen.approval.clone(), busy: screen.busy.clone() },
             on_output: Some(self.output_hook()),
         };
-        Ok((spec, launch.paste))
+        Ok((spec, launch.paste.or(rebrief)))
     }
 
     /// 启动前替用户信任任务的目录，Agent 就不会先停在"信任这个文件夹吗"上。用户添加项目就是信任它。
@@ -2412,12 +2514,18 @@ fn follow_up(task: &Task) -> Option<String> {
 }
 
 /// The screen of an agent that exited right away says it does not take `option`: a line names it next to an
-/// "unknown option" kind of complaint (not a usage text that merely lists it).
+/// "unknown option" kind of complaint (not a usage text that merely lists it). The option stands on its own there,
+/// so a short one (`-c`) is not found inside a word ("gpt-5-codex").
 pub(crate) fn refuses_option(screen: &str, option: &str) -> bool {
     const SIGNS: [&str; 5] = ["unknown", "unexpected", "unrecognized", "not recognized", "invalid"];
+    let option = option.to_lowercase();
+    let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
     screen.lines().any(|line| {
         let line = line.to_lowercase();
-        line.contains(&option.to_lowercase()) && SIGNS.iter().any(|sign| line.contains(sign))
+        let named = line
+            .match_indices(&option)
+            .any(|(at, _)| !joins(line[..at].chars().next_back()) && !joins(line[at + option.len()..].chars().next()));
+        named && SIGNS.iter().any(|sign| line.contains(sign))
     })
 }
 
@@ -3240,7 +3348,7 @@ fi"#;
         let review = engine.state().task(id).unwrap().review.clone().unwrap();
         assert_eq!(review.summary(), "reviewed by claude");
 
-        let unknown = TaskOptions { writer: Some(AgentKind("aider".into())), ..TaskOptions::default() };
+        let unknown = TaskOptions { writer: Some(AgentKind("no-such-agent".into())), ..TaskOptions::default() };
         assert!(engine.create_task_with(&project, "x", &unknown).is_err());
     }
 

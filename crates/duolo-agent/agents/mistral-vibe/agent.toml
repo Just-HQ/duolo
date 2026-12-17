@@ -1,0 +1,30 @@
+# Mistral Vibe (`vibe`).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "mistral-vibe"
+name = "Mistral Vibe"
+command = "vibe"
+icon_color = "#fa500f"
+
+[install]
+default = "curl -LsSf https://mistral.ai/vibe/install.sh | bash"
+windows = "uv tool install mistral-vibe"
+bin_dirs = ["~/.local/bin"]
+
+[start]
+prompt = "paste"
+
+[permissions]
+full = ["--agent", "auto-approve"]
+
+# Background review: programmatic mode (--prompt). Without --auto-approve a tool that would ask is denied and it is
+# told so, so with its default policy it reads but doesn't edit or run commands. A user whose own settings approve
+# tools gets them run, so it is told not to change anything and checked afterwards (may_write). The copy's .vibe/
+# settings aren't loaded (no --trust). From its documentation (programmatic mode); not yet run here.
+[review]
+prompt_flag = "--prompt="
+may_write = true

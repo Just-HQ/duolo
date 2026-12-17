@@ -5,8 +5,9 @@ name = "OpenCode"
 command = "opencode"
 
 [install]
-default = "npm install -g opencode-ai"
-# 官方安装脚本（curl https://opencode.ai/install）装在这里。
+# The official script installs its native build, no Node needed. It has none for Windows, which keeps npm.
+default = "curl -fsSL https://opencode.ai/install | bash"
+windows = "npm install -g opencode-ai"
 bin_dirs = ["~/.opencode/bin"]
 update_args = ["upgrade"]
 # 查最新版本用（设置的"关于"）；不管用什么方式装的，版本号都和 npm 上的一致。
@@ -17,6 +18,8 @@ npm = "opencode-ai"
 login_args = ["auth", "login"]
 
 [start]
+# Over ACP it read this from a working directory outside a git repository and followed it (checked on 1.19.6).
+instructions_file = "AGENTS.md"
 # 第一句话用 --prompt 交给它，它自己会提交。
 prompt = "flag"
 prompt_flag = "--prompt="
@@ -75,5 +78,7 @@ created = "created"
 # 和终端里是同一套会话，编号一样，两种模式可以来回切换。
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = ["opencode", "opencode-v2"]
 args = ["acp"]
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }

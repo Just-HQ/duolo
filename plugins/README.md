@@ -23,6 +23,7 @@ plugin; a new feature picks one of these, and only a new place needs a change in
 | `project.menu` | An item in a project's menu in the sidebar, and its tasks' | `panel:<native panel>`; the window gets the project |
 | `sidebar.footer` | A button at the bottom of the sidebar (needs an icon) | `panel:<native panel>`; a window for the whole app |
 | `sidebar.top` | A button in the row at the top of the sidebar, by Automations (needs an icon) | the same |
+| `app.dock` | A button at the bottom of the sidebar (needs an icon) that shows the window docked at the right of the main window, beside the tasks, and hides it again | `panel:<native panel>`; a window for the whole app, closed by its `onDone` |
 
 ```toml
 [[contributes.panels]]

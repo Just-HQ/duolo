@@ -1,0 +1,31 @@
+# Charm's Crush (`crush`).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "crush"
+name = "Crush"
+command = "crush"
+icon_color = "#6b50ff"
+
+[install]
+default = "npm install -g @charmland/crush"
+macos = "brew install charmbracelet/tap/crush"
+npm = "@charmland/crush"
+
+[start]
+prompt = "paste"
+
+[permissions]
+full = ["--yolo"]
+flags = ["-y"]
+
+# Background review: `crush run` answers once and exits. It approves every tool by itself when run this way, so
+# leaving the copy as it is rests on the review prompt. Checked on 1.0.0 with a DeepSeek key: with the review prompt it
+# reviewed, verified the bugs and changed nothing.
+[review]
+may_write = true
+args = ["run", "--quiet"]
+separator = "--"

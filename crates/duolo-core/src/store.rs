@@ -264,10 +264,47 @@ pub fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Opens `path` to read only if it is a plain file, checked on what was opened: not through a link (which may lead
+/// anywhere), and without waiting on a pipe nothing writes to. For files someone else may swap while they are read.
+pub fn open_plain_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a plain file"));
+    }
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Project, ProjectId};
+
+    /// A link or a pipe nothing writes to isn't opened, nor waited on.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_plain_file_is_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, link, pipe) = (dir.path().join("file"), dir.path().join("link"), dir.path().join("pipe"));
+        std::fs::write(&file, "text").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        assert!(open_plain_file(&file).is_ok());
+        assert!(open_plain_file(&link).is_err());
+        assert!(open_plain_file(&pipe).is_err());
+        assert!(open_plain_file(dir.path()).is_err());
+    }
 
     fn store_with_project() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();

@@ -1,0 +1,35 @@
+# OpenClaude (`openclaude`), an open fork of a well-known terminal coding agent.
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
+# install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+schema = 1
+id = "openclaude"
+name = "OpenClaude"
+command = "openclaude"
+icon_color = "#d97757"
+
+[install]
+default = "npm install -g @gitlawb/openclaude"
+npm = "@gitlawb/openclaude"
+
+[start]
+prompt = "argument"
+# A trailing option that takes a value would take the first message as it.
+separator = "--"
+# Plan mode: analyses only, no edits or commands.
+review_args = ["--permission-mode", "plan"]
+
+[permissions]
+full = ["--dangerously-skip-permissions"]
+
+# Background review, the way Claude Code's works (it is built on it): only the tools that read, nothing else asked
+# about, no MCP servers or hooks, and nothing saved as a session. Checked on 0.32.0 with a DeepSeek model and a
+# prompt asking it to run a command, write a file and fix the bug: those tools weren't there, so it only reviewed.
+[review]
+args = [
+  "-p", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob",
+  "--strict-mcp-config", "--no-session-persistence", "--settings", '{"disableAllHooks":true}',
+]
+separator = "--"

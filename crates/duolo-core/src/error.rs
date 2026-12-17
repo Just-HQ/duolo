@@ -71,6 +71,20 @@ pub enum UserError {
     ChatUnsupported,
     #[error("this agent's chat mode cannot continue a conversation started in its terminal")]
     ChatCannotContinue,
+    #[error("this agent's terminal cannot continue a conversation started in its chat mode")]
+    TerminalCannotContinue,
+    #[error("this agent runs only in chat mode")]
+    ChatOnly,
+    #[error("an agent needs a name and a command that starts it, with its quotes closed")]
+    CustomAgentIncomplete,
+    #[error("{kind} was not added in Settings, so it cannot be removed there")]
+    AgentNotRemovable { kind: String },
+    #[error("{agent} has no build for this system in the ACP Registry")]
+    AcpNoBuild { agent: String },
+    #[error("{agent} is no longer in the ACP Registry")]
+    AcpNotListed { agent: String },
+    #[error("{agent}'s build from the ACP Registry can't be used: {detail}")]
+    AcpBadBuild { agent: String, detail: String },
     #[error("the session of this conversation is not known yet")]
     SessionNotKnownYet,
     #[error("which session this conversation is in cannot be told")]
@@ -347,6 +361,13 @@ impl UserError {
             Self::TooManyImages => "tooManyImages",
             Self::ChatUnsupported => "chatUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
+            Self::TerminalCannotContinue => "terminalCannotContinue",
+            Self::ChatOnly => "chatOnly",
+            Self::CustomAgentIncomplete => "customAgentIncomplete",
+            Self::AgentNotRemovable { .. } => "agentNotRemovable",
+            Self::AcpNoBuild { .. } => "acpNoBuild",
+            Self::AcpNotListed { .. } => "acpNotListed",
+            Self::AcpBadBuild { .. } => "acpBadBuild",
             Self::SessionNotKnownYet => "sessionNotKnownYet",
             Self::HistoryUnavailable => "historyUnavailable",
             Self::SessionUnavailable => "sessionUnavailable",
@@ -488,7 +509,7 @@ impl UserError {
                 params.insert("config", data_path(|paths| paths.config_file()));
                 params.insert("agents", data_path(|paths| paths.agents()));
             }
-            Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } => {
+            Self::UnknownAction { kind } | Self::ActionNeedsApproval { kind } | Self::AgentNotRemovable { kind } => {
                 params.insert("kind", kind.clone());
             }
             Self::VoiceNotConfigured | Self::LinkNotConfigured | Self::ReviewNotConfigured => {
@@ -504,6 +525,13 @@ impl UserError {
             }
             Self::PluginSourceInvalid { location, detail } | Self::PluginFetchFailed { location, detail } => {
                 params.insert("location", location.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::AcpNoBuild { agent } | Self::AcpNotListed { agent } => {
+                params.insert("agent", agent.clone());
+            }
+            Self::AcpBadBuild { agent, detail } => {
+                params.insert("agent", agent.clone());
                 params.insert("detail", detail.clone());
             }
             Self::PluginNotInCatalog { plugin } | Self::PluginNotInstalled { plugin } => {
@@ -689,6 +717,13 @@ mod tests {
             UserError::TooManyImages,
             UserError::ChatUnsupported,
             UserError::ChatCannotContinue,
+            UserError::TerminalCannotContinue,
+            UserError::ChatOnly,
+            UserError::CustomAgentIncomplete,
+            UserError::AgentNotRemovable { kind: "k".into() },
+            UserError::AcpNoBuild { agent: "a".into() },
+            UserError::AcpNotListed { agent: "a".into() },
+            UserError::AcpBadBuild { agent: "a".into(), detail: "d".into() },
             UserError::SessionNotKnownYet,
             UserError::SessionUnknown,
             UserError::HistoryUnavailable,

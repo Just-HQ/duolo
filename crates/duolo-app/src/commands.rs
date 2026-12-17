@@ -54,8 +54,13 @@ pub async fn environment(state: State<'_, AppState>) -> Res<Vec<CheckView>> {
         (engine.config().clone(), engine.available_agents())
     };
     config.voice = voice_config(&state);
-    let checks =
-        tauri::async_runtime::spawn_blocking(move || check_environment(&config, &agents)).await.or_internal()?;
+    let checks = tauri::async_runtime::spawn_blocking(move || {
+        // Finds what was installed since (the registry's PATH on Windows; quick).
+        duolo_host::agent_path::refresh_quick();
+        check_environment(&config, &agents)
+    })
+    .await
+    .or_internal()?;
     Ok(checks.into_iter().map(Into::into).collect())
 }
 
@@ -390,10 +395,34 @@ pub async fn task_actions(app: AppHandle) -> Res<Vec<view::TaskActionView>> {
     blocking(app, |state| Ok(state.plugins.get().map(|host| host.task_actions()).unwrap_or_default())).await
 }
 
-/// 可用的 Agent 插件：名字和图标。
+/// The agents on this computer: names and icons.
 #[tauri::command]
-pub fn agent_plugins(state: State<'_, AppState>) -> Vec<PluginView> {
-    state.engine().agents().iter().map(Into::into).collect()
+pub fn agent_plugins(state: State<'_, AppState>) -> Res<Vec<PluginView>> {
+    Ok(host::agent_plugins(&state.host)?)
+}
+
+/// Settings → Agents: adds an agent of the user's own; returns its id.
+#[tauri::command]
+pub fn add_agent(state: State<'_, AppState>, agent: duolo_engine::CustomAgent) -> Res<String> {
+    Ok(host::add_agent(&state.host, agent)?)
+}
+
+/// Settings → Agents: the agents in the ACP Registry. Reads the network, so not under the engine lock.
+#[tauri::command]
+pub async fn acp_registry(app: AppHandle) -> Res<Vec<duolo_engine::acp_registry::Listing>> {
+    blocking(app, |state| host::acp_registry(&state.host)).await
+}
+
+/// Settings → Agents: adds an agent from the ACP Registry, downloading its build; returns its id.
+#[tauri::command]
+pub async fn add_acp_agent(app: AppHandle, id: String) -> Res<String> {
+    blocking(app, move |state| host::add_acp_agent(&state.host, id)).await
+}
+
+/// Settings → Agents: removes an agent added there.
+#[tauri::command]
+pub fn remove_agent(state: State<'_, AppState>, agent: String) -> Res<()> {
+    Ok(host::remove_agent(&state.host, agent)?)
 }
 
 /// Settings → Appearance: themes and the current choice. Reads plugin files, so not under the engine lock.
@@ -770,6 +799,16 @@ pub fn restart_agent(state: State<'_, AppState>, task: u64) -> Res<()> {
 }
 
 #[tauri::command]
+pub fn chat_sign_in(state: State<'_, AppState>, task: u64, method: String) -> Res<()> {
+    Ok(host::chat_sign_in(&state.host, task, method)?)
+}
+
+#[tauri::command]
+pub fn chat_new_session(state: State<'_, AppState>, task: u64) -> Res<()> {
+    Ok(host::chat_new_session(&state.host, task)?)
+}
+
+#[tauri::command]
 pub fn set_task_account(state: State<'_, AppState>, task: u64, account: Option<String>, restart: bool) -> Res<()> {
     Ok(host::set_task_account(&state.host, task, account, restart)?)
 }
@@ -889,6 +928,19 @@ pub fn set_bot_autonomy(state: State<'_, AppState>, level: duolo_core::Autonomy)
         s.bot_autonomy = Some(level);
         s.bot_approval.clear();
     })?)
+}
+
+/// The agent Duolo Bot runs on (Settings → Duolo Bot): the bot's own, or the one a new bot would get.
+#[tauri::command]
+pub fn bot_agent(state: State<'_, AppState>) -> String {
+    let engine = state.engine();
+    let current = engine.state().bot.and_then(|bot| engine.writer_kind(bot));
+    current.unwrap_or_else(|| engine.bot_agent()).0
+}
+
+#[tauri::command]
+pub fn set_bot_agent(state: State<'_, AppState>, kind: String) -> Res<()> {
+    Ok(state.engine().set_bot_agent(duolo_core::AgentKind(kind))?)
 }
 
 #[tauri::command]
@@ -1175,6 +1227,25 @@ pub fn open_url(url: String) -> Res<()> {
     Ok(crate::platform::open_url(&url)?)
 }
 
+/// Opens the desktop app that shares an agent's account (its plugin's `[account].apps`), to ask its AI for help.
+/// Off the main thread: the system may take a while to start it.
+#[tauri::command]
+pub async fn open_agent_app(app: AppHandle, agent: String) -> Res<()> {
+    blocking(app, move |state| {
+        let engine = state.engine();
+        let agents = engine.agents();
+        let plugin = agents.get(&AgentKind(agent))?;
+        // Gone since it was found (uninstalled): named by the agent, as it has no path any more.
+        let path = plugin.installed_app_path().ok_or(UserError::CannotOpenFile { path: plugin.name().to_string() })?;
+        if crate::platform::open_app(&path) {
+            Ok(())
+        } else {
+            Err(UserError::CannotOpenFile { path: path.display().to_string() }.into())
+        }
+    })
+    .await
+}
+
 // ---- 语音 ----
 
 /// 实际使用的语音配置：是否整理按界面里的设置。
@@ -1264,6 +1335,7 @@ pub async fn request_system_permission(pane: String) -> Res<&'static str> {
     let permission = tauri::async_runtime::spawn_blocking(move || match pane.as_str() {
         "microphone" => crate::platform::microphone_permission(true),
         "notifications" => crate::platform::request_notification_permission(),
+        "accessibility" => crate::platform::accessibility_permission(true),
         _ => crate::platform::SystemPermission::Unknown,
     })
     .await
@@ -1661,6 +1733,7 @@ pub struct NotificationSettings {
     /// `granted`、`denied`、`notDetermined` 或 `unknown`（这个系统上查不到）。
     permission: &'static str,
     microphone: &'static str,
+    accessibility: &'static str,
 }
 
 #[tauri::command]
@@ -1674,6 +1747,7 @@ pub async fn notification_settings(app: AppHandle) -> Res<NotificationSettings> 
         prefs,
         permission: permission.code(),
         microphone: crate::platform::microphone_permission(false).code(),
+        accessibility: crate::platform::accessibility_permission(false).code(),
     })
 }
 

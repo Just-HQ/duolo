@@ -547,6 +547,9 @@ pub struct Review {
     /// The base branch this round compared with. Older data has none (taken as the task's base).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// What a reviewer that isn't read-only was found to have done though told not to, in the user's language.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overstepped: Vec<String>,
 }
 
 /// 审阅提出的一条问题，以及之后的处理。
@@ -768,6 +771,7 @@ impl Review {
             findings,
             commit: None,
             base: None,
+            overstepped: Vec::new(),
         }
     }
 
@@ -790,16 +794,22 @@ impl Review {
         marker(line).unwrap_or((Verdict::Unknown, line))
     }
 
-    /// 结论的第一行（去掉判断标记），用作摘要。
+    /// The conclusion's first line without its verdict marker, as the summary.
+    /// A pass from a reviewer found to have changed files is no pass: the summary is what it did instead.
     pub fn summary(&self) -> &str {
-        self.parse().1
+        match (self.parse(), self.overstepped.first()) {
+            ((Verdict::Pass, _), Some(overstepped)) => overstepped,
+            ((_, summary), _) => summary,
+        }
     }
 
+    /// Unknown for a pass from a reviewer found to have changed files (`overstepped`): it may have reviewed code it
+    /// changed itself, so the user judges.
     pub fn verdict(&self) -> Verdict {
-        if self.ok {
-            self.parse().0
-        } else {
-            Verdict::Unknown
+        match self.parse().0 {
+            _ if !self.ok => Verdict::Unknown,
+            Verdict::Pass if !self.overstepped.is_empty() => Verdict::Unknown,
+            verdict => verdict,
         }
     }
 }
@@ -1054,6 +1064,11 @@ mod tests {
             (Verdict::Rework, "The approach doesn't fit", "rework")
         );
         assert_eq!(review("Looks good").verdict(), Verdict::Unknown);
+        let mut overstepped = review("[PASS] No issues found\n");
+        overstepped.overstepped = vec!["Changed a.rs".into()];
+        assert_eq!((overstepped.verdict(), overstepped.summary()), (Verdict::Unknown, "Changed a.rs"), "no pass");
+        overstepped.output = "[ISSUES 1] 1 P0\n".into();
+        assert_eq!((overstepped.verdict(), overstepped.summary()), (Verdict::Issues(1), "1 P0"));
         assert_eq!(review("Looks good").summary(), "Looks good");
         let failed = Review::new(0, false, "[PASS] x".into());
         assert_eq!(failed.verdict(), Verdict::Unknown);

@@ -1,0 +1,20 @@
+schema = 1
+id = "duolo.community"
+name = "%community.title%"
+version = "1.0.0"
+execution = "program"
+# ReadmeX's community chat and AI headlines (docs/readmex-community.md): its native-app API on readmex.ai, the
+# sign-in cookie in the system's credential store, the community's name in storage, links opened in the browser.
+capabilities = ["net:readmex.ai", "secrets:own", "storage:own", "url:open"]
+
+[[contributes.panels]]
+id = "community"
+title = "%community.title%"
+native = "community"
+
+[[contributes.entries]]
+id = "community"
+slot = "app.dock"
+icon = "message-square"
+title = "%community.title%"
+action = "panel:community"

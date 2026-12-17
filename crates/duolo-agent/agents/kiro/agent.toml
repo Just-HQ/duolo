@@ -1,0 +1,53 @@
+# Kiro's CLI (`kiro-cli chat`, in its terminal UI).
+# A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
+# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# title when it shows one, else from how recently it wrote anything.
+# Checked against 3.8.2 (`kiro-cli chat --help`, `kiro-cli whoami`, signed out).
+schema = 1
+id = "kiro"
+name = "Kiro CLI"
+command = "kiro-cli"
+icon_color = "#9046ff"
+
+[install]
+default = "curl -fsSL https://cli.kiro.dev/install | bash"
+bin_dirs = ["~/.local/bin"]
+update_args = ["update"]
+
+[account]
+status_args = ["whoami"]
+login_args = ["login"]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "Kiro", macos = ["/Applications/Kiro.app", "~/Applications/Kiro.app"], windows = ["{LOCALAPPDATA}/Programs/Kiro/Kiro.exe"] },
+]
+
+[start]
+# Its trust flags belong to `chat`, not to the top-level command.
+args = ["chat", "--tui"]
+# Skips "Trust this workspace?" for this launch, without saving it.
+always_args = ["--trust-workspace"]
+prompt = "paste"
+# "The most recent conversation from this directory": each task has its own.
+resume_args = ["--resume"]
+resume_session_args = ["--resume-id", "{session}"]
+
+[permissions]
+# No tool is trusted: it asks before each.
+ask = ["--trust-tools="]
+full = ["--trust-all-tools"]
+flags = ["-a", "--trust-tools"]
+
+# Background review: one answer without a terminal, trusting only file reads; other tools would need an approval
+# nobody can give. From `kiro-cli chat --help` (3.8.2); not yet run with an account.
+[review]
+args = ["chat", "--no-interactive", "--trust-tools=fs_read"]
+separator = "--"
+
+[chat]
+# Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_meta = '{"kiro":{"steering":[{"name":"duolo","inclusion":"always","content":{instructions_json}}]}}'
+# Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
+protocol = "acp"
+args = ["acp"]
+registry = "kiro"

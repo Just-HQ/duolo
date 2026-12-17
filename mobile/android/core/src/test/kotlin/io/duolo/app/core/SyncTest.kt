@@ -1,6 +1,7 @@
 package io.duolo.app.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -456,7 +457,8 @@ class SyncTest {
     fun planStatesFollowPatches() = test {
         val rig = Rig()
         val changes = mutableListOf<SyncEngine.Change>()
-        val watching = launch { rig.engine.changes.collect { changes += it } }
+        // Subscribe before the relay can reply. The flow does not replay earlier changes.
+        val watching = launch(start = CoroutineStart.UNDISPATCHED) { rig.engine.changes.collect { changes += it } }
         fun last() = changes.filterIsInstance<SyncEngine.Change.PlanStates>().lastOrNull()?.states
         rig.online()
         rig.desktop("""{"v":1,"type":"overview","rev":10,"older":{"shop":3},"tasks":[${task(7, "a")}]}""")
@@ -824,7 +826,7 @@ class SyncTest {
     fun roundsAskedOfflineAreAskedOnceBack() = test {
         val rig = Rig()
         val changes = mutableListOf<SyncEngine.Change>()
-        val watching = launch { rig.engine.changes.collect { changes += it } }
+        val watching = launch(start = CoroutineStart.UNDISPATCHED) { rig.engine.changes.collect { changes += it } }
         rig.engine.requestReviewRound(4, 1)
         rig.online()
         until("asked") { rig.received.any { it.text("type") == "review_round" && it["round"]?.jsonPrimitive?.int == 1 } }

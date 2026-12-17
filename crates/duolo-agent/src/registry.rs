@@ -36,7 +36,35 @@ builtin!(
     "gemini",
     "kimi",
     "codebuddy",
-    "cline"
+    "cline",
+    // Basic adapters (docs/agents.md): launch, first message and permissions, without screens or transcripts.
+    "cursor-cli",
+    "droid",
+    "kiro",
+    "qoder",
+    "qoder-cn",
+    "auggie",
+    "devin",
+    "amp",
+    "aider",
+    "crush",
+    "openclaude",
+    "omp",
+    "mimo",
+    "minimax",
+    "mistral-vibe",
+    "muse",
+    "rovo",
+    "command-code",
+    "continue-cli",
+    "codebuff",
+    "freebuff",
+    "ante",
+    "autohand",
+    "prime-agent",
+    "reasonix",
+    "jcode",
+    "openclaw"
 );
 
 /// 复制很便宜，可以带到别的线程用。
@@ -76,6 +104,11 @@ impl Registry {
         }
         // 官方安装脚本放命令的目录不一定在 PATH 里（脚本不一定改 shell 配置），也去那里找。
         duolo_core::process::add_search_dirs(found.iter().flat_map(|p| p.bin_dirs()));
+        // What a desktop app carries, only when found nowhere else; looked for when asked (the app may come later).
+        for plugin in found.iter().filter(|p| p.has_app_commands()) {
+            let owned = plugin.clone();
+            duolo_core::process::set_fallback(plugin.command(), move || owned.app_commands());
+        }
         (found, problems)
     }
 
@@ -151,12 +184,6 @@ impl Registry {
         self.iter().flat_map(|p| p.env_remove().iter().cloned()).collect()
     }
 
-    /// 后台审阅用的命令。
-    pub fn review(&self, kind: &AgentKind) -> Result<OneShot> {
-        let command = self.get(kind)?.review().ok_or(UserError::ReviewNotConfigured)?;
-        Ok(self.clean(command))
-    }
-
     /// 做小事用的命令：第一个装了的。和谁写代码无关，要的是快，内置的按快慢排。
     pub fn quick(&self) -> Option<OneShot> {
         let command = self.iter().filter(|p| p.is_installed()).find_map(Plugin::quick)?;
@@ -208,12 +235,23 @@ mod tests {
         registry.iter().map(Plugin::id).collect()
     }
 
+    /// On a computer with the Codex (or ChatGPT) desktop app: the Codex CLI inside it is found, a Store app's too.
+    #[test]
+    #[ignore = "needs the Codex desktop app installed"]
+    fn finds_codex_inside_its_desktop_app() {
+        let registry = Registry::builtin();
+        let codex = registry.get(&AgentKind("codex".into())).unwrap();
+        let found: Vec<_> = codex.app_commands().into_iter().filter(|p| p.is_file()).collect();
+        assert!(!found.is_empty(), "{:?}", codex.app_commands());
+        println!("found {found:?}");
+    }
+
     /// Built-in plugins in the order they are registered.
     fn builtin() -> Vec<&'static str> {
         super::BUILTIN.iter().map(|b| b.0).collect()
     }
 
-    const AIDER: &str = "schema = 1\nid = \"aider\"\nname = \"Aider\"\ncommand = \"aider\"\n";
+    const TOY: &str = "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"toy\"\n";
 
     /// 内置的终端能按 `shell` 找到、启动，但不算 Agent；config.toml 能换它的命令。
     #[cfg(unix)]
@@ -275,7 +313,7 @@ mod tests {
     #[test]
     fn http_servers_reference_the_token_in_the_environment() {
         let dir = tempfile::tempdir().unwrap();
-        install(dir.path(), "aider", &format!("{AIDER}[start]\nmcp_server_args = ['stdio', '{{name}}']\n"));
+        install(dir.path(), "toy", &format!("{TOY}[start]\nmcp_server_args = ['stdio', '{{name}}']\n"));
         let (registry, _) = Registry::load(&Config::default(), dir.path());
         let args = |id: &str| {
             registry.get(&AgentKind(id.into())).unwrap().mcp_server_args(
@@ -303,17 +341,17 @@ mod tests {
                 r#"mcp_servers.acme_x.bearer_token_env_var="DUOLO_TOOLS_SESSION""#
             ]
         );
-        assert_eq!(args("aider"), ["stdio", "acme_x"]);
+        assert_eq!(args("toy"), ["stdio", "acme_x"]);
     }
 
     #[test]
     fn user_plugins_and_config_are_added() {
         let dir = tempfile::tempdir().unwrap();
-        install(dir.path(), "aider", AIDER);
+        install(dir.path(), "toy", TOY);
         std::fs::create_dir(dir.path().join("not-a-plugin")).unwrap();
-        let config = config("[agents.zed-ai]\ncommand = \"zed-ai\"\n[agents.aider]\nargs = [\"--dark\"]\n");
+        let config = config("[agents.zed-ai]\ncommand = \"zed-ai\"\n[agents.toy]\nargs = [\"--dark\"]\n");
         let (registry, problems) = Registry::load(&config, dir.path());
-        assert_eq!(ids(&registry), [builtin(), vec!["aider", "zed-ai"]].concat());
+        assert_eq!(ids(&registry), [builtin(), vec!["toy", "zed-ai"]].concat());
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(registry.name(&AgentKind("zed-ai".into())), "Zed-ai");
         assert_eq!(registry.name(&AgentKind("removed-one".into())), "Removed-one");
@@ -344,11 +382,11 @@ mod tests {
     #[test]
     fn broken_plugins_are_skipped_and_reported() {
         let dir = tempfile::tempdir().unwrap();
-        install(dir.path(), "aider", AIDER);
+        install(dir.path(), "toy", TOY);
         install(dir.path(), "broken", "schema = 1\nid = ");
-        install(dir.path(), "other-name", AIDER);
+        install(dir.path(), "other-name", TOY);
         let (registry, problems) = Registry::load(&Config::default(), dir.path());
-        assert_eq!(ids(&registry), [builtin(), vec!["aider"]].concat());
+        assert_eq!(ids(&registry), [builtin(), vec!["toy"]].concat());
         assert_eq!(problems.len(), 2);
         assert!(problems.iter().all(|p| p.code() == "agentPluginInvalid"), "{problems:?}");
     }

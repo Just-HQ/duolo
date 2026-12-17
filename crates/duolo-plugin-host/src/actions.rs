@@ -397,7 +397,7 @@ action = "panel:status"
     }
 
     /// The app draws a view only while the built-in plugin offering it is on, and opens windows from the
-    /// entries in the sidebar: the database's in the project menu, feedback's at the top.
+    /// entries in the sidebar: the database's in the project menu, feedback's at the top, the community's docked.
     #[test]
     fn views_and_entries_follow_their_plugins() {
         let none = tempfile::tempdir().unwrap();
@@ -414,9 +414,11 @@ action = "panel:status"
             ("sidebar.top", Some("lightbulb"), Some("feedback"))
         );
         assert!(task_actions(&registry).iter().all(|a| a.plugin != "duolo.feedback"));
+        let community = items.iter().find(|e| e.id == "duolo.community:app.dock:community").unwrap();
+        assert_eq!((community.slot.as_str(), community.panel.native.as_deref()), ("app.dock", Some("community")));
 
         let mut off = PluginState::default();
-        for id in ["duolo.database", "duolo.feedback"] {
+        for id in ["duolo.database", "duolo.feedback", "duolo.community"] {
             off.plugins.insert(id.into(), StateEntry { enabled: Some(false), ..Default::default() });
         }
         let registry = Registry::load_from(none.path(), off, &crate::registry::test_builtins());

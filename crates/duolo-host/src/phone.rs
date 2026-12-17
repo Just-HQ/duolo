@@ -16,7 +16,10 @@ use duolo_core::wire::{
     PlanAutomationOverview, PlanItemOverview, PlanOverview, ProjectOverview, PromptOverview, ReviewOverview,
     TaskOverview, TaskState, VoiceOverview,
 };
-use duolo_core::{AgentKind, AgentRole, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId};
+use duolo_core::{
+    AgentKind, AgentRole, AutomationRun, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId,
+};
+use duolo_engine::automation::LatestRuns;
 use duolo_engine::Engine;
 
 use serde_json::json;
@@ -28,8 +31,9 @@ use crate::HostState;
 const PLAN_PROMPT_CHARS: usize = 2_000;
 /// How much of a task's last message phones get: they show its first sentence, so a long report needn't go whole.
 const LAST_CHARS: usize = 200;
-/// 手机上每个定时任务带最近几次执行。
-const AUTOMATION_RUNS: usize = 5;
+/// Phones get every run an automation keeps, for its run history; the newest ones come with their summary, older
+/// ones only say when, what they came to and their task, so the overview stays small.
+const AUTOMATION_SUMMARIES: usize = 5;
 
 /// 项目的分支列表多久重新读一次（要跑 git，不放进 250 毫秒一次的快照里）。
 const BRANCHES_TTL: Duration = Duration::from_secs(60);
@@ -102,6 +106,32 @@ impl BranchCache {
     }
 }
 
+/// One run of an automation as phones get it; `stopped` as [`LatestRuns::stopped`] tells, `summary` false leaves its
+/// result's summary out.
+fn run_overview(stopped: bool, r: &AutomationRun, summary: bool) -> AutomationRunOverview {
+    let (status, reason, task) = match (&r.result, &r.outcome) {
+        (Some(result), RunOutcome::Started { task }) => (result.status.code(), None, Some(*task)),
+        (None, RunOutcome::Started { task }) if stopped => ("stopped", None, Some(*task)),
+        (None, RunOutcome::Started { task }) => ("running", None, Some(*task)),
+        (_, RunOutcome::Starting) => ("running", None, None),
+        (_, RunOutcome::Skipped { reason }) => ("skipped", Some(reason.clone()), None),
+        (_, RunOutcome::Failed { .. }) => ("error", None, None),
+    };
+    let at = if r.trigger == RunTrigger::Manual { r.at } else { r.scheduled_for };
+    AutomationRunOverview {
+        at: at * 1000,
+        task,
+        status: status.into(),
+        reason,
+        summary: r
+            .result
+            .as_ref()
+            .filter(|_| summary)
+            .map(|x| truncate_chars(x.summary.trim(), PLAN_PROMPT_CHARS))
+            .unwrap_or_default(),
+    }
+}
+
 /// 给 `duolo_link` 用的电脑端。
 /// Builds the phones' overview; keeps the projects' branches, read in the background.
 #[derive(Debug, Default)]
@@ -127,6 +157,7 @@ impl PhoneView {
 
     fn automations_overview(engine: &Engine) -> Vec<AutomationOverview> {
         let state = engine.state();
+        let latest = LatestRuns::new(state);
         state
             .automations
             .iter()
@@ -147,28 +178,8 @@ impl PhoneView {
                     .runs
                     .iter()
                     .rev()
-                    .take(AUTOMATION_RUNS)
-                    .map(|r| {
-                        let (status, reason, task) = match (&r.result, &r.outcome) {
-                            (Some(result), RunOutcome::Started { task }) => (result.status.code(), None, Some(*task)),
-                            (None, RunOutcome::Started { task }) => ("running", None, Some(*task)),
-                            (_, RunOutcome::Starting) => ("running", None, None),
-                            (_, RunOutcome::Skipped { reason }) => ("skipped", Some(reason.clone()), None),
-                            (_, RunOutcome::Failed { .. }) => ("error", None, None),
-                        };
-                        let at = if r.trigger == RunTrigger::Manual { r.at } else { r.scheduled_for };
-                        AutomationRunOverview {
-                            at: at * 1000,
-                            task,
-                            status: status.into(),
-                            reason,
-                            summary: r
-                                .result
-                                .as_ref()
-                                .map(|x| truncate_chars(x.summary.trim(), PLAN_PROMPT_CHARS))
-                                .unwrap_or_default(),
-                        }
-                    })
+                    .enumerate()
+                    .map(|(i, r)| run_overview(latest.stopped(state, a.id, r), r, i < AUTOMATION_SUMMARIES))
                     .collect(),
             })
             .collect()
@@ -592,6 +603,7 @@ pub fn agent_option(engine: &Engine, kind: &AgentKind) -> AgentOption {
         color: engine.agents().get(kind).ok().and_then(|p| p.icon_color()).map(str::to_string),
         reviews: Some(engine.reviews_in_background(kind)),
         elsewhere: false,
+        icon: engine.agents().get(kind).ok().and_then(|p| p.phone_icon()).map(|icon| icon.icon.clone()),
     }
 }
 
@@ -873,6 +885,20 @@ impl duolo_link::Host for AppHost {
         Some(crate::accounts::phone_accounts(&self.state, force, checked, &self.known))
     }
 
+    fn agent_icon(&self, kind: &str, icon: Option<&str>) -> Option<duolo_core::wire::AgentIconOverview> {
+        // The one wanted: an agent of the same id may be added on a remote host with another icon.
+        let wanted = |found: &duolo_core::wire::AgentIconOverview| icon.is_none_or(|hash| found.icon == hash);
+        let here = self.state.engine().agents().get(&AgentKind(kind.into())).ok().and_then(|p| p.phone_icon().cloned());
+        here.filter(wanted).or_else(|| {
+            let hosts = self.state.hosts.get()?;
+            hosts.connected().iter().find_map(|h| {
+                ask::<Option<duolo_core::wire::AgentIconOverview>>(hosts, &h.id, "agent_icon", json!({ "kind": kind }))
+                    .flatten()
+                    .filter(wanted)
+            })
+        })
+    }
+
     fn token_usage(&self, days: u32, offset: i32) -> Option<duolo_core::tokens::TokenReport> {
         self.state.phone.token_usage().then(|| crate::tokens::report(&self.state, days, offset))
     }
@@ -1002,6 +1028,35 @@ mod tests {
         assert_eq!(last_preview(""), "");
     }
 
+    /// Phones get every run the engine keeps; only the newest few carry their summary.
+    #[test]
+    fn older_runs_go_to_phones_without_their_summary() {
+        use duolo_core::{RunResult, RunStatus};
+        let r = AutomationRun {
+            scheduled_for: 100,
+            at: 101,
+            trigger: RunTrigger::Scheduled,
+            outcome: RunOutcome::Started { task: TaskId(7) },
+            result: Some(RunResult {
+                status: RunStatus::Ok,
+                summary: " All good. ".into(),
+                at: 160,
+                reported: true,
+                reminded: false,
+            }),
+        };
+        let full = run_overview(false, &r, true);
+        assert_eq!(
+            (full.at, full.task, full.status.as_str(), full.summary.as_str()),
+            (100_000, Some(TaskId(7)), "ok", "All good.")
+        );
+        let short = run_overview(false, &r, false);
+        assert_eq!((short.status.as_str(), short.summary.as_str()), ("ok", ""));
+        // Its task closed before a result came, or a later run went into it.
+        let stopped = run_overview(true, &AutomationRun { result: None, ..r }, true);
+        assert_eq!(stopped.status, "stopped");
+    }
+
     /// What a plugin may not do yet is told apart by the task's or project's id alone.
     #[test]
     fn remote_tasks_and_projects_are_told_apart() {
@@ -1060,6 +1115,7 @@ mod tests {
             color: None,
             reviews: None,
             elsewhere: false,
+            icon: None,
         };
         let mut list = vec![option("a")];
         add_agents(&mut list, vec![option("a"), option("b")]);

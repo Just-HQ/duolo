@@ -1,9 +1,10 @@
 # Google Antigravity 的命令行（`agy`）。字段说明见 docs/agents.md，升级后还能用的做法见 docs/agent-compat.md。
 # 参数按 1.5.16 的 `agy --help` 核对过，做法参考 Orca 的实现（docs/site/content/docs/agents/antigravity*.mdx）。
 #
-# 没有后台审阅和"小事"（[review]、[quick]）：替用户在后台跑 `agy --print` 是否符合个人订阅的使用条款还没确认，
-# Orca 也只在终端和聊天里用它。可以当审阅者，在终端里用只读的计划模式（review_args）。
-# 也没有多账号：`agy` 一台电脑只有一个登录（存在系统钥匙串里），换文件夹隔离不了账号。
+# Reviews in the background with `agy --print` (its documented headless mode), only when the user picks it as the
+# reviewer; see [review]. No quick jobs ([quick]): those would run on the user's quota without them asking.
+# In the terminal it reviews in read-only plan mode (review_args).
+# No accounts either: `agy` has one sign-in per computer (in the system keychain), so another folder is no other account.
 schema = 1
 id = "antigravity"
 name = "Antigravity"
@@ -14,8 +15,15 @@ minimum_version = "1.5.16"
 [install]
 default = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 windows = "irm https://antigravity.google/cli/install.ps1 | iex"
-bin_dirs = ["~/.local/bin"]
+# On Windows its installer puts it under LOCALAPPDATA (install.ps1).
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/agy/bin"]
 update_args = ["update"]
+
+[account]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "Antigravity", macos = ["/Applications/Antigravity.app", "~/Applications/Antigravity.app"], windows = ["{LOCALAPPDATA}/Programs/Antigravity/Antigravity.exe"] },
+]
 
 [history]
 format = "antigravity"
@@ -33,6 +41,29 @@ resume_args = ["--continue"]
 resume_session_args = ["--conversation", "{session}"]
 # 当审阅者时用计划模式：只看、只写计划，不改文件。
 review_args = ["--mode", "plan"]
+# No option adds to its system prompt, but it loads GEMINI.md / AGENTS.md walking up from the working directory
+# (its built-in rules guide, 1.5.32), in the terminal and over ACP alike. Not yet seen in a live turn.
+instructions_file = "AGENTS.md"
+
+# Background review, read-only whatever the user's settings.json says (checked against 1.5.32's `agy --help`,
+# its docs on permissions and headless mode, and `--settings` validation; not yet run to the end with an eligible
+# account):
+# - plan mode, though headless runs go ahead past the plan on their own, so the deny rules below are what holds:
+#   deny beats any allow rule and every mode. `request-review` soft-denies anything else headless would ask about.
+# - `--settings` only lasts this run and is never saved; no access outside the review copy.
+# - `--sandbox` contains any command that got through anyway; no slash commands or skills from the prompt.
+# - The copy's `.agents/` hooks only load in a trusted folder, and the copy is never trusted.
+# Its conversation is kept under the copy's folder, so `--continue` in the task's worktree doesn't pick it up.
+[review]
+args = [
+  "--mode", "plan",
+  "--sandbox",
+  "--disable-slash-commands",
+  "--settings", '{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"]}}',
+]
+# `-p` takes the next argument as the prompt, so the prompt is joined to the flag.
+prompt_flag = "--print="
+env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }
 
 [permissions]
 # 没有"什么都先问"的模式（默认的就是），不能选。
@@ -61,7 +92,12 @@ choosing = []
 
 # 聊天模式：`agy acp` 用 ACP 对话。
 [chat]
+# Its initialize reply says it takes antigravity.systemPrompt.append (1.5.32); it goes in the _meta of opening,
+# loading and resuming a session, as Orca and T3 Code send it.
+instructions_meta = '{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}'
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "antigravity-acp"
 args = ["acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }

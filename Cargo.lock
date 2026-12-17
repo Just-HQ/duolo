@@ -1644,6 +1644,7 @@ dependencies = [
 name = "duolo-builtins"
 version = "0.1.0"
 dependencies = [
+ "duolo-community",
  "duolo-core",
  "duolo-db",
  "duolo-feedback",
@@ -1688,6 +1689,19 @@ dependencies = [
  "tempfile",
  "unicode-width",
  "which",
+]
+
+[[package]]
+name = "duolo-community"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "duolo-core",
+ "duolo-plugin-api",
+ "rand_core 0.6.4",
+ "serde_json",
+ "sha2 0.10.9",
+ "ureq",
 ]
 
 [[package]]
@@ -1752,14 +1766,17 @@ dependencies = [
  "duolo-core",
  "duolo-git",
  "duolo-pty",
+ "flate2",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tar",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "ureq",
  "uuid",
  "vt100",
+ "zip",
 ]
 
 [[package]]

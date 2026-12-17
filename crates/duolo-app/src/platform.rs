@@ -237,6 +237,11 @@ fn launch_viewer(path: &Path) -> bool {
     duolo_core::process::command(opener).arg(path).status().is_ok_and(|status| status.success())
 }
 
+/// Opens a desktop app (an agent's, which its plugin names); whether it opened.
+pub fn open_app(path: &Path) -> bool {
+    launch_viewer(path)
+}
+
 /// The browser command never accepts local files or custom application protocols.
 pub fn open_url(url: &str) -> io::Result<()> {
     let lower = url.to_ascii_lowercase();
@@ -362,6 +367,9 @@ pub fn open_settings(pane: &str) -> io::Result<()> {
         }
         "files" if cfg!(target_os = "macos") => {
             "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
+        }
+        "accessibility" if cfg!(target_os = "macos") => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         }
         "microphone" => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
         "speech" => "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
@@ -730,6 +738,52 @@ pub fn microphone_permission(request: bool) -> SystemPermission {
             }
             AVAuthorizationStatus::NotDetermined => SystemPermission::NotDetermined,
             _ => SystemPermission::Denied,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = request;
+        SystemPermission::Unknown
+    }
+}
+
+/// Whether Duolo may control other apps through Accessibility. Agents need it to click and type in other windows,
+/// such as testing an app's interface, and macOS counts the programs Duolo starts as Duolo. `request` shows the
+/// system's prompt and adds Duolo to the list in System Settings. The OS doesn't tell "not asked yet" from "turned
+/// off", so it's undecided until asked once in this run.
+#[allow(unsafe_code)]
+pub fn accessibility_permission(request: bool) -> SystemPermission {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSDictionary, NSNumber, NSString};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[link(name = "ApplicationServices", kind = "framework")]
+        extern "C" {
+            fn AXIsProcessTrusted() -> bool;
+            fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
+        }
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        // SAFETY: Takes no arguments and only reads the process's trust.
+        if unsafe { AXIsProcessTrusted() } {
+            return SystemPermission::Granted;
+        }
+        if !request {
+            return if ASKED.load(Ordering::Relaxed) {
+                SystemPermission::Denied
+            } else {
+                SystemPermission::NotDetermined
+            };
+        }
+        ASKED.store(true, Ordering::Relaxed);
+        // The value of `kAXTrustedCheckOptionPrompt`.
+        let key = NSString::from_str("AXTrustedCheckOptionPrompt");
+        let options = NSDictionary::from_slices(&[&*key], &[&*NSNumber::new_bool(true)]);
+        // SAFETY: An NSDictionary is toll-free bridged to the CFDictionary the function takes, and lives past the call.
+        let trusted = unsafe { AXIsProcessTrustedWithOptions(objc2::rc::Retained::as_ptr(&options).cast()) };
+        if trusted {
+            SystemPermission::Granted
+        } else {
+            SystemPermission::Denied
         }
     }
     #[cfg(not(target_os = "macos"))]

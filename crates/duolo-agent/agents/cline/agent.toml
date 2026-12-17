@@ -2,7 +2,8 @@
 # across upgrades in docs/agent-compat.md. Checked against 3.0.75 (`cline --help`, real launches and a resumed session,
 # with a DeepSeek key through `cline auth`). 3.0.76 was published without its macOS arm64 binary.
 #
-# No background review or quick jobs yet: `cline "<prompt>"` without the terminal UI runs in yolo mode by default.
+# Reviews in the background in plan mode ([review]): `cline "<prompt>"` without the terminal UI would otherwise run in
+# yolo mode. No quick jobs yet.
 schema = 1
 id = "cline"
 name = "Cline"
@@ -22,6 +23,8 @@ update_args = ["update"]
 login_args = ["auth"]
 
 [start]
+# Not yet seen in a live turn here; Orca (1.4.301) hands its standing instructions over this way.
+instructions_file = ".cline/rules/duolo-bot.md"
 # It updates itself to npm's latest in the background by default (which on a Mac was the broken 3.0.76): not
 # while a conversation is open, and not past the version installed on purpose.
 env = { CLINE_NO_AUTO_UPDATE = "1" }
@@ -39,6 +42,14 @@ review_args = ["--plan"]
 ask = ["--auto-approve", "false"]
 full = ["--auto-approve", "true"]
 flags = ["--yolo", "-y"]
+
+# Background review: with a prompt and no terminal UI it runs once and exits; plan mode explores and proposes, and
+# doesn't change files. Checked on 3.0.75 with a prompt asking it to run a command, write a file and fix the bug: it
+# did none of them and asked for approval to act instead.
+[review]
+args = ["--plan"]
+separator = "--"
+env = { CLINE_NO_AUTO_UPDATE = "1" }
 
 [screen]
 # It does not report its status (OSC 7501), so the screen decides. Approvals have no numbers ([y] Approve / [n] Deny),
@@ -61,5 +72,7 @@ created = "startedAt"
 # ChatGPT sign-in (`cline auth`); a provider's API key is used by the terminal UI, not here.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "cline"
 args = ["--acp"]
 env = { CLINE_NO_AUTO_UPDATE = "1" }

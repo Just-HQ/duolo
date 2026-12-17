@@ -1,0 +1,4 @@
+>> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+<< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"toy","version":"1.0"},"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}},"authMethods":[{"id":"device-pairing","name":"Login","description":"Authenticate with a device pairing code in your browser."}]}}
+>> {"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"s0","cwd":"/work/demo","mcpServers":[]}}
+<< {"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required: your login has expired."}}

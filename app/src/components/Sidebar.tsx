@@ -33,6 +33,7 @@ import { WINDOWS } from "../plugins/views";
 import { SidebarWidgets, WidgetLauncher } from "./Widgets";
 import { useEntries, useViews } from "../lib/bundledPlugins";
 import { pluginIcon } from "../lib/pluginIcons";
+import { toggleDock, useDockOpen } from "../lib/dock";
 import { panelContext } from "../lib/pluginContext";
 import { ProjectSetupDialog } from "./ProjectSetupDialog";
 import { rememberSettingsTab } from "./SettingsDialog";
@@ -40,7 +41,7 @@ import { ProviderUsageRows, UsageMeter } from "./UsageMeter";
 import { usePhoneEntry } from "./PhoneEntry";
 import { decideCount } from "./Bot";
 import { DuoloMark } from "./DuoloMark";
-import { isMac, kbd, modKey } from "../lib/platform";
+import { composing, isMac, kbd, modKey } from "../lib/platform";
 import { beginPaneDrag } from "../lib/paneDrag";
 import { onViewRequest } from "../lib/viewRequests";
 import { WallpaperLayer } from "./WallpaperLayer";
@@ -130,6 +131,9 @@ export function Sidebar(props: Props) {
   const windowActions = useEntries("project.menu").filter(drawn);
   const topEntries = useEntries("sidebar.top").filter(drawn);
   const footerEntries = useEntries("sidebar.footer").filter(drawn);
+  // Buttons showing a window docked at the right of the main window, beside the tasks (components/Dock.tsx).
+  const dockEntries = useEntries("app.dock").filter(drawn);
+  const docked = useDockOpen();
   const openWindow = (entry: PluginEntry, project: string | null, task: number | null) =>
     setOpened({ view: entry.panel.native!, project, task });
   const projectEntries = (project: { id: string; name: string; root: string; tasks: Task[]; host?: string }): MenuEntry[] => [
@@ -254,11 +258,12 @@ export function Sidebar(props: Props) {
             onChange={(e) => setQuery(e.target.value)}
             onBlur={(e) => !e.currentTarget.value && setSearching(false)}
             onKeyDown={(e) => {
+              if (composing(e.nativeEvent)) return;
               if (e.key === "Escape") {
                 setQuery("");
                 setSearching(false);
                 e.currentTarget.blur();
-              } else if (e.key === "Enter" && !e.nativeEvent.isComposing && needle) {
+              } else if (e.key === "Enter" && needle) {
                 // 回车：打开第一个找到的任务，没有任务时执行第一条命令。
                 const task = projects.flatMap((p) => p.tasks).find(matches);
                 if (task) {
@@ -484,6 +489,21 @@ export function Sidebar(props: Props) {
           </button>
         )}
         {phone.button}
+        {dockEntries.map((entry) => {
+          const Icon = pluginIcon(entry.icon);
+          return (
+            <button
+              key={entry.id}
+              className={`icon-btn ${docked === entry.id ? "strong is-on" : ""}`}
+              title={entry.title}
+              aria-label={entry.title}
+              aria-pressed={docked === entry.id}
+              onClick={() => toggleDock(entry.id)}
+            >
+              <Icon {...ICON} />
+            </button>
+          );
+        })}
         {footerEntries.map((entry) => {
           // Only built-in plugins open windows from here, and they have no folder for an icon of their own.
           const Icon = pluginIcon(entry.icon);
@@ -800,6 +820,7 @@ function RenameInput({ initial, onDone }: { initial: string; onDone(next: string
       onBlur={() => finish(value)}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (composing(e.nativeEvent)) return;
         if (e.key === "Enter") finish(value);
         if (e.key === "Escape") finish(null);
       }}

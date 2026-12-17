@@ -52,7 +52,7 @@ import {
 import type { Voice, VoiceTarget } from "../lib/voice";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { useModalFocus } from "../lib/modal";
-import { agentEnabled, pluginName, pluginOf } from "../lib/plugins";
+import { agentEnabled, checksOn, loadHostAgents, pluginName, pluginOf, usePluginsRevision } from "../lib/plugins";
 import { AgentIcon } from "./AgentIcon";
 import { AgentList, CopyCommand, Popover } from "./AgentMenu";
 import { BranchMenu } from "./BranchMenu";
@@ -63,6 +63,7 @@ import { userProjects } from "../lib/format";
 import { projectOn } from "../lib/hosts";
 import { AccountPicker } from "./AccountPicker";
 import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
+import { composing } from "../lib/platform";
 
 interface Props {
   snap: Snapshot;
@@ -99,10 +100,14 @@ type Menu = "project" | "repo" | "base" | "writer" | "issue" | null;
  * 第二行是谁写谁审。什么都不写直接回车，就开一个空白任务。
  */
 export function NewTaskPanel(props: Props) {
-  const { snap, voice, setVoiceTarget, env, defaults, onCreate, onClose } = props;
+  const { snap, voice, setVoiceTarget, defaults, onCreate, onClose } = props;
   const t = useT();
   const talkKey = useTalkKey();
   const [project, setProject] = useState(props.project ?? userProjects(snap)[0]?.id ?? null);
+  usePluginsRevision();
+  // A remote project's agents are those on its host, checked there.
+  const host = project ? projectOn(project)?.host : undefined;
+  const env = checksOn(host, props.env);
   const current = snap.projects.find((p) => p.id === project);
   const draftKey = current ? newTaskDraftKey(current) : null;
   // What was being written for this project when the panel last closed comes back.
@@ -188,9 +193,12 @@ export function NewTaskPanel(props: Props) {
   // 环境检查晚于面板打开时，按检查结果重新挑一次默认值（之前挑的可能没装）。
   const pickedAgents = useRef(false);
   const writerEnabled = agentEnabled(choice.writer);
+  // Another host's project may not have the agent picked: then the default there.
+  const writerHere =
+    env === null || choice.writer === "shell" || agentOptions(env).some((a) => a.id === choice.writer);
   useEffect(() => {
-    if (!pickedAgents.current || !writerEnabled) setChoice(defaultChoice(env, defaults));
-  }, [env, defaults, writerEnabled]);
+    if (!pickedAgents.current || !writerEnabled || !writerHere) setChoice(defaultChoice(env, defaults));
+  }, [env, defaults, writerEnabled, writerHere]);
   useEffect(() => props.onRefreshEnv(), []);
   const agents = agentOptions(env);
   const noAgent = noAgentInstalled(env);
@@ -218,6 +226,8 @@ export function NewTaskPanel(props: Props) {
     void api.agentDefaults().then((d) => pickedSurface.current || setSurface(d.surface), () => {});
   }, []);
   const chatCapable = pluginOf(choice.writer)?.chat === true;
+  // An ACP agent without a terminal interface: always chat mode, nothing to switch.
+  const chatOnly = pluginOf(choice.writer)?.chatOnly === true;
   // 这个任务的权限，null 时按设置。
   const [permission, setPermission] = useState<Permission | null>(null);
   const launchSettings = useLaunchSettings();
@@ -323,7 +333,7 @@ export function NewTaskPanel(props: Props) {
       className="scrim panel-scrim"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || composing(e.nativeEvent)) return;
         if (open) setOpen(null);
         else if (!branch.editing && voice.phase.kind === "idle") onClose();
       }}
@@ -350,7 +360,7 @@ export function NewTaskPanel(props: Props) {
             void loadIssue(text);
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (composing(e.nativeEvent)) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void submit();
@@ -500,7 +510,7 @@ export function NewTaskPanel(props: Props) {
               refocus();
             }}
           />
-          {chatCapable && (
+          {chatCapable && !chatOnly && (
             <div className="segmented" role="group">
               <button
                 className={`icon-btn ${surface === "terminal" ? "is-on" : ""}`}
@@ -529,7 +539,7 @@ export function NewTaskPanel(props: Props) {
           {!shell && launchSettings && (
             <PermissionMenu
               agent={choice.writer}
-              surface={chatCapable ? surface : "terminal"}
+              surface={chatOnly ? "chat" : chatCapable ? surface : "terminal"}
               chosen={permission}
               settings={launchSettings}
               onPick={(p) => {
@@ -604,7 +614,10 @@ export function NewTaskPanel(props: Props) {
         </div>
       </div>
       {noAgent ? (
-        <NoAgentNotice agents={agents} onRecheck={props.onRefreshEnv} />
+        <NoAgentNotice
+          agents={agents}
+          onRecheck={host ? () => void loadHostAgents(host).catch(() => {}) : props.onRefreshEnv}
+        />
       ) : (
         <SetupHint agents={agents} writer={choice.writer} />
       )}
@@ -728,6 +741,7 @@ function BranchField({ branch, auto, namingEnabled }: { branch: BranchNameState;
         onBlur={() => finish(true)}
         onKeyDown={(e) => {
           e.stopPropagation();
+          if (composing(e.nativeEvent)) return;
           if (e.key === "Enter") finish(true);
           if (e.key === "Escape") finish(false);
         }}
@@ -783,7 +797,7 @@ function ProjectMenu({
             placeholder={t("newTask.searchProjects")}
             aria-label={t("newTask.searchProjects")}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && projects[0] && onPick(projects[0].id)}
+            onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && projects[0] && onPick(projects[0].id)}
           />
         </div>
       )}
@@ -871,7 +885,7 @@ function RepoMenu({
               placeholder={t("newTask.repoName")}
               aria-label={t("newTask.repoName")}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNaming(false))}
+              onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), composing(e.nativeEvent) || setNaming(false))}
             />
             {busy && <span className="status status-running" />}
           </form>
@@ -1005,7 +1019,7 @@ function SetupHint({ agents, writer }: { agents: AgentOption[]; writer: string }
           : t("setup.appFound", { app: agent.app, agent: agent.name })}
       </span>
       <button className="btn small primary" onClick={() => requestSetup(agent.id)}>
-        {t(selected ? "setup.signIn" : "setup.installAndSignIn")}
+        {t(selected ? "setup.signIn" : agent.canSignIn ? "setup.installAndSignIn" : "setup.install")}
       </button>
       <button
         className="icon-btn"

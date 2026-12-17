@@ -16,6 +16,9 @@ pub(crate) const SESSION: &str = "{session}";
 pub(crate) const SETTINGS: &str = "{settings}";
 /// `instructions_args` 里换成给 Agent 的补充说明。
 pub(crate) const INSTRUCTIONS: &str = "{instructions}";
+/// Like [`INSTRUCTIONS`], quoted as a JSON string (also a TOML basic string), for an option that takes a value of
+/// its own syntax (Codex's `-c key=value`).
+pub(crate) const INSTRUCTIONS_JSON: &str = "{instructions_json}";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,7 +44,8 @@ pub struct Manifest {
     /// 在终端里启动时，每种权限加的参数（见 `duolo_core::Permission`）。
     #[serde(default)]
     pub permissions: PermissionsSpec,
-    /// 后台审阅：在任务的 worktree 里只读运行，结论从 stdout 读取。没有时不能用来审阅。
+    /// Background reviews: run read-only in a copy of the worktree, the conclusion read from stdout. Without it the
+    /// agent reviews in a hidden terminal, with its own tools; a chat-only one can't review.
     #[serde(default)]
     pub review: Option<HeadlessSpec>,
     /// 起分支名、整理口述这样的小事：快、便宜，不读写文件。
@@ -70,6 +74,9 @@ pub struct Manifest {
     /// 账号：查有没有登录、怎么登录，以及用同一个账号的桌面客户端。
     #[serde(default)]
     pub account: Option<AccountSpec>,
+    /// Written by Settings → Agents (or its ACP Registry list), so it can be removed there.
+    #[serde(default)]
+    pub added_in_settings: bool,
 }
 
 /// 账号。装了用同一个账号的桌面客户端、却没装这个 CLI 时，界面提示可以一键装上，用同一个账号登录。
@@ -142,6 +149,9 @@ pub struct Install {
     pub linux: Option<String>,
     /// 官方安装脚本把命令放在哪些目录（`~` 是家目录）。脚本不一定把它们加进 shell 的 PATH，Duolo 自己也去找。
     pub bin_dirs: Vec<String>,
+    /// The command inside desktop apps that carry it (full paths), used only when the user installed none of their
+    /// own: found there, it needs no install. `{package:<family>}` is where that Microsoft Store app is installed.
+    pub bundled: Vec<String>,
     /// 太旧时一键升级的参数（例如 `update`）：它自己的升级会照原来的安装方式（npm、Homebrew、安装脚本）来，
     /// 不会再装一份。没写时只能复制安装命令手动升级。
     pub update_args: Vec<String>,
@@ -152,11 +162,15 @@ pub struct Install {
 }
 
 impl Install {
-    /// 一键运行的安装命令：Windows 上只用专门写的（默认的一般是 `curl … | sh` 这样的 shell 写法，PowerShell 跑不了），
-    /// 除非默认的本来就不分系统（例如 `npm install -g …`）。没有时为 None，只能复制。
+    /// The install command run with one click: on Windows only one written for it (the default is usually shell,
+    /// `curl … | sh`, which PowerShell can't run, or Homebrew, which Windows doesn't have), unless the default works
+    /// everywhere (`npm install -g …`). None when there is none, and the command can only be copied.
     pub fn runnable(&self) -> Option<&str> {
         let command = self.command();
-        let posix_only = command.contains("| sh") || command.contains("| bash") || command.contains("|sh");
+        let posix_only = command.contains("| sh")
+            || command.contains("| bash")
+            || command.contains("|sh")
+            || command.starts_with("brew ");
         let shell_only_here = cfg!(windows) && self.windows.is_none() && posix_only;
         (!command.is_empty() && !shell_only_here).then_some(command)
     }
@@ -217,9 +231,17 @@ pub struct StartSpec {
     pub review_args: Vec<String>,
     /// Environment variables set when started as a reviewer, for agents whose read-only mode is set that way.
     pub review_env: std::collections::BTreeMap<String, String>,
-    /// 写代码时给 Agent 补充说明的参数（追加到它的系统提示里，不替换），`{instructions}` 换成说明。
-    /// 每次启动（包括恢复会话）都带上。没有这样的参数的不写，Agent 就不知道 Duolo 的命令。
+    /// Options that give a writing agent Duolo's instructions, added to its system prompt rather than replacing it:
+    /// `{instructions}` is the text, `{instructions_json}` the same text quoted as a JSON string. Passed at every
+    /// start, resuming too. Left empty for an agent without such options, which then gets them another way.
     pub instructions_args: Vec<String>,
+    /// An instructions file the agent reads from its working directory on its own (e.g. `AGENTS.md`, or a path
+    /// under it like `.kimi-code/AGENTS.md`). Where `instructions_args` can't carry them and the folder is Duolo's
+    /// own (Duolo Bot's), Duolo writes the instructions there instead.
+    pub instructions_file: Option<String>,
+    /// What goes in `instructions_file`, `{instructions}` being the instructions; unset is them alone. For a file
+    /// that needs a header of its own (a Cursor rule's front matter).
+    pub instructions_file_text: Option<String>,
     /// No longer used: the database is a plugin, its tools reach agents through `mcp_server_args`. Still read,
     /// so declarations written for older versions load.
     pub database_args: Vec<String>,
@@ -293,6 +315,9 @@ pub struct HeadlessSpec {
     /// it does while it runs, takes its answer from the last line and the error it reports (`account.limit_errors`).
     /// Without it, standard output is the answer and standard error what it does.
     pub stream: Option<String>,
+    /// It has no read-only mode: it is told not to change anything and what it did is checked afterwards, like an
+    /// agent without a `[review]` (`duolo_engine`'s `reviewer`). Only for `[review]`.
+    pub may_write: bool,
 }
 
 /// 见 `duolo_core::process::FeatureGate`。
@@ -482,6 +507,17 @@ pub const CHAT_PROTOCOLS: &[&str] = &["acp", "claude", "codex"];
 pub struct ChatSpec {
     /// 协议：`acp`（Agent Client Protocol）、`claude`（Claude Code 的 stream-json）、`codex`（Codex 的 app-server）。
     pub protocol: String,
+    /// The program for chat mode when it is not the terminal's `command` (Mistral Vibe's `vibe-acp`).
+    #[serde(default)]
+    pub command: Option<String>,
+    /// It runs only in chat mode: an ACP agent without a terminal interface. Its tasks start in chat mode and
+    /// can't move to the terminal; `command` is then the chat program.
+    #[serde(default)]
+    pub only: bool,
+    /// Its id in the ACP Registry (cdn.agentclientprotocol.com), so the registry's entry is not offered again; a
+    /// list when the registry has it under more than one (OpenCode's legacy id).
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub registry: Vec<String>,
     /// 跟在命令后面的参数，例如 `["acp"]`。
     #[serde(default)]
     pub args: Vec<String>,
@@ -503,6 +539,11 @@ pub struct ChatSpec {
     /// chat command does not take them (`goose acp` rejects the terminal's --system).
     #[serde(default)]
     pub instructions_args: Option<Vec<String>>,
+    /// ACP: the `_meta` that opens a session with the instructions, as JSON with `{instructions_json}` in place of
+    /// them (Antigravity's `{"antigravity":{"systemPrompt":{"append":{instructions_json}}}}`). Sent when opening,
+    /// loading and resuming a session.
+    #[serde(default)]
+    pub instructions_meta: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -510,6 +551,20 @@ pub struct ChatSpec {
 pub struct EnvSpec {
     /// 启动任何 Agent 时都不传下去的环境变量（它给自己的子进程设置的标记）。
     pub remove: Vec<String>,
+}
+
+/// A string, or a list of them.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(d)? {
+        OneOrMany::One(one) => vec![one],
+        OneOrMany::Many(many) => many,
+    })
 }
 
 fn yes() -> bool {
@@ -541,6 +596,7 @@ impl Manifest {
             minimum_version: None,
             install: Install::default(),
             account: None,
+            added_in_settings: false,
             start: StartSpec::default(),
             permissions: PermissionsSpec::default(),
             review: None,
@@ -609,8 +665,29 @@ impl Manifest {
         let chat_instructions = self.chat.as_ref().and_then(|c| c.instructions_args.as_ref());
         for instructions in [Some(&self.start.instructions_args), chat_instructions].into_iter().flatten() {
             ensure!(
-                instructions.is_empty() || instructions.iter().any(|a| a.contains(INSTRUCTIONS)),
-                "instructions_args must contain {INSTRUCTIONS}"
+                instructions.is_empty()
+                    || instructions.iter().any(|a| a.contains(INSTRUCTIONS) || a.contains(INSTRUCTIONS_JSON)),
+                "instructions_args must contain {INSTRUCTIONS} or {INSTRUCTIONS_JSON}"
+            );
+        }
+        if let Some(name) = &self.start.instructions_file {
+            let relative = !name.starts_with('/')
+                && !name.contains(['\\', ':'])
+                && name.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+            ensure!(relative, "instructions_file: {name:?} must be a path inside the working directory");
+        }
+        if let Some(text) = &self.start.instructions_file_text {
+            ensure!(text.contains(INSTRUCTIONS), "instructions_file_text must contain {INSTRUCTIONS}");
+        }
+        if let Some(chat) = self.chat.as_ref().filter(|c| c.instructions_meta.is_some()) {
+            ensure!(chat.protocol == "acp", "chat.instructions_meta is for the acp protocol only");
+        }
+        if let Some(meta) = self.chat.as_ref().and_then(|c| c.instructions_meta.as_ref()) {
+            let filled: Option<serde_json::Value> =
+                serde_json::from_str(&meta.replace(INSTRUCTIONS_JSON, "\"x\"")).ok();
+            ensure!(
+                meta.contains(INSTRUCTIONS_JSON) && filled.is_some_and(|m| m.is_object()),
+                "chat.instructions_meta must be a JSON object containing {INSTRUCTIONS_JSON}"
             );
         }
         for files in [&self.review, &self.quick].into_iter().flatten().map(|h| &h.files) {
@@ -680,6 +757,8 @@ impl Manifest {
                 ensure!(transcript::format(stream).is_some(), "unknown stream format {stream:?}");
             }
         }
+        // Quick jobs read nothing and change nothing; one that may write has no place there.
+        ensure!(!self.quick.as_ref().is_some_and(|q| q.may_write), "may_write is only for [review]");
         if let Some(transcript) = &self.transcript {
             if transcript::format(&transcript.format).is_none() {
                 bail!("unknown transcript format {:?}", transcript.format);
@@ -732,6 +811,12 @@ mod tests {
         );
         fails(&format!("{MINIMAL}[start]\nsession_id_args = [\"--id\"]\n"), "session_id_args must contain");
         fails(&format!("{MINIMAL}[chat]\nprotocol = \"smoke-signals\"\n"), "unknown chat protocol");
+        fails(
+            &format!(
+                "{MINIMAL}[chat]\nprotocol = \"claude\"\ninstructions_meta = '{{\"rules\":{{instructions_json}}}}'\n"
+            ),
+            "for the acp protocol only",
+        );
         fails(&format!("{MINIMAL}[account]\nusage = \"\"\nhome_env = \"X\"\nhome = \"~/.x\"\n"), "provider id");
         fails(&format!("{MINIMAL}[account]\nusage = \"claude\"\n"), "needs account.home");
         fails(&format!("{MINIMAL}icon_color = \"red;}}\"\n"), "icon_color");

@@ -5,7 +5,9 @@
 //! 别的 crate 只通过 [`Registry`] 和 [`Plugin`] 使用，不出现任何产品的名字。写法见 docs/agents.md。
 
 mod accounts;
+pub mod custom;
 mod hooks;
+pub mod icon;
 mod manifest;
 mod plugin;
 mod registry;
@@ -18,7 +20,7 @@ mod usage_sources;
 pub use accounts::{Account, AccountSource};
 pub use hooks::HookEvent;
 pub use manifest::{Keys, Manifest, PromptVia, Screen, SubmitRetry, CHAT_PROTOCOLS};
-pub use plugin::{ChatLaunch, Launch, Plugin, Start};
+pub use plugin::{ChatLaunch, InstructionsVia, Launch, Plugin, Start};
 pub use registry::Registry;
 pub use transcript::{Context, Entry, HistoricalSession, Home, Sessions, Stream, StreamLine, Watch};
 pub use usage::{

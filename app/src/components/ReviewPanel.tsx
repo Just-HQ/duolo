@@ -5,6 +5,7 @@ import { api, type Finding, type Review, type Task } from "../lib/api";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { awaitingYou, elapsed, toSend, writerOf } from "../lib/format";
 import { placeMenu, visibleSpan } from "../lib/placement";
+import { pluginOf } from "../lib/plugins";
 import { AgentIcon, AgentList, Popover, useNow } from "../ui";
 import { Markdown } from "./Markdown";
 
@@ -106,6 +107,9 @@ export function ReviewPanel({
               writer: writerName,
             })}</p>
         )}
+        {running && pluginOf(task.reviewer.kind)?.reviewsReadOnly === false && (
+          <p className="review-note">{t("review.notReadOnly", { agent: task.reviewer.name })}</p>
+        )}
         {preview.length > 0 && (
           <section className="review-preview" aria-live="polite">
             <p className="review-note">{t("review.preview", { n: preview.length })}</p>
@@ -138,6 +142,7 @@ export function ReviewPanel({
               title={t(independent ? "review.independent" : "review.start")}
               agents={choices}
               selected={task.reviewer.kind}
+              reviewing
               onPick={start}
             />
             {choices.length === 0 && <p className="review-note">{t(EMPTY_NOTE[envStatus])}</p>}
@@ -208,6 +213,7 @@ export function ReviewPanel({
                   title={t("newTask.reviewerTitle")}
                   agents={choices}
                   selected={task.reviewer.kind}
+                  reviewing
                   emptyNote={t(EMPTY_NOTE[envStatus])}
                   foot={foot}
                   onPick={start}
@@ -284,6 +290,9 @@ function ReviewRound({
       </div>
       {review.reason && <p className="review-note">{t("review.reason", { reason: review.reason })}</p>}
       {review.focus && <p className="review-note">{t("review.focus", { focus: review.focus })}</p>}
+      {review.overstepped?.map((what) => (
+        <p key={what} className="review-note is-warning">{what}</p>
+      ))}
       {structured ? (
         <>
           <p className="review-summary">{review.summary}</p>
@@ -405,6 +414,7 @@ function FootPicker({
   note,
   agents,
   selected,
+  reviewing,
   emptyNote,
   foot,
   onPick,
@@ -414,6 +424,7 @@ function FootPicker({
   note?: string;
   agents: AgentOption[];
   selected: string;
+  reviewing?: boolean;
   /** For an empty list: it would look like the button did nothing. */
   emptyNote: string;
   foot: RefObject<HTMLDivElement>;
@@ -447,7 +458,7 @@ function FootPicker({
   }, [foot, agents.length, emptyNote]);
   return (
     <Popover style={style} onClose={onClose}>
-      <AgentList title={title} agents={agents} selected={selected} onPick={onPick} />
+      <AgentList title={title} agents={agents} selected={selected} reviewing={reviewing} onPick={onPick} />
       {agents.length === 0 && <p className="review-note">{emptyNote}</p>}
       {note && agents.length > 1 && <p className="review-note">{note}</p>}
     </Popover>

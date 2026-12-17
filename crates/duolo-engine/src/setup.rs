@@ -5,9 +5,13 @@
 //! 做法参考 T3 Code：在终端里运行，结束后界面重新检查环境。
 
 use anyhow::Result;
-use duolo_agent::{Account, Registry};
-use duolo_core::{process, AgentKind, UserError};
+use std::path::Path;
+
+use duolo_agent::{Account, Home, Registry, Start};
+use duolo_core::{process, AgentKind, AgentRole, Permission, UserError};
 use duolo_pty::{OutputSink, Rules, Session, SessionSpec, Size};
+
+use crate::install::{npm_install, NpmInstall};
 
 /// 做哪一步。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +20,15 @@ pub enum SetupStep {
     /// 太旧时用它自己的升级命令：照原来的安装方式（npm、Homebrew、安装脚本）升级，不会再装一份（参考 Orca）。
     Update,
     Login,
+    /// Signs in the way a chat-mode agent offered when it refused to work (see `Engine::chat_login_command`).
+    ChatLogin,
+    /// Another agent on this computer installs it (see [`start_fix`]).
+    Fix,
+}
+
+/// The plugin's install command when it is `npm install -g …`.
+pub fn npm_install_of(agents: &Registry, kind: &AgentKind) -> Option<NpmInstall> {
+    npm_install(agents.get(kind).ok()?.install_runnable()?)
 }
 
 /// 在终端里开始安装、升级或登录，输出交给 `sink`。
@@ -29,6 +42,8 @@ pub fn start_setup(
 ) -> Result<Session> {
     let plugin = agents.get(kind)?;
     let missing = || UserError::CommandNotFound { program: plugin.command().into() };
+    // The one a desktop app carries is updated by installing the CLI of the user's own, which goes ahead of it.
+    let step = if step == SetupStep::Update && plugin.runs_from_app() { SetupStep::Install } else { step };
     let (program, args, env) = match step {
         SetupStep::Install => {
             let (program, args) = shell(plugin.install_runnable().ok_or_else(missing)?);
@@ -43,6 +58,7 @@ pub fn start_setup(
             let args = plugin.login_args().ok_or_else(missing)?;
             (plugin.command().to_string(), args.to_vec(), plugin.start_env())
         }
+        SetupStep::ChatLogin | SetupStep::Fix => return Err(missing().into()),
     };
     // 登录某个账号：在它的文件夹里登录（见 `accounts.rs`）。
     let env = env.into_iter().chain(account.map(|a| plugin.account_vars(a)).unwrap_or_default()).collect();
@@ -51,6 +67,83 @@ pub fn start_setup(
         args,
         cwd: process::home_dir(),
         env,
+        env_remove: agents.env_remove(),
+        size,
+        rules: Rules::default(),
+        on_output: None,
+    })?;
+    session.attach(sink);
+    Ok(session)
+}
+
+/// Agents on this computer that can install another: found, run in a terminal (not chat-only, which speaks ACP),
+/// given their first message when started (not pasted in, which would need to watch its screen), and able to ask
+/// before each step, as the window tells the user they will. The default writer first.
+pub fn helpers(agents: &Registry, preferred: &AgentKind, except: &AgentKind) -> Vec<AgentKind> {
+    let mut found: Vec<AgentKind> = agents
+        .iter()
+        .filter(|p| p.kind() != *except && !p.chat_only() && p.permissions().contains(&Permission::Ask))
+        .filter(|p| p.takes_first_message() && p.is_installed())
+        .map(|p| p.kind())
+        .collect();
+    found.sort_by_key(|k| k != preferred);
+    found
+}
+
+/// Starts `helper` in the terminal with `prompt` (what to install and how it failed), asking before everything it
+/// does: the user watches and answers in the same window. Runs in `dir`, an empty folder of Duolo's trusted for it
+/// beforehand: started in the home folder, it would first ask the user to trust all of it.
+pub fn start_fix(
+    agents: &Registry,
+    helper: &AgentKind,
+    prompt: &str,
+    dir: &Path,
+    size: Size,
+    sink: OutputSink,
+) -> Result<Session> {
+    let plugin = agents.get(helper)?;
+    std::fs::create_dir_all(dir)?;
+    // Not trusted when it can't be written down: then it asks, and still starts.
+    let _ = plugin.trust(&Home::User.with_vars(plugin.start_env()), dir, dir);
+    let launch = plugin.launch(Start {
+        role: AgentRole::Writer,
+        resume: false,
+        session: None,
+        hooks: None,
+        prompt: Some(prompt),
+        instructions: None,
+        permission: Permission::Ask,
+        args: &[],
+    });
+    if launch.paste.is_some() {
+        return Err(UserError::CommandNotFound { program: plugin.command().into() }.into());
+    }
+    let session = Session::spawn(SessionSpec {
+        program: launch.program,
+        args: launch.args,
+        cwd: dir.to_path_buf(),
+        env: launch.env,
+        env_remove: agents.env_remove(),
+        size,
+        rules: Rules::default(),
+        on_output: None,
+    })?;
+    session.attach(sink);
+    Ok(session)
+}
+
+/// Runs the command a chat-mode agent offered for signing in (`Engine::chat_login_command`), output to `sink`.
+pub fn start_login_command(
+    agents: &Registry,
+    command: duolo_chat::LoginCommand,
+    size: Size,
+    sink: OutputSink,
+) -> Result<Session> {
+    let session = Session::spawn(SessionSpec {
+        program: command.program,
+        args: command.args,
+        cwd: process::home_dir(),
+        env: command.env,
         env_remove: agents.env_remove(),
         size,
         rules: Rules::default(),
@@ -82,6 +175,60 @@ fn shell(script: &str) -> (String, Vec<String>) {
     (shell, vec!["-lc".into(), script.into()])
 }
 
+/// Installs through a real terminal (ConPTY on Windows): the user's npm in their shell, and an install npm refuses
+/// for the user's Node, recognized from what the terminal showed.
+#[cfg(test)]
+#[test]
+#[ignore = "runs npm, over the network"]
+fn installs_through_a_terminal() {
+    use crate::install::{diagnose, plain_text, Cause};
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = dir.path().join("prefix");
+    let write = |id: &str, install: &str| {
+        let plugin = dir.path().join("agents").join(id);
+        std::fs::create_dir_all(&plugin).unwrap();
+        let toml = format!(
+            "schema = 1\nid = \"{id}\"\nname = \"{id}\"\ncommand = \"cowsay\"\n\n[install]\ndefault = {install:?}\n"
+        );
+        std::fs::write(plugin.join("agent.toml"), toml).unwrap();
+    };
+    write("mine", &format!("npm install -g --prefix {} cowsay@1.6.0", prefix.display()));
+    write("strict", &format!("npm install -g --prefix {} @deepseek-ai/dsh", prefix.display()));
+    let (agents, problems) = Registry::load(&duolo_core::Config::default(), &dir.path().join("agents"));
+    assert!(problems.is_empty(), "{problems:?}");
+    let run = |kind: &str| {
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let sink = {
+            let printed = Arc::clone(&printed);
+            Box::new(move |bytes: &[u8]| printed.lock().unwrap().extend_from_slice(bytes))
+        };
+        let kind = AgentKind(kind.into());
+        let mut session = start_setup(&agents, &kind, SetupStep::Install, None, Size::new(30, 120), sink).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        let exit = loop {
+            if let Some(exit) = session.poll_exit() {
+                break exit;
+            }
+            assert!(std::time::Instant::now() < end, "still running");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        let text = plain_text(&printed.lock().unwrap());
+        (exit.success, text)
+    };
+    // The user's npm, in PowerShell on Windows (whose npm.ps1 the execution policy may refuse).
+    let (ok, text) = run("mine");
+    assert!(ok, "{text}");
+    assert!(prefix.exists());
+    // Too old a Node for the package: npm says ETARGET, and Duolo knows why.
+    let user_node = crate::install::user_node().unwrap();
+    if !duolo_core::text::satisfies(&user_node, "^24.22.3 || >=26.13.1") {
+        let (ok, text) = run("strict");
+        assert!(!ok);
+        assert_eq!(diagnose(&text), Some(Cause::NodeTooOld), "{text}");
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -98,5 +245,54 @@ mod tests {
         assert!(
             start_setup(&agents, &AgentKind("gone".into()), SetupStep::Login, None, size, Box::new(|_| {})).is_err()
         );
+    }
+
+    /// The helping agent starts in the folder it is given, trusted before it starts.
+    #[test]
+    fn a_helper_starts_in_a_folder_it_trusts() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("toy.json"), "{}").unwrap();
+        let plugin = dir.path().join("agents/helper");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let toml = format!(
+            "schema = 1\nid = \"helper\"\nname = \"Helper\"\ncommand = \"sh\"\n\n[start]\nargs = [\"-c\", \"pwd\"]\n\
+             env = {{ TOY_HOME = {:?} }}\n\n[trust]\nformat = \"claude\"\nfile = \".toy.json\"\nenv = \"TOY_HOME\"\n\
+             env_file = \"toy.json\"\nscope = \"worktree\"\n",
+            config.display().to_string()
+        );
+        std::fs::write(plugin.join("agent.toml"), toml).unwrap();
+        // Only one that can ask before each step is offered as a helper.
+        let asker = dir.path().join("agents/asker");
+        std::fs::create_dir_all(&asker).unwrap();
+        std::fs::write(
+            asker.join("agent.toml"),
+            "schema = 1\nid = \"asker\"\nname = \"Asker\"\ncommand = \"sh\"\n\n[permissions]\nask = [\"--ask\"]\n",
+        )
+        .unwrap();
+        let (agents, problems) = Registry::load(&duolo_core::Config::default(), &dir.path().join("agents"));
+        assert!(problems.is_empty(), "{problems:?}");
+        let gone = AgentKind("gone".into());
+        let offered = helpers(&agents, &gone, &gone);
+        assert!(offered.contains(&AgentKind("asker".into())) && !offered.contains(&AgentKind("helper".into())));
+        let help = dir.path().join("duolo/setup-help");
+        let printed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = {
+            let printed = std::sync::Arc::clone(&printed);
+            Box::new(move |bytes: &[u8]| printed.lock().unwrap().extend_from_slice(bytes))
+        };
+        let mut session =
+            start_fix(&agents, &AgentKind("helper".into()), "install toy", &help, Size::new(10, 200), sink).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while session.poll_exit().is_none() {
+            assert!(std::time::Instant::now() < end, "still running");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let trusted = std::fs::read_to_string(config.join("toy.json")).unwrap();
+        let real = help.canonicalize().unwrap();
+        assert!(trusted.contains(&*real.to_string_lossy()), "{trusted}");
+        let printed = String::from_utf8_lossy(&printed.lock().unwrap()).to_string();
+        assert!(printed.contains("duolo/setup-help"), "runs there: {printed}");
     }
 }

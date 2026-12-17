@@ -41,6 +41,8 @@ pub struct Check {
     pub minimum: String,
     /// 本机装了的、用同一个账号的桌面客户端（Agent 才有），没有时为空。
     pub app: String,
+    /// That desktop app can be opened from Duolo (not only seen installed).
+    pub app_opens: bool,
     /// 有没有登录；没装、插件不知道怎么查或者查不出来时为 None。
     pub signed_in: Option<bool>,
     /// 能一键安装（这个系统上有能直接运行的安装命令）。
@@ -77,6 +79,7 @@ pub fn check_environment(config: &Config, agents: &Registry) -> Vec<Check> {
         minimum: String::new(),
         detail: if config.server.is_empty() { t("env.notConfigured") } else { t("env.configured") },
         app: String::new(),
+        app_opens: false,
         signed_in: None,
         can_install: false,
         can_update: false,
@@ -106,6 +109,12 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
         Ok(plugin) => {
             let check = command_check(CheckKind::Agent, plugin.name(), plugin.command());
             let too_old = plugin.minimum_version().filter(|min| check.ok && is_older(&check.version, min));
+            // The one a desktop app carries is updated by installing the CLI of the user's own.
+            let updatable = if plugin.runs_from_app() {
+                plugin.install_runnable().is_some()
+            } else {
+                plugin.update_command(Some(&check.version)).is_some()
+            };
             Check {
                 agent: kind.0.clone(),
                 install: plugin.install().to_string(),
@@ -116,6 +125,7 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
                 },
                 minimum: too_old.unwrap_or_default().to_string(),
                 app: plugin.installed_app().unwrap_or_default().to_string(),
+                app_opens: plugin.installed_app_path().is_some(),
                 signed_in: if check.ok && plugin.uses_own_provider(&duolo_agent::Account::default_account()) {
                     Some(true)
                 } else {
@@ -125,8 +135,8 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
                         .and_then(|status| signed_in(OneShot { env_remove: agents.env_remove(), ..status }))
                 },
                 can_install: plugin.install_runnable().is_some(),
-                can_update: too_old.is_some() && plugin.update_command(Some(&check.version)).is_some(),
-                updatable: plugin.update_command(Some(&check.version)).is_some(),
+                can_update: too_old.is_some() && updatable,
+                updatable,
                 can_sign_in: plugin.login_args().is_some(),
                 ..check
             }
@@ -142,6 +152,7 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
             install: String::new(),
             minimum: String::new(),
             app: String::new(),
+            app_opens: false,
             signed_in: None,
             can_install: false,
             can_update: false,
@@ -173,6 +184,7 @@ fn check_within(kind: CheckKind, name: &str, command: OneShot, timeout: Duration
         detail: tf("env.missing", &[("command", &command.program())]),
         minimum: String::new(),
         app: String::new(),
+        app_opens: false,
         signed_in: None,
         can_install: false,
         can_update: false,

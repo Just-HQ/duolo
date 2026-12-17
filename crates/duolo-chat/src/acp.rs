@@ -4,17 +4,79 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::conversation::{tool_name, Conversation};
 use crate::rpc::{wait, Failure, Incoming, RpcError};
-use crate::{Driver, Link, Outgoing, Spec, SETUP_TIMEOUT};
+use crate::{Driver, Link, Login, LoginCommand, Outgoing, Spec, SETUP_TIMEOUT};
+
+/// ACP's error for "sign in first" (`auth_required`).
+const AUTH_REQUIRED: i64 = -32000;
+/// Signing in may wait for the user in the browser.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 pub(crate) struct Acp {
     /// The agent takes images in prompts (`promptCapabilities.image`); otherwise it gets their paths.
     images: AtomicBool,
+    /// How it signs in (`authMethods` of `initialize`), offered when it asks for that.
+    logins: Mutex<Vec<Login>>,
+    /// It can open an earlier session again (`loadSession`, or `session/resume`).
+    picks_up: AtomicBool,
+}
+
+/// It refused for want of signing in.
+fn wants_login(failure: &Failure) -> bool {
+    matches!(failure, Failure::Rejected(err) if err.code == AUTH_REQUIRED)
+}
+
+impl Acp {
+    /// It refused: when for want of signing in, the user is offered its ways to.
+    fn refused(&self, link: &Link, failure: &Failure) {
+        let logins = self.logins.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        if wants_login(failure) && !logins.is_empty() {
+            link.needs_login(&logins);
+        }
+    }
+}
+
+/// The agent's ways to sign in. One run in a terminal is its own command with more arguments (`type: "terminal"`,
+/// the ACP terminal-auth proposal), or one it names (`_meta["terminal-auth"]`, as Copilot does).
+fn logins(methods: &Value, spec: &Spec) -> Vec<Login> {
+    let env = |v: &Value| {
+        let pairs = v.as_object().into_iter().flatten();
+        pairs.filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect::<Vec<_>>()
+    };
+    let words = |v: &Value| v.as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
+    let terminal = |m: &Value| {
+        let named = &m["_meta"]["terminal-auth"];
+        if let Some(program) = named["command"].as_str() {
+            return Some(LoginCommand {
+                program: program.into(),
+                args: words(&named["args"]),
+                env: env(&named["env"]),
+            });
+        }
+        (m["type"] == "terminal").then(|| LoginCommand {
+            program: spec.program.clone(),
+            args: spec.args.iter().cloned().chain(words(&m["args"])).collect(),
+            env: env(&m["env"]),
+        })
+    };
+    let methods = methods.as_array().into_iter().flatten();
+    methods
+        .filter_map(|m| {
+            Some(Login {
+                id: m["id"].as_str()?.to_string(),
+                name: m["name"].as_str().unwrap_or_default().to_string(),
+                description: m["description"].as_str().unwrap_or_default().to_string(),
+                terminal: terminal(m),
+            })
+        })
+        .collect()
 }
 
 /// ACP stdio servers are configured on the session. Forward only the two bridge variables,
@@ -69,56 +131,23 @@ impl Driver for Acp {
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
             "clientInfo": {"name": "duolo", "version": env!("CARGO_PKG_VERSION")},
         });
-        let caps = wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?["agentCapabilities"].clone();
-        self.images.store(caps["promptCapabilities"]["image"].as_bool() == Some(true), Ordering::Relaxed);
-        let cwd = spec.cwd.display().to_string();
-        let mcp = servers(spec);
-        let earlier = match &spec.session {
-            Some(id) => Some(id.clone()),
-            None if spec.resume_latest && caps["sessionCapabilities"].get("list").is_some() => {
-                latest_session(link, &spec.cwd)
-            }
-            None => None,
-        };
-        let loads = caps["loadSession"].as_bool() == Some(true);
-        let resumes = caps["sessionCapabilities"].get("resume").is_some();
-        if let Some(id) = earlier.as_deref().filter(|_| loads) {
-            link.begin_history();
-            let load = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
-            let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT)).is_ok();
-            link.end_history(loaded);
-            if loaded {
-                link.set_session(id);
-                return Ok(());
-            }
+        let reply = wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
+        *self.logins.lock().unwrap_or_else(|p| p.into_inner()) = logins(&reply["authMethods"], spec);
+        if let Some(method) = &spec.authenticate {
+            self.authenticate(link, method)?;
         }
-        // Picks the session up without replaying it: the only way some agents offer (DeepSeek Harness), and the
-        // next try when replaying it failed.
-        if let Some(id) = earlier.as_deref().filter(|_| resumes) {
-            let resume = json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp});
-            if wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)).is_ok() {
-                link.set_session(id);
-                return Ok(());
-            }
-        }
-        if spec.require_session {
-            return Err(crate::not_picked_up());
-        }
-        let created =
-            wait(&link.rpc.request("session/new", json!({"cwd": cwd, "mcpServers": mcp})), Some(SETUP_TIMEOUT))?;
-        let id = created["sessionId"]
-            .as_str()
-            .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no sessionId".into() }))?;
-        link.set_session(id);
-        link.first_prompt(spec);
-        Ok(())
+        self.open_session(link, spec, &reply["agentCapabilities"]).inspect_err(|failure| self.refused(link, failure))
     }
 
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
         let prompt =
             json!({"sessionId": link.session(), "prompt": content(message, self.images.load(Ordering::Relaxed))?});
         link.sent(message);
-        match wait(&link.rpc.request("session/prompt", prompt), None) {
+        let result = wait(&link.rpc.request("session/prompt", prompt), None);
+        if let Err(failure) = &result {
+            self.refused(link, failure);
+        }
+        match result {
             Err(Failure::Rejected(err)) => Err(err.message),
             _ => Ok(()),
         }
@@ -128,6 +157,82 @@ impl Driver for Acp {
         if let Some(session) = link.session() {
             link.rpc.notify("session/cancel", json!({"sessionId": session}));
         }
+    }
+
+    fn authenticate(&self, link: &Link, method: &str) -> Result<(), Failure> {
+        wait(&link.rpc.request("authenticate", json!({"methodId": method})), Some(LOGIN_TIMEOUT))
+            .map(|_| ())
+            .inspect_err(|failure| self.refused(link, failure))
+    }
+
+    fn picks_up(&self) -> bool {
+        self.picks_up.load(Ordering::Relaxed)
+    }
+}
+
+/// `params` of a session request with the spec's `_meta`.
+fn with_meta(mut params: Value, spec: &Spec) -> Value {
+    if let Some(meta) = &spec.session_meta {
+        params["_meta"] = meta.clone();
+    }
+    params
+}
+
+impl Acp {
+    /// Picks the earlier session up, or opens a new one.
+    fn open_session(&self, link: &Link, spec: &Spec, caps: &Value) -> Result<(), Failure> {
+        self.images.store(caps["promptCapabilities"]["image"].as_bool() == Some(true), Ordering::Relaxed);
+        let cwd = spec.cwd.display().to_string();
+        let mcp = servers(spec);
+        let earlier = match &spec.session {
+            Some(id) => Some(id.clone()),
+            None if spec.resume_latest && caps["sessionCapabilities"]["list"].is_object() => {
+                latest_session(link, &spec.cwd)?
+            }
+            None => None,
+        };
+        let loads = caps["loadSession"].as_bool() == Some(true);
+        let resumes = caps["sessionCapabilities"]["resume"].is_object();
+        self.picks_up.store(loads || resumes, Ordering::Relaxed);
+        if let Some(id) = earlier.as_deref().filter(|_| loads) {
+            link.begin_history();
+            let load = with_meta(json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp}), spec);
+            let loaded = wait(&link.rpc.request("session/load", load), Some(SETUP_TIMEOUT));
+            link.end_history(loaded.is_ok());
+            match loaded {
+                Ok(_) => {
+                    link.set_session(id);
+                    return Ok(());
+                }
+                // Signing in comes first: the session is picked up after.
+                Err(failure) if wants_login(&failure) => return Err(failure),
+                Err(_) => {}
+            }
+        }
+        // Picks the session up without replaying it: the only way some agents offer (DeepSeek Harness), and the
+        // next try when replaying it failed.
+        if let Some(id) = earlier.as_deref().filter(|_| resumes) {
+            let resume = with_meta(json!({"sessionId": id, "cwd": cwd, "mcpServers": mcp}), spec);
+            match wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)) {
+                Ok(_) => {
+                    link.set_session(id);
+                    return Ok(());
+                }
+                Err(failure) if wants_login(&failure) => return Err(failure),
+                Err(_) => {}
+            }
+        }
+        if spec.require_session {
+            return Err(crate::not_picked_up());
+        }
+        let new = with_meta(json!({"cwd": cwd, "mcpServers": mcp}), spec);
+        let created = wait(&link.rpc.request("session/new", new), Some(SETUP_TIMEOUT))?;
+        let id = created["sessionId"]
+            .as_str()
+            .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no sessionId".into() }))?;
+        link.set_session(id);
+        link.first_prompt(spec);
+        Ok(())
     }
 }
 
@@ -144,13 +249,18 @@ fn content(message: &Outgoing, images: bool) -> Result<Vec<Value>, String> {
     Ok(text.into_iter().chain(images).collect())
 }
 
-/// 这个目录里最近的一次会话。
-fn latest_session(link: &Link, cwd: &Path) -> Option<String> {
+/// The latest session in this folder; none when it can't tell, unless it wants the user to sign in first.
+fn latest_session(link: &Link, cwd: &Path) -> Result<Option<String>, Failure> {
     let request = link.rpc.request("session/list", json!({"cwd": cwd.display().to_string()}));
-    let list = wait(&request, Some(SETUP_TIMEOUT)).ok()?;
-    let mut sessions: Vec<&Value> = list["sessions"].as_array()?.iter().collect();
+    let list = match wait(&request, Some(SETUP_TIMEOUT)) {
+        Ok(list) => list,
+        Err(failure) if wants_login(&failure) => return Err(failure),
+        Err(_) => return Ok(None),
+    };
+    let Some(sessions) = list["sessions"].as_array() else { return Ok(None) };
+    let mut sessions: Vec<&Value> = sessions.iter().collect();
     sessions.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
-    sessions.first()?["sessionId"].as_str().map(str::to_string)
+    Ok(sessions.first().and_then(|s| s["sessionId"].as_str()).map(str::to_string))
 }
 
 /// `session/update` 的 `update`。你说的话只在重放以前的对话时记（见 `Conversation::replaying`）。
@@ -204,6 +314,16 @@ fn permission(c: &mut Conversation, tool_call: &Value) -> (String, String) {
 mod tests {
     use super::*;
     use crate::Entry;
+
+    /// Duolo's instructions go with every way of opening a session; without them the params stay as they were.
+    #[test]
+    fn sessions_open_with_the_specs_meta() {
+        let params = json!({"cwd": "/w", "mcpServers": []});
+        assert_eq!(with_meta(params.clone(), &Spec::default()), params);
+        let meta = json!({"antigravity": {"systemPrompt": {"append": "You are Duolo Bot."}}});
+        let spec = Spec { session_meta: Some(meta.clone()), ..Spec::default() };
+        assert_eq!(with_meta(params, &spec)["_meta"], meta);
+    }
 
     #[test]
     fn session_servers_use_only_the_writer_bridge_environment() {
@@ -308,5 +428,28 @@ mod tests {
         assert_eq!(permission(&mut c, &call), ("Bash".into(), "pnpm test".into()));
         let unknown = json!({"toolCallId": "t2", "title": "mcp lookup"});
         assert_eq!(permission(&mut c, &unknown), ("mcp".into(), String::new()));
+    }
+
+    /// Copilot names the program to sign in with; an agent-run method has none.
+    #[test]
+    fn ways_to_sign_in() {
+        let spec = Spec { program: "npx".into(), args: vec!["-y".into(), "pi-acp".into()], ..Spec::default() };
+        let methods = json!([
+            {"id": "copilot-login", "name": "Log in with Copilot CLI", "description": "Run `copilot login`",
+             "_meta": {"terminal-auth": {"command": "/opt/copilot", "args": ["login"], "env": {"A": "1"}}}},
+            {"id": "pi", "name": "Pi", "type": "terminal", "args": ["--terminal-login"]},
+            {"id": "oauth", "name": "Log in with Google"},
+            {"name": "no id"}
+        ]);
+        let found = logins(&methods, &spec);
+        assert_eq!(found.len(), 3);
+        let copilot = found[0].terminal.as_ref().unwrap();
+        assert_eq!(
+            (copilot.program.as_str(), copilot.args.as_slice()),
+            ("/opt/copilot", ["login".to_string()].as_slice())
+        );
+        assert_eq!(copilot.env, [("A".to_string(), "1".to_string())]);
+        assert_eq!(found[1].terminal.as_ref().unwrap().args, ["-y", "pi-acp", "--terminal-login"]);
+        assert!(found[2].terminal.is_none());
     }
 }

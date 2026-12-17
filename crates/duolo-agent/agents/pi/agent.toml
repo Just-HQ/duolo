@@ -20,6 +20,9 @@ resume_creates_session = true
 session_id_args = ["--session-id", "{session}"]
 # 在终端里审阅时只给读文件、搜索的工具。
 review_args = ["--tools", "read,grep,find,ls"]
+# Appended to its system prompt (it reads a file when given an existing path; the text is never one). Checked on
+# 1.6.0.
+instructions_args = ["--append-system-prompt", "{instructions}"]
 # 不在启动时去查新版本。
 env = { PI_SKIP_VERSION_CHECK = "1" }
 

@@ -211,6 +211,14 @@ pub enum PhoneMessage {
     },
     /// A project's branches, for a new task's base. Answered with [`DesktopMessage::Branches`].
     Branches { project: String },
+    /// The icon of an agent the phone has none of built in, whose [`AgentOption::icon`] it hasn't kept. Answered with
+    /// [`DesktopMessage::AgentIcon`], or not at all when the computer has no such icon. `icon` is the hash wanted: the
+    /// same agent may be added with another icon on this computer and on a remote host.
+    AgentIcon {
+        kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+    },
     /// The phone has the overview at `rev` (whole or patched): the computer sends the next one only then, so a phone on
     /// a slow network gets them as fast as it takes them (docs/design/push-pacing.md, P2). Only to computers with
     /// [`feature::OVERVIEW_ACK`].
@@ -327,6 +335,8 @@ pub enum DesktopMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
+    /// An agent's icon ([`PhoneMessage::AgentIcon`]).
+    AgentIcon(AgentIconOverview),
     /// A project's branches ([`PhoneMessage::Branches`]); none when the project is gone.
     Branches {
         project: String,
@@ -825,7 +835,7 @@ pub struct AutomationOverview {
     pub task: Option<TaskId>,
     #[serde(default)]
     pub prompt: String,
-    /// 最近几次，新的在前。
+    /// Every run the desktop keeps (20), newest first; only the newest 5 carry their `summary`.
     #[serde(default)]
     pub runs: Vec<AutomationRunOverview>,
 }
@@ -840,12 +850,14 @@ pub struct AutomationRunOverview {
     /// 建的（发进的）任务。
     #[serde(default)]
     pub task: Option<TaskId>,
-    /// `ok`、`attention`、`failed`、`waiting`（见 `automation.result.*`），还在做的 `running`，
-    /// 没执行的 `skipped`（原因在 `reason`，见 `automation.skip.*`），没建成任务的 `error`。不认识的当作 `running`。
+    /// `ok`, `attention`, `failed`, `waiting` (see `automation.result.*`); `running` while its agent works on it;
+    /// `stopped` when it will get no result (its task closed first, or a later run went into it); `skipped` when it
+    /// did not run (why in `reason`, see `automation.skip.*`); `error` when no task was started. Unknown ones read as
+    /// `running`.
     pub status: String,
     #[serde(default)]
     pub reason: Option<String>,
-    /// Agent 报告的（或最后一句话）总结。
+    /// What its agent reported (or its last message); empty on all but the newest 5 runs.
     #[serde(default)]
     pub summary: String,
 }
@@ -1000,6 +1012,44 @@ pub struct AgentOption {
     /// for this computer's tasks; a remote task's candidates are its project's [`ProjectOverview::agents`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub elsewhere: bool,
+    /// For an agent added in the computer's Settings, whose icon no phone has built in: a short hash of its
+    /// [`AgentIconOverview`]. A phone that hasn't kept that one asks for it ([`PhoneMessage::AgentIcon`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+/// An agent's icon as plain shapes, drawn in its color ([`AgentOption::color`]) and fitted into the space it has. Made
+/// from the plugin's `icon.svg` by `duolo_agent::icon`, the same way as the icons built into the phone apps.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentIconOverview {
+    pub kind: String,
+    /// The hash [`AgentOption::icon`] gives.
+    pub icon: String,
+    /// The drawing's box, from 0, 0.
+    pub width: f64,
+    pub height: f64,
+    /// Painted in order.
+    pub paths: Vec<IconPath>,
+}
+
+/// One shape of an [`AgentIconOverview`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IconPath {
+    /// SVG path data.
+    pub d: String,
+    /// Stroked this wide; filled when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<f64>,
+    /// A stroke's line ends: `butt`, `round` or `square`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap: Option<String>,
+    /// Filled by the even-odd rule instead of non-zero.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub even_odd: bool,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

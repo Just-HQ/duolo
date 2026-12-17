@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made from the plugin's icon.svg by mobile/scripts/gen-agent-icons.mjs -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="16dp" android:height="16dp" android:viewportWidth="16" android:viewportHeight="16">
+    <path android:strokeColor="#FF000000" android:strokeWidth="1.5" android:strokeLineCap="round" android:pathData="M12.75 7.5A5.25 5.25 0 1 0 2.25 7.5A5.25 5.25 0 1 0 12.75 7.5Z" />
+    <path android:strokeColor="#FF000000" android:strokeWidth="1.5" android:strokeLineCap="round" android:pathData="m10.5 10.5 3.5 3.5" />
+</vector>

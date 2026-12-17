@@ -149,6 +149,13 @@ function hostsChanged() {
   watchers.forEach((watch) => watch());
 }
 
+/** Calls `watch` whenever a host is added or its status changes; returns how to stop. */
+export function watchHosts(watch: () => void): () => void {
+  watchers.add(watch);
+  watch();
+  return () => void watchers.delete(watch);
+}
+
 /** The remote hosts and their statuses, kept up to date. */
 export function useHosts(): HostInfo[] {
   const [list, setList] = useState(hosts);
@@ -251,6 +258,8 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
   return done.then((result) => {
     if (RESULT_TASK.has(cmd) && typeof result === "number") return remoteTask(on, result);
     if (cmd === "run_automation" && Array.isArray(result)) return result.map((task: number) => remoteTask(on, task));
+    // A task's earlier events, as the ones pushed later: numbered the desktop's way, or the task's view drops them.
+    if (cmd === "task_events" && Array.isArray(result)) return numberEvents(on, result as TaskEvent[]);
     if (cmd === "execute" && result && typeof (result as CommandResult).task === "number") {
       return { ...(result as CommandResult), task: remoteTask(on, (result as CommandResult).task!) };
     }
@@ -258,11 +267,21 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
   });
 }
 
+/** A host's task events in the desktop's numbering. */
+function numberEvents(host: string, events: TaskEvent[]): TaskEvent[] {
+  return events.map((event) => ({ ...event, task: remoteTask(host, event.task) }));
+}
+
 /** `attach` for a remote task: its terminal comes through the host's connection. */
 export function attachRemote(task: number, agent: number, session: number, channel: Channel<ArrayBuffer | number[]>) {
   const on = taskOn(task);
   if (!on) return null;
   return invoke<void>("host_attach", { host: on.host, task: on.id, agent, session, onData: channel });
+}
+
+/** Takes the host's snapshot now: for what the UI just did there and is about to show, such as a task it created. */
+export async function syncHost(host: string) {
+  setRemote(host, await invoke<Snapshot>("host_call", { host, method: "snapshot", args: null }));
 }
 
 async function fetchSnapshot(host: string, changed: () => void) {
@@ -276,7 +295,7 @@ async function fetchSnapshot(host: string, changed: () => void) {
     }).catch(() => {});
   }
   try {
-    setRemote(host, await invoke<Snapshot>("host_call", { host, method: "snapshot", args: null }));
+    await syncHost(host);
     changed();
   } catch (err) {
     console.error(`${host}: snapshot`, err);
@@ -308,8 +327,7 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
       hostsChanged();
     }),
     listen<{ host: string; events: TaskEvent[] }>("host-task-events", ({ payload }) => {
-      const events = payload.events.map((event) => ({ ...event, task: remoteTask(payload.host, event.task) }));
-      void emit("task-events", events);
+      void emit("task-events", numberEvents(payload.host, payload.events));
     }),
   ]);
   for (const host of await invoke<HostInfo[]>("hosts_list").catch(() => [] as HostInfo[])) {
@@ -318,13 +336,6 @@ export async function followHosts(changed: () => void): Promise<UnlistenFn> {
   }
   hostsChanged();
   return () => offs.forEach((off) => off());
-}
-
-/** Fetches a fresh snapshot from a remote host and merges it into the UI snapshot. */
-export async function refreshHost(host: string): Promise<void> {
-  hostIndex(host);
-  setRemote(host, await invoke<Snapshot>("host_call", { host, method: "snapshot", args: null }));
-  remerge();
 }
 
 /** A host was taken off the list: its projects go from the sidebar. */

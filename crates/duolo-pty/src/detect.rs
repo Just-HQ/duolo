@@ -42,6 +42,16 @@ pub fn classify(rules: &Rules, tail: &str, quiet_for: Duration) -> AgentState {
     AgentState::Idle
 }
 
+/// Like [`classify`], for a program whose terminal title shows a turning spinner (see `title.rs`): it works, though
+/// it may write nothing for a while, unless a dialog waits for the user.
+pub fn classify_spinning(rules: &Rules, tail: &str) -> AgentState {
+    let lower = tail.to_lowercase();
+    if rules.approval.iter().any(|m| lower.contains(m)) {
+        return AgentState::NeedsInput;
+    }
+    AgentState::Running
+}
+
 /// 画面底部停着一个确认框：有确认框的字样，又没有正在工作的字样（转圈那一行带着"esc to interrupt"）。
 /// Agent 自己报告"在工作"时也要看这个：Claude Code 的 auto 模式拿不准、弹框问用户时，报告的还是"在工作"。
 pub fn shows_dialog(rules: &Rules, tail: &str) -> bool {
@@ -81,6 +91,13 @@ mod tests {
         // 干活时它自己写的话里出现这句，底部还有转圈那一行：不算。
         assert!(!shows_dialog(&rules, "Do you want to proceed? I will ask.\n✻ Zesting… (esc to interrupt)"));
         assert!(!shows_dialog(&Rules::default(), dialog));
+    }
+
+    #[test]
+    fn a_spinning_title_is_work_unless_a_dialog_waits() {
+        let rules = Rules { approval: vec!["1. yes".into()], busy: Vec::new() };
+        assert_eq!(classify_spinning(&rules, "> "), AgentState::Running);
+        assert_eq!(classify_spinning(&rules, "Run it?\n› 1. Yes"), AgentState::NeedsInput);
     }
 
     #[test]

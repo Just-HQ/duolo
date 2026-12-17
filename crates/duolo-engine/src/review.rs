@@ -1,11 +1,13 @@
-//! 后台审阅：把任务现在的改动检出到一份临时副本，在副本里以只读方式运行审阅 Agent 的命令，读取它的结论。
+//! Background reviews: the task's changes are checked out to a throwaway copy, the reviewer runs there, and its
+//! conclusion is read.
 //!
-//! 审阅命令本身是只读的（插件声明的沙箱、工具白名单），副本再兜一层：用户自己的设置放开了权限时，
-//! 审阅者改了什么也只改在副本里，写代码的 Agent 和用户看到的 worktree 不受影响；审阅期间写代码的 Agent
-//! 继续改，审阅看到的也是开始时的样子。审阅不占用界面上的 Agent 窗口，结束后结论保存在任务上，
-//! 可以一键交给写代码的 Agent 修改。
+//! A declared review command is read-only itself (the plugin's sandbox or tool list) and the copy backs that up; an
+//! agent without one, or whose command `may_write`, reviews in the copy with its own tools, told not to change anything
+//! and checked afterwards ([`crate::reviewer`], [`changed_in_copy`]). What a reviewer changes in the copy never
+//! reaches the worktree the writer and the user see, and what the writer changes meanwhile doesn't reach the review.
+//! It takes no agent window; its conclusion is kept on the task, to hand to the writer in one click.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -20,6 +22,8 @@ use duolo_core::config::{REVIEW_FILE, SINCE_IN_FILE, SINCE_UNKNOWN};
 use duolo_core::process::{self, OneShot, Prompted};
 use duolo_core::proctree::ProcessTree;
 use duolo_core::{t, tf, AgentKind, Finding, UserError};
+
+use crate::reviewer::{Interactive, Live, Step, CONCLUSION_FILE};
 
 /// 审阅最长运行时间，超过就结束它。
 const TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -94,9 +98,33 @@ fn note(progress: &Progress, line: &str) {
 }
 
 #[derive(Debug)]
-struct Running {
-    child: Child,
-    tree: ProcessTree,
+enum Running {
+    Command { child: Child, tree: ProcessTree },
+    Interactive(Box<Live>),
+}
+
+/// What reviews: a read-only command, or an agent that has none (see [`crate::reviewer`]).
+#[derive(Debug, Clone)]
+pub(crate) enum Reviewer {
+    /// `stream`: it reports as it goes in this format (`[review] stream`); otherwise its standard error is what it
+    /// does and its standard output the conclusion. `may_write`: it is not read-only (`[review] may_write`), so what
+    /// it changed is checked.
+    Command {
+        command: Box<OneShot>,
+        stream: Option<Stream>,
+        may_write: bool,
+    },
+    Interactive(Box<Interactive>),
+}
+
+impl Reviewer {
+    /// It may change things: it is told not to, and what it changed is checked afterwards.
+    pub(crate) fn may_write(&self) -> bool {
+        match self {
+            Self::Command { may_write, .. } => *may_write,
+            Self::Interactive(_) => true,
+        }
+    }
 }
 
 /// 一个正在运行的审阅。
@@ -114,6 +142,8 @@ pub(crate) struct ReviewJob {
     result: Arc<Mutex<Option<Result<String, Failed>>>>,
     /// The snapshot commit it reviews, once the copy is made.
     commit: Arc<Mutex<Option<String>>>,
+    /// What a reviewer that may write was found to have done (see [`changed_in_copy`]), for the user to see.
+    overstepped: Arc<Mutex<Vec<String>>>,
     progress: Progress,
     /// 谁在审，为什么审：审完记在结论上。
     pub(crate) reviewer: Option<AgentKind>,
@@ -131,31 +161,34 @@ pub(crate) struct ReviewJob {
 impl ReviewJob {
     /// 在后台把 `worktree` 检出到 `copy`，在那里运行审阅命令，结束后删掉 `copy`。
     /// `fork` 是任务从基准分支分出来的提交，副本里写一份从它开始的改动给审阅者看。
-    /// `stream`: the reviewer reports as it goes in this format (`[review] stream`); otherwise its standard error is
-    /// what it does and its standard output the conclusion. `since` is the snapshot the previous round reviewed: what
-    /// changed after it is written into the copy too, and `{since}` in the prompt says whether it could be.
+    /// `since` is the snapshot the previous round reviewed: what changed after it is written into the copy too, and
+    /// `{since}` in the prompt says whether it could be.
     pub(crate) fn spawn(
-        command: &OneShot,
-        stream: Option<Stream>,
+        reviewer: Reviewer,
         prompt: &str,
         worktree: PathBuf,
         copy: PathBuf,
         fork: String,
         since: Option<String>,
     ) -> Result<Self> {
-        if command.argv.is_empty() {
-            return Err(UserError::ReviewNotConfigured.into());
+        let program = match &reviewer {
+            Reviewer::Command { command, .. } if command.argv.is_empty() => {
+                return Err(UserError::ReviewNotConfigured.into());
+            }
+            Reviewer::Command { command, .. } => command.program(),
+            Reviewer::Interactive(agent) => agent.program(),
+        };
+        // Say that the command is missing first, rather than make a copy for nothing.
+        if process::find(program).is_none() {
+            return Err(UserError::CommandNotFound { program: program.into() }.into());
         }
-        // 先说找不到命令，免得白做一份副本。
-        if process::find(command.program()).is_none() {
-            return Err(UserError::CommandNotFound { program: command.program().into() }.into());
-        }
-        let (command, prompt) = (command.clone(), prompt.to_string());
+        let prompt = prompt.to_string();
         let done = Arc::new(AtomicBool::new(false));
         let running = Arc::new(Mutex::new(None));
         let cancelled = Arc::new(AtomicBool::new(false));
         let result = Arc::new(Mutex::new(None));
         let commit = Arc::new(Mutex::new(None));
+        let overstepped = Arc::new(Mutex::new(Vec::new()));
         let progress = Progress::default();
         let job = Self {
             started_at: duolo_core::text::now_secs(),
@@ -164,6 +197,7 @@ impl ReviewJob {
             cancelled: Arc::clone(&cancelled),
             result: Arc::clone(&result),
             commit: Arc::clone(&commit),
+            overstepped: Arc::clone(&overstepped),
             progress: Arc::clone(&progress),
             reviewer: None,
             self_review: false,
@@ -174,21 +208,39 @@ impl ReviewJob {
             account: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
+            let mut before = None;
             let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
                 Ok((snapshot, known)) => {
                     *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
                     let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
-                    // 要先问它开着哪些功能（见 FeatureGate），所以也在这里做。
-                    // In the copy, as the account it runs as: what to turn off is asked the same way.
-                    let mut review = Prompted::new_in(&command, Some(&prompt), Some(&copy)).expect("argv is not empty");
-                    review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-                    run(review, stream, &progress, &copy, &running, &cancelled)
-                        .map(|out| own_paths(out, &copy, &worktree))
+                    before = reviewer.may_write().then(|| files_in(&copy));
+                    match &reviewer {
+                        Reviewer::Command { command, stream, .. } => {
+                            // Here, as it is first asked which features are on (see `FeatureGate`): in the copy, as
+                            // the account it runs as, the way it then runs.
+                            let mut review =
+                                Prompted::new_in(command, Some(&prompt), Some(&copy)).expect("argv is not empty");
+                            review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+                            run(review, *stream, &progress, &copy, &running, &cancelled)
+                        }
+                        Reviewer::Interactive(agent) => run_interactive(agent, &prompt, &copy, &running, &cancelled),
+                    }
+                    .map(|out| own_paths(out, &copy, &worktree))
                 }
                 Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
             };
+            if let Some(before) = &before {
+                let changed = changed_in_copy(&copy, before);
+                if !changed.is_empty() {
+                    let found = tf("review.changedCopy", &[("files", &changed.join(", "))]);
+                    *overstepped.lock().unwrap_or_else(|p| p.into_inner()) = vec![found];
+                }
+            }
             // 删不掉的下次启动时再删（remove_leftovers）。
             let _ = duolo_git::remove_snapshot(&copy);
+            if let Reviewer::Interactive(agent) = &reviewer {
+                agent.finished(&copy);
+            }
             *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(outcome);
             done.store(true, Ordering::SeqCst);
         })?;
@@ -214,6 +266,11 @@ impl ReviewJob {
     /// The snapshot commit it reviews, once the copy is made.
     pub(crate) fn commit(&self) -> Option<String> {
         self.commit.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// What a reviewer that may write was found to have done, once it is over.
+    pub(crate) fn overstepped(&self) -> Vec<String> {
+        self.overstepped.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// What the reviewer did lately, oldest first.
@@ -264,8 +321,111 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str, since: Option<&str>) -> Res
     // 不让它出现在副本的 `git status` 里，免得审阅者把它当成改动。
     let exclude = copy.join(".git/info/exclude");
     std::fs::create_dir_all(exclude.parent().unwrap_or(copy))?;
-    std::fs::write(exclude, format!("/{REVIEW_FILE}\n"))?;
+    std::fs::write(exclude, format!("/{REVIEW_FILE}\n/{CONCLUSION_FILE}\n"))?;
     Ok((commit, later.is_some()))
+}
+
+/// At most this many of the files a reviewer changed are named.
+const CHANGED_SHOWN: usize = 10;
+
+/// Each file in the copy, by its path there: its size, when it was written, what it is (a file or a link) and its
+/// permissions (a script made runnable changes neither of the others). Not followed: a link may lead out of the copy.
+/// Left out: `.git` and what Duolo writes for the reviewer.
+type Files = BTreeMap<String, (u64, Option<std::time::SystemTime>, std::fs::FileType, std::fs::Permissions)>;
+
+fn files_in(copy: &Path) -> Files {
+    let mut files = Files::new();
+    let mut folders = vec![copy.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if folder == copy && [".git", REVIEW_FILE, CONCLUSION_FILE].contains(&name.as_str()) {
+                continue;
+            }
+            let Ok(meta) = path.symlink_metadata() else { continue };
+            if meta.is_dir() {
+                folders.push(path);
+            } else {
+                let relative = path.strip_prefix(copy).unwrap_or(&path);
+                let file = (meta.len(), meta.modified().ok(), meta.file_type(), meta.permissions());
+                files.insert(relative.to_string_lossy().replace('\\', "/"), file);
+            }
+        }
+    }
+    files
+}
+
+/// What a reviewer that may write changed in the copy since `before` (as it started): files added, changed or
+/// removed (a rename is both). Without running git there, where it could have set git to run something. Left out:
+/// what is in a folder or file whose name starts with a dot at the top and that it created, where agents keep their
+/// own records (Aider's `.aider*`); one that came with the code (`.github`, `.env`) counts.
+fn changed_in_copy(copy: &Path, before: &Files) -> Vec<String> {
+    let after = files_in(copy);
+    let top = |path: &str| path.split('/').next().unwrap_or_default().to_string();
+    let came = |path: &str| !path.starts_with('.') || before.keys().any(|p| top(p) == top(path));
+    let mut changed: Vec<String> = after
+        .iter()
+        .filter(|(path, file)| before.get(*path) != Some(*file) && came(path))
+        .map(|(path, _)| path.clone())
+        .chain(before.keys().filter(|path| !after.contains_key(*path)).cloned())
+        .collect();
+    changed.sort();
+    if changed.len() > CHANGED_SHOWN {
+        let more = changed.len() - CHANGED_SHOWN;
+        changed.truncate(CHANGED_SHOWN);
+        changed.push(format!("+{more}"));
+    }
+    changed
+}
+
+/// [`run`] for an agent without a review command.
+fn run_interactive(
+    agent: &Interactive,
+    prompt: &str,
+    copy: &Path,
+    running: &Mutex<Option<Running>>,
+    cancelled: &AtomicBool,
+) -> Result<String, Failed> {
+    let lock = || running.lock().unwrap_or_else(|p| p.into_inner());
+    if cancelled.load(Ordering::SeqCst) {
+        return Err(Failed::said(t("review.didNotFinish")));
+    }
+    // Started without the lock, which cancelling takes (holding the engine's): it writes files and starts processes.
+    let live = agent.start(copy, prompt).map_err(|err| Failed::said(failure_text(&format!("{err:#}"))))?;
+    {
+        let mut slot = lock();
+        if cancelled.load(Ordering::SeqCst) {
+            drop(slot);
+            stop(Some(Running::Interactive(Box::new(live))));
+            return Err(Failed::said(t("review.didNotFinish")));
+        }
+        *slot = Some(Running::Interactive(Box::new(live)));
+    }
+    let started = Instant::now();
+    loop {
+        let mut slot = lock();
+        // Cancelled.
+        let Some(Running::Interactive(live)) = slot.as_mut() else {
+            return Err(Failed::said(t("review.didNotFinish")));
+        };
+        let outcome = match live.step() {
+            Step::Working if started.elapsed() > TIMEOUT => Err(Failed::said(t("review.didNotFinish"))),
+            Step::Working => {
+                drop(slot);
+                thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            Step::Done(answer) if answer.is_empty() => Err(Failed::said(t("review.noOutput"))),
+            Step::Done(answer) => Ok(answer),
+            Step::Failed(said) => Err(Failed::said(failure_text(&said))),
+        };
+        let done = slot.take();
+        drop(slot);
+        stop(done);
+        return outcome;
+    }
 }
 
 /// Run the reviewer in the prepared copy and collect its conclusion, noting what it does as it goes.
@@ -300,10 +460,10 @@ fn run(
     })?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         drop(slot);
-        stop(Some(Running { child, tree }));
+        stop(Some(Running::Command { child, tree }));
         return Err(Failed::said(t("review.didNotFinish")));
     };
-    *slot = Some(Running { child, tree });
+    *slot = Some(Running::Command { child, tree });
     drop(slot);
 
     let out_reader = {
@@ -329,15 +489,15 @@ fn run(
     let started = Instant::now();
     let status = loop {
         let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
-        // 被取消了。
-        let Some(current) = slot.as_mut() else { break None };
-        match current.child.try_wait() {
+        // Cancelled.
+        let Some(Running::Command { child, .. }) = slot.as_mut() else { break None };
+        match child.try_wait() {
             Ok(Some(status)) => {
                 // Release the slot before waiting on descendants that may still own output pipes.
                 let done = slot.take();
                 drop(slot);
-                if let Some(done) = done {
-                    done.tree.kill(None, KILL_WAIT);
+                if let Some(Running::Command { tree, .. }) = done {
+                    tree.kill(None, KILL_WAIT);
                 }
                 break Some(status);
             }
@@ -450,10 +610,14 @@ fn own_paths(text: String, copy: &Path, worktree: &Path) -> String {
 
 /// 结束审阅命令和它启动的所有进程。
 fn stop(running: Option<Running>) {
-    if let Some(Running { mut child, tree }) = running {
-        tree.kill(None, KILL_WAIT);
-        let _ = child.kill();
-        let _ = child.wait();
+    match running {
+        Some(Running::Command { mut child, tree }) => {
+            tree.kill(None, KILL_WAIT);
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        Some(Running::Interactive(mut live)) => live.stop(),
+        None => {}
     }
 }
 
@@ -501,13 +665,39 @@ pub(crate) fn remove_leftovers(dir: &Path) {
 mod tests {
     use super::*;
 
+    /// Added, changed, removed and renamed files count, also in a dot folder that came with the code, and permissions
+    /// changed alone; not what an agent keeps in one it created, nor `.git` or what Duolo writes.
+    #[test]
+    fn what_a_reviewer_changed_in_its_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path();
+        for path in ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", ".github/ci.yml", ".git/config"] {
+            std::fs::create_dir_all(copy.join(path).parent().unwrap()).unwrap();
+            std::fs::write(copy.join(path), "old").unwrap();
+        }
+        let before = files_in(copy);
+        std::fs::write(copy.join("src/a.rs"), "changed").unwrap();
+        std::fs::remove_file(copy.join("src/b.rs")).unwrap();
+        std::fs::rename(copy.join("src/c.rs"), copy.join("src/e.rs")).unwrap();
+        std::fs::write(copy.join("new.rs"), "").unwrap();
+        std::fs::write(copy.join(".github/ci.yml"), "changed").unwrap();
+        let mut permissions = std::fs::metadata(copy.join("src/d.rs")).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(copy.join("src/d.rs"), permissions).unwrap();
+        std::fs::create_dir(copy.join(".aider")).unwrap();
+        std::fs::write(copy.join(".aider/history"), "").unwrap();
+        std::fs::write(copy.join(".git/config"), "changed").unwrap();
+        std::fs::write(copy.join(CONCLUSION_FILE), "[PASS]").unwrap();
+        let changed = changed_in_copy(copy, &before);
+        assert_eq!(changed, [".github/ci.yml", "new.rs", "src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.rs"]);
+    }
+
     #[test]
     fn failed_preparation_stops_counting_without_consuming_the_error() {
         let dir = tempfile::tempdir().unwrap();
         let command = OneShot::from(vec!["git".into()]);
         let job = ReviewJob::spawn(
-            &command,
-            None,
+            Reviewer::Command { command: Box::new(command), stream: None, may_write: false },
             "Review changes",
             dir.path().join("missing"),
             dir.path().join("copy"),

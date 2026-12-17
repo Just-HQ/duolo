@@ -11,7 +11,11 @@ icon_color = "#8957e5"
 minimum_version = "1.0.88"
 
 [install]
-default = "npm install -g @github/copilot"
+# The official script installs its native build into ~/.local/bin, no Node needed; on Windows it runs winget, whose
+# Links folder Duolo looks in.
+default = "curl -fsSL https://gh.io/copilot-install | bash"
+windows = "winget install --id GitHub.Copilot -e"
+bin_dirs = ["~/.local/bin"]
 npm = "@github/copilot"
 
 # Signs in with a GitHub account (device code in the browser); an existing `gh` login is used too.
@@ -19,6 +23,8 @@ npm = "@github/copilot"
 login_args = ["login"]
 
 [start]
+# Over ACP it read this from a working directory outside a git repository and followed it (checked on 1.0.121).
+instructions_file = "AGENTS.md"
 # Do not swap itself for a newer download in the middle of a conversation; too old is handled by the upgrade button.
 always_args = ["--no-auto-update"]
 prompt = "flag"
@@ -75,5 +81,7 @@ home_env = "COPILOT_HOME"
 # Chat mode: `copilot --acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "github-copilot-cli"
 # Not swapping itself for a newer download holds in chat mode too.
 args = ["--acp", "--no-auto-update"]

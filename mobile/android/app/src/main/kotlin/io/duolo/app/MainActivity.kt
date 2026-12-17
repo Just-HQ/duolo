@@ -131,7 +131,8 @@ class MainActivity : ComponentActivity() {
             model.openNotification(computer, intent.getLongExtra(Push.EXTRA_TASK, 0), plan)
         }
         if (BuildConfig.DEBUG) {
-            // For automated checks: -e duoloPair <link> pairs, -e duoloRoute task/1 opens a page (review/1 a task's review).
+            // For automated checks: -e duoloPair <link> pairs, -e duoloRoute task/1 opens a page (review/1 a task's review,
+            // list, settings, tokens or automations a tab).
             intent.getStringExtra("duoloPair")?.let(PairingLink::parse)?.let { link ->
                 if (model.computers.isEmpty()) lifecycleScope.launch { runCatching { model.pair(link) }.onFailure { model.problem = it as? AppError } }
             }
@@ -189,6 +190,7 @@ private fun MainScreens(debugRoute: String?) {
             "list" -> tab = HomeTab.Tasks
             "settings" -> tab = HomeTab.Settings
             "tokens" -> tab = HomeTab.Tokens
+            "automations" -> tab = HomeTab.Automations
             else -> debugRoute.removePrefix("review/").toLongOrNull()?.let(model::openReview)
                 ?: nav.navigate(debugRoute) { launchSingleTop = true }
         }

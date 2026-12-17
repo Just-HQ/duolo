@@ -13,6 +13,7 @@ workspace = true
 duolo-plugin-api.workspace = true
 # The built-in plugins with code, one line each (Cargo needs them listed); build.rs finds the rest in plugins/.
 duolo-db = { path = "../../plugins/duolo.database" }
+duolo-community = { path = "../../plugins/duolo.community" }
 duolo-feedback = { path = "../../plugins/duolo.feedback" }
 duolo-github-issues = { path = "../../plugins/duolo.github-issues" }
 duolo-naming = { path = "../../plugins/duolo.naming" }

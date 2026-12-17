@@ -109,7 +109,7 @@ impl Engine {
     }
 
     /// 把写代码的 Agent `old` 换成 `next` 给的（可以从 `retired` 里取），`old` 记进 `retired`。返回接手的 Agent。
-    fn replace_writer(
+    pub(crate) fn replace_writer(
         &mut self,
         id: TaskId,
         old: u32,
@@ -136,7 +136,7 @@ impl Engine {
         let task = self.state.task(key.task).ok_or(UserError::TaskNotFound)?;
         let current = task.agent(key.agent).ok_or(UserError::AgentNotRunning)?;
         let intro = format!(
-            "{FRESH_INTRO}. An earlier session worked on it in this git worktree; its conversation got too long to \
+            "{FRESH_INTRO}. An earlier session worked on it in this folder; its conversation got too long to \
 carry over, so you get this handoff instead."
         );
         let handoff = self.handoff_text(task, &intro).map(|text| self.deliver_handoff(key.task, text));
@@ -279,10 +279,9 @@ carry over, so you get this handoff instead."
 
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。
     pub fn set_reviewer(&mut self, id: TaskId, kind: AgentKind) -> Result<()> {
-        self.available_agent(&kind)?;
-        // A custom review command also works with agents without their own review command.
-        if self.config().review_command.is_empty() {
-            self.agents().review(&kind)?;
+        // A custom review command also works with agents that can't review themselves.
+        if !self.available_agent(&kind)?.reviews() && self.config().review_command.is_empty() {
+            return Err(UserError::ReviewNotConfigured.into());
         }
         if self.reviewer_of(id)? == kind {
             return Ok(());
@@ -311,7 +310,7 @@ const FORK_NOTE: &str = "This worktree is a separate copy on its own branch, mad
 working on the original task, so do not wait for it or coordinate with it.";
 
 /// 交接说明后面带上用户要它做的事。没有交接说明时，就是这句话本身。
-fn with_request(text: Option<String>, request: &str) -> Option<String> {
+pub(crate) fn with_request(text: Option<String>, request: &str) -> Option<String> {
     let request = request.trim();
     match (text, request.is_empty()) {
         (text, true) => text,
@@ -335,8 +334,8 @@ mod tests {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
-    /// 两种 Agent 都是 sh：把第一句话（最后一个参数）写进 worktree 里的文件，然后等着。
-    /// 还有一种只在配置里写了的 `toy`，没有审阅命令。
+    /// Both agents are sh: they write the first message (the last argument) to a file in the worktree, then wait.
+    /// And `toy`, only written in the config, without a review command.
     fn engine() -> (tempfile::TempDir, Engine, ProjectId) {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("shop");
@@ -469,6 +468,40 @@ mod tests {
         engine.set_agent_packages(|_| true);
         assert_eq!(engine.default_writer(), original);
         assert!(engine.switch_writer(id, original).is_ok());
+        engine.shutdown();
+    }
+
+    /// The reviewer standing in for one whose plugin is off only reads, when one installed does; with the user's own
+    /// review command, none counts as one that only reads.
+    #[test]
+    fn a_stand_in_reviewer_only_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        // Listed first, one that may write: it reviews in a terminal. Then one with a read-only `[review]` (one of the
+        // user's own `review_command` isn't taken to be).
+        for (id, review) in [("a-writer", ""), ("b-reader", "[review]\nargs = [\"-c\"]\n")] {
+            let plugin = home.join("agents").join(id);
+            std::fs::create_dir_all(&plugin).unwrap();
+            let manifest = format!("schema = 1\nid = \"{id}\"\nname = \"{id}\"\ncommand = \"sh\"\n{review}");
+            std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        }
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let original = AgentKind("claude".into());
+        engine.set_default_reviewer(original.clone()).unwrap();
+        engine.set_agent_packages(|_| false);
+        let kinds: Vec<_> = engine.available_agents().iter().map(|p| p.kind().0).collect();
+        assert_eq!(kinds, ["a-writer", "b-reader"]);
+        assert_eq!(engine.default_reviewer().0, "b-reader");
+        assert_eq!(engine.default_writer().0, "a-writer");
+        engine.set_agent_packages(|_| true);
+        assert_eq!(engine.default_reviewer(), original);
+        engine.shutdown();
+
+        // With a review command of the user's own for every agent, none reviews read-only.
+        std::fs::write(home.join("config.toml"), "review_command = [\"sh\"]\n").unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        assert!(!engine.reviews_read_only(&AgentKind("b-reader".into())));
         engine.shutdown();
     }
 
@@ -641,9 +674,11 @@ mod tests {
         let id = engine.create_task(&project, "x").unwrap();
         engine.set_reviewer(id, AgentKind("claude".into())).unwrap();
         assert_eq!(engine.reviewer_of(id).unwrap().0, "claude");
-        let err = engine.set_reviewer(id, AgentKind("toy".into())).unwrap_err();
-        assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::ReviewNotConfigured)), "{err:#}");
-        assert_eq!(engine.reviewer_of(id).unwrap().0, "claude");
+        engine.set_reviewer(id, AgentKind("toy".into())).unwrap();
+        assert_eq!(engine.reviewer_of(id).unwrap().0, "toy", "any agent can review");
+        let err = engine.set_reviewer(id, AgentKind("nope".into())).unwrap_err();
+        assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::UnknownAgent { .. })), "{err:#}");
+        assert_eq!(engine.reviewer_of(id).unwrap().0, "toy");
     }
 
     /// A long history: the newest turns go in, the rest is a `duolo log` away; too long for a command line, the
@@ -686,6 +721,14 @@ mod tests {
         assert!(!text.contains("Step 0"), "the oldest is left out: {text}");
         assert!(text.contains(&format!("duolo log {id} --before ")), "{text}");
         assert!(text.len() <= 8_000 * 4 + 2_000, "{}", text.len());
+        assert!(text.contains("git merge-base HEAD main"), "{text}");
+        // Run in the project folder, not a git repository: nothing to run git on.
+        let in_place = Task { in_place: true, base: String::new(), ..task.clone() };
+        let plain = engine.handoff_text(&in_place, TAKEOVER_INTRO).unwrap();
+        assert!(
+            !plain.contains("git merge-base") && !plain.contains("git diff") && plain.contains("not a git"),
+            "{plain}"
+        );
 
         let pointer = engine.deliver_within(id, text.clone(), 12_000);
         let file = pointer.lines().next().unwrap().rsplit(": ").next().unwrap().to_string();

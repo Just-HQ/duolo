@@ -131,6 +131,8 @@ class WireContractTest {
                     assertEquals("shop", m.overview.projects[0].label)
                     assertEquals("shop · Ubuntu", m.overview.projects[1].label)
                     assertTrue(m.overview.features.isEmpty() && m.overview.agents[0].reviews == null)
+                    // An agent added in the computer's Settings: its icon's hash, to ask for.
+                    assertEquals(listOf(null, null, "3f2a9c0b1d4e5f60"), m.overview.agents.map { it.icon })
                     assertEquals(listOf(Feature.REVIEW_ROUNDS), m.overview.projects[1].missing)
                     assertEquals(737_561_848_840_199L, m.overview.tasks[3].id)
                     assertEquals("Ubuntu", m.overview.tasks[3].host)
@@ -267,6 +269,11 @@ class WireContractTest {
                 is DesktopMessage.Branches -> "branches".also {
                     assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))
                 }
+                is DesktopMessage.AgentIconCame -> "agentIcon".also {
+                    val icon = m.icon
+                    assertTrue(icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)
+                    assertEquals(listOf(IconPath("M0 0h4v4z", evenOdd = true), IconPath("M1 2L3 4", stroke = 1.5, cap = "round")), icon.paths)
+                }
                 is DesktopMessage.OverviewPatched -> "overviewPatch".also {
                     val p = m.patch
                     assertTrue(!p.whole && p.deleted.isEmpty())
@@ -282,7 +289,7 @@ class WireContractTest {
             listOf(
                 "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
                 "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory",
-                "branches", "syncAgain",
+                "branches", "agentIcon", "syncAgain",
             ),
             kinds,
         )

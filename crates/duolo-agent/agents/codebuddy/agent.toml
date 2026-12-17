@@ -3,7 +3,7 @@
 # turn, using a DeepSeek model from ~/.codebuddy/models.json).
 #
 # No conversation reading yet: its session files (~/.codebuddy/projects/<folder>/<id>.jsonl) use their own format.
-# No background review or quick jobs yet: running it in the background needs its own setting first.
+# Reviews in the background ([review]); no quick jobs yet.
 schema = 1
 id = "codebuddy"
 name = "CodeBuddy"
@@ -14,6 +14,12 @@ icon_color = "#6c5cf5"
 default = "npm install -g @tencent-ai/codebuddy-code"
 update_args = ["update"]
 npm = "@tencent-ai/codebuddy-code"
+
+[account]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "CodeBuddy", macos = ["/Applications/CodeBuddy.app", "~/Applications/CodeBuddy.app"], windows = ["{LOCALAPPDATA}/Programs/CodeBuddy/CodeBuddy.exe"] },
+]
 
 [history]
 format = "codebuddy"
@@ -39,6 +45,17 @@ edits = ["--permission-mode", "acceptEdits"]
 auto = ["--permission-mode", "auto"]
 full = ["--permission-mode", "bypassPermissions"]
 flags = ["-y", "--dangerously-skip-permissions"]
+
+# Background review, the way Claude Code's works (the same options): only the tools that read, nothing else asked
+# about, no MCP servers or hooks, and nothing saved as a session. Checked on 2.189.0 with
+# a prompt asking it to run a command, write a file and fix the bug: those tools weren't there, so it only reviewed.
+[review]
+args = [
+  "-p", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob", "--allowedTools", "Read,Grep,Glob",
+  "--strict-mcp-config", "--no-session-persistence", "--settings", '{"disableAllHooks":true}',
+]
+separator = "--"
+env = { DISABLE_AUTOUPDATER = "1" }
 
 # "Do you trust the files in this folder?": kept as `trustedDirectories` in settings.json.
 # One entry per task folder, removed when the task is closed.
@@ -67,6 +84,8 @@ submit_delay_ms = 300
 # Chat mode: `codebuddy --acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"
+# Its entry in the ACP Registry, which Settings then doesn't offer again.
+registry = "codebuddy-code"
 args = ["--acp"]
 # Not updating itself mid-conversation holds in chat mode too.
 env = { DISABLE_AUTOUPDATER = "1" }

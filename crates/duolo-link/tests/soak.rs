@@ -4,8 +4,9 @@
 //!   SOAK_SERVER=http://192.168.1.2:8797 SOAK_DIR=/tmp/soak SOAK_OVERVIEW=overview.json SOAK_PAIR=2 \
 //!     cargo test -p duolo-link --test soak -- --ignored --nocapture
 //!
-//! SOAK_PAIR=n writes n pairing links to SOAK_DIR/pair-<i>.txt (only the last works: the server keeps one code per
-//! computer); SOAK_TRIM_LAST=1 cuts each task's last message as the desktop does; SOAK_TASKS=n makes n tasks of the
+//! SOAK_PAIR=n writes pairing links to SOAK_DIR/pair-<i>.txt one at a time. Scan each link in order. The test
+//! approves the phone on the next tick before issuing the next code (the server keeps one code per computer).
+//! SOAK_TRIM_LAST=1 cuts each task's last message as the desktop does; SOAK_TASKS=n makes n tasks of the
 //! overview's (copies with ids of their own, older and older);
 //! SOAK_NEW_EVERY=k adds a new task every k changes; SOAK_DELETE_EVERY=k deletes the oldest task every k changes;
 //! SOAK_TALK=1 has every task with findings say something new each change (their findings stay as they are);
@@ -179,11 +180,14 @@ fn soak() {
         assert!(Instant::now() < deadline, "not connected: {:?}", link.status());
         std::thread::sleep(Duration::from_millis(100));
     }
-    for i in 1..=env("SOAK_PAIR").map_or(0, |n| n.parse().unwrap()) {
+    let mut pairs = 1..=env("SOAK_PAIR").map_or(0, |n| n.parse::<usize>().unwrap());
+    let mut issue_next = || {
+        let Some(i) = pairs.next() else { return };
         let pairing = link.pair().unwrap();
         std::fs::write(dir.join(format!("pair-{i}.txt")), &pairing.link).unwrap();
         println!("pairing link {i}: {}", pairing.link);
-    }
+    };
+    issue_next();
     // Something changes every few seconds, as on a computer at work: phones get patches.
     let secs = env("SOAK_SECS").map_or(600, |s| s.parse().unwrap());
     let tick = Duration::from_millis(env("SOAK_TICK_MS").map_or(5000, |ms| ms.parse().unwrap()));
@@ -194,8 +198,11 @@ fn soak() {
     let mut renames = 0;
     while Instant::now() < end {
         std::thread::sleep(tick);
-        if let Some(approval) = link.pending_phone().and_then(|p| p.approval) {
-            link.decide_pairing(&approval, true).unwrap();
+        if let Some(phone) = link.pending_phone() {
+            link.decide_pairing(phone.approval.as_deref().unwrap(), true).unwrap();
+            if link.phones().iter().any(|p| p.id == phone.id) {
+                issue_next();
+            }
         }
         n += 1;
         let mut events = Vec::new();

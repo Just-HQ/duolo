@@ -289,6 +289,7 @@ fn run(link: &Link, device: &str, socket: &mut Socket, poll: &mut Duration) -> R
             last_ping = Instant::now();
             ping_wall = now_ms();
             ping_out = Some(last_ping);
+            link.retry_revocations();
         }
     }
 }
@@ -414,6 +415,7 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
             if removed {
                 link.save()?;
             }
+            link.retry_revocations();
         }
         Frame::Presence { device, online } => {
             link.log(&format!("phone {} {}", crate::log::short(&device), if online { "online" } else { "offline" }));

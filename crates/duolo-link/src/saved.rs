@@ -18,6 +18,10 @@ pub struct Saved {
     pub device: String,
     /// 配对好的手机。
     pub phones: Vec<PhoneRecord>,
+    /// Device IDs that proved this computer's QR secret but have not been approved.
+    /// After a restart the in-memory offer is gone, so these sessions must be revoked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unapproved: Vec<String>,
     #[serde(default)]
     pub hide_push_details: bool,
     /// Survives unpairing the last phone and upgrading from a file with existing phones.

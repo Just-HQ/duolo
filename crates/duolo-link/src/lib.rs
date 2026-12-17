@@ -148,6 +148,7 @@ struct Inner {
 
 struct Shared {
     pending: Option<PendingPhone>,
+    revoking: HashSet<String>,
     last_seen: HashMap<String, u64>,
     saved: Saved,
     key: KeyPair,
@@ -280,6 +281,7 @@ impl Link {
         let status = if server.is_empty() { Status::Off } else { Status::Connecting };
         let shared = Shared {
             pending: None,
+            revoking: HashSet::new(),
             last_seen: HashMap::new(),
             saved,
             key,
@@ -1193,6 +1195,8 @@ impl Link {
         let p = shared.pending.as_ref()?;
         if p.expires_at <= now_ms() {
             shared.pending = None;
+            drop(shared);
+            self.retry_revocations();
             return None;
         }
         Some(PhoneView {
@@ -1213,8 +1217,9 @@ impl Link {
         let id = p.phone.id.clone();
         if !allow || p.expires_at <= now_ms() {
             shared.pending = None;
+            shared.revoking.insert(id.clone());
             drop(shared);
-            return self.unpair(&id);
+            return self.revoke_session(&id);
         }
         let mut phone = p.phone.clone();
         phone.paired_at = now_ms();
@@ -1225,6 +1230,7 @@ impl Link {
             .context("invalid pairing key")?;
         let mut next = shared.saved.clone();
         let first = !std::mem::replace(&mut next.ever_paired, true);
+        next.unapproved.retain(|other| other != &id);
         next.phones.retain(|record| record.id != id);
         next.phones.push(phone);
         next.save(&self.inner.options.paths.link_file())?;
@@ -1256,9 +1262,47 @@ impl Link {
             shared.saved.pairings.push(OpenPairing { secret: crypto::base64(&secret), expires_at });
             shared.key.public_bytes()
         };
+        self.retry_revocations();
         self.save()?;
         let link = pairing_link(&self.inner.options.server, &code, &public, &secret);
         Ok(Pairing { svg: qr_svg(&link)?, link, expires_at })
+    }
+
+    /// Only revoke sessions proven to belong to our own pairing attempts. Other peers
+    /// in the server's hello may be phones paired with another computer.
+    fn retry_revocations(&self) {
+        let mut shared = self.shared();
+        if shared.pending.as_ref().is_some_and(|p| p.expires_at <= now_ms()) {
+            shared.pending = None;
+        }
+        let Shared { saved, pending, revoking, .. } = &mut *shared;
+        let mut ids = Vec::new();
+        for id in &saved.unapproved {
+            if pending.as_ref().is_some_and(|p| &p.phone.id == id) {
+                continue;
+            }
+            if revoking.insert(id.clone()) {
+                ids.push(id.clone());
+            }
+        }
+        drop(shared);
+        if ids.is_empty() {
+            return;
+        }
+        let link = self.clone();
+        std::thread::spawn(move || {
+            for id in ids {
+                if let Err(err) = link.revoke_session(&id) {
+                    link.log(&format!("cannot revoke unapproved phone: {err:#}"));
+                }
+            }
+        });
+    }
+
+    fn revoke_session(&self, id: &str) -> Result<()> {
+        let result = self.unpair(id);
+        self.shared().revoking.remove(id);
+        result
     }
 
     /// 解除一台手机：服务器上删掉它（它的登录随之失效），本机也忘掉。
@@ -1273,6 +1317,7 @@ impl Link {
         {
             let mut shared = self.shared();
             shared.saved.phones.retain(|p| !ids.contains(&p.id));
+            shared.saved.unapproved.retain(|id| !ids.contains(id));
             for id in ids {
                 shared.forget_phone(id);
             }
@@ -1340,6 +1385,7 @@ impl Link {
             shared.token = Some(token.clone());
             shared.saved.device.clear();
             shared.saved.phones.clear();
+            shared.saved.unapproved.clear();
             shared.saved.pairings.clear();
             shared.pending = None;
             shared.last_seen.clear();
@@ -1407,7 +1453,12 @@ impl Link {
             Some(duolo_core::wire::PhoneMessage::Sync { features, .. }) => features,
             _ => return None,
         };
+        if shared.saved.unapproved.contains(&device.id) || shared.saved.phones.iter().any(|p| p.id == device.id) {
+            return None;
+        }
+        // Persist the cleanup obligation with consumption of the secret, before exposing the offer.
         shared.saved.pairings.clear();
+        shared.saved.unapproved.push(device.id.clone());
         shared.saved.save(&self.inner.options.paths.link_file()).ok()?;
         shared.pending = Some(PendingPhone {
             phone: PhoneRecord {
@@ -1594,6 +1645,67 @@ mod tests {
         link.decide_pairing("expired", true).unwrap();
         assert!(link.phones().is_empty());
         assert!(link.shared().channels.is_empty());
+    }
+
+    #[test]
+    fn failed_revocation_survives_restart_and_retries_only_the_unapproved_phone() {
+        use std::io::{BufRead, BufReader, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let open = || {
+            let mut link = offline_link(dir.path());
+            Arc::get_mut(&mut link.inner).unwrap().options.server = server.clone();
+            link.shared().token = Some("test-token".into());
+            link
+        };
+        let offer = |link: &Link, expires_at| {
+            let mut shared = link.shared();
+            shared.saved.unapproved.push("pending".into());
+            shared.pending = Some(PendingPhone {
+                phone: PhoneRecord { id: "pending".into(), ..Default::default() },
+                request: "offer".into(),
+                expires_at,
+            });
+            drop(shared);
+            link.save().unwrap();
+        };
+        let link = open();
+        link.shared().saved.device = "desktop".into();
+        link.shared().saved.phones.push(PhoneRecord { id: "kept".into(), ..Default::default() });
+        offer(&link, now_ms() + PAIRING_TTL_MS);
+        link.retry_revocations();
+        assert!(link.shared().revoking.is_empty());
+        let responder = std::thread::spawn(move || {
+            for status in ["503 Unavailable", "200 OK", "200 OK"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(&socket).lines();
+                assert_eq!(lines.next().unwrap().unwrap(), "DELETE /v1/devices/pending HTTP/1.1");
+                while !lines.next().unwrap().unwrap().is_empty() {}
+                write!(socket, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        assert!(link.decide_pairing("offer", false).is_err());
+        assert!(link.pending_phone().is_none());
+        drop(link);
+        let link = open();
+        assert_eq!(link.shared().saved.unapproved, ["pending"]);
+        link.retry_revocations();
+        let check_revoked = || {
+            let until = Instant::now() + Duration::from_secs(3);
+            while !link.shared().revoking.is_empty() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let saved = Saved::load(&link.inner.options.paths.link_file());
+            assert!(saved.unapproved.is_empty());
+            assert_eq!(saved.phones[0].id, "kept");
+        };
+        check_revoked();
+        offer(&link, now_ms().saturating_sub(1));
+        assert!(link.pending_phone().is_none());
+        check_revoked();
+        responder.join().unwrap();
     }
 
     fn offline_link(dir: &std::path::Path) -> Link {

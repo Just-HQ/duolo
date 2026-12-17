@@ -105,16 +105,28 @@ fn phone_keys(phone: &StaticSecret, desktop: &[u8; 32], secret: &[u8]) -> ([u8; 
 #[test]
 #[ignore = "needs a local server in DUOLO_TEST_SERVER"]
 fn pairs_and_talks_through_a_real_server() {
-    exercise_pairing(true);
+    exercise_pairing(Decision::Approve);
 }
 
 #[test]
 #[ignore = "needs a local server in DUOLO_TEST_SERVER"]
 fn rejected_phone_cannot_reuse_the_request_or_session() {
-    exercise_pairing(false);
+    exercise_pairing(Decision::Reject);
 }
 
-fn exercise_pairing(allow: bool) {
+#[test]
+#[ignore = "needs a local server in DUOLO_TEST_SERVER"]
+fn a_replacement_code_revokes_the_previous_unapproved_session() {
+    exercise_pairing(Decision::Replace);
+}
+
+enum Decision {
+    Approve,
+    Reject,
+    Replace,
+}
+
+fn exercise_pairing(decision: Decision) {
     let server = std::env::var("DUOLO_TEST_SERVER").expect("set DUOLO_TEST_SERVER");
     let dir = tempfile::tempdir().unwrap();
     let host = Arc::new(FakeHost::default());
@@ -231,14 +243,27 @@ fn exercise_pairing(allow: bool) {
     );
     assert!(read_until(&mut socket, Duration::from_millis(400), &|all| !all.is_empty()).is_empty());
     assert!(host.commands.lock().unwrap().is_empty());
-    link.decide_pairing(&request, allow).unwrap();
+    match decision {
+        Decision::Replace => {
+            link.pair().unwrap();
+        }
+        Decision::Approve => link.decide_pairing(&request, true).unwrap(),
+        Decision::Reject => link.decide_pairing(&request, false).unwrap(),
+    }
     assert!(link.pending_phone().is_none());
-    if !allow {
+    if !matches!(decision, Decision::Approve) {
         link.decide_pairing(&request, true).unwrap();
         assert!(link.phones().is_empty());
-        let response =
-            ureq::get(format!("{server}/v1/devices")).header("Authorization", &format!("Bearer {token}")).call();
-        assert!(matches!(response, Err(ureq::Error::StatusCode(401))));
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let response =
+                ureq::get(format!("{server}/v1/devices")).header("Authorization", &format!("Bearer {token}")).call();
+            if matches!(response, Err(ureq::Error::StatusCode(401))) {
+                break;
+            }
+            assert!(matches!(decision, Decision::Replace) && response.is_ok() && Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(50));
+        }
         return;
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;

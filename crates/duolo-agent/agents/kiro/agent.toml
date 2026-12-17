@@ -34,6 +34,12 @@ ask = ["--trust-tools="]
 full = ["--trust-all-tools"]
 flags = ["-a", "--trust-tools"]
 
+# Background review: one answer without a terminal, trusting only file reads; other tools would need an approval
+# nobody can give. From `kiro-cli chat --help` (3.8.2); not yet run with an account.
+[review]
+args = ["chat", "--no-interactive", "--trust-tools=fs_read"]
+separator = "--"
+
 [chat]
 # Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
 protocol = "acp"

@@ -20,3 +20,9 @@ prompt = "paste"
 
 [permissions]
 full = ["--agent", "auto-approve"]
+
+# Background review: programmatic mode (--prompt). Without --auto-approve a tool that would ask is denied and it is
+# told so, so with its default policy it reads but doesn't edit or run commands. The copy's .vibe/ settings aren't
+# loaded (no --trust). From its documentation (programmatic mode); not yet run here.
+[review]
+prompt_flag = "--prompt="

@@ -29,6 +29,12 @@ edits = ["--auto", "low"]
 auto = ["--auto", "medium"]
 full = ["--auto", "high"]
 
+# Background review: `droid exec` without --auto runs read-only (reads files, changes nothing). From
+# `droid exec --help` (1.28.0); not yet run with an account.
+[review]
+args = ["exec", "--disable-builtin-skills"]
+separator = "--"
+
 [chat]
 # Chat mode: `--output-format acp` answers the ACP handshake in 1.28 (real_chat_commands); the ACP Registry's
 # 1.34 entry names `acp-daemon`, not yet checked here.

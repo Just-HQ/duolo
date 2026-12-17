@@ -29,6 +29,18 @@ auto = ["--permission-mode", "auto"]
 full = ["--dangerously-skip-permissions"]
 flags = ["--permission-mode"]
 
+# Background review, the way Claude Code's works (its options are the same): only the tools that read, nothing else
+# asked about, no MCP servers or hooks, nothing saved as a session. Its --settings takes a file, not JSON. From
+# `qodercli --help` (1.1.106), which accepts all of these and the settings file before asking to sign in; not yet run
+# with an account.
+[review]
+args = [
+  "-p", "--permission-mode", "dont_ask", "--tools", "Read,Grep,Glob", "--allowed-tools", "Read,Grep,Glob",
+  "--strict-mcp-config", "--no-session-persistence", "--settings", "{files}/settings.json",
+]
+separator = "--"
+files = { "settings.json" = '{"disableAllHooks": true}' }
+
 [chat]
 # Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
 protocol = "acp"

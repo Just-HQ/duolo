@@ -30,3 +30,13 @@ edits = ["--permission-mode", "accept_edits"]
 auto = ["--permission-mode", "auto"]
 full = ["--dangerously-skip-permissions"]
 flags = ["--permission-mode"]
+
+# Background review, as Qoder CLI's: only the tools that read, nothing else asked about, no MCP servers or hooks,
+# nothing saved as a session. Not yet run here.
+[review]
+args = [
+  "-p", "--permission-mode", "dont_ask", "--tools", "Read,Grep,Glob", "--allowed-tools", "Read,Grep,Glob",
+  "--strict-mcp-config", "--no-session-persistence", "--settings", "{files}/settings.json",
+]
+separator = "--"
+files = { "settings.json" = '{"disableAllHooks": true}' }

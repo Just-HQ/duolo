@@ -17,3 +17,11 @@ npm = "reasonix"
 [start]
 # `-p` and `run` run once and exit; bare `reasonix` opens its terminal UI.
 prompt = "paste"
+
+# Background review: print mode. In a folder nobody trusted (the copy) it refuses anything that needs approval and then
+# exits with 4, which would fail the review, so it runs in auto for this run only; leaving the copy as it is rests on
+# the review prompt, and it can run tests to verify what it finds. Checked with a DeepSeek key: it reviewed, verified
+# both bugs by running them and changed nothing.
+[review]
+args = ["-p", "--permission-mode", "auto"]
+separator = "--"

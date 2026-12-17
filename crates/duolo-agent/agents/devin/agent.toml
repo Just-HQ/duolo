@@ -25,3 +25,9 @@ separator = "--"
 [permissions]
 full = ["--permission-mode", "bypass", "--respect-workspace-trust", "false"]
 flags = ["--permission-mode"]
+
+# Background review: print mode, which otherwise refuses to run in a folder nobody trusted (the copy). From its
+# documentation (commands, permissions); not yet run here.
+[review]
+args = ["--respect-workspace-trust", "false", "-p"]
+separator = "--"

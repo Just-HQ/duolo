@@ -21,3 +21,10 @@ prompt = "paste"
 [permissions]
 full = ["--yolo"]
 flags = ["-y"]
+
+# Background review: `crush run` answers once and exits. It approves every tool by itself when run this way, so
+# leaving the copy as it is rests on the review prompt. Checked on 1.0.0 with a DeepSeek key: with the review prompt it
+# reviewed, verified the bugs and changed nothing.
+[review]
+args = ["run", "--quiet"]
+separator = "--"

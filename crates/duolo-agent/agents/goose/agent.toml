@@ -3,8 +3,8 @@
 # Checked against 1.62.0 (`goose session --help`, real sessions and the ACP handshake, with a DeepSeek key through
 # its OpenAI-compatible provider).
 #
-# No [review] or quick jobs: `goose run` has no read-only mode short of turning every tool off. It reviews over its
-# chat mode, asking before every tool call.
+# Reviews in the background with `goose run` ([review]); it has no read-only mode short of turning every tool off, so
+# leaving the copy as it is rests on the review prompt. No quick jobs.
 schema = 1
 id = "goose"
 name = "goose"
@@ -37,6 +37,15 @@ review_env = { GOOSE_MODE = "chat" }
 ask = { GOOSE_MODE = "approve" }
 auto = { GOOSE_MODE = "smart_approve" }
 full = { GOOSE_MODE = "auto" }
+
+# Background review: `goose run` with only its developer extension (none of the user's: --no-profile) and no session
+# saved. Its modes that ask refuse to run without a terminal, so it runs in auto and not changing the copy rests on the
+# review prompt; it can run tests to verify what it finds. Tool output is hidden (GOOSE_CLI_MIN_PRIORITY), or it would
+# share a line with the conclusion. Checked on 1.62.0: it reviewed, verified the bug by running it and changed nothing.
+[review]
+args = ["run", "--no-session", "-q", "--no-profile", "--with-builtin", "developer"]
+prompt_flag = "--text="
+env = { GOOSE_MODE = "auto", GOOSE_CLI_MIN_PRIORITY = "1" }
 
 [screen]
 # It reports its own status (OSC 7501: idle, working, blocked, done; seen in 1.62.0), so the words are a fallback.

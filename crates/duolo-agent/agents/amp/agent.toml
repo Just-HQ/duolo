@@ -19,3 +19,9 @@ prompt = "paste"
 
 [permissions]
 full = ["--dangerously-allow-all"]
+
+# Background review: execute mode (-x) answers once and exits. It doesn't ask before running tools, so leaving the copy
+# as it is rests on the review prompt. From its documentation (execute mode, settings); not yet run here.
+[review]
+prompt_flag = "--execute="
+env = { AMP_SKIP_UPDATE_CHECK = "1" }

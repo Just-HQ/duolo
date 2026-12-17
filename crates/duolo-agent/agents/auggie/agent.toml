@@ -24,6 +24,16 @@ prompt = "paste"
 resume_args = ["--continue"]
 instructions_args = ["--append-system-prompt", "{instructions}"]
 
+# Background review: print mode with only the tools that read (it is built on Pi and takes Pi's options), none of the
+# user's extensions, skills, rules or prompt templates, and no session saved. From `auggie --help` (1.2.3); not yet
+# run with an account.
+[review]
+args = [
+  "--print", "--no-session", "--no-extensions", "--no-skills", "--no-rules", "--no-prompt-templates",
+  "--tools", "read,grep,find,ls",
+]
+separator = "--"
+
 [chat]
 # Chat mode: the command the ACP Registry gives for it, which answers the ACP handshake (real_chat_commands).
 protocol = "acp"

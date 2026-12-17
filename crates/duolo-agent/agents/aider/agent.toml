@@ -26,5 +26,14 @@ resume_args = ["--restore-chat-history"]
 [permissions]
 full = ["--yes-always"]
 
+# Background review: one message and exit, in ask mode (answers questions, edits nothing). Files the review names are
+# added without asking. From its documentation (scripting, options and chat modes); not yet run here.
+[review]
+args = [
+  "--chat-mode", "ask", "--yes-always", "--no-auto-commits", "--no-gitignore", "--no-check-update",
+  "--no-show-release-notes", "--no-pretty", "--no-stream",
+]
+prompt_flag = "--message="
+
 [keys]
 interrupt = "\u0003"

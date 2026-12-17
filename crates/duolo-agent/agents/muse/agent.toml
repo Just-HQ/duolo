@@ -22,3 +22,9 @@ prompt = "paste"
 
 [permissions]
 full = ["--yolo"]
+
+# Background review: `muse exec` runs one turn and exits. Nobody can answer an approval there, so it doesn't ask; its
+# sandbox stays on, and leaving the copy as it is rests on the review prompt. From its documentation; not yet run here.
+[review]
+args = ["exec", "--disable-approval"]
+separator = "--"

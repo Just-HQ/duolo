@@ -5,7 +5,9 @@
 //! 做法参考 T3 Code：在终端里运行，结束后界面重新检查环境。
 
 use anyhow::Result;
-use duolo_agent::{Account, Registry, Start};
+use std::path::Path;
+
+use duolo_agent::{Account, Home, Registry, Start};
 use duolo_core::{process, AgentKind, AgentRole, Permission, UserError};
 use duolo_pty::{OutputSink, Rules, Session, SessionSpec, Size};
 
@@ -104,9 +106,20 @@ pub fn helpers(agents: &Registry, preferred: &AgentKind, except: &AgentKind) -> 
 }
 
 /// Starts `helper` in the terminal with `prompt` (what to install and how it failed), asking before everything it
-/// does: the user watches and answers in the same window. Runs in the home folder: what it installs is the user's.
-pub fn start_fix(agents: &Registry, helper: &AgentKind, prompt: &str, size: Size, sink: OutputSink) -> Result<Session> {
+/// does: the user watches and answers in the same window. Runs in `dir`, an empty folder of Duolo's trusted for it
+/// beforehand: started in the home folder, it would first ask the user to trust all of it.
+pub fn start_fix(
+    agents: &Registry,
+    helper: &AgentKind,
+    prompt: &str,
+    dir: &Path,
+    size: Size,
+    sink: OutputSink,
+) -> Result<Session> {
     let plugin = agents.get(helper)?;
+    std::fs::create_dir_all(dir)?;
+    // Not trusted when it can't be written down: then it asks, and still starts.
+    let _ = plugin.trust(&Home::User.with_vars(plugin.start_env()), dir, dir);
     let permission = if plugin.permissions().contains(&Permission::Ask) { Permission::Ask } else { Permission::Own };
     let launch = plugin.launch(Start {
         role: AgentRole::Writer,
@@ -124,7 +137,7 @@ pub fn start_fix(agents: &Registry, helper: &AgentKind, prompt: &str, size: Size
     let session = Session::spawn(SessionSpec {
         program: launch.program,
         args: launch.args,
-        cwd: process::home_dir(),
+        cwd: dir.to_path_buf(),
         env: launch.env,
         env_remove: agents.env_remove(),
         size,
@@ -263,5 +276,43 @@ mod tests {
             &InstallWith::default()
         )
         .is_err());
+    }
+
+    /// The helping agent starts in the folder it is given, trusted before it starts.
+    #[test]
+    fn a_helper_starts_in_a_folder_it_trusts() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("toy.json"), "{}").unwrap();
+        let plugin = dir.path().join("agents/helper");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let toml = format!(
+            "schema = 1\nid = \"helper\"\nname = \"Helper\"\ncommand = \"sh\"\n\n[start]\nargs = [\"-c\", \"pwd\"]\n\
+             env = {{ TOY_HOME = {:?} }}\n\n[trust]\nformat = \"claude\"\nfile = \".toy.json\"\nenv = \"TOY_HOME\"\n\
+             env_file = \"toy.json\"\nscope = \"worktree\"\n",
+            config.display().to_string()
+        );
+        std::fs::write(plugin.join("agent.toml"), toml).unwrap();
+        let (agents, problems) = Registry::load(&duolo_core::Config::default(), &dir.path().join("agents"));
+        assert!(problems.is_empty(), "{problems:?}");
+        let help = dir.path().join("duolo/setup-help");
+        let printed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = {
+            let printed = std::sync::Arc::clone(&printed);
+            Box::new(move |bytes: &[u8]| printed.lock().unwrap().extend_from_slice(bytes))
+        };
+        let mut session =
+            start_fix(&agents, &AgentKind("helper".into()), "install toy", &help, Size::new(10, 200), sink).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while session.poll_exit().is_none() {
+            assert!(std::time::Instant::now() < end, "still running");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let trusted = std::fs::read_to_string(config.join("toy.json")).unwrap();
+        let real = help.canonicalize().unwrap();
+        assert!(trusted.contains(&*real.to_string_lossy()), "{trusted}");
+        let printed = String::from_utf8_lossy(&printed.lock().unwrap()).to_string();
+        assert!(printed.contains("duolo/setup-help"), "runs there: {printed}");
     }
 }

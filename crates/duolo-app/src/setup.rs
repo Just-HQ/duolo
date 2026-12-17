@@ -7,7 +7,7 @@
 //! another agent on this computer may install it (`fix`), and last the user can copy what happened to their own AI
 //! (`setup_ai_prompt`).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -86,15 +86,25 @@ impl Outcome {
 struct Output {
     channel: Channel<InvokeResponseBody>,
     kept: Arc<Mutex<Vec<u8>>>,
+    /// Anything shown yet.
+    shown: Arc<AtomicBool>,
 }
 
 impl Output {
-    fn sink(&self) -> OutputSink {
+    /// Where a program started in a terminal of `size` writes. Windows' terminals (ConPTY) draw as if the screen
+    /// were empty, from its top: what is shown already is scrolled up out of the way first, or the program would
+    /// write over it.
+    fn sink(&self, size: Size) -> OutputSink {
+        if cfg!(windows) && self.shown.load(Ordering::Relaxed) {
+            let clear = format!("{}\x1b[H", "\r\n".repeat(usize::from(size.rows)));
+            let _ = self.channel.send(InvokeResponseBody::Raw(clear.into_bytes()));
+        }
         let this = self.clone();
         Box::new(move |bytes: &[u8]| this.write(bytes))
     }
 
     fn write(&self, bytes: &[u8]) {
+        self.shown.store(true, Ordering::Relaxed);
         let _ = self.channel.send(InvokeResponseBody::Raw(bytes.to_vec()));
         let mut kept = lock(&self.kept);
         kept.extend_from_slice(bytes);
@@ -177,14 +187,14 @@ pub fn setup_start(
     if let Some((_, Some(mut old))) = lock(&setup.running).replace((id, None)) {
         old.stop();
     }
-    let output = Output { channel: on_data, kept: Arc::default() };
+    let output = Output { channel: on_data, kept: Arc::default(), shown: Arc::default() };
     let run = Run { app: app.clone(), id, running: Arc::clone(&setup.running), output, size };
     let failed = Arc::clone(&setup.failed);
     std::thread::spawn(move || {
         let outcome = match (step, chat_login, helper) {
             (SetupStep::ChatLogin, Some(command), _) => {
                 let agents = run.agents();
-                start_login_command(&agents, command, run.size, run.output.sink())
+                start_login_command(&agents, command, run.size, run.output.sink(run.size))
                     .map_err(|e| e.to_string())
                     .and_then(|session| run.wait(session).ok_or_default())
             }
@@ -198,7 +208,7 @@ pub fn setup_start(
                     step,
                     account.as_ref(),
                     run.size,
-                    run.output.sink(),
+                    run.output.sink(run.size),
                     &InstallWith::default(),
                 )
                 .map_err(|e| e.to_string())
@@ -341,7 +351,7 @@ impl Run {
                 return Err(String::new());
             }
             self.output.clear();
-            let session = start_setup(&agents, kind, step, account, self.size, self.output.sink(), &with)
+            let session = start_setup(&agents, kind, step, account, self.size, self.output.sink(self.size), &with)
                 .map_err(|e| e.to_string())?;
             let outcome = self.wait(session).ok_or_default()?;
             if outcome.success {
@@ -449,7 +459,9 @@ impl Run {
     ) -> Result<Outcome, String> {
         let agents = self.agents();
         let prompt = fix_prompt(&agents, kind, failed);
-        let session = start_fix(&agents, helper, &prompt, self.size, self.output.sink()).map_err(|e| e.to_string())?;
+        let dir = self.app.state::<AppState>().engine().paths().root().join("setup-help");
+        let session = start_fix(&agents, helper, &prompt, &dir, self.size, self.output.sink(self.size))
+            .map_err(|e| e.to_string())?;
         let outcome = self.wait(session).ok_or_default()?;
         agent_path::refresh_path();
         Ok(outcome)
@@ -466,8 +478,9 @@ fn fix_prompt(agents: &Registry, kind: &AgentKind, failed: &Mutex<Option<(String
     let output = lock(failed).as_ref().filter(|(agent, _)| *agent == kind.0).map(|(_, o)| o.clone());
     let system = format!("{} {} ({})", platform_name(), std::env::consts::ARCH, std::env::consts::OS);
     let node = install::user_node().unwrap_or_else(|| "-".into());
+    // Windows has no sudo or shell profile: what to ask before is its own there.
     tf(
-        "setup.fixPrompt",
+        if cfg!(windows) { "setup.fixPromptWindows" } else { "setup.fixPrompt" },
         &[
             ("agent", &name),
             ("install", &install),

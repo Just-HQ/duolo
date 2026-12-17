@@ -264,7 +264,14 @@ export function SetupDialog({
           <p className="setup-result">
             <CircleCheck size={15} strokeWidth={1.75} className="ok" />
             {t(
-              run.step === "chatLogin" ? "setup.chatLoginDone" : account === undefined ? "setup.readyBody" : "account.addedBody",
+              run.step === "chatLogin"
+                ? "setup.chatLoginDone"
+                : account !== undefined
+                  ? "account.addedBody"
+                  : // Signed in only where it has a sign-in of its own.
+                    agent.canSignIn
+                    ? "setup.readyBody"
+                    : "setup.readyInstalledBody",
               { agent: agent.name },
             )}
           </p>

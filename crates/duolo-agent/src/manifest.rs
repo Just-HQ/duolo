@@ -142,6 +142,9 @@ pub struct Install {
     pub linux: Option<String>,
     /// 官方安装脚本把命令放在哪些目录（`~` 是家目录）。脚本不一定把它们加进 shell 的 PATH，Duolo 自己也去找。
     pub bin_dirs: Vec<String>,
+    /// The command inside desktop apps that carry it (full paths), used only when the user installed none of their
+    /// own: found there, it needs no install. `{package:<family>}` is where that Microsoft Store app is installed.
+    pub bundled: Vec<String>,
     /// 太旧时一键升级的参数（例如 `update`）：它自己的升级会照原来的安装方式（npm、Homebrew、安装脚本）来，
     /// 不会再装一份。没写时只能复制安装命令手动升级。
     pub update_args: Vec<String>,
@@ -152,11 +155,15 @@ pub struct Install {
 }
 
 impl Install {
-    /// 一键运行的安装命令：Windows 上只用专门写的（默认的一般是 `curl … | sh` 这样的 shell 写法，PowerShell 跑不了），
-    /// 除非默认的本来就不分系统（例如 `npm install -g …`）。没有时为 None，只能复制。
+    /// The install command run with one click: on Windows only one written for it (the default is usually shell,
+    /// `curl … | sh`, which PowerShell can't run, or Homebrew, which Windows doesn't have), unless the default works
+    /// everywhere (`npm install -g …`). None when there is none, and the command can only be copied.
     pub fn runnable(&self) -> Option<&str> {
         let command = self.command();
-        let posix_only = command.contains("| sh") || command.contains("| bash") || command.contains("|sh");
+        let posix_only = command.contains("| sh")
+            || command.contains("| bash")
+            || command.contains("|sh")
+            || command.starts_with("brew ");
         let shell_only_here = cfg!(windows) && self.windows.is_none() && posix_only;
         (!command.is_empty() && !shell_only_here).then_some(command)
     }

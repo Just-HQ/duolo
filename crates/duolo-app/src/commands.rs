@@ -54,8 +54,13 @@ pub async fn environment(state: State<'_, AppState>) -> Res<Vec<CheckView>> {
         (engine.config().clone(), engine.available_agents())
     };
     config.voice = voice_config(&state);
-    let checks =
-        tauri::async_runtime::spawn_blocking(move || check_environment(&config, &agents)).await.or_internal()?;
+    let checks = tauri::async_runtime::spawn_blocking(move || {
+        // Finds what was installed since (the registry's PATH on Windows; quick).
+        duolo_host::agent_path::refresh_quick();
+        check_environment(&config, &agents)
+    })
+    .await
+    .or_internal()?;
     Ok(checks.into_iter().map(Into::into).collect())
 }
 
@@ -1181,6 +1186,25 @@ fn link_error(err: anyhow::Error) -> anyhow::Error {
 #[tauri::command]
 pub fn open_url(url: String) -> Res<()> {
     Ok(crate::platform::open_url(&url)?)
+}
+
+/// Opens the desktop app that shares an agent's account (its plugin's `[account].apps`), to ask its AI for help.
+/// Off the main thread: the system may take a while to start it.
+#[tauri::command]
+pub async fn open_agent_app(app: AppHandle, agent: String) -> Res<()> {
+    blocking(app, move |state| {
+        let engine = state.engine();
+        let agents = engine.agents();
+        let plugin = agents.get(&AgentKind(agent))?;
+        // Gone since it was found (uninstalled): named by the agent, as it has no path any more.
+        let path = plugin.installed_app_path().ok_or(UserError::CannotOpenFile { path: plugin.name().to_string() })?;
+        if crate::platform::open_app(&path) {
+            Ok(())
+        } else {
+            Err(UserError::CannotOpenFile { path: path.display().to_string() }.into())
+        }
+    })
+    .await
 }
 
 // ---- 语音 ----

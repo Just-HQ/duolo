@@ -52,6 +52,7 @@ const reviewer = (id: string, name: string): AgentOption => ({
   install: "",
   tooOld: null,
   app: "",
+  appOpens: false,
   signedIn: true,
   canInstall: false,
   canUpdate: false,

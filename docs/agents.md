@@ -26,6 +26,13 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 连着远程主机时，添加、移除、ACP Registry 都可以对那台主机做（主机命令 `agent_plugins`、`add_agent`、`remove_agent`、
 `acp_registry`、`add_acp_agent`，写进主机的 `~/.duolo/agents`、下载主机那个系统的版本）。远程项目新建任务、换 Agent 时，
 列的是那台主机上的 Agent 和它在主机上的检查结果（`agent_checks`）；一键安装和登录只在本机做，主机上的只给出命令。
+
+**One-click install** reads only the plugin's `[install]` (docs/design/agent-auto-setup.md): when the command is just
+`npm install -g <packages>`, Duolo asks npm for the packages' `engines.node` before running it, and when the user's Node
+is missing or too old, says which Node it needs instead of running npm. Duolo installs no Node of its own (neither do
+Orca and T3 Code), so prefer the vendor's native installer where there is one: it needs no Node. A plugin never writes
+the Node it needs: npm says. A plugin that has a PowerShell installer writes `windows = …`; one with only `| bash` can
+only be copied on Windows.
 还可以填一条 **ACP 命令**（`[chat]`，聊天模式用）；只填 ACP 命令、不填终端命令的是"只有聊天模式"的 Agent（`[chat].only`）。
 两种都填的，Duolo 不知道它两边的会话：聊天模式里开始过的对话不切回终端（`UserError::TerminalCannotContinue`，终端会从头开始、重发需求），
 终端里开始过的也不切到聊天模式（写上 `[chat].continues_terminal = false`，在关掉终端之前就说明原因）。
@@ -76,7 +83,8 @@ added_in_settings = false  # 设置里添加的 Agent 才写 true：只有这样
 default = "curl -fsSL https://toy.dev/install.sh | sh"   # 最好用官方的安装脚本，不要求先装 Node
 windows = "irm https://toy.dev/install.ps1 | iex"        # 还可以有 macos、linux
                            # Windows 上一键运行只用 windows 这条；没写、默认的又是 `| sh` 写法时只能复制
-bin_dirs = ["~/.local/bin"]      # 安装脚本把命令放在哪里：脚本不一定改 shell 的 PATH，Duolo 自己也去找（排在 PATH 后面）
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/Toy/bin"]  # 安装脚本把命令放在哪里：脚本不一定改 shell 的 PATH，Duolo 自己也去找（排在 PATH 后面）；`{变量名}` 换成环境变量，没有这个变量的系统上跳过
+bundled = ["/Applications/Toy.app/Contents/Resources/toy", "{package:Toy.Desktop_8wekyb3d8bbwe}/app/toy.exe"]  # 桌面客户端里自带的这个命令（完整路径）：用户自己没装时才用，装了客户端就不用另装；只用来找这一个命令，不加进 PATH；`{package:包系列名}` 是微软商店应用的安装位置
 update_args = ["update"]   # 太旧时一键升级：用它自己的升级命令，照原来的安装方式（npm、Homebrew、脚本）来，不会再装一份
 update_since = "0.126.0"   # 从这个版本起才有 update_args；更旧的只能手动升级
 npm = "@openai/codex"      # 在 npm 上发布的包名：设置的"关于"里查最新版本，有新版本时能一键升级（用 update_args）

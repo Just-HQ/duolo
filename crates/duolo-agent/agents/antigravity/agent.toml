@@ -14,8 +14,15 @@ minimum_version = "1.5.16"
 [install]
 default = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 windows = "irm https://antigravity.google/cli/install.ps1 | iex"
-bin_dirs = ["~/.local/bin"]
+# On Windows its installer puts it under LOCALAPPDATA (install.ps1).
+bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/agy/bin"]
 update_args = ["update"]
+
+[account]
+# Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
+apps = [
+  { name = "Antigravity", macos = ["/Applications/Antigravity.app", "~/Applications/Antigravity.app"], windows = ["{LOCALAPPDATA}/Programs/Antigravity/Antigravity.exe"] },
+]
 
 [start]
 # 关掉它的后台自动更新：不在对话进行中把自己换掉（Orca 也这样做），太旧时用 update_args 一键升级。

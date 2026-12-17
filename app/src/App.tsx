@@ -23,7 +23,7 @@ import { disposeTask, setInputListener, setLinkHint } from "./lib/terminals";
 import { useVoice, type VoiceTarget } from "./lib/voice";
 import { useProjectAdder } from "./lib/projects";
 import { AddProjectDialog } from "./components/AddProject";
-import { agentOptions, type AgentChoice, type AgentOption } from "./lib/agents";
+import { agentOptions, noAgentInstalled, type AgentChoice, type AgentOption } from "./lib/agents";
 import { useEnvironment } from "./lib/useEnvironment";
 import { Sidebar, type SearchCommand } from "./components/Sidebar";
 import { Empty } from "./components/Empty";
@@ -87,6 +87,10 @@ export type View =
   /** The tokens the agents used (plugin `duolo.token-usage`). */
   | { kind: "tokens" };
 
+/** With no agent installed, the environment is checked again on focus at most this often at first… */
+const FOCUS_CHECK_MIN_MS = 15 * 1000;
+/** …and the gap grows to at most this, however long none has been found. */
+const FOCUS_CHECK_MAX_MS = 4 * 60 * 1000;
 /** The ready update is offered at most this often when the window is opened again and again. */
 const UPDATE_OFFER_EVERY_MS = 60 * 60 * 1000;
 
@@ -97,6 +101,23 @@ export function App() {
   const { env, status: envStatus, check: checkEnv } = useEnvironment();
   /** Checks the environment again, e.g. after the user installed Claude or Codex. Returns nothing: it is also run as an effect. */
   const refreshEnv = useCallback(() => void checkEnv(), [checkEnv]);
+  // With no agent installed yet, the user may be installing one elsewhere (a terminal, their AI's steps): check again
+  // when they come back to the window. A check starts about 20 processes: not more often than every
+  // FOCUS_CHECK_MIN_MS, twice as long after each that still found none.
+  const none = noAgentInstalled(env);
+  useEffect(() => {
+    if (!none) return;
+    let gap = FOCUS_CHECK_MIN_MS;
+    let last = Date.now();
+    const onFocus = () => {
+      if (Date.now() - last < gap) return;
+      last = Date.now();
+      gap = Math.min(gap * 2, FOCUS_CHECK_MAX_MS);
+      refreshEnv();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [none, refreshEnv]);
   /** 配置里默认的写代码和审阅 Agent。 */
   const [agentDefaults, setAgentDefaults] = useState<AgentChoice | null>(null);
   const [view, setView] = useState<View>({ kind: "empty" });
@@ -1219,6 +1240,7 @@ function chatLoginOption(id: string): AgentOption {
     install: "",
     tooOld: null,
     app: "",
+    appOpens: false,
     signedIn: null,
     canInstall: false,
     canUpdate: false,

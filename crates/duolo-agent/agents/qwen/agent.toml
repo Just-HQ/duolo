@@ -11,6 +11,8 @@ minimum_version = "0.16.0"
 
 [install]
 default = "npm install -g @qwen-code/qwen-code"
+# Where its standalone Windows installer puts it (as Orca looks).
+bin_dirs = ["{LOCALAPPDATA}/qwen-code/bin"]
 npm = "@qwen-code/qwen-code"
 
 [start]

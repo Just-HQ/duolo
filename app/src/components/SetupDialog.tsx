@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { CircleCheck, TriangleAlert } from "lucide-react";
+import { CircleCheck, Copy, ExternalLink, Sparkles, TriangleAlert } from "lucide-react";
 
 import { errorMessage, useT } from "../i18n";
-import { api, type Check, type SetupStep } from "../lib/api";
+import { api, type Check, type SetupExit, type SetupStep } from "../lib/api";
 import { agentOptions, firstSetupStep, type AgentOption } from "../lib/agents";
 import { notifySetupReady } from "../lib/setup";
 import { terminalFamily, terminalTheme } from "../lib/terminals";
 import { AgentIcon } from "./AgentIcon";
 
-type Phase = { kind: "running" } | { kind: "done" } | { kind: "failed"; why: string };
+/** A failed install also says who could still install it: an agent on this computer (`helpers`), or the user's AI. */
+type Phase = { kind: "running" } | { kind: "done" } | { kind: "failed"; why: string; helpers?: string[] };
 
 /** 登录时隔多久查一次登录了没有。 */
 const SIGN_IN_POLL_MS = 3000;
@@ -21,12 +22,25 @@ const TITLE = {
   update: "setup.updateTitle",
   login: "setup.signInTitle",
   chatLogin: "setup.signInTitle",
+  fix: "setup.fixTitle",
 } as const satisfies Record<SetupStep, string>;
 
+/** Why an install failed, by cause (see `SetupExit.cause`). */
+const CAUSE = {
+  nodeNeeded: "setup.cause.nodeNeeded",
+  nodeMissing: "setup.cause.nodeMissing",
+  nodeTooOld: "setup.cause.nodeTooOld",
+  permission: "setup.cause.permission",
+  network: "setup.cause.network",
+} as const satisfies Record<NonNullable<SetupExit["cause"]>, string>;
+
 /**
- * 一键安装、升级 Agent，登录账号：在窗口里的终端运行插件声明的命令（参考 T3 Code、Orca）。
- * 没装的先装（太旧的用它自己的升级命令），装好后查一遍，没登录的接着登录；登录会打开浏览器，
- * 要粘贴授权码时直接在终端里粘贴。失败时终端里的输出留着，看得到原因。
+ * One-click install, update and sign-in: runs the commands the plugin declares in a terminal in the window (as T3
+ * Code and Orca do). One not installed is installed first (one too old updated with its own command), then checked;
+ * one not signed in is signed in next, which opens the browser, and an authorization code is pasted into the terminal.
+ * When it fails, the terminal's output stays, showing why.
+ * An install that failed (docs/design/agent-auto-setup.md) can be handed to another agent on this computer, in this
+ * same terminal, or copied for the user's own AI.
  */
 export function SetupDialog({
   agent,
@@ -49,7 +63,7 @@ export function SetupDialog({
 }) {
   const t = useT();
   /** 第几次运行哪一步：换一步、重试都是新的一次，开一个新终端。 */
-  const [run, setRun] = useState<{ step: SetupStep; n: number }>({
+  const [run, setRun] = useState<{ step: SetupStep; n: number; helper?: string }>({
     step: step ?? (account === undefined ? firstSetupStep(agent) : "login"),
     n: 0,
   });
@@ -58,12 +72,21 @@ export function SetupDialog({
   /** 这次新添加的账号：没登录好就关掉时删掉，不留下空的账号。 */
   const added = useRef<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "running" });
+  /** The last environment check: the names of the agents that could help. */
+  const [env, setEnv] = useState<Check[] | null>(null);
+  const [copied, setCopied] = useState(false);
+  /** What "Copy for your AI" copies, fetched when the install fails: the click must write it at once (WebKit). */
+  const [aiPrompt, setAiPrompt] = useState<string | null>(null);
+  /** Helpers asked already: each is offered once, so two can't take turns. */
+  const asked = useRef(new Set<string>());
   const host = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!host.current) return;
     const { step } = run;
+    setCopied(false);
+    setAiPrompt(null);
     const term = new Terminal({
       fontFamily: terminalFamily(),
       fontSize: 12.5,
@@ -86,23 +109,37 @@ export function SetupDialog({
     resize.observe(host.current);
     let current = true;
     let finished = false;
-    const finish = (success: boolean) => {
+    const finish = (exit: Omit<SetupExit, "run">) => {
       if (!current || finished) return;
       finished = true;
-      void next(step, success);
+      void next(step, exit);
     };
     // 先订阅再开始：命令出错时可能马上就结束了。只认这次开始的那个（事件带着第几次）。
     let runId: number | null = null;
-    const exited = listen<{ run: number; success: boolean }>("setup-exit", (e) => {
-      if (e.payload.run === runId) finish(e.payload.success);
+    // It can end before `setupStart` answers (a command that can't start): kept until the run is known.
+    const early: SetupExit[] = [];
+    const exited = listen<SetupExit>("setup-exit", (e) => {
+      if (runId === null) early.push(e.payload);
+      else if (e.payload.run === runId) finish(e.payload);
     });
     void exited
       .then(() =>
-        api.setupStart(agent.id, step, target.current, term.rows, term.cols, (bytes) => term.write(bytes), chat),
+        api.setupStart(
+          agent.id,
+          step,
+          target.current,
+          term.rows,
+          term.cols,
+          (bytes) => term.write(bytes),
+          chat,
+          run.helper,
+        ),
       )
       .then((started) => {
         runId = started.run;
         if (started.account) target.current = added.current = started.account;
+        const ended = early.find((exit) => exit.run === started.run);
+        if (ended) finish(ended);
       })
       .catch((err: unknown) => current && setPhase({ kind: "failed", why: String(err) }));
     // 登录：浏览器授权完，有的 CLI 不会自己退出（Windows 上的 Codex，Orca 也是这么处理的）。查到登录了就算完成。
@@ -112,7 +149,7 @@ export function SetupDialog({
             void api.setupSignedIn(agent.id, target.current).then((ok) => {
               if (ok !== true || !current || finished) return;
               void api.setupStop().catch(() => {});
-              finish(true);
+              finish({ success: true });
             }, () => {});
           }, SIGN_IN_POLL_MS)
         : undefined;
@@ -127,8 +164,9 @@ export function SetupDialog({
     };
   }, [run]);
 
-  /** 一步结束：重新检查环境，决定下一步。 */
-  const next = async (finished: SetupStep, success: boolean) => {
+  /** A step ended: checks the environment again and picks the next step. */
+  const next = async (finished: SetupStep, exit: Omit<SetupExit, "run">) => {
+    const { success } = exit;
     // Signed in the way the chat offered: that task's chat starts again (also when it sits idle, refused a turn),
     // and no other; whether it worked shows there.
     if (finished === "chatLogin") {
@@ -142,8 +180,14 @@ export function SetupDialog({
       return;
     }
     const env = await checkEnv();
+    setEnv(env);
     const fresh = env && agentOptions(env).find((a) => a.id === agent.id);
-    if (!success) return setPhase({ kind: "failed", why: t("setup.failed") });
+    // Another agent may have installed it, whatever it ended with; one still too old (a failed update) isn't.
+    const installing = finished === "install" || finished === "update" || finished === "fix";
+    if (!success && !(finished === "fix" && fresh?.installed && !fresh.tooOld)) {
+      const why = exit.cause ? t(CAUSE[exit.cause], { agent: agent.name, need: exit.detail ?? "" }) : t("setup.failed");
+      return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
+    }
     // 登录某个账号：只看这个账号登录好了没有。
     if (account !== undefined) {
       const ok = await api.setupSignedIn(agent.id, target.current).catch(() => null);
@@ -153,14 +197,16 @@ export function SetupDialog({
       notifySetupReady(agent.id);
       return;
     }
-    if (!fresh?.installed) {
+    if (!fresh?.installed || (installing && fresh.tooOld)) {
       const why = fresh?.tooOld ? t("newTask.tooOld", fresh.tooOld) : t("setup.notFound", { agent: agent.name });
-      return setPhase({ kind: "failed", why });
+      return setPhase({ kind: "failed", why, helpers: installing ? (exit.helpers ?? []) : undefined });
     }
     // 刚装好的接着登录（查不出登录状态的也登录一次：刚装的不可能登录过）；升级完只有确实没登录的才登录。
     const needsSignIn =
       fresh.canSignIn &&
-      (finished === "install" ? fresh.signedIn !== true : finished === "update" && fresh.signedIn === false);
+      (finished === "install" || finished === "fix"
+        ? fresh.signedIn !== true
+        : finished === "update" && fresh.signedIn === false);
     if (needsSignIn) return setRun((r) => ({ step: "login", n: r.n + 1 }));
     if (finished === "login" && fresh.signedIn === false) return setPhase({ kind: "failed", why: t("setup.failed") });
     setPhase({ kind: "done" });
@@ -171,9 +217,40 @@ export function SetupDialog({
     if (phase.kind === "done") done.current?.focus();
   }, [phase.kind]);
 
+  const offersHelp = phase.kind === "failed" && phase.helpers !== undefined;
+  useEffect(() => {
+    if (!offersHelp) return;
+    let current = true;
+    void api.setupAiPrompt(agent.id).then((text) => current && setAiPrompt(text), () => {});
+    return () => {
+      current = false;
+    };
+  }, [offersHelp, run]);
+
   const onClose = () => {
     if (added.current) void api.removeAccount(agent.id, added.current).catch(() => {});
     close();
+  };
+
+  const nameOf = (id: string | undefined) => agentOptions(env).find((a) => a.id === id)?.name ?? id ?? "";
+  // Another agent installs it, in this terminal: the first that hasn't tried yet.
+  const helper = phase.kind === "failed" ? phase.helpers?.find((id) => !asked.current.has(id)) : undefined;
+  const askHelper = (id: string) => {
+    asked.current.add(id);
+    setPhase({ kind: "running" });
+    setRun((r) => ({ step: "fix", helper: id, n: r.n + 1 }));
+  };
+  // What went wrong with a way of getting help shows where why it failed did.
+  const helpFailed = (err: unknown) =>
+    setPhase({ kind: "failed", why: errorMessage(t, err), helpers: phase.kind === "failed" ? phase.helpers : [] });
+  const copyForAi = async () => {
+    if (aiPrompt === null) return;
+    try {
+      await navigator.clipboard.writeText(aiPrompt);
+      setCopied(true);
+    } catch (err) {
+      helpFailed(err);
+    }
   };
 
   const adding = account === "new";
@@ -181,7 +258,7 @@ export function SetupDialog({
     // Duolo only knows the agent's own sign-in ended, not that it worked: keep the step's title.
     phase.kind === "done" && run.step !== "chatLogin"
       ? t(adding ? "account.added" : "setup.ready", { agent: agent.name })
-      : t(adding ? "account.addTitle" : TITLE[run.step], { agent: agent.name });
+      : t(adding ? "account.addTitle" : TITLE[run.step], { agent: agent.name, helper: nameOf(run.helper) });
   const hint = adding
     ? t("account.addHint", { agent: agent.name })
     : {
@@ -189,6 +266,7 @@ export function SetupDialog({
         update: t("setup.updateHint", { agent: agent.name }),
         login: t("setup.signInHint", { agent: agent.name }),
         chatLogin: t("setup.chatLoginHint", { agent: agent.name }),
+        fix: t("setup.fixHint", { helper: nameOf(run.helper) }),
       }[run.step];
 
   return (
@@ -204,7 +282,14 @@ export function SetupDialog({
           <p className="setup-result">
             <CircleCheck size={15} strokeWidth={1.75} className="ok" />
             {t(
-              run.step === "chatLogin" ? "setup.chatLoginDone" : account === undefined ? "setup.readyBody" : "account.addedBody",
+              run.step === "chatLogin"
+                ? "setup.chatLoginDone"
+                : account !== undefined
+                  ? "account.addedBody"
+                  : // Signed in only where it has a sign-in of its own.
+                    agent.canSignIn
+                    ? "setup.readyBody"
+                    : "setup.readyInstalledBody",
               { agent: agent.name },
             )}
           </p>
@@ -214,6 +299,30 @@ export function SetupDialog({
             <TriangleAlert size={15} strokeWidth={1.75} className="warn" />
             {phase.why}
           </p>
+        )}
+        {phase.kind === "failed" && phase.helpers && (
+          <div className="setup-help">
+            <span className="setup-help-title">{t("setup.helpTitle")}</span>
+            {helper && (
+              <button className="btn small" onClick={() => askHelper(helper)}>
+                <Sparkles size={13} strokeWidth={1.75} />
+                {t("setup.askHelper", { helper: nameOf(helper), agent: agent.name })}
+              </button>
+            )}
+            <button className="btn small" disabled={aiPrompt === null} onClick={() => void copyForAi()}>
+              <Copy size={13} strokeWidth={1.75} />
+              {t(copied ? "setup.aiPromptCopied" : "setup.copyForAi")}
+            </button>
+            {agent.app && agent.appOpens && (
+              <button className="btn small" onClick={() => void api.openAgentApp(agent.id).catch(helpFailed)}>
+                <ExternalLink size={13} strokeWidth={1.75} />
+                {t("setup.openApp", { app: agent.app })}
+              </button>
+            )}
+            {copied && (
+              <span className="setup-help-note">{t(agent.app ? "setup.pasteIntoApp" : "setup.pasteIntoAi", { app: agent.app })}</span>
+            )}
+          </div>
         )}
         <div className="dialog-actions">
           {phase.kind === "running" && (

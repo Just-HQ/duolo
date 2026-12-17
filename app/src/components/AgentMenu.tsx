@@ -3,13 +3,17 @@ import { Check, ChevronRight, Copy, Download, LogIn } from "lucide-react";
 
 import { useT } from "../i18n";
 import { canSetUp, type AgentOption } from "../lib/agents";
+import { composing } from "../lib/platform";
 import { requestSetup } from "../lib/setup";
 import { AgentIcon } from "./AgentIcon";
 
 /** Fewer agents than this not installed are listed right away; more are folded behind one row. */
 const FOLD_MISSING = 4;
 
-/** Lists every agent: those not installed can't be picked and show how to install them (folded when many). */
+/**
+ * Lists every agent: those not installed can't be picked and show how to install them (folded when many). Those whose
+ * desktop app is installed come first among them and stay in view: the user has that account already.
+ */
 export function AgentList({
   title,
   agents,
@@ -23,11 +27,14 @@ export function AgentList({
 }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  // Folded behind one row: those not installed, except the one picked (it stays in view).
-  const folded = agents.filter((a) => !a.installed && a.id !== selected).length;
+  // Folded behind one row: those not installed, except the one picked and those whose app is installed.
+  const kept = (a: AgentOption) => a.installed || a.id === selected || !!a.app;
+  const folded = agents.filter((a) => !kept(a)).length;
   // With none installed, every one is shown: picking one to install is the only thing to do here.
   const showMissing = expanded || folded < FOLD_MISSING || agents.every((a) => !a.installed);
-  const shown = showMissing ? agents : agents.filter((a) => a.installed || a.id === selected);
+  const rank = (a: AgentOption) => (a.installed ? 0 : a.app ? 1 : 2);
+  const ordered = [...agents].sort((a, b) => rank(a) - rank(b));
+  const shown = showMissing ? ordered : ordered.filter(kept);
   return (
     <>
       <div className="menu-title">{title}</div>
@@ -46,7 +53,13 @@ export function AgentList({
             <div key={a.id} className="menu-item is-disabled" title={t("newTask.notInstalled")}>
               <AgentIcon kind={a.id} size={14} />
               <span>{a.name}</span>
-              <span className="meta">{a.tooOld ? t("newTask.tooOld", a.tooOld) : t("newTask.notInstalled")}</span>
+              <span className="meta">
+                {a.tooOld
+                  ? t("newTask.tooOld", a.tooOld)
+                  : a.app
+                    ? t("newTask.appInstalled", { app: a.app })
+                    : t("newTask.notInstalled")}
+              </span>
               <span className="grow" />
               {a.install && <CopyCommand command={a.install} />}
               {canSetUp(a) && <SetupButton agent={a} />}
@@ -130,7 +143,8 @@ export function Popover({
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
-          onClose();
+          // An input method's Esc only drops its composition, and goes no further either.
+          if (!composing(e.nativeEvent)) onClose();
         }
       }}
     >

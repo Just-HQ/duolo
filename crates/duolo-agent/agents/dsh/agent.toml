@@ -1,7 +1,8 @@
 # DeepSeek Harness, in the terminal through dsh-TUI (`dsh-tui`, which boots `dsh --profile dsh-tui`).
 # Fields are described in docs/agents.md; how it keeps working across upgrades in docs/agent-compat.md.
 # Checked against dsh 0.2.2-rc.5 and dsh-tui 0.20.2 (`dsh --help`, `dsh-tui --help`, a real launch and the ACP
-# handshake); Orca's integration was the reference. Both need Node 24.9 or newer.
+# handshake); Orca's integration was the reference. The Node they need is read from npm before installing
+# (`engines.node`: dsh 0.3 wants ^24.22.3 || >=26.13.1): when the user's is older, Duolo says which Node to install.
 #
 # No background review or quick jobs yet: `dsh-tui run` validates only some dsh releases (it refused 0.2.2-rc.5)
 # and `dsh --profile headless` has no tool allowlist to keep a reviewer read-only. A reviewer in the terminal runs

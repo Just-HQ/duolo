@@ -30,6 +30,7 @@ import { AccountPicker } from "./AccountPicker";
 import { RunKindIcon } from "./StatusIcon";
 import { projectOn, taskOn } from "../lib/hosts";
 import { duration } from "../lib/usage";
+import { composing } from "../lib/platform";
 
 const ICON = { size: 14, strokeWidth: 1.75 };
 
@@ -128,7 +129,7 @@ export function AutomationsPage({
     if (!editing && open == null) return;
     const onKey = (e: KeyboardEvent) => {
       // A dialog or menu above the page takes Esc; while composing with an input method, Esc only ends the composition.
-      if (e.key !== "Escape" || e.isComposing || document.querySelector(".context-menu, .dialog")) return;
+      if (e.key !== "Escape" || composing(e) || document.querySelector(".context-menu, .dialog")) return;
       e.preventDefault();
       if (editing) setEditing(null);
       else setOpen(null);
@@ -764,7 +765,7 @@ function Editor({
           placeholder={t("automation.promptPlaceholder")}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) void save();
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composing(e.nativeEvent)) void save();
           }}
         />
       </label>

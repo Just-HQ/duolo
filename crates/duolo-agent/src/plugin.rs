@@ -180,9 +180,25 @@ impl Plugin {
         self.manifest.install.npm.as_deref()
     }
 
-    /// 官方安装脚本放命令的目录。
+    /// The folders official install scripts put the command in; one naming a variable this system lacks is left out.
     pub fn bin_dirs(&self) -> Vec<std::path::PathBuf> {
-        self.manifest.install.bin_dirs.iter().map(|d| expand(d)).collect()
+        self.manifest.install.bin_dirs.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
+    }
+
+    /// Its command is the one a desktop app carries (found nowhere else): updating it there isn't the user's to do,
+    /// and installing the CLI of their own puts a newer one ahead of it (as Orca does).
+    pub fn runs_from_app(&self) -> bool {
+        self.has_app_commands() && process::found_in_app(self.command())
+    }
+
+    /// Desktop apps may carry the command, see `[install].bundled`.
+    pub fn has_app_commands(&self) -> bool {
+        !self.manifest.install.bundled.is_empty()
+    }
+
+    /// Where desktop apps carry the command, see `[install].bundled`; those this system can't have are left out.
+    pub fn app_commands(&self) -> Vec<std::path::PathBuf> {
+        self.manifest.install.bundled.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
     }
 
     /// 太旧时一键升级的命令：`version` 是装的版本，比 `update_since` 还旧（或读不出来）时为 None。
@@ -334,6 +350,14 @@ impl Plugin {
         apps.iter().find(|app| app.paths().iter().any(|p| expand(p).exists())).map(|app| app.name.as_str())
     }
 
+    /// Where that desktop app can be started from: a `.app` on macOS, a program elsewhere. None when only its folder
+    /// says it is installed (a Windows Store app's `Packages` folder), which opening would only show.
+    pub fn installed_app_path(&self) -> Option<std::path::PathBuf> {
+        let apps = &self.manifest.account.as_ref()?.apps;
+        let opens = |p: &std::path::Path| if cfg!(target_os = "macos") { p.exists() } else { p.is_file() };
+        apps.iter().flat_map(|app| app.paths().iter().map(|p| expand(p))).find(|p| opens(p))
+    }
+
     /// 单色的 SVG 图标。
     pub fn icon(&self) -> Option<&str> {
         self.icon.as_deref()
@@ -404,6 +428,11 @@ impl Plugin {
     /// 本机找得到它的命令（不保证能运行）。
     pub fn is_installed(&self) -> bool {
         process::find(self.command()).is_some()
+    }
+
+    /// Its first message goes in as it starts (an argument or an option), not pasted once its screen is ready.
+    pub fn takes_first_message(&self) -> bool {
+        self.manifest.start.prompt != PromptVia::Paste && !process::runs_through_cmd(self.command())
     }
 
     /// 在终端里启动它的命令。
@@ -799,6 +828,8 @@ fn window_of(windows: &std::collections::BTreeMap<String, u64>, model: &str) -> 
         .map(|(_, w)| *w)
 }
 
+/// A declared path: `~` is the home folder, `{VAR}` an environment variable, `{package:<family>}` where that
+/// Microsoft Store app is installed. Empty when one of them isn't there.
 fn expand(path: &str) -> std::path::PathBuf {
     let mut out = String::new();
     let mut rest = path;
@@ -810,7 +841,12 @@ fn expand(path: &str) -> std::path::PathBuf {
     while let Some(start) = rest.find('{') {
         let Some(len) = rest[start..].find('}') else { break };
         out.push_str(&rest[..start]);
-        match process::var_os(&rest[start + 1..start + len]).and_then(|value| value.into_string().ok()) {
+        let name = &rest[start + 1..start + len];
+        let value = match name.strip_prefix("package:") {
+            Some(family) => process::store_package_root(family).map(|dir| dir.display().to_string()),
+            None => process::var_os(name).and_then(|value| value.into_string().ok()),
+        };
+        match value {
             Some(value) => out.push_str(&value),
             None => return std::path::PathBuf::new(),
         }
@@ -1370,7 +1406,7 @@ disable = ["--disable", "{feature}"]
     #[test]
     fn update_follows_its_own_updater() {
         let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n[install]\ndefault = \"curl -fsSL https://x.dev/i.sh | sh\"\n\
-                    bin_dirs = [\"~/.x/bin\"]\nupdate_args = [\"update\"]\nupdate_since = \"1.2.0\"\n";
+                    bin_dirs = [\"~/.x/bin\", \"{DUOLO_NO_SUCH_VAR}/x/bin\"]\nupdate_args = [\"update\"]\nupdate_since = \"1.2.0\"\n";
         let p = Plugin::new(Manifest::parse(text).unwrap(), None);
         assert_eq!(p.update_command(Some("1.3.0")).unwrap(), ["x", "update"]);
         assert!(p.update_command(Some("1.1.9")).is_none(), "更旧的还没有这个命令");
@@ -1382,6 +1418,8 @@ disable = ["--disable", "{feature}"]
         let changed = p.with(&AgentOverride { install: Some("npm i -g x".into()), ..Default::default() });
         assert_eq!(changed.install_runnable(), Some("npm i -g x"));
         assert_eq!(changed.update_command(Some("1.3.0")).unwrap(), ["x", "update"]);
+        let brew = changed.with(&AgentOverride { install: Some("brew install x".into()), ..Default::default() });
+        assert_eq!(brew.install_runnable().is_some(), !cfg!(windows), "no Homebrew on Windows");
     }
 
     /// An argument only newer versions take is left out for an older one, which would refuse to run with it; kept

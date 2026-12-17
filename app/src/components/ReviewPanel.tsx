@@ -36,7 +36,7 @@ export function ReviewPanel({
   const self = !!review?.selfReview;
   const offerSelf = task.canSelfReview && (!review || (self && !review.ok) || review.staleBase != null);
   const reviewer = running ? task.reviewer : review?.reviewer ?? task.reviewer;
-  const reviewers = reviewersFirst(agents, task.reviewer.kind);
+  const reviewers = reviewersFirst(agents.filter((a) => a.reviews), task.reviewer.kind);
   const others = reviewers.filter((a) => a.id !== writer?.kind && (!self || a.id !== review?.reviewer?.kind));
   const independent = self || (!review && (task.canSelfReview || others.some((a) => a.installed)));
   const choices = independent ? others : reviewers;

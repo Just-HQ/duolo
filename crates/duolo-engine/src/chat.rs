@@ -219,7 +219,6 @@ impl Engine {
             prompt: prompt.clone(),
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
             permission: prefs.permission,
-            read_only: false,
             changes: Some(self.changes()),
             authenticate: self.authenticate.remove(&key),
         };
@@ -580,42 +579,6 @@ mod tests {
         events
             .iter()
             .any(|e| matches!(&e.kind, EventKind::Message { speaker: s, text: t, .. } if *s == speaker && t == text))
-    }
-
-    /// An agent with a chat mode but no review command reviews over the chat, nobody answering what it asks.
-    #[test]
-    fn an_agent_without_a_review_command_reviews_over_its_chat() {
-        let (_dir, mut engine, project) = engine("permission.txt");
-        let task = engine.create_task(&project, "Export orders").unwrap();
-        engine.set_reviewer(task, AgentKind("fake".into())).unwrap();
-        engine.start_review(task).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while engine.poll_reviews().is_empty() {
-            assert!(Instant::now() < deadline, "the review did not finish");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let review = engine.state().task(task).unwrap().review.clone().unwrap();
-        assert!(review.ok, "{}", review.output);
-        assert_eq!(review.reviewer, Some(AgentKind("fake".into())));
-        assert_eq!(review.output, "You chose reject.", "running a command is refused");
-    }
-
-    /// One that does without asking what a review may not (here, running a command) is stopped, and the review says so
-    /// instead of taking its word.
-    #[test]
-    fn a_chat_reviewer_that_runs_a_command_without_asking_is_stopped() {
-        let (_dir, mut engine, project) = engine("overstep.txt");
-        let task = engine.create_task(&project, "Export orders").unwrap();
-        engine.set_reviewer(task, AgentKind("fake".into())).unwrap();
-        engine.start_review(task).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while engine.poll_reviews().is_empty() {
-            assert!(Instant::now() < deadline, "the review did not finish");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let review = engine.state().task(task).unwrap().review.clone().unwrap();
-        assert!(!review.ok, "{}", review.output);
-        assert!(review.output.contains("git push"), "{}", review.output);
     }
 
     /// Really reviews a small bug with an installed agent, and prints the conclusion. Uses its quota:

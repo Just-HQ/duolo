@@ -208,8 +208,6 @@ impl ReviewJob {
             account: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
-            // What git runs by itself in the task's repository, before a reviewer that may write gets to it.
-            let runs = reviewer.may_write().then(|| duolo_git::runs_on_its_own(&worktree)).flatten();
             let mut started = None;
             let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
                 Ok((snapshot, known)) => {
@@ -225,24 +223,18 @@ impl ReviewJob {
                             review.cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
                             run(review, *stream, &progress, &copy, &running, &cancelled)
                         }
-                        Reviewer::Interactive(agent) => {
-                            run_interactive(agent, &prompt, &progress, &copy, &running, &cancelled)
-                        }
+                        Reviewer::Interactive(agent) => run_interactive(agent, &prompt, &copy, &running, &cancelled),
                     }
                     .map(|out| own_paths(out, &copy, &worktree))
                 }
                 Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
             };
             if let Some(started) = started.filter(|_| reviewer.may_write()) {
-                let mut found = Vec::new();
                 let changed = changed_in_copy(&copy, started);
                 if !changed.is_empty() {
-                    found.push(tf("review.changedCopy", &[("files", &changed.join(", "))]));
+                    let found = tf("review.changedCopy", &[("files", &changed.join(", "))]);
+                    *overstepped.lock().unwrap_or_else(|p| p.into_inner()) = vec![found];
                 }
-                if runs.is_some() && duolo_git::runs_on_its_own(&worktree) != runs {
-                    found.push(tf("review.changedRepo", &[("path", &worktree.display().to_string())]));
-                }
-                *overstepped.lock().unwrap_or_else(|p| p.into_inner()) = found;
             }
             // 删不掉的下次启动时再删（remove_leftovers）。
             let _ = duolo_git::remove_snapshot(&copy);
@@ -371,30 +363,14 @@ fn changed_in_copy(copy: &Path, since: std::time::SystemTime) -> Vec<String> {
     changed
 }
 
-/// The copy as the reviewer may name it, to leave out of what it did (some agents resolve links, see own_paths).
-/// On Windows it may go on with `/` as well as `\`.
-fn copy_prefixes(copy: &Path) -> Vec<String> {
-    let mut prefixes: Vec<String> = copy
-        .canonicalize()
-        .ok()
-        .into_iter()
-        .chain([copy.to_path_buf()])
-        .flat_map(|p| [std::path::MAIN_SEPARATOR, '/'].map(|sep| format!("{}{sep}", p.display())))
-        .collect();
-    prefixes.dedup();
-    prefixes
-}
-
 /// [`run`] for an agent without a review command.
 fn run_interactive(
     agent: &Interactive,
     prompt: &str,
-    progress: &Progress,
     copy: &Path,
     running: &Mutex<Option<Running>>,
     cancelled: &AtomicBool,
 ) -> Result<String, Failed> {
-    let prefixes = copy_prefixes(copy);
     let lock = || running.lock().unwrap_or_else(|p| p.into_inner());
     if cancelled.load(Ordering::SeqCst) {
         return Err(Failed::said(t("review.didNotFinish")));
@@ -417,16 +393,7 @@ fn run_interactive(
         let Some(Running::Interactive(live)) = slot.as_mut() else {
             return Err(Failed::said(t("review.didNotFinish")));
         };
-        let step = live.step(&mut |entry| match entry {
-            duolo_chat::Entry::Agent(text) => {
-                said(progress, &text, &prefixes);
-            }
-            duolo_chat::Entry::Tool { tool, target } => {
-                note(progress, &relative(&format!("{tool} {target}"), &prefixes))
-            }
-            duolo_chat::Entry::User(_) => {}
-        });
-        let outcome = match step {
+        let outcome = match live.step() {
             Step::Working if started.elapsed() > TIMEOUT => Err(Failed::said(t("review.didNotFinish"))),
             Step::Working => {
                 drop(slot);
@@ -435,23 +402,12 @@ fn run_interactive(
             }
             Step::Done(answer) if answer.is_empty() => Err(Failed::said(t("review.noOutput"))),
             Step::Done(answer) => Ok(answer),
-            Step::Failed { said, error } => Err(Failed { text: failure_text(&said), error }),
+            Step::Failed(said) => Err(Failed::said(failure_text(&said))),
         };
         let done = slot.take();
         drop(slot);
         stop(done);
         return outcome;
-    }
-}
-
-/// Notes a message of the reviewer's: the findings in it, else its first line.
-fn said(progress: &Progress, text: &str, prefixes: &[String]) {
-    let mut logged = false;
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        if !preview(progress, line, prefixes) && !logged {
-            note(progress, &relative(line, prefixes));
-            logged = true;
-        }
     }
 }
 
@@ -464,7 +420,16 @@ fn run(
     running: &Mutex<Option<Running>>,
     cancelled: &AtomicBool,
 ) -> Result<String, Failed> {
-    let prefixes = copy_prefixes(copy);
+    // The copy as the reviewer may name it, to leave out of what it did (some agents resolve links, see own_paths).
+    // On Windows it may go on with `/` as well as `\`.
+    let mut prefixes: Vec<String> = copy
+        .canonicalize()
+        .ok()
+        .into_iter()
+        .chain([copy.to_path_buf()])
+        .flat_map(|p| [std::path::MAIN_SEPARATOR, '/'].map(|sep| format!("{}{sep}", p.display())))
+        .collect();
+    prefixes.dedup();
     let mut slot = running.lock().unwrap_or_else(|p| p.into_inner());
     if cancelled.load(Ordering::SeqCst) {
         return Err(Failed::said(t("review.didNotFinish")));
@@ -589,7 +554,13 @@ fn read_output(stdout: impl Read, stream: Option<Stream>, progress: &Progress, p
                 match entry {
                     Entry::Agent(text) => {
                         partial.clear();
-                        said(progress, &text, prefixes);
+                        let mut logged = false;
+                        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                            if !preview(progress, line, prefixes) && !logged {
+                                note(progress, &relative(line, prefixes));
+                                logged = true;
+                            }
+                        }
                         last_message = (!read.progress_only).then_some(text);
                     }
                     Entry::Tool { tool, target } => note(progress, &relative(&format!("{tool} {target}"), prefixes)),

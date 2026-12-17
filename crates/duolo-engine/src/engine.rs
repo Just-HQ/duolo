@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use duolo_agent::{Account, Plugin, Registry, Start};
-use duolo_chat::{Chat, Protocol};
+use duolo_chat::Chat;
 use duolo_core::config::{
     CHANGES_IN_FILE, CHANGES_IN_GIT, DEFAULT_REVIEW_PROMPT, REVIEW_AFTER_SELF, REVIEW_FOCUS, REVIEW_FOLLOW_UP,
     REVIEW_PROGRESS, REVIEW_SETTLED,
@@ -23,7 +23,7 @@ use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
 use crate::diffs::{Diffs, Need};
 use crate::live::LiveState;
 use crate::review::{ReviewJob, Reviewer};
-use crate::reviewer::{How, Interactive};
+use crate::reviewer::Interactive;
 use crate::status::{AgentStatus, Summary};
 
 /// 关闭任务时 worktree 改成的名字：`.closing-<Unix 秒>-<任务编号>`。
@@ -536,11 +536,10 @@ impl Engine {
     fn preferred_agent(&self, preferred: &AgentKind, reviewing: bool) -> AgentKind {
         if self.agents.get(preferred).is_ok_and(|p| p.package().is_some_and(|id| !self.package_enabled(id))) {
             let available = self.available_agents();
-            let mut choices: Vec<_> = available.iter().collect();
-            if reviewing && self.config.review_command.is_empty() {
-                // Any agent can review; one with a read-only command of its own is the better stand-in.
-                choices.sort_by_key(|p| p.review().is_none());
-            }
+            let choices: Vec<_> = available
+                .iter()
+                .filter(|p| !reviewing || !self.config.review_command.is_empty() || p.reviews())
+                .collect();
             if let Some(plugin) = choices.iter().find(|p| p.is_installed()).or_else(|| choices.first()) {
                 return plugin.kind();
             }
@@ -1272,35 +1271,33 @@ impl Engine {
         Ok(key)
     }
 
-    /// `kind` can review in the background. Any agent can: with its read-only review command, or without one as
-    /// [`crate::reviewer`] says.
+    /// `kind` can review in the background: with its review command, in a terminal ([`crate::reviewer`]), or with the
+    /// custom one from config.toml.
     pub fn reviews_in_background(&self, kind: &AgentKind) -> bool {
-        self.agents.get(kind).is_ok()
+        !self.config.review_command.is_empty() || self.agents.get(kind).is_ok_and(Plugin::reviews)
     }
 
     /// How `kind` reviews without a read-only review command, as `account`.
     fn interactive_reviewer(&self, task: &Task, kind: &AgentKind, account: &Account) -> Result<Interactive> {
         let plugin = self.agents.get(kind)?.clone();
+        if !plugin.reviews() {
+            return Err(UserError::ReviewNotConfigured.into());
+        }
         let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
         let env: Vec<_> = settings.env_for(&kind.0).into_iter().chain(plugin.account_vars(account)).collect();
         let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(env.iter().cloned()));
-        let how = match plugin.chat().filter(|c| Protocol::from_name(&c.protocol) == Some(Protocol::Acp)) {
-            Some(launch) => How::Chat(launch),
-            None => {
-                // Edits without asking, to write its conclusion; asks to run commands, which ends the review. Only an
-                // agent without that mode gets the permission it has for writing.
-                let permission = if plugin.permissions().contains(&Permission::Edits) {
-                    Permission::Edits
-                } else {
-                    settings.permission_for(&kind.0)
-                };
-                How::Terminal { permission, args: settings.args_for(&kind.0) }
-            }
+        // Edits without asking, to write its conclusion; asks to run commands, which ends the review. Only an agent
+        // without that mode gets the permission it has for writing.
+        let permission = if plugin.permissions().contains(&Permission::Edits) {
+            Permission::Edits
+        } else {
+            settings.permission_for(&kind.0)
         };
+        let args = settings.args_for(&kind.0);
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let repo = task.repo.clone().or(project).unwrap_or_else(|| task.worktree.clone());
         let home = plugin.home_for(&home, account);
-        Ok(Interactive { plugin, how, env, env_remove: self.agents.env_remove(), home, repo })
+        Ok(Interactive { plugin, permission, args, env, env_remove: self.agents.env_remove(), home, repo })
     }
 
     // ---- 后台审阅 ----

@@ -4,12 +4,14 @@
 // 默认值：上次的选择 → config.toml 的默认 → 任意一个装了的；审阅优先选和写代码不同的 Agent。
 
 import type { Check, SetupStep } from "./api";
-import { agentEnabled } from "./plugins";
+import { agentEnabled, pluginOf } from "./plugins";
 
 export interface AgentOption {
   id: string;
   name: string;
   installed: boolean;
+  /** 能不能用来审阅。 */
+  reviews: boolean;
   /** 安装命令，没装时显示给用户。 */
   install: string;
   /** 装了但太旧时：装的版本和最低要求。 */
@@ -41,6 +43,7 @@ export function agentOptions(env: Check[] | null): AgentOption[] {
       id: c.agent,
       name: c.name,
       installed: c.ok,
+      reviews: pluginOf(c.agent)?.reviews ?? true,
       install: c.install,
       tooOld: c.minimum ? { version: c.version, minimum: c.minimum } : null,
       app: c.app,

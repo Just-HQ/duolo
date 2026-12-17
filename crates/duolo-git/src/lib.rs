@@ -713,29 +713,6 @@ pub fn remove_snapshot(dest: &Path) -> Result<()> {
     }
 }
 
-/// What git runs on its own in `worktree`'s repository: the hooks (where they are, and each one's name, size and
-/// modification time) and the settings that name commands. Two calls compare equal unless one of them changed,
-/// e.g. by a reviewer that may write (see `duolo_engine`'s `reviewer`). None when git can't say where the hooks are.
-pub fn runs_on_its_own(worktree: &Path) -> Option<String> {
-    let hooks = worktree.join(git(worktree, &["rev-parse", "--git-path", "hooks"]).ok()?);
-    let mut found = vec![hooks.display().to_string()];
-    if let Ok(entries) = std::fs::read_dir(&hooks) {
-        let mut entries: Vec<String> = entries
-            .flatten()
-            .filter_map(|e| {
-                let meta = e.metadata().ok()?;
-                Some(format!("{:?} {} {:?}", e.file_name(), meta.len(), meta.modified().ok()))
-            })
-            .collect();
-        entries.sort();
-        found.extend(entries);
-    }
-    // None set is git's exit code 1: nothing to add.
-    let commands = r"^(core\.(hookspath|fsmonitor|sshcommand|pager|editor|askpass)|credential\..*|filter\..*|diff\..*\.(command|textconv)|merge\..*\.driver|alias\..*)$";
-    found.push(git(worktree, &["config", "--get-regexp", commands]).unwrap_or_default());
-    Some(found.join("\n"))
-}
-
 /// 给审阅者看的改动：`from` 之后的提交、改了哪些文件、完整的 diff（到 `to`），写成一份 Markdown。
 /// 审阅者不用自己运行 git（有的审阅者手里没有运行命令的工具）。
 pub fn changes_report(worktree: &Path, from: &str, to: &str) -> Result<String> {
@@ -1611,21 +1588,6 @@ mod tests {
         let wt = dir.path().join("wt");
         add_worktree(&repo, &wt, "feat", "HEAD").unwrap();
         (dir, repo, wt)
-    }
-
-    /// A hook added in the main repository, or a setting that runs a command, shows from its worktree too.
-    #[test]
-    fn what_git_runs_on_its_own_changes_with_hooks_and_settings() {
-        let (_dir, repo, wt) = repo_with_worktree();
-        let before = runs_on_its_own(&wt).unwrap();
-        assert_eq!(runs_on_its_own(&wt).unwrap(), before);
-        let hooks = repo.join(".git/hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        std::fs::write(hooks.join("pre-commit"), "#!/bin/sh\n").unwrap();
-        let hooked = runs_on_its_own(&wt).unwrap();
-        assert_ne!(hooked, before);
-        git(&repo, &["config", "core.fsmonitor", "evil"]).unwrap();
-        assert_ne!(runs_on_its_own(&wt).unwrap(), hooked);
     }
 
     /// 基准分支合并后被删掉了：改用默认分支算改动，不报错。

@@ -740,6 +740,8 @@ pub struct PluginView {
     pub icon: Option<String>,
     /// 图标的颜色，没有时跟随文字颜色。
     pub color: Option<String>,
+    /// 能不能用来审阅。
+    pub reviews: bool,
     /// 能不能在聊天模式下运行。
     pub chat: bool,
     /// It reviews with read-only tools; otherwise it is told not to change anything and checked afterwards.
@@ -764,6 +766,7 @@ impl From<&Plugin> for PluginView {
             name: plugin.name().into(),
             icon: plugin.icon().map(Into::into),
             color: plugin.icon_color().map(Into::into),
+            reviews: plugin.reviews(),
             chat: plugin.chat().is_some(),
             reviews_read_only: plugin.reviews_read_only(),
             accounts: plugin.account_env().is_some(),

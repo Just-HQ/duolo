@@ -621,6 +621,12 @@ impl Plugin {
         self.review_command.is_none() && self.manifest.review.as_ref().is_some_and(|s| s.may_write)
     }
 
+    /// It can review: with its review command, or in a terminal (`duolo_engine`'s `reviewer`), which a chat-only one
+    /// doesn't have.
+    pub fn reviews(&self) -> bool {
+        self.review().is_some() || !self.chat_only()
+    }
+
     /// It reviews with a read-only command; otherwise it is told not to change anything and checked afterwards.
     pub fn reviews_read_only(&self) -> bool {
         self.review().is_some() && !self.review_may_write()

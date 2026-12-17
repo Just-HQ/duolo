@@ -80,7 +80,7 @@ export function Onboarding({
   useEffect(() => {
     if (!env || !defaults || picked.current) return;
     const write = defaultChoice(env, defaults).writer;
-    const reviewers = agentOptions(env).filter((a) => a.installed && !a.tooOld);
+    const reviewers = agentOptions(env).filter((a) => a.installed && !a.tooOld && a.reviews);
     setWriter(write);
     // Another agent reviews when there is one: the configured reviewer first.
     const other = reviewers.filter((a) => a.id !== write);
@@ -254,9 +254,15 @@ function AgentStep({
                     <button className={`onboard-role ${writer === a.id ? "is-on" : ""}`} aria-pressed={writer === a.id} onClick={() => pickWriter(a.id)}>
                       {t("onboard.roleWrite")}
                     </button>
-                    <button className={`onboard-role ${reviewer === a.id ? "is-on" : ""}`} aria-pressed={reviewer === a.id} onClick={() => pickReviewer(a.id)}>
-                      {t("onboard.roleReview")}
-                    </button>
+                    {a.reviews && (
+                      <button
+                        className={`onboard-role ${reviewer === a.id ? "is-on" : ""}`}
+                        aria-pressed={reviewer === a.id}
+                        onClick={() => pickReviewer(a.id)}
+                      >
+                        {t("onboard.roleReview")}
+                      </button>
+                    )}
                   </span>
                 )}
                 {canSetUp(a) ? (

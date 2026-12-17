@@ -279,7 +279,10 @@ carry over, so you get this handoff instead."
 
     /// 换审阅的 Agent，下一次审阅起生效。正在进行的审阅不受影响。
     pub fn set_reviewer(&mut self, id: TaskId, kind: AgentKind) -> Result<()> {
-        self.available_agent(&kind)?;
+        // A custom review command also works with agents that can't review themselves.
+        if !self.available_agent(&kind)?.reviews() && self.config().review_command.is_empty() {
+            return Err(UserError::ReviewNotConfigured.into());
+        }
         if self.reviewer_of(id)? == kind {
             return Ok(());
         }

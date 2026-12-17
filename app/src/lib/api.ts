@@ -952,6 +952,8 @@ export interface AgentPlugin {
   icon: string | null;
   /** 图标的颜色，没有时跟随文字颜色。 */
   color: string | null;
+  /** 能不能用来审阅。 */
+  reviews: boolean;
   /** 能不能在聊天模式下运行。 */
   chat: boolean;
   /** It reviews with read-only tools; otherwise it is told not to change anything and checked afterwards. */

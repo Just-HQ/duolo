@@ -214,7 +214,7 @@ Grok 1.0.92 要注意的（实测）：
 | 确认框 | 带编号 | 带编号（双线框，`▸` 是光标） | 带编号 | 不带编号 | 不带编号，回车是"允许" | 带编号 |
 | 权限怎么选 | 环境变量 `DSH_PERMISSION_MODE`（`[permissions.env]`） | `--yolo` | `--approval-mode` | `--auto` | 环境变量 `GOOSE_MODE` | `--allow-all` |
 | 当审阅者（终端里） | `DSH_PERMISSION_MODE=read-only` | 不能（没有只读模式） | `--approval-mode plan` | `--agent plan` | `GOOSE_MODE=chat`（不给工具） | `--plan` |
-| `[review]`、起名（没有 `[review]` 的用聊天协议审） | 只做审阅：headless 配置加只读沙箱、从不询问（实测运行命令、写文件都被沙箱拒绝） | 只做审阅：只给文件工具（`-t file`），没有只读模式（`may_write`） | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 只做审阅：和 OpenCode 一样的临时只读 agent（`KILO_CONFIG_CONTENT`） | 不做（`goose run` 没有只读模式）；用聊天协议审，每次用工具前先问 | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
+| `[review]`、起名 | 只做审阅：headless 配置加只读沙箱、从不询问（实测运行命令、写文件都被沙箱拒绝） | 只做审阅：只给文件工具（`-t file`），没有只读模式（`may_write`） | 都做：plan 模式、只给读文件和搜索的工具（`--core-tools`）、不加载扩展和 MCP、不存会话 | 只做审阅：和 OpenCode 一样的临时只读 agent（`KILO_CONFIG_CONTENT`） | 只做审阅：`goose run`，只带 developer 扩展，没有只读模式（`may_write`） | 只做审阅：只给 `view,grep,glob`（`--available-tools`）、不连内置的 GitHub MCP；起名不做（每次都用掉账号的高级请求额度） |
 | 最低版本 | 0.20.0 | 0.23.0 | 0.16.0 | 不设 | 不设 | 1.0.88 |
 | 聊天模式 | ACP（`dsh-tui dsh --profile acp`），接回用 `session/resume`（不回放历史） | ACP（`hermes acp`） | ACP（`qwen --acp`） | ACP（`kilo acp`） | ACP（`goose acp`） | ACP（`copilot --acp`） |
 

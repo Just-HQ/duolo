@@ -121,6 +121,8 @@ export function AutomationsPage({
   const projectName = (id: string) =>
     id === scratch ? t("automation.noProject") : (snap.projects.find((p) => p.id === id)?.name ?? id);
   const opened = open == null ? undefined : snap.automations.find((a) => a.id === open);
+  // Another project picked from the sidebar shows its list, not the page of one from the project before.
+  useEffect(() => setOpen(null), [filter]);
 
   useEffect(() => {
     if (!editing && open == null) return;

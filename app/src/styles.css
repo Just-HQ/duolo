@@ -4678,6 +4678,7 @@ body.is-dragging-pane * {
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   overflow: hidden;
+  container-type: inline-size;
 }
 .automation-table-head,
 .automation-row {
@@ -4733,6 +4734,27 @@ body.is-dragging-pane * {
 .automation-row.is-paused .automation-name,
 .automation-row.is-paused .automation-schedule {
   color: var(--dim);
+}
+/* A narrow window leaves the name room: the last runs go first, then the next run (both are on its page). */
+@container (max-width: 640px) {
+  .automation-table-head,
+  .automation-row {
+    grid-template-columns: 16px minmax(0, 1fr) 140px 150px 64px;
+  }
+  .automation-table-head > :nth-child(5),
+  .automation-dots {
+    display: none;
+  }
+}
+@container (max-width: 520px) {
+  .automation-table-head,
+  .automation-row {
+    grid-template-columns: 16px minmax(0, 1fr) 140px 64px;
+  }
+  .automation-table-head > :nth-child(4),
+  .automation-next {
+    display: none;
+  }
 }
 .automation-dots {
   display: flex;

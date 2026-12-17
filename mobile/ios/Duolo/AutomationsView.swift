@@ -75,12 +75,13 @@ extension AutomationOverview {
         return StatusStyle(run: latest.kind, label: latest.label(t))
     }
 
-    /// When it runs and when next, or why it doesn't: "Weekdays at 09:00 · Next: Thu, Dec 17 09:00".
+    /// When it runs, and when next or why it doesn't: "Weekdays at 09:00 · Next: Thu, Dec 17 09:00".
     @MainActor func when(_ model: AppModel) -> String {
         let t = model.t
-        if !enabled && autoPaused { return t("automation.autoPaused", ["count": "\(failuresToPause)"]) }
         let schedule = Schedule(cron: cron).text(t)
-        let next = !enabled ? t("automation.paused") : nextRunAt.map { t("automation.next", ["when": model.when($0)]) } ?? t("automation.never")
+        let next = !enabled
+            ? (autoPaused ? t("automation.autoPaused", ["count": "\(failuresToPause)"]) : t("automation.paused"))
+            : nextRunAt.map { t("automation.next", ["when": model.when($0)]) } ?? t("automation.never")
         return "\(schedule) · \(next)"
     }
 
@@ -233,7 +234,8 @@ struct AutomationDetailView: View {
             .background(Palette.bg)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: $picked) { pick in
-                RunSheet(run: pick.run, name: a.name) { task in
+                // As the computer has it now, so a run that finishes while open shows its result.
+                RunSheet(run: a.runs.first { $0.at == pick.run.at } ?? pick.run, name: a.name) { task in
                     picked = nil
                     open(task)
                 }

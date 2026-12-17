@@ -85,21 +85,22 @@ const snap = {
   ],
 } as unknown as Snapshot;
 
-let root: Root;
+let root: Root | undefined;
 afterEach(() => {
-  act(() => root.unmount());
+  act(() => root?.unmount());
+  root = undefined;
   document.body.innerHTML = "";
   clearMocks();
 });
 
-async function render(onOpenTask = vi.fn()) {
+async function render(onOpenTask = vi.fn(), filter: string | null = null) {
   mockIPC((cmd) => (cmd === "agent_defaults" ? { writer: "author", reviewer: "reader" } : null));
-  root = createRoot(document.body.appendChild(document.createElement("div")));
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root.render(
       <AutomationsPage
         snap={snap}
-        filter={null}
+        filter={filter}
         currentProject={null}
         agents={[]}
         onFilter={vi.fn()}
@@ -148,4 +149,21 @@ it("opens an automation's runs by day, the latest result open, skipped ones on r
 
   await click(document.querySelector(".automations-head .icon-btn"));
   expect(document.querySelectorAll(".automation-row")).toHaveLength(4);
+});
+
+it("leaves an automation's page for the list when another project is picked from the sidebar", async () => {
+  await render();
+  await click(document.querySelectorAll(".automation-row")[1]);
+  expect(document.querySelector(".automations-head h1")?.textContent).toBe("Dependency audit");
+  await render(vi.fn(), "automations");
+  expect(text(".automation-row .automation-name")).toEqual(["Flaky tests"]);
+});
+
+it("keeps the name and the switch in view in a narrow window", async () => {
+  await render();
+  const table = document.querySelector<HTMLElement>(".automation-table")!;
+  (document.body.firstElementChild as HTMLElement).style.width = "456px";
+  const row = document.querySelector(".automation-row")!;
+  expect(row.querySelector(".automation-name")!.getBoundingClientRect().width).toBeGreaterThan(100);
+  expect(row.querySelector(".switch")!.getBoundingClientRect().right).toBeLessThanOrEqual(table.getBoundingClientRect().right);
 });

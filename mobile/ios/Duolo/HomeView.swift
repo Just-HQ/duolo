@@ -75,7 +75,11 @@ struct HomeView: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .task(let id): TaskView(id: id)
-                case .automation(let id): AutomationDetailView(id: id) { path.append(.task($0)) }
+                case .automation(let id):
+                    AutomationDetailView(id: id) {
+                        showAllProjects(for: $0)
+                        path.append(.task($0))
+                    }
                 }
             }
         }
@@ -168,8 +172,13 @@ struct HomeView: View {
             path = []
             return
         }
-        if let row = model.row(id), let shown = model.currentProject?.id, shown != row.task.project { model.choose(project: nil) }
+        showAllProjects(for: id)
         path = [.task(id)]
+    }
+
+    /// Back on all projects if the task list shows another one than the task's, so it is there on coming back.
+    private func showAllProjects(for id: Int64) {
+        if let row = model.row(id), let shown = model.currentProject?.id, shown != row.task.project { model.choose(project: nil) }
     }
 }
 

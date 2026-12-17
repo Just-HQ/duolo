@@ -126,8 +126,8 @@ private fun AutomationOverview.style(t: Localizer): StatusStyle {
 
 /** When it runs and when next, or why it doesn't: "Weekdays at 09:00 · Next: Thu, Dec 17 09:00". */
 private fun AutomationOverview.whenText(t: Localizer): String {
-    if (!enabled && autoPaused) return t("automation.autoPaused", "count" to FAILURES_TO_PAUSE)
     val next = when {
+        !enabled && autoPaused -> t("automation.autoPaused", "count" to FAILURES_TO_PAUSE)
         !enabled -> t("automation.paused")
         else -> nextRunAt?.let { t("automation.next", "when" to Times.at(t, it)) } ?: t("automation.never")
     }
@@ -264,7 +264,9 @@ private fun AutomationDetail(a: AutomationOverview, back: () -> Unit, open: (Lon
             Label(t("mobile.automation.askBot"), size = 14.sp, color = palette.muted)
         }
     }
-    picked?.let { run ->
+    picked?.let { pick ->
+        // As the computer has it now, so a run that finishes while open shows its result.
+        val run = a.runs.firstOrNull { it.at == pick.at } ?: pick
         RunSheet(run, a.name, close = { picked = null }) { task ->
             picked = null
             open(task)

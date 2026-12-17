@@ -195,7 +195,7 @@ impl Acp {
             match loaded {
                 Ok(loaded) => {
                     link.set_session(id);
-                    pick_model(link, spec, id, &loaded);
+                    pick_model(link, spec, id, &loaded, false);
                     return Ok(());
                 }
                 // Signing in comes first: the session is picked up after.
@@ -210,7 +210,7 @@ impl Acp {
             match wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)) {
                 Ok(resumed) => {
                     link.set_session(id);
-                    pick_model(link, spec, id, &resumed);
+                    pick_model(link, spec, id, &resumed, false);
                     return Ok(());
                 }
                 Err(failure) if wants_login(&failure) => return Err(failure),
@@ -226,7 +226,7 @@ impl Acp {
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no sessionId".into() }))?;
         link.set_session(id);
-        pick_model(link, spec, id, &created);
+        pick_model(link, spec, id, &created, true);
         link.first_prompt(spec);
         Ok(())
     }
@@ -270,9 +270,14 @@ fn select_options(option: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// Lists the models the session offers, then sets the one asked for: as a config option where it is one, or as the
-/// session's model. One it doesn't offer, or refuses, leaves it on its own.
-fn pick_model(link: &Link, spec: &Spec, session: &str, reply: &Value) {
-    link.models(session_models(reply));
+/// session's model. One it doesn't offer, or refuses, leaves it on its own. A session picked up again (`created`
+/// false) whose reply lists no models says nothing of them: it may still be on the one set when it was made.
+fn pick_model(link: &Link, spec: &Spec, session: &str, reply: &Value, created: bool) {
+    let offered = session_models(reply);
+    if offered.is_empty() && !created {
+        return;
+    }
+    link.models(offered);
     let Some(model) = &spec.model else { return };
     let option = model_option(reply).filter(|o| select_options(o).any(|v| v["value"] == model.as_str()));
     let in_models = reply["models"]["availableModels"]

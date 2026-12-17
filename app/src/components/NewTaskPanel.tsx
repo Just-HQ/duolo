@@ -278,6 +278,8 @@ export function NewTaskPanel(props: Props) {
 
   // 选「终端」不需要装任何 Agent。
   const shell = choice.writer === "shell";
+  // A model can be chosen where it runs: in chat mode always, in the terminal when the agent says how.
+  const picksModel = !shell && (runSurface === "chat" || pluginOf(choice.writer)?.models === true);
   // Over everything while open: images dropped anywhere come here, unless the task is a plain terminal.
   const pics = useImageDraft(props.onError, { modal: true, enabled: !shell });
   // 项目里没有 git 仓库时也能建：任务直接在项目文件夹里运行（git 是可选的）。
@@ -303,7 +305,8 @@ export function NewTaskPanel(props: Props) {
         permission: shell ? null : permission,
         // A remote host's accounts are its own: this computer's folder means nothing there.
         account: shell || projectOn(project) ? null : account,
-        model: shell ? null : model?.id ?? null,
+        // One picked in chat mode isn't kept after switching to a terminal that can't take it.
+        model: picksModel ? model?.id ?? null : null,
         // Taken off the draft: the panel closing doesn't delete them.
         images: shell ? [] : pics.take(),
       });
@@ -552,7 +555,7 @@ export function NewTaskPanel(props: Props) {
               }}
             />
           )}
-          {!shell && project && (runSurface === "chat" || pluginOf(choice.writer)?.models) && (
+          {picksModel && project && (
             <ModelMenu
               agent={choice.writer}
               account={account}

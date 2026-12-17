@@ -93,6 +93,20 @@ describe("ModelMenu", () => {
     expect(document.querySelector(".model-title .icon-btn")).toBeNull();
   });
 
+  it("searches models listed by id alone", async () => {
+    // As the backend sends them: no name, description or default when there are none.
+    await render(models({ models: [{ id: "kilo/a" }, { id: "kilo/b" }] }), "terminal", null);
+    act(() => chip().click());
+    const input = document.querySelector<HTMLInputElement>(".model-picker input")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      set.call(input, "/b");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(items().map((i) => i.textContent)).toContainEqual(expect.stringContaining("kilo/b"));
+    expect(items().map((i) => i.textContent)).not.toContainEqual(expect.stringContaining("kilo/a"));
+  });
+
   it("goes back to Default when the mode doesn't offer the model picked", async () => {
     const chatOnly = models({ terminal: false });
     const { picks, redraw } = await render(chatOnly, "chat", { id: "haiku", typed: false });

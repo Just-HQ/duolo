@@ -927,6 +927,12 @@ fn codex_is_given_only_a_model_it_lists() {
     let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
     assert_eq!(refused(&updates), ["gpt-9"]);
     c.stop();
+    // A version that lists none: asked for as it is.
+    let mut c = chat("models-codex-unlisted.txt", spec("gpt-9"));
+    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+    assert!(models_of(&updates).is_empty());
+    assert!(refused(&updates).is_empty());
+    c.stop();
 }
 
 #[test]
@@ -950,6 +956,16 @@ fn acp_sets_the_model_by_its_config_option_or_as_the_session_model() {
     let updates = until(&mut c, "the session", |c, _| c.status() == Status::Idle);
     assert_eq!(models_of(&updates), [("fable-5".into(), true), ("haiku".into(), false)]);
     assert!(refused(&updates).is_empty());
+    c.stop();
+}
+
+/// A session picked up again whose reply says nothing of models may be on the one set when it was made.
+#[test]
+fn acp_says_nothing_of_the_model_on_a_session_picked_up_without_models() {
+    let spec = Spec { session: Some("s-1".into()), model: Some("haiku".into()), ..Spec::default() };
+    let mut c = chat("load-fails-resume-works.txt", spec);
+    let updates = until(&mut c, "the session", |c, u| c.status() == Status::Idle && !u.is_empty());
+    assert_eq!(updates, [Update::Session("s-1".into())]);
     c.stop();
 }
 

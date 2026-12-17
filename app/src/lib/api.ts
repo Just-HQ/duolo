@@ -981,11 +981,11 @@ export interface AgentPlugin {
 export interface ModelInfo {
   /** What the agent takes to pick it. */
   id: string;
-  /** The agent's name for it; empty when it gives none. */
-  name: string;
-  description: string;
-  /** The one it uses when none is chosen. */
-  default: boolean;
+  /** The agent's name for it; left out when it gives none. */
+  name?: string;
+  description?: string;
+  /** The one it uses when none is chosen; left out when not. */
+  default?: boolean;
 }
 
 /** The models an agent offers with an account (`view.rs` `ModelsView`). */

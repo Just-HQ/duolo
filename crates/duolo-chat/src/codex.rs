@@ -74,9 +74,13 @@ impl Driver for Codex {
         let init = json!({"clientInfo": {"name": "duolo", "title": "Duolo", "version": env!("CARGO_PKG_VERSION")}});
         wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
         link.rpc.notify("initialized", Value::Null);
-        // It takes any model it is given, also one it doesn't have: only one it lists is asked for.
+        // It takes any model it is given, also one it doesn't have: only one it lists is asked for. Without a list
+        // (an older version, or the lookup failed) the model is asked for as it is.
         let model = spec.model.as_ref().and_then(|model| {
-            let offered = models_of(link).unwrap_or_default();
+            let offered = match models_of(link) {
+                Ok(offered) if !offered.is_empty() => offered,
+                _ => return Some(model.clone()),
+            };
             let known = offered.iter().any(|m| &m.id == model);
             link.models(offered);
             if !known {

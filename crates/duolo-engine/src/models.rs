@@ -24,6 +24,8 @@ use crate::engine::Engine;
 const FRESH_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 /// After a lookup failed (signed out, offline), it isn't tried again for this long, unless the user asks.
 const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+/// A list this new isn't looked up again because a model chosen for a task is missing from it.
+const RECHECK_AFTER: Duration = Duration::from_secs(10 * 60);
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// A handshake can take longer than a list command: the agent loads its settings and plugins first.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -89,11 +91,15 @@ impl Inner {
         self.lists.get_or_insert_with(|| duolo_core::store::load_json(file).unwrap_or_default())
     }
 
-    fn save(&mut self) {
-        let file = self.file.clone();
-        if let Err(err) = duolo_core::store::save_json(&file, self.lists()) {
+    /// Changes the lists and saves them, over what is in the file now: another process (the command line, the
+    /// desktop app) may have saved lists of its own meanwhile.
+    fn change(&mut self, change: impl FnOnce(&mut BTreeMap<String, ModelList>)) {
+        let mut lists = duolo_core::store::load_json(&self.file).unwrap_or_else(|_| self.lists().clone());
+        change(&mut lists);
+        if let Err(err) = duolo_core::store::save_json(&self.file, &lists) {
             eprintln!("cannot save the model lists: {err:#}");
         }
+        self.lists = Some(lists);
     }
 }
 
@@ -103,6 +109,18 @@ fn key_of(kind: &AgentKind, account: &str) -> String {
 
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default()
+}
+
+/// The chat protocol that lists the agent's models in its handshake, with how to start it.
+fn handshake(plugin: &Plugin) -> Option<(Protocol, duolo_agent::ChatLaunch)> {
+    let launch = plugin.chat()?;
+    let protocol = Protocol::from_name(&launch.protocol)?;
+    matches!(protocol, Protocol::Claude | Protocol::Codex).then_some((protocol, launch))
+}
+
+/// The agent's list can be looked up without a session: its own command, or a handshake.
+fn can_list(plugin: &Plugin) -> bool {
+    plugin.model_list().is_some() || handshake(plugin).is_some()
 }
 
 /// How to look one agent's list up with one account; made under the engine's lock, used outside it.
@@ -132,14 +150,11 @@ impl ModelTarget {
 
     /// The agent's list can be looked up without a session: its own command, or a handshake.
     pub fn can_list(&self) -> bool {
-        self.plugin.model_list().is_some() || self.handshake().is_some()
+        can_list(&self.plugin)
     }
 
-    /// The chat protocol that lists models in its handshake, with how to start it.
     fn handshake(&self) -> Option<(Protocol, duolo_agent::ChatLaunch)> {
-        let launch = self.plugin.chat()?;
-        let protocol = Protocol::from_name(&launch.protocol)?;
-        matches!(protocol, Protocol::Claude | Protocol::Codex).then_some((protocol, launch))
+        handshake(&self.plugin)
     }
 
     /// Looks the list up: runs the agent, for seconds.
@@ -203,14 +218,20 @@ impl ModelCache {
         self.lock().lists().get(&key_of(kind, account)).cloned()
     }
 
-    /// Keeps a list the agent gave (a chat session's), replacing the one before.
+    /// Keeps a list the agent gave (a chat session's), replacing the one before. Saved when it is another, or the
+    /// saved one is no longer new: not each time a session opens.
     pub fn put(&self, kind: &AgentKind, account: &str, list: ModelList) {
         let mut inner = self.lock();
         let key = key_of(kind, account);
         inner.failed.remove(&key);
-        if inner.lists().get(&key) != Some(&list) {
-            inner.lists().insert(key, list);
-            inner.save();
+        let same = inner.lists().get(&key).is_some_and(|old| {
+            let new = (old.checked_at..old.checked_at + RECHECK_AFTER.as_secs()).contains(&list.checked_at);
+            new && ModelList { checked_at: old.checked_at, ..list.clone() } == *old
+        });
+        if !same {
+            inner.change(|lists| {
+                lists.insert(key, list);
+            });
         }
     }
 
@@ -219,13 +240,12 @@ impl ModelCache {
     pub fn forget(&self, kind: &AgentKind, account: Option<&str>) {
         let mut inner = self.lock();
         let prefix = format!("{}\n", kind.0);
-        let before = inner.lists().len();
-        inner.lists().retain(|key, _| match account {
-            Some(account) => *key != key_of(kind, account),
-            None => !key.starts_with(&prefix),
-        });
-        if inner.lists().len() != before {
-            inner.save();
+        let mine = |key: &String| match account {
+            Some(account) => *key == key_of(kind, account),
+            None => key.starts_with(&prefix),
+        };
+        if inner.lists().keys().any(mine) {
+            inner.change(|lists| lists.retain(|key, _| !mine(key)));
         }
     }
 
@@ -265,8 +285,9 @@ impl ModelCache {
                 match found {
                     Ok(list) => {
                         inner.failed.remove(&key);
-                        inner.lists().insert(key.clone(), list);
-                        inner.save();
+                        inner.change(|lists| {
+                            lists.insert(key.clone(), list);
+                        });
                     }
                     Err(err) => {
                         eprintln!("cannot list the models of {}: {err:#}", target.plugin.id());
@@ -284,10 +305,19 @@ impl ModelCache {
     }
 
     /// Before a task is made with `model`: when the agent's list doesn't have it, the list is looked up again (the
-    /// model may be newer than the list), so its start doesn't leave out a model that is there. Takes seconds: never
-    /// with the engine's lock held.
+    /// model may be newer than the list), so its start doesn't leave out a model that is there. Not when it was
+    /// listed or failed just now: each task made with a model the agent doesn't list would wait for it again. Takes
+    /// seconds: never with the engine's lock held.
     pub fn confirm(&self, target: &ModelTarget, model: &str) {
-        if self.get(&target.kind(), &target.account_id()).is_some_and(|l| !l.has(model)) {
+        let key = key_of(&target.kind(), &target.account_id());
+        let look_up = {
+            let mut inner = self.lock();
+            let Some(list) = inner.lists().get(&key) else { return };
+            let lately = unix_now().saturating_sub(list.checked_at) < RECHECK_AFTER.as_secs();
+            let missing = !list.has(model.trim());
+            missing && !lately && inner.failed.get(&key).is_none_or(|at| at.elapsed() >= RETRY_AFTER)
+        };
+        if look_up {
             self.list(target, Refresh::Now);
         }
     }
@@ -340,17 +370,20 @@ impl Engine {
 
     /// The model the agent starts on in the terminal: the one chosen, unless the agent's list (for the account it
     /// starts with) says it isn't offered. A list that may be out of date doesn't leave it out (a model newer than
-    /// the list): it is passed as it is, and the list looked up again in the background for the next start.
+    /// the list): it is passed as it is, and the list looked up again in the background for the next start. Nor
+    /// does a list that can't be looked up again (a chat session's only): the agent tells. The user's own arguments
+    /// picking a model win: none is given.
     pub(crate) fn terminal_model(&self, key: AgentKey) -> ModelChoice {
-        let Some(model) = self.chosen_model(key) else { return ModelChoice { model: None, unavailable: None } };
+        let none = ModelChoice { model: None, unavailable: None };
+        let Some(model) = self.chosen_model(key) else { return none };
         let given = ModelChoice { model: Some(model.clone()), unavailable: None };
         let Ok(plugin) = self.plugin_of(key) else { return given };
-        if !plugin.picks_model() {
-            return ModelChoice { model: None, unavailable: None };
+        if !plugin.picks_model() || plugin.sets_model(&self.launch_prefs(key).args) {
+            return none;
         }
         let account = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
         let Some(list) = self.models.get(&plugin.kind(), &account).filter(|l| l.terminal) else { return given };
-        if list.has(&model) {
+        if list.has(&model) || !can_list(plugin) {
             return given;
         }
         if list.stale(plugin.version().as_deref(), unix_now()) {
@@ -427,6 +460,17 @@ mod tests {
         engine.models.put(&claude, "", listed(&["sonnet"], unix_now()));
         assert_eq!(model_arg(&engine), None);
         assert_eq!(engine.terminal_model(key).unavailable.as_deref(), Some("opus"));
+        // The user's own arguments pick one: theirs wins, and nothing is said.
+        let settings = engine.paths.settings_file();
+        duolo_core::Settings::update(&settings, |s| {
+            s.agent_args.insert("claude".into(), "--model sonnet".into());
+        })
+        .unwrap();
+        assert_eq!(engine.terminal_model(key), ModelChoice { model: None, unavailable: None });
+        duolo_core::Settings::update(&settings, |s| {
+            s.agent_args.remove("claude");
+        })
+        .unwrap();
         // Out of date: the model may be newer than the list, so it is given.
         engine.models.put(&claude, "", listed(&["sonnet"], unix_now() - FRESH_FOR.as_secs()));
         assert_eq!(model_arg(&engine).as_deref(), Some("opus"));
@@ -459,5 +503,10 @@ mod tests {
         again.forget(&claude, None);
         assert!(again.get(&claude, "").is_none());
         assert!(again.get(&codex, "").is_some(), "other agents keep theirs");
+        // Each saves over what the other saved meanwhile.
+        cache.put(&claude, "/other", list(&["haiku"], 1, None));
+        again.put(&codex, "/work", list(&["gpt"], 1, None));
+        let read = ModelCache::new(dir.path().join("models.json"));
+        assert!(read.get(&claude, "/other").is_some() && read.get(&codex, "/work").is_some());
     }
 }

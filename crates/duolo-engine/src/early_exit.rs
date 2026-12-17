@@ -32,6 +32,8 @@ impl Engine {
         let agent = task.agent(key.agent).context("agent not found")?;
         let plugin = self.agents.get(&agent.kind)?;
         let prefs = self.launch_prefs(key);
+        // The model it was started on: a model it doesn't know is one reason it quits at once.
+        let model = self.terminal_model(key).model;
         let launch = plugin.launch(Start {
             role: agent.role,
             resume: false,
@@ -41,7 +43,7 @@ impl Engine {
             instructions: None,
             permission: prefs.permission,
             args: &prefs.args,
-            model: None,
+            model: model.as_deref(),
         });
         let env: Vec<(String, String)> =
             launch.env.into_iter().chain(prefs.env).chain(self.account_vars(key)).collect();

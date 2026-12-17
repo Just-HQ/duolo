@@ -85,7 +85,7 @@ export function ModelMenu({
   };
   const q = query.trim();
   const shown = list.filter(
-    (m) => !q || m.id.toLowerCase().includes(q.toLowerCase()) || m.name.toLowerCase().includes(q.toLowerCase()),
+    (m) => !q || m.id.toLowerCase().includes(q.toLowerCase()) || (m.name ?? "").toLowerCase().includes(q.toLowerCase()),
   );
   const exact = list.find((m) => m.id === q);
   const byDefault = list.find((m) => m.default);

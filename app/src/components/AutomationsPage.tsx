@@ -18,6 +18,7 @@ import {
 import { AgentIcon } from "./AgentIcon";
 import { AccountPicker } from "./AccountPicker";
 import { projectOn, taskOn } from "../lib/hosts";
+import { composing } from "../lib/platform";
 
 const ICON = { size: 14, strokeWidth: 1.75 };
 
@@ -91,7 +92,7 @@ export function AutomationsPage({
   useEffect(() => {
     if (!editing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || composing(e)) return;
       e.preventDefault();
       setEditing(null);
     };
@@ -450,7 +451,7 @@ function Editor({
           placeholder={t("automation.promptPlaceholder")}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) void save();
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composing(e.nativeEvent)) void save();
           }}
         />
       </label>

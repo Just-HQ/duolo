@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import { useModalFocus } from "../lib/modal";
 import type { CloneProgress } from "../lib/api";
 import { cloneOverall, tildify, useProjectsHome, type ProjectAdder } from "../lib/projects";
+import { composing } from "../lib/platform";
 
 const ICON = { size: 15, strokeWidth: 1.75 } as const;
 
@@ -116,7 +117,7 @@ function CreateFolder({
         placeholder={t("addProject.folderName")}
         aria-label={t("addProject.folderName")}
         onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}
+        onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && (e.stopPropagation(), onCancel())}
       />
       <div className="add-form-row">
         <span className="meta ellipsis grow">
@@ -172,7 +173,7 @@ function CloneRepo({
         placeholder="https://github.com/owner/repo.git"
         aria-label={t("addProject.clone")}
         onChange={(e) => setUrl(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onCancel())}
+        onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && (e.stopPropagation(), onCancel())}
       />
       {adder.cloning ? (
         <CloneProgressRow progress={adder.cloning} onCancel={adder.cancelClone} />

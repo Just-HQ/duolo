@@ -62,6 +62,7 @@ import { userProjects } from "../lib/format";
 import { projectOn } from "../lib/hosts";
 import { AccountPicker } from "./AccountPicker";
 import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
+import { composing } from "../lib/platform";
 
 interface Props {
   snap: Snapshot;
@@ -330,7 +331,7 @@ export function NewTaskPanel(props: Props) {
       className="scrim panel-scrim"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || composing(e.nativeEvent)) return;
         if (open) setOpen(null);
         else if (!branch.editing && voice.phase.kind === "idle") onClose();
       }}
@@ -357,7 +358,7 @@ export function NewTaskPanel(props: Props) {
             void loadIssue(text);
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (composing(e.nativeEvent)) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void submit();
@@ -728,6 +729,7 @@ function BranchField({ branch, auto, namingEnabled }: { branch: BranchNameState;
         onBlur={() => finish(true)}
         onKeyDown={(e) => {
           e.stopPropagation();
+          if (composing(e.nativeEvent)) return;
           if (e.key === "Enter") finish(true);
           if (e.key === "Escape") finish(false);
         }}
@@ -783,7 +785,7 @@ function ProjectMenu({
             placeholder={t("newTask.searchProjects")}
             aria-label={t("newTask.searchProjects")}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && projects[0] && onPick(projects[0].id)}
+            onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && projects[0] && onPick(projects[0].id)}
           />
         </div>
       )}
@@ -871,7 +873,7 @@ function RepoMenu({
               placeholder={t("newTask.repoName")}
               aria-label={t("newTask.repoName")}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNaming(false))}
+              onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && (e.stopPropagation(), setNaming(false))}
             />
             {busy && <span className="status status-running" />}
           </form>

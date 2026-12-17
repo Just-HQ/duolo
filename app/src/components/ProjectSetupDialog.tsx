@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { api, type SetupPreview } from "../lib/api";
 import { useModalFocus } from "../lib/modal";
+import { composing } from "../lib/platform";
 
 /** 最多列出几个会复制的文件，多的只说还有几个。 */
 const SHOW_FILES = 8;
@@ -32,7 +33,7 @@ export function ProjectSetupDialog({
   }, [project.id]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !composing(e)) {
         e.preventDefault();
         onDone();
       }
@@ -73,7 +74,7 @@ export function ProjectSetupDialog({
             placeholder={t("projectSetup.placeholder")}
             onChange={(e) => setCommand(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) void save();
+              if (e.key === "Enter" && !composing(e.nativeEvent)) void save();
             }}
           />
         </label>

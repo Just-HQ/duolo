@@ -15,7 +15,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { AtSign, ChevronLeft, ChevronRight, Eye, ImagePlus, Plus, Search, X } from "lucide-react";
 import { errorMessage, useT } from "../i18n";
 import { api, type Task } from "../lib/api";
-import { kbd, matches } from "../lib/platform";
+import { composing, kbd, matches } from "../lib/platform";
 import type { ContextChoice, Reference, TaskSource } from "../ui";
 
 type Source = TaskSource & { title: string };
@@ -421,7 +421,7 @@ export function useReferences({
       if (
         e.defaultPrevented ||
         e.repeat ||
-        e.isComposing ||
+        composing(e) ||
         !matches(e, shortcut) ||
         document.querySelector('[aria-modal="true"], .scrim, .context-menu')
       )
@@ -453,7 +453,7 @@ export function useReferences({
     }
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return false;
+    if (composing(e.nativeEvent)) return false;
     if (!menu) {
       if (!preview || e.key !== "Escape") return false;
       setPreview(false);

@@ -20,8 +20,9 @@ prompt = "flag"
 prompt_flag = "--message="
 
 # One turn of its embedded agent in the review's copy: its terminal UI works in the gateway's own workspace instead.
-# It has no read-only mode, so only the copy keeps the task's files from changes (docs/agents.md).
+# It has no read-only mode (may_write): it is told not to change anything and checked afterwards (docs/agents.md).
 # Checked against 2026.10.9 (`openclaw agent exec --help`); older versions may not have `agent exec`.
 [review]
 args = ["agent", "exec", "--timeout", "1800"]
 separator = "--"
+may_write = true

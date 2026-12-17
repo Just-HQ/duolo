@@ -1286,7 +1286,16 @@ impl Engine {
         let home = self.live.home.with_vars(plugin.start_env().into_iter().chain(env.iter().cloned()));
         let how = match plugin.chat().filter(|c| Protocol::from_name(&c.protocol) == Some(Protocol::Acp)) {
             Some(launch) => How::Chat(launch),
-            None => How::Terminal { permission: settings.permission_for(&kind.0), args: settings.args_for(&kind.0) },
+            None => {
+                // Edits without asking, to write its conclusion; asks to run commands, which ends the review. Only an
+                // agent without that mode gets the permission it has for writing.
+                let permission = if plugin.permissions().contains(&Permission::Edits) {
+                    Permission::Edits
+                } else {
+                    settings.permission_for(&kind.0)
+                };
+                How::Terminal { permission, args: settings.args_for(&kind.0) }
+            }
         };
         let project = self.state.project(&task.project).map(|p| p.root.clone());
         let repo = task.repo.clone().or(project).unwrap_or_else(|| task.worktree.clone());
@@ -1372,11 +1381,10 @@ impl Engine {
         }
         // `review_command` in config.toml, else the reviewer's own read-only command, else the agent as it is.
         let (runs, stream, account) = match &self.config.review_command {
-            custom if !custom.is_empty() => (
-                Reviewer::Command { command: Box::new(self.agents.clean(custom.clone().into())), stream: None },
-                None,
-                None,
-            ),
+            custom if !custom.is_empty() => {
+                let command = Box::new(self.agents.clean(custom.clone().into()));
+                (Reviewer::Command { command, stream: None, may_write: false }, None, None)
+            }
             _ => {
                 let account = account.unwrap_or_else(|| self.chosen_account(&reviewer));
                 let plugin = self.agents.get(&reviewer)?;
@@ -1389,8 +1397,12 @@ impl Engine {
                     Some(command) => {
                         let mut command = self.agents.clean(command);
                         command.env.extend(self.vars_for(&reviewer, &account));
+                        let may_write = plugin.review_may_write();
+                        if may_write {
+                            crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
+                        }
                         let stream = plugin.review_stream();
-                        (Reviewer::Command { command: Box::new(command), stream }, stream, Some(account))
+                        (Reviewer::Command { command: Box::new(command), stream, may_write }, stream, Some(account))
                     }
                     None => {
                         let agent = self.interactive_reviewer(task, &reviewer, &account)?;
@@ -1406,6 +1418,9 @@ impl Engine {
                 REVIEW_PROGRESS
             };
             prompt = format!("{prompt}\n\n{instructions}");
+        }
+        if runs.may_write() {
+            prompt = format!("{prompt}\n\n{}", crate::reviewer::RULES);
         }
         let copy = crate::review::copy_dir(&self.paths.reviews(), id.0);
         let mut job = ReviewJob::spawn(runs, &prompt, task.worktree.clone(), copy, fork, since)?;
@@ -1672,6 +1687,7 @@ impl Engine {
                     }
                 }
                 review.commit = job.commit().filter(|_| ok);
+                review.overstepped = job.overstepped();
                 review.reviewer = job.reviewer.clone();
                 review.self_review = job.self_review;
                 review.reason = job.reason.clone();

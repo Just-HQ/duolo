@@ -121,7 +121,8 @@ pub struct Spec {
     /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
     pub permission: Permission,
     /// Nobody answers its questions and it must not change anything (a background review): asking to read or search is
-    /// allowed, asking for anything else is refused. ACP only.
+    /// allowed, asking for anything else is refused, and what it does without asking that it may not is noted
+    /// ([`Chat::overstepped`]): it can't be stopped from doing that. ACP only.
     pub read_only: bool,
     /// Raised on every line the program writes, for whoever shows what the chat says (see `duolo_core::wake`).
     pub changes: Option<Arc<duolo_core::wake::Signal>>,
@@ -370,6 +371,8 @@ struct Inner {
     logins: Vec<Login>,
     /// It stopped because the earlier session could not be picked up (`Spec::require_session`).
     session_lost: bool,
+    /// What it did without asking that a read-only chat doesn't allow ([`Spec::read_only`]).
+    overstepped: Vec<String>,
     /// Signing in on this process ([`Chat::sign_in`]): messages wait until it is done.
     signing_in: bool,
     stderr: VecDeque<String>,
@@ -556,6 +559,11 @@ impl Chat {
     }
 
     /// It refused to work until the user signs in: the ways it offers; empty otherwise.
+    /// What a read-only chat did without asking that it may not ([`Spec::read_only`]), as the agent named it.
+    pub fn overstepped(&self) -> Vec<String> {
+        self.link.inner().overstepped.clone()
+    }
+
     pub fn logins(&self) -> Vec<Login> {
         self.link.inner().logins.clone()
     }
@@ -843,6 +851,12 @@ impl Link {
     }
 
     /// The agent wants the user to sign in first, in one of these ways.
+    /// It did this without asking, though read-only.
+    fn overstepped(&self, what: String) {
+        self.inner().overstepped.push(what);
+        self.changed();
+    }
+
     fn needs_login(&self, logins: &[Login]) {
         self.inner().logins = logins.to_vec();
         self.changed();

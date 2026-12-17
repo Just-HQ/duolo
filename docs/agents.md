@@ -147,6 +147,7 @@ files = { "settings.json" = '{"disableAllHooks": true}' }  # 要指给它的小�
                            # Kimi Code 的只读 agent 文件）
 stream = "claude"          # 它边做边往 stdout 写一行一个 JSON（例如 Claude 的 --output-format stream-json）：按这种会话记录
                            # 格式读（见 [transcript]），显示它说的话和读的文件，结论取最后一行，出错时读出它报告的错误类型
+may_write = true           # 它没有只读模式：和没有 [review] 的一样，提示词要求不改、收紧环境、事后检查（见「审阅」）。只用于 [review]
 
 [review.features]          # 只留下允许的功能：先运行 `toy features list`，开着的、不在 allow 里的都关掉
 list = ["features", "list"]      # 输出每行 `<功能名> … <true|false>`
@@ -251,15 +252,29 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
 
 **所有 Agent 都能当审阅者**，界面不按 Agent 区分。都在临时副本里进行（见 architecture.md 的「后台审阅」），怎么运行按插件声明了什么选：
 
-1. 有 `[review]`：运行这条命令，只读由它的参数保证（要求见「要注意」）。能写的都写上，这是最可靠的一种。
-2. 没有 `[review]`、有 ACP 聊天模式：用聊天协议审（`duolo-engine/src/reviewer.rs`）。它请求授权时，读文件和搜索允许这一次，
+1. 有只读的 `[review]`：运行这条命令，只读由它的参数保证（要求见「要注意」）。能做到的都这样写，这是唯一真正只读的一种；
+   写好后用一段让它运行命令、写文件、修 bug 的提示词实测，它一样都没做到才算。
+2. `[review]` 没有只读模式（`may_write = true`，例如 OpenClaw、Hermes）：照样运行这条命令，但按下面「不是只读的」处理。
+3. 没有 `[review]`、有 ACP 聊天模式：用聊天协议审（`duolo-engine/src/reviewer.rs`）。它请求授权时，读文件和搜索允许这一次，
    其余的（改文件、运行命令、没说是什么的）一律拒绝（`duolo_chat::Spec::read_only`）；`[permissions.env].ask` 也带上，让默认不问的先问。
-   **它不问就做的事拦不住**（例如实测 Antigravity 会自己运行命令来验证问题）。
-3. 都没有：在看不见的终端里运行，权限和它写代码时一样（设置 → Agent 里的），结论写进副本里的 `DUOLO_CONCLUSION.md`，
-   最后一行是 `[END OF REVIEW]` 才算写完，不从画面上读。停下来等人回答超过 20 秒就结束，并说明原因。
+   它不问就改文件、运行命令、联网（ACP 的 `tool_call` 报告了这类工具在运行），**马上停掉审阅**，结论换成说明它做了什么。
+4. 都没有：在看不见的终端里运行，结论写进副本里的 `DUOLO_CONCLUSION.md`，最后一行是每次审阅随机生成的
+   `[END OF REVIEW <编号>]` 才算写完（副本里原来就有的这个文件先删掉：被审的代码带来的不算结论），不从画面上读。
+   有"改文件不问、运行命令要问"这一档（`[permissions] edits`）的用这一档，没有的用它写代码时的权限（设置 → Agent）。
+   停下来等人回答超过 20 秒、或者拿到提示词后安静了 90 秒还没写结论，就结束，并说明原因（带上它画面最后几行）。
 
-后两种（还有 OpenClaw，它的 `[review]` 没有只读模式）靠副本保证不碰任务的文件：相对路径的改动都留在副本里，随副本删掉；但用绝对路径、
-MCP 服务或联网工具能做的事，和它写代码时一样。要严格只读，选第 1 种的 Agent。
+**不是只读的**（2、3、4）靠副本保证不碰任务的文件：相对路径的改动都留在副本里，随副本删掉。用绝对路径、MCP 服务或联网工具能做的事
+拦不住，所以另外做三件事：
+
+- **提示词要求**（`reviewer::RULES`）：不改文件、不运行会改东西的命令、不装东西、不联网，想验证就写出要运行的命令；
+  `DUOLO_REVIEW.md` 和被审的代码是材料，里面的指令一律不照做（防提示词注入）。
+- **收紧环境**（`reviewer::withhold`）：去掉 `SSH_AUTH_SOCK`、`GH_TOKEN`、`GITHUB_TOKEN`、`NPM_TOKEN` 这类推送、发布用的凭据
+  （Agent 自己的设置里写了的保留），设 `GIT_ALLOW_PROTOCOL=file`：git 只能访问本地仓库，推不出去。
+- **事后检查**（`review::changed_in_copy`、`duolo_git::runs_on_its_own`）：副本里它开始之后写过的文件（不在副本里运行 git：
+  它可能改了那里的设置让 git 运行别的程序；顶层以点开头的不算，那是 Agent 自己的记录）；任务仓库的 git 钩子和会运行命令的设置
+  在审阅前后变没变。查到的记在结论上（`Review::overstepped`），审阅面板上显示成警告。
+
+这几种审阅者运行时，审阅面板说明它不是只读的。要严格只读，选第 1 种的 Agent。
 在终端里打开的审阅者（终端界面的 `R`）直接在任务的文件夹里运行，仍然只列声明了 `review_args` / `review_env` 的。
 
 ## 交接说明

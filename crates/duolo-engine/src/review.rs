@@ -2,9 +2,10 @@
 //! conclusion is read.
 //!
 //! A declared review command is read-only itself (the plugin's sandbox or tool list) and the copy backs that up; an
-//! agent without one reviews in the copy with its own tools ([`crate::reviewer`]). What a reviewer changes in the copy
-//! never reaches the worktree the writer and the user see, and what the writer changes meanwhile doesn't reach the
-//! review. It takes no agent window; its conclusion is kept on the task, to hand to the writer in one click.
+//! agent without one, or whose command `may_write`, reviews in the copy with its own tools, told not to change anything
+//! and checked afterwards ([`crate::reviewer`], [`changed_in_copy`]). What a reviewer changes in the copy never
+//! reaches the worktree the writer and the user see, and what the writer changes meanwhile doesn't reach the review.
+//! It takes no agent window; its conclusion is kept on the task, to hand to the writer in one click.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -106,12 +107,24 @@ enum Running {
 #[derive(Debug, Clone)]
 pub(crate) enum Reviewer {
     /// `stream`: it reports as it goes in this format (`[review] stream`); otherwise its standard error is what it
-    /// does and its standard output the conclusion.
+    /// does and its standard output the conclusion. `may_write`: it is not read-only (`[review] may_write`), so what
+    /// it changed is checked.
     Command {
         command: Box<OneShot>,
         stream: Option<Stream>,
+        may_write: bool,
     },
     Interactive(Box<Interactive>),
+}
+
+impl Reviewer {
+    /// It may change things: it is told not to, and what it changed is checked afterwards.
+    pub(crate) fn may_write(&self) -> bool {
+        match self {
+            Self::Command { may_write, .. } => *may_write,
+            Self::Interactive(_) => true,
+        }
+    }
 }
 
 /// 一个正在运行的审阅。
@@ -129,6 +142,8 @@ pub(crate) struct ReviewJob {
     result: Arc<Mutex<Option<Result<String, Failed>>>>,
     /// The snapshot commit it reviews, once the copy is made.
     commit: Arc<Mutex<Option<String>>>,
+    /// What a reviewer that may write was found to have done (see [`changed_in_copy`]), for the user to see.
+    overstepped: Arc<Mutex<Vec<String>>>,
     progress: Progress,
     /// 谁在审，为什么审：审完记在结论上。
     pub(crate) reviewer: Option<AgentKind>,
@@ -173,6 +188,7 @@ impl ReviewJob {
         let cancelled = Arc::new(AtomicBool::new(false));
         let result = Arc::new(Mutex::new(None));
         let commit = Arc::new(Mutex::new(None));
+        let overstepped = Arc::new(Mutex::new(Vec::new()));
         let progress = Progress::default();
         let job = Self {
             started_at: duolo_core::text::now_secs(),
@@ -181,6 +197,7 @@ impl ReviewJob {
             cancelled: Arc::clone(&cancelled),
             result: Arc::clone(&result),
             commit: Arc::clone(&commit),
+            overstepped: Arc::clone(&overstepped),
             progress: Arc::clone(&progress),
             reviewer: None,
             self_review: false,
@@ -191,12 +208,16 @@ impl ReviewJob {
             account: None,
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
+            // What git runs by itself in the task's repository, before a reviewer that may write gets to it.
+            let runs = reviewer.may_write().then(|| duolo_git::runs_on_its_own(&worktree)).flatten();
+            let mut started = None;
             let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
                 Ok((snapshot, known)) => {
                     *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
                     let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
+                    started = Some(std::time::SystemTime::now());
                     match &reviewer {
-                        Reviewer::Command { command, stream } => {
+                        Reviewer::Command { command, stream, .. } => {
                             // Here, as it is first asked which features are on (see `FeatureGate`): in the copy, as
                             // the account it runs as, the way it then runs.
                             let mut review =
@@ -212,6 +233,17 @@ impl ReviewJob {
                 }
                 Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
             };
+            if let Some(started) = started.filter(|_| reviewer.may_write()) {
+                let mut found = Vec::new();
+                let changed = changed_in_copy(&copy, started);
+                if !changed.is_empty() {
+                    found.push(tf("review.changedCopy", &[("files", &changed.join(", "))]));
+                }
+                if runs.is_some() && duolo_git::runs_on_its_own(&worktree) != runs {
+                    found.push(tf("review.changedRepo", &[("path", &worktree.display().to_string())]));
+                }
+                *overstepped.lock().unwrap_or_else(|p| p.into_inner()) = found;
+            }
             // 删不掉的下次启动时再删（remove_leftovers）。
             let _ = duolo_git::remove_snapshot(&copy);
             if let Reviewer::Interactive(agent) = &reviewer {
@@ -242,6 +274,11 @@ impl ReviewJob {
     /// The snapshot commit it reviews, once the copy is made.
     pub(crate) fn commit(&self) -> Option<String> {
         self.commit.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// What a reviewer that may write was found to have done, once it is over.
+    pub(crate) fn overstepped(&self) -> Vec<String> {
+        self.overstepped.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// What the reviewer did lately, oldest first.
@@ -296,6 +333,44 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str, since: Option<&str>) -> Res
     Ok((commit, later.is_some()))
 }
 
+/// At most this many of the files a reviewer changed are named.
+const CHANGED_SHOWN: usize = 10;
+
+/// Files in the copy written after `since` (when the reviewer started): changes it was told not to make. Without
+/// running git there, where a reviewer that may write could have set it to run something. Left out: what Duolo
+/// writes for it, and folders and files whose name starts with a dot at the top, where agents keep their own records
+/// (Aider's `.aider*`) and `.git`.
+fn changed_in_copy(copy: &Path, since: std::time::SystemTime) -> Vec<String> {
+    let mut changed = Vec::new();
+    let mut folders = vec![copy.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let top = folder == copy;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if top && (name.starts_with('.') || [REVIEW_FILE, CONCLUSION_FILE].contains(&name.as_str())) {
+                continue;
+            }
+            // Not followed: a link may lead out of the copy.
+            let Ok(meta) = entry.path().symlink_metadata() else { continue };
+            if meta.is_dir() {
+                folders.push(path);
+            } else if meta.modified().is_ok_and(|at| at > since) {
+                let relative = path.strip_prefix(copy).unwrap_or(&path);
+                changed.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    changed.sort();
+    if changed.len() > CHANGED_SHOWN {
+        let more = changed.len() - CHANGED_SHOWN;
+        changed.truncate(CHANGED_SHOWN);
+        changed.push(format!("+{more}"));
+    }
+    changed
+}
+
 /// The copy as the reviewer may name it, to leave out of what it did (some agents resolve links, see own_paths).
 /// On Windows it may go on with `/` as well as `\`.
 fn copy_prefixes(copy: &Path) -> Vec<String> {
@@ -321,12 +396,18 @@ fn run_interactive(
 ) -> Result<String, Failed> {
     let prefixes = copy_prefixes(copy);
     let lock = || running.lock().unwrap_or_else(|p| p.into_inner());
+    if cancelled.load(Ordering::SeqCst) {
+        return Err(Failed::said(t("review.didNotFinish")));
+    }
+    // Started without the lock, which cancelling takes (holding the engine's): it writes files and starts processes.
+    let live = agent.start(copy, prompt).map_err(|err| Failed::said(failure_text(&format!("{err:#}"))))?;
     {
         let mut slot = lock();
         if cancelled.load(Ordering::SeqCst) {
+            drop(slot);
+            stop(Some(Running::Interactive(Box::new(live))));
             return Err(Failed::said(t("review.didNotFinish")));
         }
-        let live = agent.start(copy, prompt).map_err(|err| Failed::said(failure_text(&format!("{err:#}"))))?;
         *slot = Some(Running::Interactive(Box::new(live)));
     }
     let started = Instant::now();
@@ -601,7 +682,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let command = OneShot::from(vec!["git".into()]);
         let job = ReviewJob::spawn(
-            Reviewer::Command { command: Box::new(command), stream: None },
+            Reviewer::Command { command: Box::new(command), stream: None, may_write: false },
             "Review changes",
             dir.path().join("missing"),
             dir.path().join("copy"),

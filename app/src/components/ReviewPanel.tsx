@@ -5,6 +5,7 @@ import { api, type Finding, type Review, type Task } from "../lib/api";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { awaitingYou, elapsed, toSend, writerOf } from "../lib/format";
 import { placeMenu, visibleSpan } from "../lib/placement";
+import { pluginOf } from "../lib/plugins";
 import { AgentIcon, AgentList, Popover, useNow } from "../ui";
 import { Markdown } from "./Markdown";
 
@@ -105,6 +106,9 @@ export function ReviewPanel({
               reviewer: task.reviewer.name,
               writer: writerName,
             })}</p>
+        )}
+        {running && pluginOf(task.reviewer.kind)?.reviewsReadOnly === false && (
+          <p className="review-note">{t("review.notReadOnly", { agent: task.reviewer.name })}</p>
         )}
         {preview.length > 0 && (
           <section className="review-preview" aria-live="polite">
@@ -284,6 +288,9 @@ function ReviewRound({
       </div>
       {review.reason && <p className="review-note">{t("review.reason", { reason: review.reason })}</p>}
       {review.focus && <p className="review-note">{t("review.focus", { focus: review.focus })}</p>}
+      {review.overstepped?.map((what) => (
+        <p key={what} className="review-note is-warning">{what}</p>
+      ))}
       {structured ? (
         <>
           <p className="review-summary">{review.summary}</p>

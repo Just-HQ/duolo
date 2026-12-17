@@ -616,6 +616,16 @@ impl Plugin {
         }
     }
 
+    /// Its review command can only be asked not to change anything (`[review] may_write`): not one of the user's own.
+    pub fn review_may_write(&self) -> bool {
+        self.review_command.is_none() && self.manifest.review.as_ref().is_some_and(|s| s.may_write)
+    }
+
+    /// It reviews with a read-only command; otherwise it is told not to change anything and checked afterwards.
+    pub fn reviews_read_only(&self) -> bool {
+        self.review().is_some() && !self.review_may_write()
+    }
+
     /// An overridden review command need not understand the plugin's native subcommand.
     pub fn supports_self_review(&self) -> bool {
         self.review_command.is_none() && self.manifest.review.as_ref().is_some_and(|s| !s.self_review_args.is_empty())

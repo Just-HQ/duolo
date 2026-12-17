@@ -291,6 +291,9 @@ pub struct HeadlessSpec {
     /// it does while it runs, takes its answer from the last line and the error it reports (`account.limit_errors`).
     /// Without it, standard output is the answer and standard error what it does.
     pub stream: Option<String>,
+    /// It has no read-only mode: it is told not to change anything and what it did is checked afterwards, like an
+    /// agent without a `[review]` (`duolo_engine`'s `reviewer`). Only for `[review]`.
+    pub may_write: bool,
 }
 
 /// 见 `duolo_core::process::FeatureGate`。
@@ -683,6 +686,8 @@ impl Manifest {
                 ensure!(transcript::format(stream).is_some(), "unknown stream format {stream:?}");
             }
         }
+        // Quick jobs read nothing and change nothing; one that may write has no place there.
+        ensure!(!self.quick.as_ref().is_some_and(|q| q.may_write), "may_write is only for [review]");
         if let Some(transcript) = &self.transcript {
             if transcript::format(&transcript.format).is_none() {
                 bail!("unknown transcript format {:?}", transcript.format);

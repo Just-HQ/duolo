@@ -2,7 +2,7 @@
 //! 只认用得到的字段，不认识的更新忽略：Agent 升级加了新的更新类型也不会出错。
 //! 权限的模式各家叫法不一样，不设；选了都不问时，问能不能做直接回答允许。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -31,6 +31,8 @@ pub(crate) struct Acp {
     read_only: AtomicBool,
     /// What kind each tool call said it is, for a permission request that doesn't repeat it; kept when read-only.
     kinds: Mutex<HashMap<String, String>>,
+    /// Tool calls already refused or reported as done without asking, when read-only.
+    settled: Mutex<HashSet<String>>,
 }
 
 /// It refused for want of signing in.
@@ -47,6 +49,19 @@ impl Acp {
             kinds.insert(id.to_string(), kind.to_string());
         }
         kinds.get(id).cloned()
+    }
+
+    /// What a read-only agent is doing that it was not allowed to, without having asked: a tool call of a kind that
+    /// changes something, or reaches out, under way or done. Each once; not one it was refused and reports as such.
+    fn overstep(&self, update: &Value, kind: Option<&str>) -> Option<String> {
+        let changes = matches!(kind, Some("edit" | "delete" | "move" | "execute" | "fetch"));
+        let ran = matches!(update["status"].as_str(), Some("in_progress" | "completed"));
+        let id = update["toolCallId"].as_str()?;
+        if !changes || !ran || !self.settled.lock().unwrap_or_else(|p| p.into_inner()).insert(id.to_string()) {
+            return None;
+        }
+        let title = update["title"].as_str().map(str::trim).filter(|t| !t.is_empty());
+        Some(title.or(kind).unwrap_or_default().to_string())
     }
 
     /// It refused: when for want of signing in, the user is offered its ways to.
@@ -118,7 +133,10 @@ impl Driver for Acp {
         match message {
             Incoming::Notification { method, params } if method == "session/update" => {
                 if self.read_only.load(Ordering::Relaxed) && params["update"]["toolCallId"].is_string() {
-                    self.kind_of(&params["update"]);
+                    let kind = self.kind_of(&params["update"]);
+                    if let Some(what) = self.overstep(&params["update"], kind.as_deref()) {
+                        link.overstepped(what);
+                    }
                 }
                 link.conversation(|c| update(c, &params["update"]));
             }
@@ -127,6 +145,10 @@ impl Driver for Acp {
             {
                 link.conversation(|c| permission(c, &params["toolCall"]));
                 let kind = self.kind_of(&params["toolCall"]);
+                if !reads(kind.as_deref()) {
+                    let call = params["toolCall"]["toolCallId"].as_str().unwrap_or_default().to_string();
+                    self.settled.lock().unwrap_or_else(|p| p.into_inner()).insert(call);
+                }
                 link.rpc.respond(id, read_only_answer(kind.as_deref(), &params["options"]));
             }
             Incoming::Request { id, method, params } if method == "session/request_permission" => {
@@ -328,11 +350,15 @@ fn permission(c: &mut Conversation, tool_call: &Value) -> (String, String) {
         .unwrap_or_else(|| (tool_name("", tool_call["title"].as_str().unwrap_or_default()), String::new()))
 }
 
+/// A tool call a read-only chat allows: reading and searching.
+fn reads(kind: Option<&str>) -> bool {
+    matches!(kind, Some("read" | "search"))
+}
+
 /// The answer to a permission request when nothing may change ([`Spec::read_only`]): yes, this once, to reading and
 /// searching; no to anything else, a kind it does not say included.
 fn read_only_answer(kind: Option<&str>, options: &Value) -> Value {
-    let reads = matches!(kind, Some("read" | "search"));
-    let wanted: &[&str] = if reads { &["allow_once"] } else { &["reject_once", "reject_always"] };
+    let wanted: &[&str] = if reads(kind) { &["allow_once"] } else { &["reject_once", "reject_always"] };
     let options = options.as_array().map(Vec::as_slice).unwrap_or_default();
     match wanted.iter().find_map(|kind| options.iter().find(|o| o["kind"] == *kind)) {
         Some(option) => json!({"outcome": {"outcome": "selected", "optionId": option["optionId"]}}),
@@ -463,6 +489,29 @@ mod tests {
         assert_eq!(answer(json!({"toolCallId": "new"})), "no", "a kind nobody said");
         let only_allow = json!([{"optionId": "y", "kind": "allow_once"}]);
         assert_eq!(read_only_answer(Some("edit"), &only_allow)["outcome"]["outcome"], "cancelled");
+    }
+
+    #[test]
+    fn a_read_only_chat_notes_what_ran_without_asking() {
+        let acp = Acp::default();
+        let seen = |update: Value| {
+            let kind = acp.kind_of(&update);
+            acp.overstep(&update, kind.as_deref())
+        };
+        assert_eq!(seen(json!({"toolCallId": "r", "kind": "read", "status": "completed"})), None);
+        assert_eq!(
+            seen(json!({"toolCallId": "e", "kind": "execute", "title": "cargo test", "status": "pending"})),
+            None
+        );
+        assert_eq!(seen(json!({"toolCallId": "e", "status": "in_progress"})).as_deref(), Some("execute"));
+        assert_eq!(seen(json!({"toolCallId": "e", "status": "completed"})), None, "once");
+        assert_eq!(
+            seen(json!({"toolCallId": "w", "kind": "edit", "title": "Edit a.rs", "status": "completed"})).as_deref(),
+            Some("Edit a.rs")
+        );
+        // Refused: what it then reports is no overstep.
+        acp.settled.lock().unwrap().insert("x".into());
+        assert_eq!(seen(json!({"toolCallId": "x", "kind": "execute", "status": "completed"})), None);
     }
 
     #[test]

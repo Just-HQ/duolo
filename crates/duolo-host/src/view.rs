@@ -345,6 +345,8 @@ pub struct ReviewView {
     /// The base branch this round compared with, when the task has been based on another since: its verdict is
     /// not about the current change.
     pub stale_base: Option<String>,
+    /// What a reviewer that isn't read-only was found to have done though told not to.
+    pub overstepped: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -740,6 +742,8 @@ pub struct PluginView {
     pub color: Option<String>,
     /// 能不能在聊天模式下运行。
     pub chat: bool,
+    /// It reviews with read-only tools; otherwise it is told not to change anything and checked afterwards.
+    pub reviews_read_only: bool,
     /// 能不能用多个账号。
     pub accounts: bool,
     /// 在终端里能选的权限。
@@ -761,6 +765,7 @@ impl From<&Plugin> for PluginView {
             icon: plugin.icon().map(Into::into),
             color: plugin.icon_color().map(Into::into),
             chat: plugin.chat().is_some(),
+            reviews_read_only: plugin.reviews_read_only(),
             accounts: plugin.account_env().is_some(),
             permissions: plugin.permissions(),
             chat_permissions: duolo_engine::chat_permissions(plugin),
@@ -1269,6 +1274,7 @@ pub(crate) fn review_view(engine: &Engine, r: &Review, base: &str) -> ReviewView
         reason: r.reason.clone(),
         focus: r.focus.clone(),
         findings: r.findings.iter().map(finding_view).collect(),
+        overstepped: r.overstepped.clone(),
     }
 }
 

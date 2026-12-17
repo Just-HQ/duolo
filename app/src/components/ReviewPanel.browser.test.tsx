@@ -29,6 +29,7 @@ const task = {
     reviewer: { kind: "reviewer-a", name: "Reviewer A" },
     reason: null,
     staleBase: null,
+    overstepped: [],
     findings: [
       {
         id: 1,

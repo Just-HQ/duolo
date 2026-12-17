@@ -543,6 +543,9 @@ pub struct Review {
     /// The base branch this round compared with. Older data has none (taken as the task's base).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// What a reviewer that isn't read-only was found to have done though told not to, in the user's language.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overstepped: Vec<String>,
 }
 
 /// 审阅提出的一条问题，以及之后的处理。
@@ -764,6 +767,7 @@ impl Review {
             findings,
             commit: None,
             base: None,
+            overstepped: Vec::new(),
         }
     }
 

@@ -83,7 +83,7 @@ export function ModelMenu({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const { models, loading, refresh } = useModels(agent, account, listed, onAutoAccount);
-  const list = models && (surface === "chat" || models.terminal) ? models.models : [];
+  const list = models && (surface === "chat" || models.terminal) ? models.models.filter((m) => !m.hidden) : [];
   // A refreshed catalog may be partial. Only a change to an incompatible mode invalidates a pick.
   useEffect(() => {
     if (surface === "terminal" && value && !value.typed && (value.chatOnly || models?.terminal === false && models.models.length > 0)) {

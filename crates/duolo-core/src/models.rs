@@ -16,6 +16,9 @@ pub struct ModelInfo {
     /// The one the agent uses when none is chosen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub default: bool,
+    /// A known id that the agent omits from its interactive picker.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl ModelInfo {

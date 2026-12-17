@@ -922,8 +922,15 @@ fn codex_is_given_only_a_model_it_lists() {
     let spec = |model: &str| Spec { protocol: Protocol::Codex, model: Some(model.into()), ..Spec::default() };
     let mut c = chat("models-codex.txt", spec("gpt-b"));
     let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
-    // Hidden ones are not offered.
-    assert_eq!(models_of(&updates), [("gpt-a".into(), true), ("gpt-b".into(), false)]);
+    assert_eq!(models_of(&updates), [("gpt-a".into(), true), ("gpt-b".into(), false), ("gpt-old".into(), false)]);
+    assert!(updates
+        .iter()
+        .any(|u| matches!(u, Update::Models(list) if list.iter().any(|m| m.id == "gpt-old" && m.hidden))));
+    assert!(refused(&updates).is_empty());
+    c.stop();
+    // A hidden id is still valid when supplied directly.
+    let mut c = chat("models-codex.txt", spec("gpt-old"));
+    let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
     assert!(refused(&updates).is_empty());
     c.stop();
     // It would take any: one it doesn't list is not asked for.
@@ -996,7 +1003,10 @@ fn models_are_listed_from_the_handshake_alone() {
         ids(Chat::list_models(spec(Protocol::Claude, "models-claude.txt"), timeout).unwrap()),
         ["opus", "haiku"]
     );
-    assert_eq!(ids(Chat::list_models(spec(Protocol::Codex, "models-codex.txt"), timeout).unwrap()), ["gpt-a", "gpt-b"]);
+    assert_eq!(
+        ids(Chat::list_models(spec(Protocol::Codex, "models-codex.txt"), timeout).unwrap()),
+        ["gpt-a", "gpt-b", "gpt-old"]
+    );
     // A declared extension may supply models at initialization or via a session-free request.
     let acp = |fixture| Spec { acp_model_list: Some("demo/list_models".into()), ..spec(Protocol::Acp, fixture) };
     let init = Chat::list_models(acp("models-acp-init.txt"), timeout).unwrap();

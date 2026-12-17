@@ -518,6 +518,11 @@ mod tests {
         engine.accounts.used.insert(key, account.clone());
         engine.models.put(&kind, &account.id(), list(&["main"], unix_now(), None));
         assert_eq!(engine.terminal_model(key).unavailable.as_deref(), Some("extra"));
+        let mut with_hidden = list(&["main", "extra"], unix_now(), None);
+        with_hidden.models[1].hidden = true;
+        engine.models.put(&kind, &account.id(), with_hidden);
+        assert_eq!(engine.terminal_model(key).model.as_deref(), Some("extra"));
+        engine.models.put(&kind, &account.id(), list(&["main"], unix_now(), None));
         let cache_key = key_of(&kind, &account.id());
         engine.models.lock().failed.insert(cache_key.clone(), Instant::now());
         assert_eq!(engine.terminal_model(key).model.as_deref(), Some("extra"));

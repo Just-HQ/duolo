@@ -171,14 +171,15 @@ fn models_of(link: &Link) -> Result<Vec<ModelInfo>, Failure> {
     let mut cursor = Value::Null;
     // A few pages at most: a cursor that never ends must not keep the session from opening.
     for _ in 0..10 {
-        let mut params = json!({});
+        // The picker hides some valid ids. Validation also needs those on every page.
+        let mut params = json!({"includeHidden": true});
         if !cursor.is_null() {
             params["cursor"] = cursor;
         }
         let page = wait(&link.rpc.request("model/list", params), Some(SETUP_TIMEOUT))?;
         // Never mistake a truncated or malformed listing for an authoritative one.
         let Some(data) = page["data"].as_array() else { return Ok(Vec::new()) };
-        for m in data.iter().filter(|m| m["hidden"] != true) {
+        for m in data {
             let Some(id) = m["id"].as_str().or_else(|| m["model"].as_str()).filter(|s| !s.is_empty()) else {
                 return Ok(Vec::new());
             };
@@ -187,6 +188,7 @@ fn models_of(link: &Link) -> Result<Vec<ModelInfo>, Failure> {
                 name: m["displayName"].as_str().unwrap_or_default().to_string(),
                 description: m["description"].as_str().unwrap_or_default().to_string(),
                 default: m["isDefault"] == true,
+                hidden: m["hidden"] == true,
             });
         }
         cursor = page["nextCursor"].clone();

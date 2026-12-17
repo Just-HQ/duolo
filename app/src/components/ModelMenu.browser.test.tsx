@@ -94,6 +94,20 @@ describe("ModelMenu", () => {
     expect(document.querySelector(".model-title .icon-btn")).toBeNull();
   });
 
+  it("accepts a hidden id by hand without offering it in the menu", async () => {
+    const { picks } = await render(models({ models: [{ id: "main" }, { id: "old", hidden: true }] }), "chat", null);
+    act(() => chip().click());
+    expect(items()).toHaveLength(2);
+    expect(items().map((i) => i.textContent).join(" ")).not.toContain("old");
+    const input = document.querySelector<HTMLInputElement>(".model-picker input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "old");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(picks).toEqual([{ id: "old", typed: true }]);
+  });
+
   it("searches models listed by id alone", async () => {
     // As the backend sends them: no name, description or default when there are none.
     await render(models({ models: [{ id: "kilo/a" }, { id: "kilo/b" }] }), "terminal", null);

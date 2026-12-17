@@ -988,6 +988,8 @@ export interface ModelInfo {
   description?: string;
   /** The one it uses when none is chosen; left out when not. */
   default?: boolean;
+  /** Valid for a manually entered id, omitted from suggestions. */
+  hidden?: boolean;
 }
 
 /** The models an agent offers with an account (`view.rs` `ModelsView`). */

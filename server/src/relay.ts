@@ -289,13 +289,13 @@ export class Hub {
   }
 
   isOnline(deviceId: string) {
-    return this.sockets.has(deviceId);
+    return this.sockets.has(deviceId) || this.onlineElsewhere(deviceId);
   }
 
   /** Online here or on another instance (`elsewhere`, from the bus): a phone that lands on another instance than its
    * computer is told the computer is there, not offline until it next comes or goes. */
   peerView(d: Device): PeerView {
-    const online = this.isOnline(d.id) || this.onlineElsewhere(d.id);
+    const online = this.isOnline(d.id);
     return { id: d.id, name: d.name, platform: d.platform, online, lastSeen: d.lastSeen.toISOString() };
   }
 
@@ -304,6 +304,8 @@ export class Hub {
     this.sockets.get(device.id)?.socket.close(4000, "replaced");
     const conn: Connection = { socket, device, sent: new Set(), behind: false, pumping: false, again: false, alive: true };
     socket.on("pong", () => (conn.alive = true));
+    // A phone that moved here must not look online elsewhere after this connection closes.
+    this.elsewhere.delete(device.id);
     this.sockets.set(device.id, conn);
     // 同一台设备连在别的实例上的旧连接也断开。
     this.bus?.publish({ kind: "disconnect", device: device.id, code: 4000, reason: "replaced" });

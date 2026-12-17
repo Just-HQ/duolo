@@ -42,7 +42,9 @@ beforeAll(async () => {
   // Phones here pair without signing in, as servers that don't require it allow (account.test.ts signs in).
   const config = { ...loadConfig({ NODE_ENV: "test", AUTH_REQUIRED: "false" }), databaseUrl, publicUrl: "http://localhost" };
   await migrate(pool, authOptions(config, pool, mailer));
-  const app = await buildApp({ config, pool, auth: createAuth(config, pool, mailer) });
+  const app = await buildApp({
+    config, pool, auth: createAuth(config, pool, mailer), push: { send: async () => "sent" },
+  });
   await app.listen({ port: 0, host: "127.0.0.1" });
   const { port } = app.server.address() as AddressInfo;
   base = `http://127.0.0.1:${port}`;
@@ -388,6 +390,9 @@ describe("Duolo server", () => {
     // The computer on the other instance is online, as the phone is told on arriving.
     expect((hello.peers as { id: string; online: boolean }[]).find((p) => p.id === macId)).toMatchObject({ online: true });
     await mac.waitFor((m) => m.type === "presence" && m.device === phoneId && m.online === true, "phone online elsewhere");
+    const pushPhone = () => call("/v1/push", { token: macToken, body: { to: phoneId, id: "notice", body: "sealed" } });
+    await call("/v1/devices/me/push", { method: "PUT", token: phoneToken, body: { kind: "apns", token: "test" } });
+    expect((await pushPhone()).json).toEqual({ sent: false });
     mac.send({ type: "send", to: phoneId, id: "x1", body: "across" });
     const got = await phone.waitFor((m) => m.type === "message" && m.id === "x1", "message across instances");
     expect(got).toMatchObject({ from: macId, body: "across" });
@@ -402,6 +407,8 @@ describe("Duolo server", () => {
     const last = mac.received.filter((m) => m.type === "presence" && m.device === phoneId).at(-1);
     expect(last).toMatchObject({ online: true });
     await moved.closeAndWait();
+    await expect.poll(async () => (await pushPhone()).json.sent).toBe(true);
+    await call("/v1/devices/me/push", { method: "DELETE", token: phoneToken });
     await mac.closeAndWait();
   });
 

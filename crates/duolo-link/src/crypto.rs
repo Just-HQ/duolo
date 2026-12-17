@@ -91,7 +91,11 @@ impl KeyPair {
                 .expect("32 bytes is a valid HKDF-SHA256 length");
             key
         };
-        Some(Channel { to_phone: derive("desktop->phone"), from_phone: derive("phone->desktop") })
+        Some(Channel {
+            to_phone: derive("desktop->phone"),
+            from_phone: derive("phone->desktop"),
+            push: derive("desktop->push"),
+        })
     }
 }
 
@@ -100,6 +104,7 @@ impl KeyPair {
 pub struct Channel {
     pub to_phone: [u8; 32],
     pub from_phone: [u8; 32],
+    pub push: [u8; 32],
 }
 
 impl std::fmt::Debug for Channel {
@@ -261,6 +266,11 @@ mod tests {
         let channel = desktop.channel(&phone, &from_base64(s(&c["secret"])).unwrap()).unwrap();
         assert_eq!(base64(&channel.to_phone), s(&c["keys"]["desktopToPhone"]));
         assert_eq!(base64(&channel.from_phone), s(&c["keys"]["phoneToDesktop"]));
+        assert_eq!(base64(&channel.push), s(&c["keys"]["push"]));
+        let aad = header("p-1", "desktop-1", "phone-1");
+        let body = s(&c["push"]["body"]);
+        assert!(open(&channel.to_phone, body, &aad).is_err());
+        assert_eq!(open(&channel.push, body, &aad).unwrap(), s(&c["push"]["plaintext"]).as_bytes());
     }
 
     #[test]

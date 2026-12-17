@@ -10,13 +10,17 @@ import Testing
     func data(_ v: JSONValue) -> Data { Data(base64Encoded: v.string)! }
 
     func keys(computer: String = "desktop-1", device: String = "phone-1") -> PushKeys {
-        PushKeys(
-            computer: computer, device: device, desktopKey: data(crypto["desktop"]["publicKey"]),
-            privateKey: data(crypto["phone"]["privateKey"]), secret: data(crypto["secret"]), language: "en")
+        let channel = try! SecureChannel(privateKey: data(crypto["phone"]["privateKey"]),
+            desktopKey: data(crypto["desktop"]["publicKey"]), secret: data(crypto["secret"]))
+        return PushKeys(computer: computer, device: device, channel: channel, language: "en")
     }
 
     @Test func opensTheSealedNotice() throws {
-        let m = crypto["messages"].array.first { $0["id"].string == "p-1" }!
+        let m = crypto["push"]
+        let legacy = crypto["messages"].array.first { $0["id"].string == "p-1" }!
+        #expect(keys().open(id: "p-1", from: "desktop-1", body: legacy["body"].string) == nil)
+        let fields = try JSONValue(encoding: keys())
+        #expect(fields["privateKey"] == .null && fields["secret"] == .null && fields["desktopKey"] == .null)
         let notice = keys().open(id: "p-1", from: "desktop-1", body: m["body"].string)
         #expect(notice?.task == 3 && notice?.title == "Export orders as CSV")
         // 别的电脑、改过编号的、不是通知的都不显示。

@@ -109,3 +109,28 @@ Check `journalctl -u duolo-report.service -p warning` for HTTP 5xx, throttling, 
 one second or disk usage at 80% or higher. Each report covers the previous quarter hour. Login redirects and
 exchanges are event counts, and a push marked sent means the provider accepted it. Reports contain no message bodies,
 account IDs or IP addresses. These warnings stay in the local journal.
+
+### Fleet transport and certificate rotation
+
+On the domestic fleet, keep `tunnels.json` next to the gateway's APISIX route template. It maps each
+backend's private IPv4 address to a local listener on the gateway's Docker bridge, for example
+`{"bridge":"172.19.0.1","ports":{"192.0.2.1":18774}}`. Keep the mapping in sync with
+`/opt/duolo/shared/tunnel/gateway.conf`. Without this file the routing script assumes a direct HTTP fleet.
+After changing Docker networks, check the bridge address and the firewall rule allowing APISIX to reach
+those listeners. Keep port 8787 local to each host and allow only the gateway to reach backend port 8788.
+
+The internal stunnel certificates are pinned independently of the public Certbot certificate. Check
+`openssl x509 -noout -enddate -in /opt/duolo/shared/tunnel/node.crt` on every node and check
+`gateway.crt` on the gateway. Rotate the initial certificates before 2028-12-16 UTC. Add replacement
+public certificates to the corresponding trusted peer files on both sides before switching keys. Load
+the updated trust files first. Rotate one node at a time, preserving the verified peer IP addresses.
+Check `duolo-tunnel@backend` on each node and `duolo-tunnel@gateway` on the gateway. Verify
+`/health` through every bridge listener before removing old pins. Schedule gateway restarts for low traffic.
+
+### Shared PostgreSQL instance
+
+Plan an RDS maintenance window for enabling SSL. Check reconnect behavior for all applications and leave
+non-TLS connections permitted for existing clients. Verify the endpoint name against the certificate and
+install the trusted CA on each Duolo node. Set `DATABASE_TLS_CA_FILE` to its absolute path in each node's
+environment and roll out one node at a time. Check both pooled connections and the dedicated LISTEN
+connection in `pg_stat_ssl`. Enable a stricter instance policy only after all clients have migrated.

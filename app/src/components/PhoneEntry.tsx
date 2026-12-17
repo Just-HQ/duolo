@@ -24,7 +24,7 @@ export function usePhoneEntry({ onOpenSettings, onError }: { onOpenSettings(): v
   const t = useT();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
-  const { status, phones } = usePhones(open ? POLL_OPEN_MS : POLL_IDLE_MS);
+  const { status, phones, pending } = usePhones(open ? POLL_OPEN_MS : POLL_IDLE_MS);
   const [dismissed, setDismissed] = useState(() => {
     try {
       return localStorage.getItem(DISMISS_KEY) === "1";
@@ -78,6 +78,7 @@ export function usePhoneEntry({ onOpenSettings, onError }: { onOpenSettings(): v
           anchor={anchor.current}
           status={status}
           phones={phones}
+          pending={pending}
           onClose={close}
           onOpenSettings={() => {
             setOpen(false);
@@ -96,6 +97,7 @@ function PhonePanel({
   anchor,
   status,
   phones,
+  pending,
   onClose,
   onOpenSettings,
   onError,
@@ -104,6 +106,7 @@ function PhonePanel({
   status: LinkStatus | null;
   /** Null until known. */
   phones: PhoneView[] | null;
+  pending: PhoneView | null;
   onClose(): void;
   onOpenSettings(): void;
   onError(err: unknown): void;
@@ -111,7 +114,7 @@ function PhonePanel({
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
-  const { pairing, making, pair } = usePairing(phones, onError);
+  const { pairing, making, pair } = usePairing(phones, pending, onError);
 
   // Beside the sidebar, level with the button: its top with the button's in the upper half of the window, its bottom
   // with the button's in the lower half.

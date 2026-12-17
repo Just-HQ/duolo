@@ -222,6 +222,7 @@
     "comment": "推送通知怎么显示（en）：标题是任务名，正文是状态名，有话时加上第一句（和列表第二行同一个截法）。解不开时显示 fallback。",
     "fallback": "mobile.push.fallback",
     "cases": [
+      { "name": "hidden notification preview", "notice": { "task": 1, "title": "Duolo", "project": "", "untitled": false, "state": "needs_you", "issues": 0, "text": "", "reason": "private" }, "title": "Duolo", "body": "A task has an update. Open Duolo to see it." },
       {
         "name": "waiting with a question",
         "notice": { "task": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "state": "needs_you", "issues": 0, "text": "Do you want to proceed?" },

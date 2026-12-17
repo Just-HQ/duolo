@@ -89,6 +89,8 @@ pub mod feature {
     pub mod phone {
         /// A push that sums up several (`Notice::reason` = `summary`, `task` 0).
         pub const SUMMARY: &str = "summary";
+        /// Notifications use a separate key that cannot open relay messages.
+        pub const PUSH_KEY: &str = "push_key";
         /// [`super::super::DesktopMessage::OverviewPatch`]: only what changed in the overview.
         pub const OVERVIEW_PATCH: &str = "overview_patch";
         /// An overview of a bounded window of tasks, each cut to what the list shows (docs/design/overview-size.md):

@@ -11,7 +11,17 @@
   "secret": "yM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqE=",
   "keys": {
     "desktopToPhone": "zPXnQtTCTDOHshAxTeUiQWuF3RqJbPn3VUCAmBxQZWA=",
-    "phoneToDesktop": "6zJ92DGW9twKebS6SoIonbaqtdaKyni1K4Zc5u4X5c0="
+    "phoneToDesktop": "6zJ92DGW9twKebS6SoIonbaqtdaKyni1K4Zc5u4X5c0=",
+    "push": "+mvw8/NEFKcwH+7Ee4SFIIvlH5mRRRc0CrAydkSedIs="
+  },
+  "push": {
+    "direction": "push",
+    "id": "p-1",
+    "from": "desktop-1",
+    "to": "phone-1",
+    "nonce": "f4aNlJuiqbC3vsXM",
+    "plaintext": "{\"v\":1,\"type\":\"notify\",\"task\":3,\"project\":\"shop\",\"title\":\"Export orders as CSV\",\"untitled\":false,\"state\":\"needs_you\",\"issues\":0,\"text\":\"Do you want to proceed?\"}",
+    "body": "AX+GjZSboqmwt77FzIJJwbUqUNBUy3aI2Tdq1f/u2PJu4C5RQ8JSE2hY0QSNVQnuLZTSyaCkcefSIQw4XdvwEuDI5of+pAGp4CERYUHXGARSjxUeXscAckNN5FIal3dc+rqv/BzFB4BiOJ5p4OTokw35rpg3+gmOstVgNHYk70U12BkGcA1C77DIFfdeWyj49s8XBHzXSwFcPmfeq0zRwBjJOUiS+wWnbYsvNM27/OanO6ydorlSplXSeialqA=="
   },
   "messages": [
     {

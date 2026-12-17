@@ -105,6 +105,16 @@ fn phone_keys(phone: &StaticSecret, desktop: &[u8; 32], secret: &[u8]) -> ([u8; 
 #[test]
 #[ignore = "needs a local server in DUOLO_TEST_SERVER"]
 fn pairs_and_talks_through_a_real_server() {
+    exercise_pairing(true);
+}
+
+#[test]
+#[ignore = "needs a local server in DUOLO_TEST_SERVER"]
+fn rejected_phone_cannot_reuse_the_request_or_session() {
+    exercise_pairing(false);
+}
+
+fn exercise_pairing(allow: bool) {
     let server = std::env::var("DUOLO_TEST_SERVER").expect("set DUOLO_TEST_SERVER");
     let dir = tempfile::tempdir().unwrap();
     let host = Arc::new(FakeHost::default());
@@ -204,6 +214,33 @@ fn pairs_and_talks_through_a_real_server() {
     let count = |all: &[Value], kind: &str| all.iter().filter(|m| m["type"] == kind).count();
 
     send(&mut socket, 1, json!({ "v": 1, "type": "sync" }));
+    while link.pending_phone().is_none() {
+        assert!(Instant::now() < deadline, "pairing approval missing");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(link.phones().is_empty());
+    let request = link.pending_phone().unwrap().approval.unwrap();
+    link.decide_pairing("stale", true).unwrap();
+    assert!(link.phones().is_empty());
+    let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    send(
+        &mut socket,
+        99,
+        json!({ "v": 1, "type": "command", "id": "not-approved", "at": before,
+        "command": { "type": "send_message", "task": 3, "text": "before approval" } }),
+    );
+    assert!(read_until(&mut socket, Duration::from_millis(400), &|all| !all.is_empty()).is_empty());
+    assert!(host.commands.lock().unwrap().is_empty());
+    link.decide_pairing(&request, allow).unwrap();
+    assert!(link.pending_phone().is_none());
+    if !allow {
+        link.decide_pairing(&request, true).unwrap();
+        assert!(link.phones().is_empty());
+        let response =
+            ureq::get(format!("{server}/v1/devices")).header("Authorization", &format!("Bearer {token}")).call();
+        assert!(matches!(response, Err(ureq::Error::StatusCode(401))));
+        return;
+    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     let command = json!({ "type": "send_message", "task": 3, "text": "hello from the phone" });
     let c1 = json!({ "v": 1, "type": "command", "id": "c-1", "at": now, "command": command });

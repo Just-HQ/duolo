@@ -1,3 +1,4 @@
+import { PhoneApproval } from "./components/PhoneApproval";
 import { useBundledPlugins } from "./lib/bundledPlugins";
 import { agentPackages, allPlugins, checksOn, pluginOf, usePluginsRevision } from "./lib/plugins";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -1247,6 +1248,7 @@ export function App() {
           onError={fail}
         />
       )}
+      <PhoneApproval onError={fail} />
       {confirm && <Confirm spec={confirm} onDone={() => setConfirm(null)} onError={fail} />}
       {access && snap && !notices.length && !confirm && !quitAsk && (
         <AccessDialog key={typeof access === "string" ? access : access.folderError} prompt={access}

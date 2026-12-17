@@ -64,7 +64,7 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   agents: ["agentSettings.permission", "agentSettings.args", "agentSettings.env"],
   accounts: ["account.autoSwitch", "account.freshSession", "account.add", "usage.title"],
   voice: ["settings.voiceOn", "settings.hotkey", "settings.organize", "settings.voiceWords"],
-  phone: ["phone.pair", "phone.paired", "phone.localhost"],
+  phone: ["phone.pair", "phone.paired", "phone.localhost", "phone.hidePreviews"],
   wsl: ["wsl.intro", "wsl.use", "wsl.notInstalled", "host.viewLog"],
   plugins: [],
   about: ["settings.checkUpdates", "update.autoCheck", "settings.configFile", "settings.dataDir", "settings.agentVersions"],

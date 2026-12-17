@@ -22,7 +22,10 @@ class PushTest {
 
     @Test
     fun opensTheSealedNotice() {
-        val body = crypto.at("messages").jsonArray.first { it.at("id").string == "p-1" }.at("body").string
+        val legacy = crypto.at("messages").jsonArray.first { it.at("id").string == "p-1" }.at("body").string
+        assertNull(PushEnvelope("p-1", "desktop-1", legacy).open(channel, "phone-1"))
+        val body = crypto.at("push").at("body").string
+        assertTrue(runCatching { channel.open(body, "p-1", "desktop-1", "phone-1") }.isFailure)
         val notice = PushEnvelope("p-1", "desktop-1", body).open(channel, "phone-1")
         assertEquals(3L, notice?.task)
         assertEquals("Export orders as CSV", notice?.title)

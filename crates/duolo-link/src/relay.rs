@@ -369,6 +369,8 @@ impl Frame {
 
 #[derive(Debug, Deserialize)]
 struct Peer {
+    #[serde(default, rename = "lastSeen")]
+    last_seen: Option<String>,
     id: String,
     name: String,
     online: bool,
@@ -379,6 +381,15 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
         Frame::Hello { peers } => {
             let mut shared = link.shared();
             // 服务器上已经没有的手机（在手机上退出了、在别处解除了）忘掉。
+            if shared.pending.as_ref().is_some_and(|p| !peers.iter().any(|peer| peer.id == p.phone.id)) {
+                shared.pending = None;
+            }
+            for peer in &peers {
+                if let Some(at) = peer.last_seen.as_deref().and_then(rfc3339_ms) {
+                    let last = shared.last_seen.entry(peer.id.clone()).or_default();
+                    *last = (*last).max(at);
+                }
+            }
             let before = shared.saved.phones.len();
             shared.saved.phones.retain(|p| peers.iter().any(|peer| peer.id == p.id));
             let removed = before != shared.saved.phones.len();
@@ -409,7 +420,8 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
             link.set_online(&device, online);
         }
         Frame::Removed { device } => {
-            let known = link.shared().saved.phones.iter().any(|p| p.id == device);
+            let known = link.shared().saved.phones.iter().any(|p| p.id == device)
+                || link.pending_phone().is_some_and(|p| p.id == device);
             if known {
                 link.log(&format!("phone {} removed", crate::log::short(&device)));
                 link.forget(&[device])?;
@@ -439,7 +451,7 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
                     let result = desk::refused(duolo_core::UserError::ComputerTooOld.code());
                     link.send_to(&from, DesktopMessage::Result { id, result });
                 }
-            } else {
+            } else if link.pending_phone().is_none_or(|p| p.id != from) {
                 eprintln!("link: ignored a message from {from} that cannot be decrypted");
             }
             socket.send(Message::text(serde_json::json!({ "type": "ack", "ids": [id] }).to_string()))?;

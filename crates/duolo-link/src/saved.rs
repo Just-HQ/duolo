@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use duolo_core::store::{load_json, save_json};
+use duolo_core::store::{load_json, save_private_json};
 use duolo_core::CommandResult;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,8 @@ pub struct Saved {
     pub device: String,
     /// 配对好的手机。
     pub phones: Vec<PhoneRecord>,
+    #[serde(default)]
+    pub hide_push_details: bool,
     /// Survives unpairing the last phone and upgrading from a file with existing phones.
     #[serde(default)]
     pub ever_paired: bool,
@@ -90,14 +92,7 @@ impl Saved {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        save_json(path, self)?;
-        // 有私钥和配对密码：只让自己读写。
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        Ok(())
+        save_private_json(path, self)
     }
 
     /// 去掉过期的配对密码和太旧的命令记录。

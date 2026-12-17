@@ -47,6 +47,7 @@ data class Notice(
 
     /** 通知上显示的标题和正文，样例在 mobile/contract/behavior.json 的 `notifications`。 */
     fun display(t: Localizer): Pair<String, String> {
+        if (reason == "private") return "Duolo" to t("mobile.push.fallback")
         if (isSummary) {
             val body = when {
                 done == 0 -> t("mobile.push.summaryWaiting", "count" to waiting)
@@ -80,7 +81,7 @@ data class Notice(
 data class PushEnvelope(val id: String, val from: String, val body: String) {
     /** 用和这台电脑之间的密钥解开；不是通知、解不开的返回空。`device` 是这台手机的设备编号。 */
     fun open(channel: SecureChannel, device: String): Notice? = runCatching {
-        val plaintext = channel.open(body, id, from, device)
+        val plaintext = channel.openPush(body, id, from, device)
         (DesktopMessage.parse(WireJson.parseToJsonElement(plaintext.decodeToString())) as? DesktopMessage.Notify)?.notice
     }.getOrNull()
 

@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::store::{load_json, save_json};
+use crate::store::{load_json, save_private_json};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -32,14 +32,7 @@ impl Account {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        save_json(path, self)?;
-        // 令牌等同于密码：只让自己读写。
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        Ok(())
+        save_private_json(path, self)
     }
 }
 

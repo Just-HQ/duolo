@@ -593,6 +593,8 @@ export interface PhoneView {
   online: boolean;
   /** Unix 毫秒。 */
   pairedAt: number;
+  approval?: string | null;
+  lastSeen?: number | null;
 }
 
 /** 给手机扫的配对二维码（`duolo_link::Pairing`）。 */
@@ -1493,6 +1495,8 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   linkStatus: () => invoke<LinkStatus>("link_status"),
   linkPhones: () => invoke<PhoneView[]>("link_phones"),
+  linkDecidePairing: (requestId: string, allow: boolean) => invoke<void>("link_decide_pairing", { requestId, allow }),
+  linkHidePreviews: (hide?: boolean) => invoke<boolean>("link_hide_previews", { hide }),
   linkPair: () => invoke<Pairing>("link_pair"),
   linkUnpair: (id: string) => invoke<void>("link_unpair", { id }),
   /** Pauses or resumes remote control from phones. */

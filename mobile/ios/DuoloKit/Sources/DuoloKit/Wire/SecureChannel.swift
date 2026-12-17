@@ -10,6 +10,7 @@ public struct SecureChannel: Sendable {
 
     let sendKey: SymmetricKey
     let receiveKey: SymmetricKey
+    let pushKey: SymmetricKey
 
     public init(privateKey: Data, desktopKey: Data, secret: Data) throws {
         guard secret.count == 32, desktopKey.count == 32,
@@ -27,6 +28,7 @@ public struct SecureChannel: Sendable {
         }
         sendKey = key("phone->desktop")
         receiveKey = key("desktop->phone")
+        pushKey = key("desktop->push")
     }
 
     /// 加密后的 base64：版本(1) + nonce(12) + 密文 + 校验(16)。
@@ -51,7 +53,7 @@ public struct SecureChannel: Sendable {
     }
 
     /// 编号和收发双方一起校验：服务器不能把一条消息改个编号或换个对象再送一次。
-    private static func header(_ id: String, _ from: String, _ to: String) -> Data {
+    static func header(_ id: String, _ from: String, _ to: String) -> Data {
         Data("duolo/v1\n\(id)\n\(from)\n\(to)".utf8)
     }
 }
@@ -82,7 +84,7 @@ public enum ImageSeal {
         SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
     }
 
-    private static func header(_ id: String) -> Data { Data("duolo/blob/v1\n\(id)".utf8) }
+    static func header(_ id: String) -> Data { Data("duolo/blob/v1\n\(id)".utf8) }
 }
 
 /// 这台手机的一对密钥，每次配对新生成。

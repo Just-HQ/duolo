@@ -268,11 +268,11 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 2. 手机新生成一对 X25519 密钥，用 `code` 登记公钥。服务器返回的电脑公钥和二维码里的不一样就中止。
 3. 两边各算：
    `key(方向) = HKDF-SHA256(ikm = X25519 共享密钥, salt = secret, info = "duolo/v1 " + 方向 + 电脑公钥 + 手机公钥, 32 字节)`，
-   方向是 `phone->desktop` 或 `desktop->phone`。共享密钥全 0 时拒绝。
+   方向是 `phone->desktop`、`desktop->phone` 或通知专用的 `desktop->push`。共享密钥全 0 时拒绝。
 4. 每条消息用 ChaCha20-Poly1305，随机 12 字节 nonce，
    附加数据是 `duolo/v1\n<消息编号>\n<发送设备>\n<接收设备>`，所以服务器不能改编号或换收件人重放。
    `body = base64(0x01 + nonce + 密文 + 16 字节校验)`。
-5. 电脑第一次收到某台手机的消息时，用还没用掉的 `secret` 逐个试，能解开的就绑定给它，之后不再接受别的手机用这个 `secret`。
+5. 电脑用未过期的配对秘密验证新手机的首个同步请求，验证成功后消耗该秘密。手机先在服务器注册，电脑端确认后才建立本地授权。授权前不发送总览、不执行命令。拒绝时撤销手机会话，过期、重启或重新生成二维码后待确认请求失效。
 
 图片不用上面的方向密钥：每张一把随机密钥，放在命令里（命令本身是加密的）；附加数据是 `duolo/blob/v1\n<图片编号>`，
 密文是原始字节 `0x01 + nonce + 密文 + 校验`，不做 base64。
@@ -306,8 +306,9 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
    `notify` 还带 `reason`（为什么推）、`plan`（等批准的方案）、`badge`（那台电脑上等你的事有几件）、`at`、`round`、
    `keys`（最多 8 个，放不下时先截正文，最后才去掉键）；整条消息按加密后的长度截短，保证 `body` 不超过服务器的 2 048 字符。样例在 `contract/behavior.json` 的
    `notifications` 和 `pushLevels`，加密的样例是 `contract/crypto.json` 里的 `p-1`。
+   新手机在同步时声明 `push_key`，电脑以通知专用密钥加密。新手机收到旧版推送时显示通用提醒。隐藏预览时，电脑发出的通知不含任务名、项目名、正文和操作参数。
 4. **iOS**：推送带 `mutable-content`，通知扩展（`DuoloPush`）从和主应用共用的钥匙串（访问组 `io.duolo.shared`，
-   `PushKeychain`）读密钥和界面语言，解开后换上标题和正文；解不开就显示服务器按手机语言给的 `mobile.push.fallback`。
+   `PushKeychain`）只读通知专用密钥和界面语言，解开后换上标题和正文；解不开就显示服务器按手机语言给的 `mobile.push.fallback`。
    要你处理的（`pushLevels` 里的 `urgent`）设成 Time Sensitive，其余是普通级别；按"电脑-任务"分线程。角标按电脑分别存在
    App Group 里（`PushBadges`），加起来再显示；应用收到某台电脑的新总览时，只更新那一台，用总览里的 `badge` 和
    `badgeAt`（电脑的时间，和推送的 `at` 比谁新）。

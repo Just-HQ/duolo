@@ -226,6 +226,24 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 
 /// Publish a complete file, including when multiple threads write to the same path.
 pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    publish_bytes(path, bytes, false)
+}
+
+/// Set owner-only permissions before any secrets reach the temporary file.
+pub fn save_private_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    publish_bytes(path, &serde_json::to_vec_pretty(value)?, true)
+}
+
+fn publish_bytes(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -234,7 +252,7 @@ pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let tmp = path.with_file_name(name);
-        match File::create_new(&tmp) {
+        match options.open(&tmp) {
             Ok(file) => break (tmp, file),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(err).with_context(|| format!("cannot create {}", tmp.display())),

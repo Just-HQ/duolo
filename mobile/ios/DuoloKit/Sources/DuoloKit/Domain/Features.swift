@@ -36,6 +36,7 @@ public enum Feature {
 public enum PhoneFeature {
     /// A push that sums up several (`Notice.reason` is `summary`).
     public static let summary = "summary"
+    public static let pushKey = "push_key"
     /// Only what changed in the overview (`DesktopMessage.overviewPatch`).
     public static let overviewPatch = "overview_patch"
     /// A bounded window of the overview, each row cut to what the list shows; the rest is asked for
@@ -50,7 +51,7 @@ public enum PhoneFeature {
     public static let olderVersions = "older_versions"
     /// To a computer with `Feature.syncAgain`, the heartbeat's `sync` has only the rev; it syncs in full when told to.
     public static let syncAgain = "sync_again"
-    public static let all = [summary, overviewPatch, overviewWindow, deflate, overviewAck, olderVersions, syncAgain]
+    public static let all = [summary, pushKey, overviewPatch, overviewWindow, deflate, overviewAck, olderVersions, syncAgain]
 }
 
 /// Whether something can be done on a task, and if not, why (mobile/contract/behavior.json `features`).

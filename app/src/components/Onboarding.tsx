@@ -409,8 +409,8 @@ function BotStep({
 /** Step 5: pair a phone with a one-time code; the step notices when a new phone shows up. */
 function PhoneStep({ onPaired, onError }: { onPaired(name: string): void; onError(err: unknown): void }) {
   const t = useT();
-  const { status, phones } = usePhones(PHONE_POLL_MS);
-  const { pairing, making, pair, paired: phone } = usePairing(phones, onError);
+  const { status, phones, pending } = usePhones(PHONE_POLL_MS);
+  const { pairing, making, pair, paired: phone } = usePairing(phones, pending, onError);
   const paired = phone?.name ?? null;
   useEffect(() => {
     if (phone) onPaired(phone.name);

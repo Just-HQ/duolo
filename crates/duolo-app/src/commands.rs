@@ -1169,7 +1169,28 @@ pub fn set_link_paused(state: State<'_, AppState>, paused: bool) {
 /// 配好对的手机。
 #[tauri::command]
 pub fn link_phones(state: State<'_, AppState>) -> Vec<duolo_link::PhoneView> {
-    state.link.get().map(|(link, _)| link.phones()).unwrap_or_default()
+    let Some((link, _)) = state.link.get() else { return Vec::new() };
+    let mut phones = link.phones();
+    phones.extend(link.pending_phone());
+    phones
+}
+
+#[tauri::command]
+pub async fn link_decide_pairing(app: AppHandle, request_id: String, allow: bool) -> Res<()> {
+    blocking(app, move |state| {
+        let (link, _) = state.link.get().ok_or(UserError::LinkNotConfigured)?;
+        link.decide_pairing(&request_id, allow).map_err(link_error)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn link_hide_previews(state: State<'_, AppState>, hide: Option<bool>) -> Res<bool> {
+    let (link, _) = state.link.get().ok_or(UserError::LinkNotConfigured)?;
+    if let Some(value) = hide {
+        link.set_hide_push_details(value)?;
+    }
+    Ok(link.hide_push_details())
 }
 
 /// 生成给手机扫的配对二维码（要连服务器）。

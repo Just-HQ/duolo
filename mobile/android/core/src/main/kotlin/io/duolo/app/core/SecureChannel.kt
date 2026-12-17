@@ -29,6 +29,7 @@ class SecureChannel(privateKey: ByteArray, desktopKey: ByteArray, secret: ByteAr
 
     private val sendKey: ByteArray
     private val receiveKey: ByteArray
+    private val pushKey: ByteArray
     private val random = SecureRandom()
 
     init {
@@ -50,6 +51,7 @@ class SecureChannel(privateKey: ByteArray, desktopKey: ByteArray, secret: ByteAr
         }
         sendKey = key("phone->desktop")
         receiveKey = key("desktop->phone")
+        pushKey = key("desktop->push")
     }
 
     /** 加密后的 base64：版本(1) + nonce(12) + 密文 + 校验(16)。 */
@@ -58,6 +60,12 @@ class SecureChannel(privateKey: ByteArray, desktopKey: ByteArray, secret: ByteAr
 
     internal fun seal(plaintext: ByteArray, id: String, from: String, to: String, nonce: ByteArray): String =
         Base64.getEncoder().encodeToString(byteArrayOf(1) + nonce + run(true, sendKey, nonce, plaintext, header(id, from, to)))
+
+    internal fun openPush(body: String, id: String, from: String, to: String): ByteArray {
+        val data = Base64.getDecoder().decode(body)
+        if (data.size <= 29 || data[0] != 1.toByte()) throw BadMessage()
+        return run(false, pushKey, data.copyOfRange(1, 13), data.copyOfRange(13, data.size), header(id, from, to))
+    }
 
     /** Opens a body; one starting with 2 was deflated (raw DEFLATE) before it was sealed ([PhoneFeature.DEFLATE]). */
     fun open(body: String, id: String, from: String, to: String): ByteArray = try {

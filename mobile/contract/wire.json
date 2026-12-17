@@ -9,7 +9,7 @@
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
     { "name": "sync known revision", "json": { "v": 1, "type": "sync", "rev": 20 } },
     { "name": "sync with what the phone reads", "json": { "v": 1, "type": "sync", "rev": 20, "features": ["summary"] } },
-    { "name": "sync with the tasks the phone watches", "json": { "v": 1, "type": "sync", "rev": 20, "features": ["summary", "overview_patch"], "watching": [3, 1] } },
+    { "name": "sync with the tasks the phone watches", "json": { "v": 1, "type": "sync", "rev": 20, "features": ["summary", "overview_patch", "push_key"], "watching": [3, 1] } },
     { "name": "sync with the rows of the window the phone has", "json": {"v": 1, "type": "sync", "rev": 20, "features": ["summary", "overview_patch", "overview_window", "deflate"], "watching": [3], "rows": [{"id": 3, "v": "Wg1kQbYxq0Zb"}, {"id": 4, "v": "pT4n0cW2aRkH"}]} },
     { "name": "sync with what the phone keeps outside the window", "json": {"v": 1, "type": "sync", "rev": 20, "features": ["overview_patch", "overview_window", "older_versions"], "rows": [{"id": 3, "v": "Wg1kQbYxq0Zb"}], "older": [{"id": 2, "v": "Hq7rL0sYb2Xa"}, {"id": 1, "v": "c9Vn4kTq1MwE"}], "olderStates": {"5": "issues", "6": "writing"}, "olderIssues": {"5": 3}} },
     { "name": "heartbeat sync, only the rev", "json": {"v": 1, "type": "sync", "rev": 20, "features": ["overview_patch", "overview_window", "older_versions", "sync_again"], "watching": [3]} },

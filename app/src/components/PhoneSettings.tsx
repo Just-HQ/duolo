@@ -13,16 +13,19 @@ const POLL_MS = 2000;
 /** 设置里的"手机"：连接状态、配对二维码、配好对的手机。 */
 export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   const { t, locale } = useI18n();
-  const { status, phones: listed, refresh } = usePhones(POLL_MS);
+  const { status, phones: listed, pending, refresh } = usePhones(POLL_MS);
   const phones = listed ?? [];
-  const { pairing, making, pair } = usePairing(listed, onError);
+  const { pairing, making, pair } = usePairing(listed, pending, onError);
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
+  const [hidden, setHidden] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
   const [localhost, setLocalhost] = useState<boolean | null>(null);
   const [offline, setOffline] = useState<OfflineSummary | null>(null);
   const [keepAwake, setKeepAwake] = useState(true);
   const [configFile, setConfigFile] = useState("");
 
   useEffect(() => {
+    api.linkHidePreviews().then(setHidden, () => setHidden(null));
     api.linkLocalhost().then(setLocalhost, onError);
     api.offlineSummary().then(setOffline, () => {});
     api.backgroundSettings().then((s) => setKeepAwake(s.keepAwake), () => {});
@@ -126,6 +129,20 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
         />
       </label>
 
+      <label className="settings-card settings-row">
+        <span className="grow">{t("phone.hidePreviews")}</span>
+        <input
+          type="checkbox"
+          className="switch"
+          checked={hidden ?? false}
+          disabled={hidden === null || saving}
+          onChange={(e) => {
+            setSaving(true);
+            api.linkHidePreviews(e.target.checked).then(setHidden, onError).finally(() => setSaving(false));
+          }}
+        />
+      </label>
+
       <div className="settings-group-title">{t("phone.paired")}</div>
       <div className="settings-card">
         {phones.length === 0 ? (
@@ -140,6 +157,9 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
                 {phone.name}
                 <span className="settings-hint">
                   {phone.online ? t("phone.onlineNow") : t("phone.offlineNow")}
+                  {!phone.online && !!phone.lastSeen && " · " + t("phone.lastSeen", {
+                    date: new Date(phone.lastSeen).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }),
+                  })}
                   {/* Two phones may have the same name: when each was paired tells an old one apart. */}
                   {phone.pairedAt > 0 && ` · ${t("phone.pairedOn", { date: day(phone.pairedAt / 1000, locale) })}`}
                 </span>

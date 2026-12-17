@@ -194,6 +194,9 @@ fn soak() {
     let mut renames = 0;
     while Instant::now() < end {
         std::thread::sleep(tick);
+        if let Some(approval) = link.pending_phone().and_then(|p| p.approval) {
+            link.decide_pairing(&approval, true).unwrap();
+        }
         n += 1;
         let mut events = Vec::new();
         let overview = {

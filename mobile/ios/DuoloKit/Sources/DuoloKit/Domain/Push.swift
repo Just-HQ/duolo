@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -101,6 +102,7 @@ public struct Notice: Codable, Hashable, Sendable {
 
     /// 通知上显示的标题和正文。规则和 Android 一致，样例在 mobile/contract/behavior.json 的 `notifications`。
     public func display(_ t: Localizer) -> (title: String, body: String) {
+        if reason == "private" { return ("Duolo", t("mobile.push.fallback")) }
         if isSummary {
             let body =
                 done == 0
@@ -122,26 +124,21 @@ public struct PushKeys: Codable, Hashable, Sendable {
     public let computer: String
     /// 这台手机的设备编号。
     public let device: String
-    public let desktopKey: Data
-    public let privateKey: Data
-    public let secret: Data
-    /// 界面语言的代码（`en`、`zh-CN`…），扩展按它显示。
+    private let notificationKey: Data
     public let language: String
 
-    public init(computer: String, device: String, desktopKey: Data, privateKey: Data, secret: Data, language: String) {
+    public init(computer: String, device: String, channel: SecureChannel, language: String) {
         self.computer = computer
         self.device = device
-        self.desktopKey = desktopKey
-        self.privateKey = privateKey
-        self.secret = secret
+        self.notificationKey = channel.pushKey.withUnsafeBytes { Data($0) }
         self.language = language
     }
 
-    /// 解开推送里的 `duolo: { id, from, body }`。不是这台电脑的、解不开的、不是通知的都返回空。
     public func open(id: String, from: String, body: String) -> Notice? {
-        guard from == computer,
-            let channel = try? SecureChannel(privateKey: privateKey, desktopKey: desktopKey, secret: secret),
-            let plaintext = try? channel.open(body, id: id, from: from, to: device),
+        guard from == computer, notificationKey.count == 32,
+            let sealed = Data(base64Encoded: body), sealed.first == 1,
+            let box = try? ChaChaPoly.SealedBox(combined: sealed.dropFirst()),
+            let plaintext = try? ChaChaPoly.open(box, using: SymmetricKey(data: notificationKey), authenticating: SecureChannel.header(id, from, device)),
             case .notify(let notice)? = try? JSONDecoder().decode(DesktopMessage.self, from: plaintext)
         else { return nil }
         return notice
@@ -167,7 +164,7 @@ public struct PushEnvelope: Sendable {
 
 /// 和通知扩展共用的钥匙串（访问组写在两边的 Info.plist 的 `DuoloKeychainGroup`）。只在这台手机上，不进备份。
 public struct PushKeychain: Sendable {
-    private let service = "io.duolo.app.push"
+    private let service = "io.duolo.app.push.v2"
     private let group: String?
 
     public init(group: String?) {
@@ -178,6 +175,14 @@ public struct PushKeychain: Sendable {
         var q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: computer]
         if let group { q[kSecAttrAccessGroup] = group }
         return q
+    }
+
+    /// Delete all old shared items, including computers no longer in the local cache.
+    public func removeLegacyCredentials() {
+        var q = query("")
+        q.removeValue(forKey: kSecAttrAccount)
+        q[kSecAttrService] = "io.duolo.app.push"
+        SecItemDelete(q as CFDictionary)
     }
 
     public func load(_ computer: String) -> PushKeys? {

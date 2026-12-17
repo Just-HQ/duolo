@@ -118,6 +118,19 @@ fn sum_up(notices: &[Notice]) -> Notice {
     }
 }
 
+/// Build a fresh notice so future fields cannot accidentally reveal a task in private previews.
+pub(crate) fn private_notice(notice: Notice) -> Notice {
+    Notice {
+        task: notice.task,
+        title: "Duolo".into(),
+        state: notice.state,
+        reason: "private".into(),
+        at: notice.at,
+        badge: notice.badge,
+        ..Notice::default()
+    }
+}
+
 fn cut_chars(text: &mut String, max: usize) {
     if let Some((end, _)) = text.char_indices().nth(max) {
         text.truncate(end);
@@ -170,6 +183,18 @@ mod tests {
     fn body_len(notice: &Notice) -> usize {
         let plain = crate::desk::encode(DesktopMessage::Notify(notice.clone()));
         crate::crypto::seal(&[7; 32], &plain, b"duolo/v1\nid\nfrom\nto").len()
+    }
+
+    #[test]
+    fn private_previews_drop_content_and_actions() {
+        let mut original = notice("Sensitive".into(), "Sensitive".into(), "Sensitive".into());
+        original.plan = Some(10);
+        original.plan_safe = true;
+        original.keys.push("Sensitive".into());
+        let masked = private_notice(original);
+        assert_eq!(masked.reason, "private");
+        assert!(!masked.plan_safe && masked.plan.is_none() && masked.keys.is_empty());
+        assert!(!serde_json::to_string(&masked).unwrap().contains("Sensitive"));
     }
 
     #[test]

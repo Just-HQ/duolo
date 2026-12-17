@@ -125,6 +125,12 @@ final class AppModel {
         followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
         reloadComputers()
+        pushKeys.removeLegacyCredentials()
+        for computer in computers {
+            if let secret = try? secrets.load(computer.id) {
+                saveNotificationKey(computer, secret)
+            }
+        }
         select(computers.first { $0.id == defaults.string(forKey: "computer") } ?? computers.first)
         loadAccounts()
         Self.watch(network, self)
@@ -502,16 +508,19 @@ final class AppModel {
         return entitlements["aps-environment"] as? String == "development"
     }()
 
-    /// 重新写一遍扩展要用的密钥（语言变了、配对变了），再上报令牌。
+    private func saveNotificationKey(_ computer: Computer, _ secret: Secrets) {
+        guard let channel = try? SecureChannel(privateKey: secret.privateKey, desktopKey: computer.desktopKey, secret: secret.secret)
+        else { return }
+        pushKeys.save(PushKeys(computer: computer.id, device: computer.deviceId, channel: channel, language: t.code))
+    }
+
+    /// Refresh the notification keys before reporting the token.
     private func refreshPush() {
         let token = defaults.string(forKey: "pushToken")
         let sandbox = Self.pushSandbox
         for computer in computers {
             guard let secret = try? secrets.load(computer.id) else { continue }
-            pushKeys.save(
-                PushKeys(
-                    computer: computer.id, device: computer.deviceId, desktopKey: computer.desktopKey,
-                    privateKey: secret.privateKey, secret: secret.secret, language: t.code))
+            saveNotificationKey(computer, secret)
             guard let token else { continue }
             let api = ServerAPI(server: computer.server)
             let locale = t.code

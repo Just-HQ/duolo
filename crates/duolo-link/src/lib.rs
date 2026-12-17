@@ -90,6 +90,14 @@ pub struct PhoneView {
     pub online: bool,
     /// Unix 毫秒。
     pub paired_at: u64,
+    pub last_seen: Option<u64>,
+    pub approval: Option<String>,
+}
+
+struct PendingPhone {
+    phone: PhoneRecord,
+    request: String,
+    expires_at: u64,
 }
 
 /// 给手机扫的配对二维码。
@@ -139,6 +147,8 @@ struct Inner {
 }
 
 struct Shared {
+    pending: Option<PendingPhone>,
+    last_seen: HashMap<String, u64>,
     saved: Saved,
     key: KeyPair,
     /// 和每台手机之间的密钥（从保存的公钥和密码算出来）。
@@ -221,6 +231,10 @@ impl Shared {
 
     /// What this computer keeps of a phone while linked: gone with it (unpaired), or from before it paired again.
     fn forget_phone(&mut self, phone: &str) {
+        if self.pending.as_ref().is_some_and(|p| p.phone.id == phone) {
+            self.pending = None;
+        }
+        self.last_seen.remove(phone);
         self.channels.remove(phone);
         self.online.remove(phone);
         self.heard.remove(phone);
@@ -251,8 +265,13 @@ impl Link {
         let server = options.server.trim_end_matches('/').to_string();
         // 换了服务器：之前的设备和手机都在旧服务器上。
         if saved.server != server {
-            saved =
-                Saved { server: server.clone(), key: saved.key, ever_paired: saved.ever_paired, ..Saved::default() };
+            saved = Saved {
+                server: server.clone(),
+                hide_push_details: saved.hide_push_details,
+                key: saved.key,
+                ever_paired: saved.ever_paired,
+                ..Saved::default()
+            };
         }
         let key = KeyPair::from_base64(&saved.key).unwrap_or_else(|_| KeyPair::generate());
         saved.key = key.secret_base64();
@@ -260,6 +279,8 @@ impl Link {
         let channels = channels_of(&key, &saved.phones);
         let status = if server.is_empty() { Status::Off } else { Status::Connecting };
         let shared = Shared {
+            pending: None,
+            last_seen: HashMap::new(),
             saved,
             key,
             channels,
@@ -363,6 +384,7 @@ impl Link {
     pub(crate) fn heard_from(&self, phone: &str) -> bool {
         let mut shared = self.shared();
         let was = shared.live(phone);
+        shared.last_seen.insert(phone.to_owned(), now_ms());
         shared.heard.insert(phone.to_string(), Instant::now());
         if shared.quiet.remove(phone) {
             drop(shared);
@@ -1067,14 +1089,21 @@ impl Link {
                 .retain(|id, _| !live.contains(id) && channels.contains_key(id) && phones.iter().any(|p| &p.id == id));
             for phone in shared.saved.phones.iter().filter(|p| !live.contains(&p.id)) {
                 let Some(channel) = shared.channels.get(&phone.id) else { continue };
+                let dedicated = phone.features.iter().any(|f| f == feature::phone::PUSH_KEY);
+                let push_key = if dedicated { &channel.push } else { &channel.to_phone };
                 let summary = phone.features.iter().any(|f| f == feature::phone::SUMMARY);
                 let recent = shared.pushed.entry(phone.id.clone()).or_default();
                 for notice in notify::for_phone(recent, now, &notices, summary) {
                     let collapse = (notice.task.0 != 0).then(|| crypto::collapse_id(&channel.to_phone, notice.task.0));
-                    let plain = desk::encode(DesktopMessage::Notify(notify::shorten(notice)));
+                    let notice = if shared.saved.hide_push_details {
+                        notify::private_notice(notice)
+                    } else {
+                        notify::shorten(notice)
+                    };
+                    let plain = desk::encode(DesktopMessage::Notify(notice));
                     let id = uuid::Uuid::new_v4().to_string();
                     let aad = crypto::header(&id, &shared.saved.device, &phone.id);
-                    out.push((phone.id.clone(), id, crypto::seal(&channel.to_phone, &plain, &aad), collapse));
+                    out.push((phone.id.clone(), id, crypto::seal(push_key, &plain, &aad), collapse));
                 }
             }
             out
@@ -1140,8 +1169,77 @@ impl Link {
                 platform: p.platform.clone(),
                 online: shared.online.contains(&p.id),
                 paired_at: p.paired_at,
+                last_seen: shared.last_seen.get(&p.id).copied(),
+                approval: None,
             })
             .collect()
+    }
+
+    pub fn hide_push_details(&self) -> bool {
+        self.shared().saved.hide_push_details
+    }
+
+    pub fn set_hide_push_details(&self, hide: bool) -> Result<()> {
+        let mut shared = self.shared();
+        let mut next = shared.saved.clone();
+        next.hide_push_details = hide;
+        next.save(&self.inner.options.paths.link_file())?;
+        shared.saved = next;
+        Ok(())
+    }
+
+    pub fn pending_phone(&self) -> Option<PhoneView> {
+        let mut shared = self.shared();
+        let p = shared.pending.as_ref()?;
+        if p.expires_at <= now_ms() {
+            shared.pending = None;
+            return None;
+        }
+        Some(PhoneView {
+            id: p.phone.id.clone(),
+            name: p.phone.name.clone(),
+            platform: p.phone.platform.clone(),
+            online: false,
+            paired_at: 0,
+            last_seen: None,
+            approval: Some(p.request.clone()),
+        })
+    }
+
+    /// Bind the decision to the exact offer, even if a new pairing arrived while the dialog was open.
+    pub fn decide_pairing(&self, request: &str, allow: bool) -> Result<()> {
+        let mut shared = self.shared();
+        let Some(p) = shared.pending.as_ref().filter(|p| p.request == request) else { return Ok(()) };
+        let id = p.phone.id.clone();
+        if !allow || p.expires_at <= now_ms() {
+            shared.pending = None;
+            drop(shared);
+            return self.unpair(&id);
+        }
+        let mut phone = p.phone.clone();
+        phone.paired_at = now_ms();
+        let features = phone.features.clone();
+        let channel = shared
+            .key
+            .channel(&crypto::key32(&phone.key)?, &crypto::from_base64(&phone.secret)?)
+            .context("invalid pairing key")?;
+        let mut next = shared.saved.clone();
+        let first = !std::mem::replace(&mut next.ever_paired, true);
+        next.phones.retain(|record| record.id != id);
+        next.phones.push(phone);
+        next.save(&self.inner.options.paths.link_file())?;
+        shared.saved = next;
+        shared.forget_phone(&id);
+        shared.channels.insert(id.clone(), channel);
+        shared.last_seen.insert(id.clone(), now_ms());
+        shared.heard.insert(id.clone(), Instant::now());
+        shared.online.insert(id.clone());
+        drop(shared);
+        if first {
+            self.inner.host.first_phone_paired();
+        }
+        self.sync(&id, None, features, None, Vec::new(), Older::default(), false);
+        Ok(())
     }
 
     /// 生成一个配对二维码（要连服务器，请在后台线程调用）。
@@ -1153,6 +1251,8 @@ impl Link {
         let public = {
             let mut shared = self.shared();
             shared.saved.prune(now_ms());
+            shared.pending = None;
+            shared.saved.pairings.clear();
             shared.saved.pairings.push(OpenPairing { secret: crypto::base64(&secret), expires_at });
             shared.key.public_bytes()
         };
@@ -1241,6 +1341,8 @@ impl Link {
             shared.saved.device.clear();
             shared.saved.phones.clear();
             shared.saved.pairings.clear();
+            shared.pending = None;
+            shared.last_seen.clear();
             shared.channels.clear();
         }
         self.save()?;
@@ -1275,7 +1377,7 @@ impl Link {
         }
     }
 
-    /// 认出发消息的手机并解开：认识的用它的密钥；第一次来的，用还没用掉的配对密码逐个试。
+    /// Unknown phones only prove possession of the QR secret. Nothing is dispatched until local approval.
     fn open_from(&self, from: &str, id: &str, body: &str) -> Option<Vec<u8>> {
         let (aad, known) = {
             let shared = self.shared();
@@ -1298,35 +1400,29 @@ impl Link {
             let secret = crypto::from_base64(&pairing.secret).ok()?;
             let channel = shared.key.channel(&phone_key, &secret)?;
             let plaintext = crypto::open(&channel.from_phone, body, &aad).ok()?;
-            Some((pairing.secret.clone(), channel, plaintext))
+            Some((pairing.secret.clone(), pairing.expires_at, plaintext))
         });
-        let (secret, channel, plaintext) = found?;
-        shared.saved.pairings.retain(|p| p.secret != secret);
-        let first_phone = !std::mem::replace(&mut shared.saved.ever_paired, true);
-        shared.saved.phones.retain(|p| p.id != from);
-        shared.forget_phone(from);
-        shared.saved.phones.push(PhoneRecord {
-            id: device.id.clone(),
-            name: device.name,
-            platform: device.platform,
-            key: device.public_key,
-            secret,
-            paired_at: now,
-            features: Vec::new(),
+        let (secret, expires_at, plaintext) = found?;
+        let features = match desk::decode(&plaintext) {
+            Some(duolo_core::wire::PhoneMessage::Sync { features, .. }) => features,
+            _ => return None,
+        };
+        shared.saved.pairings.clear();
+        shared.saved.save(&self.inner.options.paths.link_file()).ok()?;
+        shared.pending = Some(PendingPhone {
+            phone: PhoneRecord {
+                id: device.id,
+                name: device.name,
+                platform: device.platform,
+                key: device.public_key,
+                secret,
+                paired_at: 0,
+                features,
+            },
+            expires_at,
+            request: uuid::Uuid::new_v4().to_string(),
         });
-        shared.channels.insert(device.id.clone(), channel);
-        shared.heard.insert(device.id.clone(), Instant::now());
-        shared.online.insert(device.id);
-        drop(shared);
-        if let Err(err) = self.save() {
-            eprintln!("link: cannot save the new phone: {err:#}");
-        }
-        // Even when the link file couldn't be saved: the phone works now, and the first pairing is marked in memory
-        // already, so a later pairing wouldn't count as the first.
-        if first_phone {
-            self.inner.host.first_phone_paired();
-        }
-        Some(plaintext)
+        None
     }
 }
 
@@ -1483,6 +1579,23 @@ mod tests {
         assert!(link.holds_pushes());
     }
 
+    #[test]
+    fn private_previews_survive_restart_and_expired_offers_cannot_activate() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = offline_link(dir.path());
+        link.set_hide_push_details(true).unwrap();
+        assert!(offline_link(dir.path()).hide_push_details());
+        link.shared().pending = Some(PendingPhone {
+            phone: PhoneRecord { id: "phone".into(), ..Default::default() },
+            expires_at: now_ms().saturating_sub(1),
+            request: "expired".into(),
+        });
+        assert!(link.pending_phone().is_none());
+        link.decide_pairing("expired", true).unwrap();
+        assert!(link.phones().is_empty());
+        assert!(link.shared().channels.is_empty());
+    }
+
     fn offline_link(dir: &std::path::Path) -> Link {
         let options =
             Options { paths: Paths::at(dir), server: String::new(), name: "Desktop".into(), platform: "mac".into() };
@@ -1540,7 +1653,9 @@ mod tests {
             shared.saved.device = "desktop".into();
             for (id, key) in [("new", 1), ("old", 3)] {
                 shared.saved.phones.push(PhoneRecord { id: id.into(), ..PhoneRecord::default() });
-                shared.channels.insert(id.into(), Channel { to_phone: [key; 32], from_phone: [key + 1; 32] });
+                shared
+                    .channels
+                    .insert(id.into(), Channel { push: [3; 32], to_phone: [key; 32], from_phone: [key + 1; 32] });
                 shared.online.insert(id.into());
                 shared.heard.insert(id.into(), Instant::now());
             }
@@ -1615,7 +1730,7 @@ mod tests {
             shared.connected = true;
             shared.saved.device = "desktop".into();
             shared.saved.phones.push(PhoneRecord { id: "p".into(), ..PhoneRecord::default() });
-            shared.channels.insert("p".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.channels.insert("p".into(), Channel { push: [3; 32], to_phone: [1; 32], from_phone: [2; 32] });
             shared.online.insert("p".into());
         }
         let task = |id: u64, state: &str, at: u64| -> TaskOverview {
@@ -1676,7 +1791,9 @@ mod tests {
             shared.saved.device = "desktop".into();
             for (id, key) in [("paged", 1), ("not", 3)] {
                 shared.saved.phones.push(PhoneRecord { id: id.into(), ..PhoneRecord::default() });
-                shared.channels.insert(id.into(), Channel { to_phone: [key; 32], from_phone: [key + 1; 32] });
+                shared
+                    .channels
+                    .insert(id.into(), Channel { push: [3; 32], to_phone: [key; 32], from_phone: [key + 1; 32] });
                 shared.online.insert(id.into());
                 shared.heard.insert(id.into(), Instant::now());
             }
@@ -1799,7 +1916,7 @@ mod tests {
             shared.connected = true;
             shared.saved.device = "desktop".into();
             shared.saved.phones.push(PhoneRecord { id: "p".into(), ..PhoneRecord::default() });
-            shared.channels.insert("p".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.channels.insert("p".into(), Channel { push: [3; 32], to_phone: [1; 32], from_phone: [2; 32] });
             shared.online.insert("p".into());
             shared.heard.insert("p".into(), Instant::now());
         }
@@ -1954,7 +2071,7 @@ mod tests {
             shared.connected = true;
             shared.saved.device = "desktop".into();
             shared.saved.phones.push(PhoneRecord { id: "p".into(), ..PhoneRecord::default() });
-            shared.channels.insert("p".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.channels.insert("p".into(), Channel { push: [3; 32], to_phone: [1; 32], from_phone: [2; 32] });
             shared.online.insert("p".into());
             shared.heard.insert("p".into(), Instant::now());
         }
@@ -2002,7 +2119,7 @@ mod tests {
             shared.saved.device = "desktop".into();
             for phone in ["p", "q"] {
                 shared.saved.phones.push(PhoneRecord { id: phone.into(), ..PhoneRecord::default() });
-                shared.channels.insert(phone.into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+                shared.channels.insert(phone.into(), Channel { push: [3; 32], to_phone: [1; 32], from_phone: [2; 32] });
                 shared.online.insert(phone.into());
                 shared.heard.insert(phone.into(), Instant::now());
             }
@@ -2085,7 +2202,7 @@ mod tests {
             shared.connected = true;
             shared.saved.device = "desktop".into();
             shared.saved.phones.push(PhoneRecord { id: "phone".into(), ..PhoneRecord::default() });
-            shared.channels.insert("phone".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.channels.insert("phone".into(), Channel { push: [3; 32], to_phone: [1; 32], from_phone: [2; 32] });
             shared.online.insert("phone".into());
             shared.heard.insert("phone".into(), Instant::now());
         }
@@ -2126,7 +2243,9 @@ mod tests {
             shared.saved.device = "desktop".into();
             for (id, key) in [("new", 1), ("old", 3)] {
                 shared.saved.phones.push(PhoneRecord { id: id.into(), ..PhoneRecord::default() });
-                shared.channels.insert(id.into(), Channel { to_phone: [key; 32], from_phone: [key + 1; 32] });
+                shared
+                    .channels
+                    .insert(id.into(), Channel { push: [3; 32], to_phone: [key; 32], from_phone: [key + 1; 32] });
                 shared.online.insert(id.into());
                 shared.heard.insert(id.into(), Instant::now());
             }
@@ -2205,7 +2324,7 @@ mod tests {
             shared.connected = true;
             shared.saved.device = "desktop".into();
             shared.saved.phones.push(PhoneRecord { id: "phone".into(), ..PhoneRecord::default() });
-            shared.channels.insert("phone".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.channels.insert("phone".into(), Channel { push: [3; 32], to_phone: [1; 32], from_phone: [2; 32] });
             shared.online.insert("phone".into());
             shared.heard.insert("phone".into(), Instant::now());
         }
@@ -2263,7 +2382,7 @@ mod tests {
             shared.token = Some("test-token".into());
             shared.saved.device = "desktop".into();
             shared.saved.phones.push(PhoneRecord { id: "phone".into(), ..PhoneRecord::default() });
-            shared.channels.insert("phone".into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+            shared.channels.insert("phone".into(), Channel { push: [3; 32], to_phone: [1; 32], from_phone: [2; 32] });
         }
         let notice = Notice {
             task: duolo_core::TaskId(1),
@@ -2321,7 +2440,7 @@ mod tests {
             shared.saved.device = "desktop".into();
             for id in ["gone", "kept"] {
                 shared.saved.phones.push(PhoneRecord { id: id.into(), ..PhoneRecord::default() });
-                shared.channels.insert(id.into(), Channel { to_phone: [1; 32], from_phone: [2; 32] });
+                shared.channels.insert(id.into(), Channel { push: [3; 32], to_phone: [1; 32], from_phone: [2; 32] });
             }
         }
         let server = std::thread::spawn(move || {

@@ -19,7 +19,7 @@ const derive = (direction) => {
   const info = Buffer.concat([Buffer.from(`duolo/v1 ${direction}`), pub(desktop), pub(phone)]);
   return Buffer.from(hkdfSync("sha256", shared, secret, info, 32));
 };
-const keys = { desktopToPhone: derive("desktop->phone"), phoneToDesktop: derive("phone->desktop") };
+const keys = { desktopToPhone: derive("desktop->phone"), phoneToDesktop: derive("phone->desktop"), push: derive("desktop->push") };
 
 const seal = (k, nonce, plaintext, id, from, to, format = 1) => {
   const cipher = createCipheriv("chacha20-poly1305", k, nonce, { authTagLength: 16 });
@@ -59,7 +59,8 @@ const out = {
   desktop: { privateKey: b64(desktop), publicKey: b64(pub(desktop)) },
   phone: { privateKey: b64(phone), publicKey: b64(pub(phone)) },
   secret: b64(secret),
-  keys: { desktopToPhone: b64(keys.desktopToPhone), phoneToDesktop: b64(keys.phoneToDesktop) },
+  keys: { desktopToPhone: b64(keys.desktopToPhone), phoneToDesktop: b64(keys.phoneToDesktop), push: b64(keys.push) },
+  push: message("push", 127, '{"v":1,"type":"notify","task":3,"project":"shop","title":"Export orders as CSV","untitled":false,"state":"needs_you","issues":0,"text":"Do you want to proceed?"}', "p-1", "desktop-1", "phone-1"),
   messages: [
     message("phoneToDesktop", 3, '{"v":1,"type":"sync"}', "m-1", "phone-1", "desktop-1"),
     message("desktopToPhone", 50, '{"v":1,"type":"result","id":"c-1","result":{"ok":true}}', "m-2", "desktop-1", "phone-1"),

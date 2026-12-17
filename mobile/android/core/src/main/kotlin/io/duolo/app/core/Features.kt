@@ -42,6 +42,7 @@ object Feature {
 object PhoneFeature {
     /** A push that sums up several ([Notice.reason] is `summary`). */
     const val SUMMARY = "summary"
+    const val PUSH_KEY = "push_key"
 
     /** Only what changed in the overview ([DesktopMessage.OverviewPatched]). */
     const val OVERVIEW_PATCH = "overview_patch"
@@ -62,7 +63,7 @@ object PhoneFeature {
 
     /** To a computer with [Feature.SYNC_AGAIN], the heartbeat's `sync` has only the rev; it syncs in full when told to. */
     const val SYNC_AGAIN = "sync_again"
-    val ALL = listOf(SUMMARY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE, OVERVIEW_ACK, OLDER_VERSIONS, SYNC_AGAIN)
+    val ALL = listOf(SUMMARY, PUSH_KEY, OVERVIEW_PATCH, OVERVIEW_WINDOW, DEFLATE, OVERVIEW_ACK, OLDER_VERSIONS, SYNC_AGAIN)
 }
 
 /** Whether something can be done on a task, and if not, why. */

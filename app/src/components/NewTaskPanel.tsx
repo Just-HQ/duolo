@@ -873,7 +873,7 @@ function RepoMenu({
               placeholder={t("newTask.repoName")}
               aria-label={t("newTask.repoName")}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && (e.stopPropagation(), setNaming(false))}
+              onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), composing(e.nativeEvent) || setNaming(false))}
             />
             {busy && <span className="status status-running" />}
           </form>

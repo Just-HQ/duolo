@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import "../styles.css";
 
-/** A narrow pane's header as TaskView lays it out, before the toolbar decides whether it is crowded. */
+/**
+ * A narrow pane's header as TaskView lays it out, before the toolbar decides whether it is crowded. The labels are
+ * CJK: only such text wraps a character per line.
+ */
 function header(width: number) {
   const el = document.body.appendChild(document.createElement("header"));
   el.className = "topbar";

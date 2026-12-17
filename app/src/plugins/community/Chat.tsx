@@ -468,7 +468,7 @@ export function Chat({ api, status, onTitle, onSignIn, onOutdated }: {
                   if (e.key === "Enter" && !e.shiftKey && !composing(e.nativeEvent)) {
                     e.preventDefault();
                     submit();
-                  } else if (e.key === "Escape" && replyTo) {
+                  } else if (e.key === "Escape" && replyTo && !composing(e.nativeEvent)) {
                     setReplyTo(null);
                   }
                 }}

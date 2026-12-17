@@ -117,7 +117,7 @@ function CreateFolder({
         placeholder={t("addProject.folderName")}
         aria-label={t("addProject.folderName")}
         onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && (e.stopPropagation(), onCancel())}
+        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), composing(e.nativeEvent) || onCancel())}
       />
       <div className="add-form-row">
         <span className="meta ellipsis grow">
@@ -173,7 +173,7 @@ function CloneRepo({
         placeholder="https://github.com/owner/repo.git"
         aria-label={t("addProject.clone")}
         onChange={(e) => setUrl(e.target.value)}
-        onKeyDown={(e) => e.key === "Escape" && !composing(e.nativeEvent) && (e.stopPropagation(), onCancel())}
+        onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), composing(e.nativeEvent) || onCancel())}
       />
       {adder.cloning ? (
         <CloneProgressRow progress={adder.cloning} onCancel={adder.cancelClone} />

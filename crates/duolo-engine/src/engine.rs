@@ -2169,9 +2169,8 @@ impl Engine {
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
         let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
-        let instructions = text
-            .clone()
-            .filter(|_| !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o)));
+        let instructions =
+            text.clone().filter(|_| !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o)));
         // Through a Windows batch file the options carry none (see `Plugin::launch`).
         let passed = instructions.is_some()
             && !plugin.instructions_args("").is_empty()
@@ -2437,12 +2436,18 @@ fn follow_up(task: &Task) -> Option<String> {
 }
 
 /// The screen of an agent that exited right away says it does not take `option`: a line names it next to an
-/// "unknown option" kind of complaint (not a usage text that merely lists it).
+/// "unknown option" kind of complaint (not a usage text that merely lists it). The option stands on its own there,
+/// so a short one (`-c`) is not found inside a word ("gpt-5-codex").
 pub(crate) fn refuses_option(screen: &str, option: &str) -> bool {
     const SIGNS: [&str; 5] = ["unknown", "unexpected", "unrecognized", "not recognized", "invalid"];
+    let option = option.to_lowercase();
+    let joins = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_');
     screen.lines().any(|line| {
         let line = line.to_lowercase();
-        line.contains(&option.to_lowercase()) && SIGNS.iter().any(|sign| line.contains(sign))
+        let named = line
+            .match_indices(&option)
+            .any(|(at, _)| !joins(line[..at].chars().next_back()) && !joins(line[at + option.len()..].chars().next()));
+        named && SIGNS.iter().any(|sign| line.contains(sign))
     })
 }
 

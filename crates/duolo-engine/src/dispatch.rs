@@ -115,7 +115,8 @@ impl Engine {
         self.state().bot == Some(id)
     }
 
-    /// 调度 bot 的任务，没有时新建（第一次打开调度时）。bot 用 [`Engine::bot_agent`]，能收到说明时用聊天视图。
+    /// Duolo Bot's task, created when there is none (the first time it is opened). It runs on
+    /// [`Engine::bot_agent`], in chat mode when that takes its instructions.
     pub fn open_bot(&mut self) -> Result<TaskId> {
         self.open_bot_in(&duolo_core::process::projects_dir())
     }

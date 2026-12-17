@@ -3276,6 +3276,9 @@ mod tests {
             "error: unknown option '--append-system-prompt'",
             "--append-system-prompt"
         ));
+        // A short option is not found inside a word.
+        assert!(!crate::engine::refuses_option("error: unknown model gpt-5-codex", "-c"));
+        assert!(crate::engine::refuses_option("error: unexpected argument '-c' found", "-c"));
     }
 
     /// Resuming with a version that refuses the extra instructions: started again once, still resuming the same

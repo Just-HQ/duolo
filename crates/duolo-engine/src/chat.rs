@@ -172,9 +172,10 @@ impl Engine {
         let agent = task.agent(key.agent).context("agent not found")?.clone();
         let plugin = self.agents.get(&agent.kind)?;
         let mut launch = plugin.chat().ok_or(UserError::ChatUnsupported)?;
-        if let Some(text) = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer) {
-            launch.args.extend(plugin.chat_instructions_args(&text));
-        }
+        let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
+        let instructions = text.as_deref().map(|text| plugin.chat_instructions_args(text)).unwrap_or_default();
+        self.write_bot_file(task.id, plugin, text.as_deref(), !instructions.is_empty());
+        launch.args.extend(instructions);
         let protocol = Protocol::from_name(&launch.protocol).ok_or(UserError::ChatUnsupported)?;
         if protocol != Protocol::Acp {
             launch.args.extend(self.tool_args(key, plugin));

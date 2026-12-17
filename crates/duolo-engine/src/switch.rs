@@ -109,7 +109,7 @@ impl Engine {
     }
 
     /// 把写代码的 Agent `old` 换成 `next` 给的（可以从 `retired` 里取），`old` 记进 `retired`。返回接手的 Agent。
-    fn replace_writer(
+    pub(crate) fn replace_writer(
         &mut self,
         id: TaskId,
         old: u32,

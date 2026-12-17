@@ -964,6 +964,8 @@ export interface AgentPlugin {
   custom: boolean;
   /** Runs only in chat mode: an ACP agent without a terminal interface. */
   chatOnly: boolean;
+  /** It can be Duolo Bot: it takes the bot's instructions. */
+  bot: boolean;
 }
 
 /** An agent of the user's own, as filled in under Settings → Agents. */
@@ -1402,6 +1404,8 @@ export const api = {
   /** Whether each risk level needs your approval. */
   botAutonomy: () => invoke<Autonomy>("bot_autonomy"),
   setBotAutonomy: (level: Autonomy) => invoke<void>("set_bot_autonomy", { level }),
+  botAgent: () => invoke<string>("bot_agent"),
+  setBotAgent: (kind: string) => invoke<void>("set_bot_agent", { kind }),
   discardPlan: (plan: number) => invoke<void>("discard_plan", { plan }),
   /** 对审阅里一条"不改"的决定：同意不改，或者还是要改。 */
   decideFinding: (task: number, item: number, decision: "accepted" | "must_fix") =>

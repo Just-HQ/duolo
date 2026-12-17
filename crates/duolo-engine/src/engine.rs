@@ -2168,10 +2168,15 @@ impl Engine {
         let prompt = prompt.map(|p| if images.is_empty() { p } else { plugin.with_image_refs(&p, &images) });
         let session = if resume { agent.session.as_deref() } else { assigned };
         let hooks = self.prepare_hooks(key, plugin);
-        let instructions = self.instructions(task.id).filter(|_| {
-            agent.role == AgentRole::Writer
-                && !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o))
-        });
+        let text = self.instructions(task.id).filter(|_| agent.role == AgentRole::Writer);
+        let instructions = text
+            .clone()
+            .filter(|_| !plugin.instructions_option().is_some_and(|o| self.refuses(Some(&agent.kind), o)));
+        // Through a Windows batch file the options carry none (see `Plugin::launch`).
+        let passed = instructions.is_some()
+            && !plugin.instructions_args("").is_empty()
+            && !duolo_core::process::runs_through_cmd(plugin.command());
+        self.write_bot_file(task.id, plugin, text.as_deref(), passed);
         let prefs = self.launch_prefs(key);
         let mut args = prefs.args.clone();
         args.extend(self.tool_args(key, plugin));

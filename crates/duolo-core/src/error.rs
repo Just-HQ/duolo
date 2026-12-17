@@ -69,6 +69,8 @@ pub enum UserError {
     TooManyImages,
     #[error("this agent cannot run in chat mode")]
     ChatUnsupported,
+    #[error("this agent cannot take Duolo Bot's instructions")]
+    BotAgentUnsupported,
     #[error("this agent's chat mode cannot continue a conversation started in its terminal")]
     ChatCannotContinue,
     #[error("this agent's terminal cannot continue a conversation started in its chat mode")]
@@ -356,6 +358,7 @@ impl UserError {
             Self::ImageUnavailable => "imageUnavailable",
             Self::TooManyImages => "tooManyImages",
             Self::ChatUnsupported => "chatUnsupported",
+            Self::BotAgentUnsupported => "botAgentUnsupported",
             Self::ChatCannotContinue => "chatCannotContinue",
             Self::TerminalCannotContinue => "terminalCannotContinue",
             Self::ChatOnly => "chatOnly",
@@ -710,6 +713,7 @@ mod tests {
             UserError::ImageUnavailable,
             UserError::TooManyImages,
             UserError::ChatUnsupported,
+            UserError::BotAgentUnsupported,
             UserError::ChatCannotContinue,
             UserError::TerminalCannotContinue,
             UserError::ChatOnly,

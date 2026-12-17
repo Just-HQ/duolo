@@ -752,6 +752,8 @@ pub struct PluginView {
     pub custom: bool,
     /// Runs only in chat mode: an ACP agent without a terminal interface.
     pub chat_only: bool,
+    /// It can be Duolo Bot: it takes the bot's instructions (`Plugin::bot_surface`).
+    pub bot: bool,
 }
 
 impl From<&Plugin> for PluginView {
@@ -769,6 +771,7 @@ impl From<&Plugin> for PluginView {
             chat_permissions: duolo_engine::chat_permissions(plugin),
             custom: plugin.is_custom(),
             chat_only: plugin.chat_only(),
+            bot: plugin.bot_surface().is_some(),
         }
     }
 }

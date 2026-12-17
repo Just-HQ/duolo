@@ -79,7 +79,7 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 | `GET /v1/devices` | 我的设备、公钥、是否在线 |
 | `DELETE /v1/devices/:id` | 解除一台设备：它的登录会话失效，连接断开 |
 | `PUT /v1/devices/me/push` | 上报推送令牌：`{ kind: "apns" \| "fcm", token, sandbox?, locale? }`。`sandbox` 是 iPhone 的开发版，`locale` 用来选通用文案的语言。`DELETE` 不再推送 |
-| `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body, collapse? }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。`collapse`（可选，最多 64 个 `A-Z a-z 0-9 _ -`）作为 `apns-collapse-id` 交给 APNs，手机上同一个任务只显示最新一条；它由电脑用服务器没有的密钥算出来。在线的手机不推，失效的令牌删掉，每台电脑十分钟最多 30 次（`rateLimited`） |
+| `POST /v1/push` | 只有电脑端能调：提醒一台配对的手机，`{ to, id, body, collapse? }` → `{ sent }`。`body` 和转发的消息一样是加密的（最多 2 KB）。`collapse`（可选，最多 64 个 `A-Z a-z 0-9 _ -`）作为 `apns-collapse-id` 交给 APNs，手机上同一个任务只显示最新一条；它由电脑用服务器没有的密钥算出来。手机在任意节点在线时跳过推送，失效的令牌会删除。每对电脑和手机十分钟最多尝试推送 60 次，限流时返回 HTTP 429 和 `Retry-After`。推送服务请求失败时返回 HTTP 424 和 `sent: false` |
 | `POST /v1/pairings` | 电脑端生成一次性配对码（10 分钟有效），放进二维码；手机调用返回 `desktopOnly` |
 | `POST /v1/pairings/claim` | 手机用配对码配对：`{ code, device }` → `{ token, device, desktop }`（含电脑端的公钥；`token` 是手机连这台电脑专用的）。带着登录（`Authorization`）时电脑并入手机的账号；`AUTH_REQUIRED` 时不登录回 `signInRequired`；电脑在别的账号下回 `pairingOtherAccount` |
 | `PUT /v1/blobs/:id` | 存一张发送方加密好的图片（请求体，`application/octet-stream`），收件设备写在 `Duolo-To` 请求头里，必须是同一个用户的。解密的密钥只放在端到端加密的命令里（见 `docs/design/attachments.md`）。`id` 是 16 到 64 个 `A-Z a-z 0-9 _ -`；同一张重发没关系，编号被别的图片占了回 `exists`。单张最大 `BLOB_MAX_MB`，一个用户等着取的合计最多 `BLOB_QUOTA_MB`（`blobQuotaExceeded`），每台设备每分钟最多 60 张。和消息保存一样久（`MAILBOX_TTL_DAYS`） |
@@ -93,7 +93,11 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 
 ## 转发怎么保证送达
 
-每条消息先存进离线信箱（`mailbox` 表），对方在线就立刻推，收到对方的 `ack` 才删除；
+手机离线时，电脑把对话历史保存在本地。两端重新连上后，手机向电脑同步。任务事件和总览走即时转发，不进离线信箱。电脑仍可通过 APNs 或 FCM 单独发送加密通知，通知有效期最长 24 小时。
+
+电脑离线时，联网的手机可将加密指令（包括输入的消息）排队等待送达，最长 7 天。电脑返回的命令结果有效期为 2 分钟。需要可靠送达的消息会以密文写入离线信箱（`mailbox` 表），接收设备在线时立即转发。收到设备的 `ack` 后，服务端删除对应记录。每小时清理一次过期记录和超期的加密附件，独立备份不在清理范围内。
+
+
 对方上线时补发没确认的；同一个消息编号重复发送只存一次。超过 7 天（`MAILBOX_TTL_DAYS`）的消息自动清理。
 带 `transient: true` 的消息（手机打开电脑本机网页的请求和响应）不进信箱：对方在线就推，不在线回 `offline` 错误。
 发送方可以给每条消息定一个期限 `ttl`（毫秒，最长 7 天），过期的不再补发，清理时一起删掉；`ttl: 0` 等于 `transient`。
@@ -106,4 +110,4 @@ pnpm test                 # 端到端测试（每次建一个临时数据库，�
 一批发到 256 KB 为止，读到 64 KB 以下再发下一批；一次最多看 500 条，都发出去还没确认时，确认得差不多了再看下一批。
 
 有几台服务器（主备切换期间）时，设备可能连在不同的实例上：消息照样存进共享的信箱，再用 PostgreSQL 的
-`LISTEN/NOTIFY` 通知对方连着的那台去推；在线状态、解除设备也这样转告。`transient` 消息对方连在别的实例上时，先放进 `relay_transient` 表，再通知那台取走推送（取走就删，没人取的五分钟后清掉）；新起的实例开始监听时会请别的实例把连着的设备重新报一遍在线。
+`LISTEN/NOTIFY` 通知对方连着的那台去推；在线状态、解除设备也这样转告。`transient` 消息对方连在别的实例上时，先放进 `relay_transient` 表，再通知那台取走推送（取走就删，每小时清理一次超过五分钟仍未取走的记录）；新起的实例开始监听时会请别的实例把连着的设备重新报一遍在线。

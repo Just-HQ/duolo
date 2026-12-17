@@ -1,7 +1,5 @@
-// The request being written in the new-task panel, kept while the panel is closed (Esc, a click outside, a restart)
-// and while the task is being created, so it comes back if creating fails. One draft, for the project it was written
-// for: the text and the issue it was filled from (the rest of the panel has defaults). Kept on this computer (a
-// per-viewer convenience).
+// Fallback for a fresh window. A temporary dismissal keeps the full form and its attachments mounted.
+// Only the latest text and its linked issue are written to local storage.
 import type { IssueDraft } from "./api";
 
 export interface NewTaskDraft {

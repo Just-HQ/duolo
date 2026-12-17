@@ -214,7 +214,8 @@ remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变�
 args = ["--model", "{model}"]  # 在终端里启动写代码的 Agent 时加上，{model} 换成模型编号；接回会话时也带
 flags = ["-m"]             # 也是选模型的参数（别名）：用户在设置里多带的参数里有了 args 或 flags 里的，Duolo 就不加
 list = ["models"]          # 列出模型的命令，在一个空的临时目录里带着账号的环境变量运行；没有就不写
-format = "lines"           # list 输出的格式：lines（每行一个编号）或 tsv（编号、Tab、名字）
+format = "lines"           # lines, tsv, kiro (JSON), or pi (RPC response)
+strict = false             # Only a complete list can rule out a model.
 chat_ids = false           # 聊天协议给的编号不能用在 args 里（Qwen 的 `$runtime|…`）：那份列表只在聊天模式下用；默认 true
 
 [chat]                     # 聊天模式：不开终端，Duolo 通过协议和它对话、自己画界面；没有就只能在终端里用
@@ -254,16 +255,14 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
 
 - 新建任务时选的模型记在任务上（`Task.model`，带着 Agent 种类），只给写代码的 Agent 用；换成别的种类的 Agent 就不再用，
   分出的任务是同一种 Agent 时接着用。审阅者不受影响。没选时是「默认」：不传任何参数，用 Agent 自己的默认模型。
-- 模型列表按"Agent 种类 + 账号"缓存在 `~/.duolo/models.json`。来源：`[models].list` 的命令；claude、codex 协议的握手
-  （`initialize`、`model/list`，不建会话）；聊天会话打开时顺手记下（ACP 只有这一种，因为为了查列表去建会话会在 Agent 的历史里留下空会话）。
-  不轮询：Agent 的版本变了或者超过 24 小时才算过时，新建任务的模型菜单打开时在后台重新查；查失败了 1 小时内不再查。
-- 在终端里启动：列表新鲜、而且列表里没有选的模型时，不带模型参数（用默认模型），在任务顶部提示；列表过时了照样带上
-  （可能是比列表新的模型），并在后台重新查。没有列表时照用户输入的传过去，对不对由 Agent 自己报告。
-  建任务时选的模型不在缓存的列表里，先重新查一次（在引擎的锁外面）。
-- 聊天模式下启动时不带模型参数，握手以后用协议设：claude 发 `set_model`；codex 先 `model/list`，在列表里才在
-  `thread/start` / `thread/resume` 里带上 `model`（它什么模型名都收）；ACP 在 `configOptions` 里是选项的用
-  `session/set_config_option`，在 `models.availableModels` 里的用 `session/set_model`。被拒绝或者不在列表里时留在默认模型，
-  记一条 `model_unavailable` 事件，任务顶部提示。
+- 按 Agent 和账号缓存列表，保存在 `~/.duolo/models.json`。支持 `[models].list` 命令和可选的 `list_stdin` 单行请求。
+  Claude 和 Codex 用握手查列表。提供免会话查询的 ACP Agent 可声明 `acp_list` 方法，先读初始化返回的
+  `_meta.modelState`，没有再调用声明的方法。其他 ACP Agent 从实际聊天会话获取列表。查询不会新建空会话。
+- 版本变化或超过 24 小时才后台更新，失败后 1 小时内不自动重试。桌面端按本机 Agent 和账号记住创建成功时选择的模型。
+- 一般将列表视为参考，允许自定义编号。只有 `strict = true` 的插件可以用完整的列表排除模型。
+  Codex 使用这个选项，配置自定义供应商时除外。列表过时、查询失败或仍在查询时，终端照传模型编号。
+- 聊天模式用协议选模型。Claude 发 `set_model`，Codex 在 `thread/start` 或 `thread/resume` 里带上模型，
+  ACP 用 `session/set_config_option` 或 `session/set_model`。明确拒绝模型时使用默认模型并显示提示。
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。

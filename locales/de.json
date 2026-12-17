@@ -103,7 +103,7 @@
   "model.use": "„{model}“ verwenden",
   "model.loading": "Modelle werden abgerufen…",
   "model.refresh": "Modelle neu abrufen",
-  "model.hint": "Standard ist die eigene Wahl des Agenten. Ein Modell, das der Agent nicht anbietet, wird nicht verwendet; die Aufgabe läuft dann mit dem Standard.",
+  "model.hint": "Mit „Standard“ entscheidet der Agent. Duolo merkt sich deine Auswahl für diesen Agenten und dieses Konto.",
   "model.hintNoList": "Dieser Agent listet seine Modelle hier nicht auf: Gib die ID ein, die er erwartet, wie in seiner Dokumentation genannt.",
   "model.unavailable": "{agent} bietet {model} nicht an: Es läuft mit dem Standardmodell.",
   "task.writer": "{agent} arbeitet an dieser Aufgabe. Klicke, um an einen anderen Agenten zu übergeben",

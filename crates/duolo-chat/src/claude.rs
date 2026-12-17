@@ -122,7 +122,7 @@ impl Driver for Claude {
         link.wait_turn()
     }
 
-    fn list_models(&self, link: &Link) -> Result<Vec<ModelInfo>, Failure> {
+    fn list_models(&self, link: &Link, _spec: &Spec) -> Result<Vec<ModelInfo>, Failure> {
         let init = wait(&link.rpc.request("initialize", json!({})), Some(SETUP_TIMEOUT))?;
         Ok(models(&init["models"]))
     }

@@ -103,7 +103,7 @@
   "model.use": "Usar «{model}»",
   "model.loading": "Obteniendo modelos…",
   "model.refresh": "Volver a obtener los modelos",
-  "model.hint": "Predeterminado es el que elige el propio agente. Un modelo que el agente no ofrece no se usa y la tarea se ejecuta con el predeterminado.",
+  "model.hint": "Con la opción predeterminada, el agente elige. Duolo recuerda tu selección para este agente y esta cuenta.",
   "model.hintNoList": "Este agente no muestra sus modelos aquí: escribe el ID que acepta, tal como lo indica su documentación.",
   "model.unavailable": "{agent} no ofrece {model}: se ejecuta con su modelo predeterminado.",
   "task.writer": "{agent} está haciendo esta tarea. Haz clic para pasársela a otro agente",

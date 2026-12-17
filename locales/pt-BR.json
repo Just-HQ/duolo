@@ -103,7 +103,7 @@
   "model.use": "Usar “{model}”",
   "model.loading": "Obtendo modelos…",
   "model.refresh": "Obter os modelos de novo",
-  "model.hint": "Padrão é a escolha do próprio agente. Um modelo que o agente não oferece não é usado, e a tarefa roda com o padrão.",
+  "model.hint": "Por padrão, o agente escolhe o modelo. O Duolo lembra sua escolha para este agente e esta conta.",
   "model.hintNoList": "Este agente não lista seus modelos aqui: digite o ID que ele aceita, como indicado na documentação dele.",
   "model.unavailable": "{agent} não oferece {model}: ele roda com o modelo padrão.",
   "task.writer": "{agent} está fazendo esta tarefa. Clique para passá-la a outro agente",

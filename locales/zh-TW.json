@@ -103,7 +103,7 @@
   "model.use": "使用「{model}」",
   "model.loading": "正在取得模型清單…",
   "model.refresh": "重新取得模型清單",
-  "model.hint": "預設是 Agent 自己選的模型。Agent 不提供的模型不會使用，任務會用預設模型。",
+  "model.hint": "選擇「預設」讓 Agent 自行決定。Duolo 會依 Agent 和帳號記住你的選擇。",
   "model.hintNoList": "這個 Agent 在這裡列不出模型：請輸入它認得的模型編號（見它自己的文件）。",
   "model.unavailable": "{agent} 不提供 {model}，已改用預設模型。",
   "task.writer": "{agent} 正在做這個任務。點擊換成別的 Agent",

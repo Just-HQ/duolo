@@ -39,3 +39,7 @@ flags = ["--force", "-f"]
 protocol = "acp"
 args = ["acp"]
 registry = "cursor"
+
+[models]
+args = ["--model", "{model}"]
+acp_list = "cursor/list_available_models"

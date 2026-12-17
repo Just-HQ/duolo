@@ -103,7 +103,7 @@
   "model.use": "Utiliser « {model} »",
   "model.loading": "Récupération des modèles…",
   "model.refresh": "Récupérer à nouveau les modèles",
-  "model.hint": "Par défaut, c’est le choix de l’agent. Un modèle que l’agent ne propose pas n’est pas utilisé : la tâche tourne avec le modèle par défaut.",
+  "model.hint": "Par défaut, l’agent choisit le modèle. Duolo mémorise votre choix pour cet agent et ce compte.",
   "model.hintNoList": "Cet agent ne liste pas ses modèles ici : saisissez l’ID qu’il attend, tel que sa documentation le nomme.",
   "model.unavailable": "{agent} ne propose pas {model} : il tourne avec son modèle par défaut.",
   "task.writer": "{agent} s'occupe de cette tâche. Cliquez pour la confier à un autre agent",

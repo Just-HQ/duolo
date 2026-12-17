@@ -115,7 +115,7 @@ fn unix_now() -> u64 {
 fn handshake(plugin: &Plugin) -> Option<(Protocol, duolo_agent::ChatLaunch)> {
     let launch = plugin.chat()?;
     let protocol = Protocol::from_name(&launch.protocol)?;
-    matches!(protocol, Protocol::Claude | Protocol::Codex).then_some((protocol, launch))
+    (protocol != Protocol::Acp || plugin.acp_model_list().is_some()).then_some((protocol, launch))
 }
 
 /// The agent's list can be looked up without a session: its own command, or a handshake.
@@ -167,6 +167,10 @@ impl ModelTarget {
             env.extend(self.env.iter().cloned());
             let command = OneShot { env, env_remove: self.env_remove.clone(), ..command };
             let run = Prompted::new_in(&command, None, Some(&dir)).context("cannot run the model list")?;
+            let run = match self.plugin.model_list_input() {
+                Some(input) => run.with_stdin(format!("{input}\n")),
+                None => run,
+            };
             let (status, out) = output_within(run, TIMEOUT)?;
             if !status.success() {
                 bail!("the model list failed: {status}");
@@ -175,6 +179,7 @@ impl ModelTarget {
         } else if let Some((protocol, launch)) = self.handshake() {
             let spec = duolo_chat::Spec {
                 protocol,
+                acp_model_list: self.plugin.acp_model_list().map(String::from),
                 program: launch.program,
                 args: launch.args,
                 env: launch.env.into_iter().chain(self.env.iter().cloned()).collect(),
@@ -268,6 +273,9 @@ impl ModelCache {
                 Refresh::IfStale => stale && !failed_lately,
                 Refresh::Now => true,
             };
+            if refresh == Refresh::Never {
+                return cached;
+            }
             match inner.flights.get(&key) {
                 Some(flight) => Some((flight.clone(), false)),
                 None if wanted && target.can_list() => {
@@ -309,6 +317,9 @@ impl ModelCache {
     /// listed or failed just now: each task made with a model the agent doesn't list would wait for it again. Takes
     /// seconds: never with the engine's lock held.
     pub fn confirm(&self, target: &ModelTarget, model: &str) {
+        if !target.plugin.strict_models(&target.account) {
+            return;
+        }
         let key = key_of(&target.kind(), &target.account_id());
         let look_up = {
             let mut inner = self.lock();
@@ -381,13 +392,24 @@ impl Engine {
         if !plugin.picks_model() || plugin.sets_model(&self.launch_prefs(key).args) {
             return none;
         }
-        let account = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
-        let Some(list) = self.models.get(&plugin.kind(), &account).filter(|l| l.terminal) else { return given };
-        if list.has(&model) || !can_list(plugin) {
+        let account = self.accounts.used.get(&key).cloned().unwrap_or_else(Account::default_account);
+        let cache_key = key_of(&plugin.kind(), &account.id());
+        let list = {
+            let mut cache = self.models.lock();
+            if cache.failed.contains_key(&cache_key) || cache.flights.contains_key(&cache_key) {
+                return given;
+            }
+            let Some(list) = cache.lists().get(&cache_key).filter(|l| l.terminal) else { return given };
+            if list.has(&model) {
+                return given;
+            }
+            list.clone()
+        };
+        if !can_list(plugin) || !plugin.strict_models(&account) {
             return given;
         }
         if list.stale(plugin.version().as_deref(), unix_now()) {
-            if let Ok(target) = self.model_target(&plugin.kind(), Some(&account)) {
+            if let Ok(target) = self.model_target(&plugin.kind(), Some(&account.id())) {
                 self.models.refresh_in_background(target);
             }
             return given;
@@ -440,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn the_chosen_model_starts_the_writer_unless_its_list_leaves_it_out() {
+    fn an_advisory_list_does_not_reject_a_custom_model() {
         let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
         let opts = crate::TaskOptions { model: Some(" opus ".into()), ..Default::default() };
         let task = engine.create_task_with(&project, "x", &opts).unwrap();
@@ -456,10 +478,10 @@ mod tests {
         assert_eq!(model_arg(&engine).as_deref(), Some("opus"));
         let version = engine.plugin_of(key).unwrap().version();
         let listed = |ids: &[&str], at| ModelList { version: version.clone(), ..list(ids, at, None) };
-        // A list without it, fresh: left out, and said.
+        // An alias or a gateway model may be missing even from a fresh picker.
         engine.models.put(&claude, "", listed(&["sonnet"], unix_now()));
-        assert_eq!(model_arg(&engine), None);
-        assert_eq!(engine.terminal_model(key).unavailable.as_deref(), Some("opus"));
+        assert_eq!(model_arg(&engine).as_deref(), Some("opus"));
+        assert_eq!(engine.terminal_model(key).unavailable, None);
         // The user's own arguments pick one: theirs wins, and nothing is said.
         let settings = engine.paths.settings_file();
         duolo_core::Settings::update(&settings, |s| {
@@ -481,6 +503,27 @@ mod tests {
         assert_eq!(model_arg(&engine).as_deref(), Some("opus"));
         engine.model_unavailable(key, "opus".into());
         assert_eq!(engine.digest(task).model_unavailable.map(|(_, _, m)| m).as_deref(), Some("opus"));
+        engine.shutdown();
+    }
+
+    #[test]
+    fn only_a_fresh_authoritative_catalog_can_rule_out_a_model() {
+        let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let kind = AgentKind("codex".into());
+        let opts = crate::TaskOptions { writer: Some(kind.clone()), model: Some("extra".into()), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let mut account = Account::default_account();
+        account.dir = Some(dir.path().to_owned());
+        engine.accounts.used.insert(key, account.clone());
+        engine.models.put(&kind, &account.id(), list(&["main"], unix_now(), None));
+        assert_eq!(engine.terminal_model(key).unavailable.as_deref(), Some("extra"));
+        let cache_key = key_of(&kind, &account.id());
+        engine.models.lock().failed.insert(cache_key.clone(), Instant::now());
+        assert_eq!(engine.terminal_model(key).model.as_deref(), Some("extra"));
+        engine.models.lock().failed.remove(&cache_key);
+        std::fs::write(dir.path().join("config.toml"), "model_provider = 'gateway'").unwrap();
+        assert_eq!(engine.terminal_model(key).model.as_deref(), Some("extra"));
         engine.shutdown();
     }
 

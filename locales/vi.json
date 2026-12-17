@@ -103,7 +103,7 @@
   "model.use": "Dùng “{model}”",
   "model.loading": "Đang lấy danh sách mô hình…",
   "model.refresh": "Lấy lại danh sách mô hình",
-  "model.hint": "Mặc định là mô hình do chính agent chọn. Mô hình mà agent không cung cấp sẽ không được dùng và tác vụ chạy bằng mô hình mặc định.",
+  "model.hint": "Theo mặc định, tác nhân sẽ chọn mô hình. Duolo ghi nhớ lựa chọn của bạn cho tác nhân và tài khoản này.",
   "model.hintNoList": "Agent này không liệt kê mô hình ở đây: hãy nhập ID mà nó nhận, theo tài liệu của nó.",
   "model.unavailable": "{agent} không cung cấp {model}: đang chạy bằng mô hình mặc định.",
   "task.writer": "{agent} đang làm nhiệm vụ này. Nhấn để giao cho tác nhân khác",

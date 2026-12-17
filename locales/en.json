@@ -103,7 +103,7 @@
   "model.use": "Use “{model}”",
   "model.loading": "Listing models…",
   "model.refresh": "List models again",
-  "model.hint": "Default is the agent's own choice. A model the agent doesn't offer is left out, and the task runs on the default.",
+  "model.hint": "Default lets the agent choose. Duolo remembers your selection for this agent and account.",
   "model.hintNoList": "This agent doesn't list its models here: type the ID it takes, as its own docs name it.",
   "model.unavailable": "{agent} doesn't offer {model}: it runs on its default model.",
   "task.writer": "{agent} is doing this task. Click to hand it to another agent",

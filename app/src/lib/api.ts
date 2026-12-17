@@ -990,6 +990,8 @@ export interface ModelInfo {
 
 /** The models an agent offers with an account (`view.rs` `ModelsView`). */
 export interface AgentModels {
+  /** Account used to look up these models, even when the picker is on Auto. */
+  account: string;
   /** As last listed; empty when never. */
   models: ModelInfo[];
   /** The list is good for the terminal too, not only chat mode. */

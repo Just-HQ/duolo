@@ -81,7 +81,7 @@ impl Driver for Codex {
                 Ok(offered) if !offered.is_empty() => offered,
                 _ => return Some(model.clone()),
             };
-            let known = offered.iter().any(|m| &m.id == model);
+            let known = spec.allow_unlisted_model || offered.iter().any(|m| &m.id == model);
             link.models(offered);
             if !known {
                 link.model_refused(model);
@@ -151,7 +151,7 @@ impl Driver for Codex {
         link.wait_turn()
     }
 
-    fn list_models(&self, link: &Link) -> Result<Vec<ModelInfo>, Failure> {
+    fn list_models(&self, link: &Link, _spec: &Spec) -> Result<Vec<ModelInfo>, Failure> {
         let init = json!({"clientInfo": {"name": "duolo", "title": "Duolo", "version": env!("CARGO_PKG_VERSION")}});
         wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
         link.rpc.notify("initialized", Value::Null);
@@ -176,21 +176,28 @@ fn models_of(link: &Link) -> Result<Vec<ModelInfo>, Failure> {
             params["cursor"] = cursor;
         }
         let page = wait(&link.rpc.request("model/list", params), Some(SETUP_TIMEOUT))?;
-        let data = page["data"].as_array().map(Vec::as_slice).unwrap_or_default();
-        models.extend(data.iter().filter(|m| m["hidden"] != true).filter_map(|m| {
-            Some(ModelInfo {
-                id: m["id"].as_str().or_else(|| m["model"].as_str())?.to_string(),
+        // Never mistake a truncated or malformed listing for an authoritative one.
+        let Some(data) = page["data"].as_array() else { return Ok(Vec::new()) };
+        for m in data.iter().filter(|m| m["hidden"] != true) {
+            let Some(id) = m["id"].as_str().or_else(|| m["model"].as_str()).filter(|s| !s.is_empty()) else {
+                return Ok(Vec::new());
+            };
+            models.push(ModelInfo {
+                id: id.to_string(),
                 name: m["displayName"].as_str().unwrap_or_default().to_string(),
                 description: m["description"].as_str().unwrap_or_default().to_string(),
                 default: m["isDefault"] == true,
-            })
-        }));
+            });
+        }
         cursor = page["nextCursor"].clone();
+        if cursor.is_null() {
+            return Ok(models);
+        }
         if !cursor.is_string() {
             break;
         }
     }
-    Ok(models)
+    Ok(Vec::new())
 }
 
 /// What the user says; Codex reads the images from their files.

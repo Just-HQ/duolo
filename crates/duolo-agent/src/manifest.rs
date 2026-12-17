@@ -276,7 +276,13 @@ pub struct ModelsSpec {
     pub flags: Vec<String>,
     /// The command listing the models, run with the account's environment in an empty folder; empty: none.
     pub list: Vec<String>,
-    /// What `list` prints: `lines` (an id per line) or `tsv` (id, a tab, its name).
+    /// Optional single request sent on stdin, followed by a newline and EOF.
+    pub list_stdin: Option<String>,
+    /// Session-free ACP extension to query when initialization has no model state.
+    pub acp_list: Option<String>,
+    /// Only an authoritative inventory can rule out a user-supplied model.
+    pub strict: bool,
+    /// How to read the listing.
     pub format: ListFormat,
     /// The ids the chat protocol reports can go in `args`. False when they are the protocol's own (Qwen Code's
     /// `$runtime|…`): that list is then for chat mode only.
@@ -290,21 +296,66 @@ pub enum ListFormat {
     #[default]
     Lines,
     Tsv,
+    Kiro,
+    Pi,
 }
 
 /// The models in a list command's output. Lines that can't be an id (blank, a heading ending in `:`, with spaces
 /// before a tab) are skipped; ids are kept once, in order.
 pub(crate) fn parse_models(format: ListFormat, output: &str) -> Vec<duolo_core::models::ModelInfo> {
-    let mut models: Vec<duolo_core::models::ModelInfo> = Vec::new();
+    use duolo_core::models::ModelInfo;
+    use serde_json::Value;
+
+    let mut models: Vec<ModelInfo> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |model: ModelInfo| {
+        if !model.id.is_empty()
+            && !model.id.starts_with('-')
+            && !model.id.contains(char::is_whitespace)
+            && seen.insert(model.id.clone())
+        {
+            models.push(model);
+        }
+    };
+    if format == ListFormat::Kiro {
+        let Ok(value) = serde_json::from_str::<Value>(output) else { return models };
+        for row in value["models"].as_array().into_iter().flatten() {
+            let Some(id) = row["model_id"].as_str() else { continue };
+            add(ModelInfo {
+                default: value["default_model"] == id,
+                description: row["description"].as_str().unwrap_or_default().into(),
+                ..ModelInfo::new(id)
+            });
+        }
+        return models;
+    }
     for line in output.lines().map(str::trim_end) {
         let (id, name) = match format {
+            ListFormat::Kiro => unreachable!(),
+            ListFormat::Pi => {
+                let Ok(reply) = serde_json::from_str::<Value>(line) else { continue };
+                if reply["command"] != "get_available_models" || reply["success"] != true {
+                    continue;
+                }
+                for row in reply["data"]["models"].as_array().into_iter().flatten() {
+                    let (Some(provider), Some(id)) = (row["provider"].as_str(), row["id"].as_str()) else { continue };
+                    if provider.is_empty() || id.is_empty() {
+                        continue;
+                    }
+                    add(ModelInfo {
+                        name: row["name"].as_str().unwrap_or_default().into(),
+                        ..ModelInfo::new(format!("{provider}/{id}"))
+                    });
+                }
+                continue;
+            }
             ListFormat::Lines => (line.trim(), ""),
             ListFormat::Tsv => line.split_once('\t').map_or((line.trim(), ""), |(id, name)| (id.trim(), name.trim())),
         };
-        if id.is_empty() || id.ends_with(':') || id.contains(char::is_whitespace) || models.iter().any(|m| m.id == id) {
+        if id.ends_with(':') {
             continue;
         }
-        models.push(duolo_core::models::ModelInfo { name: name.into(), ..duolo_core::models::ModelInfo::new(id) });
+        add(ModelInfo { name: name.into(), ..ModelInfo::new(id) });
     }
     models
 }
@@ -719,6 +770,15 @@ impl Manifest {
             ensure!(trust.env_file.as_deref().is_none_or(inside), "trust env_file must be a relative path");
         }
         if let Some(models) = &self.models {
+            ensure!(models.list_stdin.is_none() || !models.list.is_empty(), "models.list_stdin requires list");
+            if let Some(method) = &models.acp_list {
+                ensure!(
+                    self.chat.as_ref().is_some_and(|c| c.protocol == "acp")
+                        && !method.trim().is_empty()
+                        && models.list.is_empty(),
+                    "models.acp_list requires ACP and no list command"
+                );
+            }
             ensure!(models.args.iter().any(|a| a.contains(MODEL)), "models.args must contain {MODEL}");
         }
         if let Some(chat) = &self.chat {

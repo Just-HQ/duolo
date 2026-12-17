@@ -103,7 +103,7 @@
   "model.use": "Pakai “{model}”",
   "model.loading": "Mengambil daftar model…",
   "model.refresh": "Ambil ulang daftar model",
-  "model.hint": "Bawaan adalah pilihan agen sendiri. Model yang tidak ditawarkan agen tidak dipakai, dan tugas berjalan dengan bawaan.",
+  "model.hint": "Secara default, agen memilih model. Duolo mengingat pilihan Anda untuk agen dan akun ini.",
   "model.hintNoList": "Agen ini tidak menampilkan modelnya di sini: ketik ID yang diterimanya, seperti di dokumentasinya.",
   "model.unavailable": "{agent} tidak menawarkan {model}: berjalan dengan model bawaannya.",
   "task.writer": "{agent} sedang mengerjakan tugas ini. Klik untuk memberikannya ke agen lain",

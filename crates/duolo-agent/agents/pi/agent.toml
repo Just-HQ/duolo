@@ -66,6 +66,8 @@ home_env = "PI_CODING_AGENT_DIR"
 [env]
 remove = ["PI_CODING_AGENT"]
 
-# Choosing the model a task runs on (docs/agents.md). `pi --list-models` prints for people: not read yet.
 [models]
 args = ["--model", "{model}"]
+list = ["--mode", "rpc", "--no-session"]
+list_stdin = '{"type":"get_available_models","id":"models"}'
+format = "pi"

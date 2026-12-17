@@ -129,6 +129,10 @@ pub struct Spec {
     /// The model to work on, set through the protocol once it is open; None: the agent's own default. One the agent
     /// refuses or doesn't offer leaves it on its default, with [`Update::ModelRefused`].
     pub model: Option<String>,
+    /// Optional ACP extension for session-free model discovery.
+    pub acp_model_list: Option<String>,
+    /// The selected provider may accept models outside its advertised catalog.
+    pub allow_unlisted_model: bool,
 }
 
 /// A way the agent offers to sign in, when it refused to work until the user does (ACP's `authMethods`).
@@ -411,7 +415,7 @@ impl Chat {
     }
 
     /// The models the agent offers, from its handshake alone (no session opened: nothing left in its history), then
-    /// it is stopped. An empty list when its protocol lists none that way (ACP lists them on a new session only).
+    /// it is stopped. An empty list when its protocol lists none that way.
     /// Waits for it, up to `timeout`: not with a lock held.
     pub fn list_models(spec: Spec, timeout: Duration) -> Result<Vec<ModelInfo>> {
         let mut chat = Self::start(spec, Box::new(|_| {}), true)?;
@@ -507,7 +511,7 @@ impl Chat {
         })?;
         let (driver_link, driver_driver) = (link.clone(), driver.clone());
         thread::Builder::new().name("duolo-chat-driver".into()).spawn(move || match list_only {
-            true => list(&driver_link, driver_driver.as_ref()),
+            true => list(&driver_link, driver_driver.as_ref(), &spec),
             false => drive(&driver_link, driver_driver.as_ref(), &spec),
         })?;
 
@@ -770,8 +774,8 @@ fn collect(inner: &mut Inner) {
 }
 
 /// Only the handshake, for the models it lists ([`Chat::list_models`]).
-fn list(link: &Link, driver: &dyn Driver) {
-    let listed = driver.list_models(link).map_err(|failure| match failure {
+fn list(link: &Link, driver: &dyn Driver, spec: &Spec) {
+    let listed = driver.list_models(link, spec).map_err(|failure| match failure {
         Failure::Rejected(err) => err.message,
         Failure::TimedOut => "timed out".into(),
         Failure::Closed | Failure::SessionLost => String::new(),
@@ -854,9 +858,7 @@ trait Driver: Send + Sync {
         true
     }
     /// Handshakes and lists the models it offers, opening no session; empty when it can't that way.
-    fn list_models(&self, _link: &Link) -> Result<Vec<ModelInfo>, Failure> {
-        Ok(Vec::new())
-    }
+    fn list_models(&self, link: &Link, spec: &Spec) -> Result<Vec<ModelInfo>, Failure>;
 }
 
 /// 协议和共享的状态之间：读线程、流程线程、调用方都通过它改状态。

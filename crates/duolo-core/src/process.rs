@@ -542,6 +542,13 @@ impl Prompted {
         Self { cmd, stdin, files_failed }
     }
 
+    /// Sends the supplied request through the same pipe on all platforms.
+    pub fn with_stdin(mut self, input: String) -> Self {
+        self.cmd.stdin(Stdio::piped());
+        self.stdin = Some(input);
+        self
+    }
+
     /// 在 `dir` 里运行。同时设置 `PWD`：有的程序（例如 OpenCode）按 `PWD` 而不是真正的工作目录找项目，
     /// 只改工作目录的话它会去看 Duolo 自己被启动时所在的目录。
     pub fn in_dir(&mut self, dir: &std::path::Path) -> &mut Command {

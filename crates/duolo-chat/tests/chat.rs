@@ -703,10 +703,12 @@ fn real_agent(agent: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("README.md"), "# Demo\n").unwrap();
     let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
-    let launch = registry.get(&AgentKind(agent.into())).unwrap().chat().unwrap();
+    let plugin = registry.get(&AgentKind(agent.into())).unwrap();
+    let launch = plugin.chat().unwrap();
     let real = |session: Option<String>, prompt: Option<&str>| {
         Chat::spawn(Spec {
             protocol: Protocol::from_name(&launch.protocol).unwrap(),
+            acp_model_list: plugin.acp_model_list().map(String::from),
             program: launch.program.clone(),
             args: launch.args.clone(),
             resume_session_args: launch.resume_session_args.clone(),
@@ -853,9 +855,11 @@ fn real_full_access(agent: &str) {
     let dir = std::env::temp_dir().join(format!("duolo-chat-full-{agent}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
-    let launch = registry.get(&AgentKind(agent.into())).unwrap().chat().unwrap();
+    let plugin = registry.get(&AgentKind(agent.into())).unwrap();
+    let launch = plugin.chat().unwrap();
     let mut c = Chat::spawn(Spec {
         protocol: Protocol::from_name(&launch.protocol).unwrap(),
+        acp_model_list: plugin.acp_model_list().map(String::from),
         program: launch.program.clone(),
         args: launch.args.clone(),
         env: launch.env.clone(),
@@ -927,6 +931,12 @@ fn codex_is_given_only_a_model_it_lists() {
     let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
     assert_eq!(refused(&updates), ["gpt-9"]);
     c.stop();
+    for (fixture, allow_unlisted_model) in [("models-codex-partial.txt", false), ("models-codex.txt", true)] {
+        let mut c = chat(fixture, Spec { allow_unlisted_model, ..spec("custom") });
+        let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
+        assert!(refused(&updates).is_empty());
+        c.stop();
+    }
     // A version that lists none: asked for as it is.
     let mut c = chat("models-codex-unlisted.txt", spec("gpt-9"));
     let updates = until(&mut c, "the thread", |_, u| u.iter().any(|u| matches!(u, Update::Session(_))));
@@ -947,7 +957,7 @@ fn acp_sets_the_model_by_its_config_option_or_as_the_session_model() {
     );
     assert_eq!(refused(&updates), ["openai/gpt"]);
     c.stop();
-    // Not among them: not asked for.
+    // A custom id is tried too. The agent rejects it.
     let mut c = chat("models-acp.txt", spec("gemini/pro"));
     assert_eq!(refused(&until(&mut c, "the refusal", |_, u| !refused(u).is_empty())), ["gemini/pro"]);
     c.stop();
@@ -987,7 +997,13 @@ fn models_are_listed_from_the_handshake_alone() {
         ["opus", "haiku"]
     );
     assert_eq!(ids(Chat::list_models(spec(Protocol::Codex, "models-codex.txt"), timeout).unwrap()), ["gpt-a", "gpt-b"]);
-    // ACP lists them on a new session only: none without one.
+    // A declared extension may supply models at initialization or via a session-free request.
+    let acp = |fixture| Spec { acp_model_list: Some("demo/list_models".into()), ..spec(Protocol::Acp, fixture) };
+    let init = Chat::list_models(acp("models-acp-init.txt"), timeout).unwrap();
+    assert!(init[0].default);
+    assert_eq!(ids(init), ["m"]);
+    assert_eq!(ids(Chat::list_models(acp("models-acp-list.txt"), timeout).unwrap()), ["m", "n"]);
+    // Without an extension, no probe session is started.
     assert!(Chat::list_models(spec(Protocol::Acp, "models-acp.txt"), timeout).unwrap().is_empty());
 }
 
@@ -996,9 +1012,11 @@ fn real_models(agent: &str) -> Vec<duolo_core::models::ModelInfo> {
     let dir = std::env::temp_dir().join(format!("duolo-models-{agent}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
-    let launch = registry.get(&AgentKind(agent.into())).unwrap().chat().unwrap();
+    let plugin = registry.get(&AgentKind(agent.into())).unwrap();
+    let launch = plugin.chat().unwrap();
     let spec = Spec {
         protocol: Protocol::from_name(&launch.protocol).unwrap(),
+        acp_model_list: plugin.acp_model_list().map(String::from),
         program: launch.program,
         args: launch.args,
         env: launch.env,
@@ -1024,4 +1042,10 @@ fn real_models_claude() {
 #[ignore = "needs a logged-in codex"]
 fn real_models_codex() {
     eprintln!("{:#?}", real_models("codex"));
+}
+
+#[test]
+#[ignore = "requires the installed agent"]
+fn real_models_grok() {
+    real_models("grok");
 }

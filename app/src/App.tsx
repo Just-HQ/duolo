@@ -131,8 +131,8 @@ export function App() {
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);
-  /** 新建任务面板（⌘N）和它预选的项目。 */
-  const [panel, setPanel] = useState<{ project: string | null } | null>(null);
+  // Keep the composer mounted between visits. Only a successful submission consumes its draft.
+  const [panel, setPanel] = useState<{ project: string; root: string; visible: boolean; key: number } | null>(null);
   /** 正在把文件夹拖进窗口。 */
   const [dragging, setDragging] = useState(false);
   /** ⌘K：每次加一，侧边栏把焦点放到搜索框。 */
@@ -307,10 +307,7 @@ export function App() {
     return (here !== s?.botProject ? here : undefined) ?? userProjects(s)[0]?.id ?? null;
   }, [view]);
 
-  /**
-   * 新建任务并打开它的命令行。没写需求、也没换基准分支和分支名时，同一个仓库里已有的空白任务直接复用。
-   * 写了需求时，Agent 启动后直接开始做。
-   */
+  /** Reuse a blank task only when there is no request or launch override to apply. */
   const createTask = useCallback(
     async (project: string, prompt: string, opts: NewTaskOptions = {}): Promise<boolean> => {
       const p = snapRef.current?.projects.find((x) => x.id === project);
@@ -324,8 +321,8 @@ export function App() {
           (!opts.writer || writerOf(t)?.kind === opts.writer) &&
           (!opts.surface || writerOf(t)?.surface === opts.surface),
       );
-      setPanel(null);
-      if (!prompt && !opts.images?.length && !opts.base && !opts.branch && blank) {
+      const overrides = opts.base || opts.branch || opts.model || opts.account != null || opts.permission;
+      if (!prompt && !opts.images?.length && !overrides && blank) {
         openTask(blank.id);
         return true;
       }
@@ -353,8 +350,16 @@ export function App() {
   /** ⌘N：打开新建任务面板。 */
   const newTask = useCallback(
     (project?: string) => {
-      if (!userProjects(snapRef.current).length) return;
-      setPanel({ project: project ?? currentProject() });
+      const projects = userProjects(snapRef.current);
+      const initial = project ?? currentProject();
+      setPanel((previous) => {
+        if (previous && (!project || previous.project === project) &&
+            projects.some((p) => p.id === previous.project && p.root === previous.root)) {
+          return { ...previous, visible: true };
+        }
+        const target = projects.find((p) => p.id === initial);
+        return target ? { project: target.id, root: target.root, visible: true, key: (previous?.key ?? 0) + 1 } : previous;
+      });
     },
     [currentProject],
   );
@@ -381,9 +386,9 @@ export function App() {
       const latest = [...tasks].sort((a, b) => b.createdAt - a.createdAt)[0];
       if (known.includes(id) && latest) openTask(latest.id);
       else if (known.length === 0 || known.includes(id)) void createTask(id, "");
-      else setPanel({ project: id });
+      else newTask(id);
     },
-    [createTask, openTask],
+    [createTask, openTask, newTask],
   );
   const knownProjects = () => snapRef.current?.projects.map((p) => p.id) ?? [];
 
@@ -1147,6 +1152,9 @@ export function App() {
       )}
       {panel && snap && (
         <NewTaskPanel
+          key={panel.key}
+          visible={panel.visible}
+          onProjectChange={(project, root) => setPanel({ ...panel, project, root })}
           snap={snap}
           project={panel.project}
           voice={voice}
@@ -1154,10 +1162,14 @@ export function App() {
           env={env}
           defaults={agentDefaults}
           onRefreshEnv={refreshEnv}
-          onCreate={createTask}
+          onCreate={async (project, prompt, opts) => {
+            const created = await createTask(project, prompt, opts);
+            if (created) setPanel((current) => current?.key === panel.key ? null : current);
+            return created;
+          }}
           onAddProject={openAddProject}
           onError={fail}
-          onClose={() => setPanel(null)}
+          onClose={() => setPanel({ ...panel, visible: false })}
         />
       )}
       {addDialogProjects && (

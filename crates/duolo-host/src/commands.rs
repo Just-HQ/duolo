@@ -562,6 +562,7 @@ host_commands! {
         let can_list = target.can_list();
         let stale = can_list && list.as_ref().is_none_or(|l| target.stale(l));
         Ok(view::ModelsView {
+            account: target.account_id(),
             terminal: list.as_ref().is_some_and(|l| l.terminal),
             checked_at: list.as_ref().map(|l| l.checked_at),
             models: list.map(|l| l.models).unwrap_or_default(),

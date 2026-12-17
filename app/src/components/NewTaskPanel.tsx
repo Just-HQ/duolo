@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUp,
@@ -30,6 +30,7 @@ import { panelContext } from "../lib/pluginContext";
 import { looksLikeIssue, IssueMenu } from "../plugins/views";
 import {
   api,
+  type AgentAccount,
   type BaseBranch,
   type Check as EnvCheck,
   type IssueDraft,
@@ -63,8 +64,11 @@ import { projectOn } from "../lib/hosts";
 import { AccountPicker } from "./AccountPicker";
 import { ModelMenu, type ModelChoice } from "./ModelMenu";
 import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, takeNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
+import { composing } from "../lib/platform";
 
 interface Props {
+  visible?: boolean;
+  onProjectChange?(id: string, root: string): void;
   snap: Snapshot;
   project: string | null;
   voice: Voice;
@@ -89,6 +93,25 @@ const ICON = { size: 14, strokeWidth: 1.75 } as const;
 const NAMING_DELAY_MS = 900;
 const LAST_REPO_KEY = "duolo.lastRepo";
 
+function lastModel(key: string | null): ModelChoice | null {
+  try {
+    const value = key && JSON.parse(localStorage.getItem(key) ?? "null");
+    if (typeof value?.id === "string" && value.id.trim() && typeof value.typed === "boolean") return value;
+  } catch {
+    // Unavailable storage or an unreadable preference leaves the agent in charge.
+  }
+  return null;
+}
+
+function rememberModel(key: string, model: ModelChoice | null) {
+  try {
+    if (model) localStorage.setItem(key, JSON.stringify(model));
+    else localStorage.removeItem(key);
+  } catch {
+    // The task already has its model even if the next one cannot remember it.
+  }
+}
+
 type Menu = "project" | "repo" | "base" | "writer" | "issue" | null;
 
 
@@ -108,14 +131,19 @@ export function NewTaskPanel(props: Props) {
   const env = checksOn(host, props.env);
   const current = snap.projects.find((p) => p.id === project);
   const draftKey = current ? newTaskDraftKey(current) : null;
-  // What was being written for this project when the panel last closed comes back.
+  // In this window the live form stays mounted. Only a fresh mount needs the saved text and issue.
   const [saved] = useState(() => {
     const draft = readNewTaskDraft();
     return draft && draft.project === draftKey ? draft : null;
   });
   const [prompt, setPrompt] = useState(saved?.text ?? "");
   const [creating, setCreating] = useState(false);
+  const visible = (props.visible ?? true) && !creating;
   const [open, setOpen] = useState<Menu>(null);
+  const outside = useRef(false);
+  useEffect(() => {
+    if (!visible) setOpen(null);
+  }, [visible]);
   const input = useRef<HTMLTextAreaElement>(null);
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
@@ -172,7 +200,7 @@ export function NewTaskPanel(props: Props) {
       if (request === issueRequest.current) setLoadingIssue(false);
     }
   };
-  const branch = useBranchName(prompt, issue !== null || !namingEnabled);
+  const branch = useBranchName(prompt, issue !== null || !namingEnabled, visible);
 
   const draft = (project: string): NewTaskDraft => ({
     project,
@@ -197,7 +225,9 @@ export function NewTaskPanel(props: Props) {
   useEffect(() => {
     if (!pickedAgents.current || !writerEnabled || !writerHere) setChoice(defaultChoice(env, defaults));
   }, [env, defaults, writerEnabled, writerHere]);
-  useEffect(() => props.onRefreshEnv(), []);
+  useEffect(() => {
+    if (visible) props.onRefreshEnv();
+  }, [visible]);
   const agents = agentOptions(env);
   const noAgent = noAgentInstalled(env);
   const pickWriter = (id: string) => {
@@ -208,10 +238,33 @@ export function NewTaskPanel(props: Props) {
   const [account, setAccount] = useState<string | null>(null);
   useEffect(() => setAccount(null), [choice.writer, project]);
   // The model too: a model id means something to one kind of agent (and one account may not have another's models).
-  const [model, setModel] = useState<ModelChoice | null>(null);
-  useEffect(() => setModel(null), [choice.writer, project]);
+  // The cache read resolves Auto immediately, before the slower sign-in checks finish.
+  const [automatic, setAutomatic] = useState<{ agent: string; id: string } | null>(null);
+  const onAutoAccount = useCallback((id: string) => setAutomatic({ agent: choice.writer, id }), [choice.writer]);
+  const [loaded, setLoaded] = useState<{ agent: string; accounts: AgentAccount[] } | null>(null);
+  const onAccounts = useCallback((accounts: AgentAccount[]) => {
+    setLoaded({ agent: choice.writer, accounts });
+    setAccount((id) => accounts.some((a) => a.id === id) ? id : null);
+  }, [choice.writer]);
+  const accounts = loaded?.agent === choice.writer ? loaded.accounts : null;
+  const checkedAuto = accounts?.find((a) => a.chosen)?.id ?? null;
+  const listedAuto = automatic?.agent === choice.writer ? automatic.id : null;
+  const owner = host ? null : account ?? checkedAuto ?? listedAuto;
+  // A switch reported by the live account picker also invalidates the previous account's list.
+  const listAccount = account ?? (checkedAuto !== listedAuto ? checkedAuto : null);
+  const signedIn = accounts?.find((a) => a.id === owner)?.signedIn ??
+    (account === null ? agents.find((a) => a.id === choice.writer)?.signedIn : null);
+  const modelKey = owner === null ? null : "duolo.lastModel." + JSON.stringify([choice.writer, owner]);
+  const remembered = useMemo(() => lastModel(modelKey), [modelKey]);
+  const [picked, setPicked] = useState<ModelChoice | null | undefined>();
+  const previousOwner = useRef(owner);
+  useEffect(() => {
+    if (previousOwner.current !== null && previousOwner.current !== owner) setPicked(undefined);
+    previousOwner.current = owner;
+  }, [owner]);
+  useEffect(() => setPicked(undefined), [choice.writer, project, account]);
   // 一键装好、登录好的 Agent 顺手选上。
-  useEffect(() => onSetupReady(pickWriter), []);
+  useEffect(() => visible ? onSetupReady(pickWriter) : undefined, [visible]);
   /** 在输入框里按 ⇥ / ⇧⇥ 轮换写代码的 Agent（只在装了的里面换）。 */
   const cycleWriter = (delta: number) => {
     const installed = agents.filter((a) => a.installed);
@@ -235,14 +288,14 @@ export function NewTaskPanel(props: Props) {
   const [permission, setPermission] = useState<Permission | null>(null);
   const launchSettings = useLaunchSettings();
 
-  useModalFocus(input);
+  useModalFocus(input, visible);
   // A restored draft is written on from its end, in view (after the focus above and the height below).
   useEffect(() => {
     const el = input.current;
     if (!el) return;
     el.setSelectionRange(el.value.length, el.value.length);
     el.scrollTop = el.scrollHeight;
-  }, []);
+  }, [visible]);
   const refocus = () => {
     setOpen(null);
     input.current?.focus();
@@ -250,6 +303,7 @@ export function NewTaskPanel(props: Props) {
 
   // 语音文字插到光标处。
   useEffect(() => {
+    if (!visible) return;
     setVoiceTarget({
       kind: "text",
       insert: (text) => {
@@ -266,7 +320,7 @@ export function NewTaskPanel(props: Props) {
       },
     });
     return () => setVoiceTarget(null);
-  }, [setVoiceTarget]);
+  }, [setVoiceTarget, visible]);
 
   // 输入框随内容长高。
   useLayoutEffect(() => {
@@ -274,23 +328,25 @@ export function NewTaskPanel(props: Props) {
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-  }, [prompt]);
+  }, [prompt, visible]);
 
   // 选「终端」不需要装任何 Agent。
   const shell = choice.writer === "shell";
   // A model can be chosen where it runs: in chat mode always, in the terminal when the agent says how.
   const picksModel = !shell && (runSurface === "chat" || pluginOf(choice.writer)?.models === true);
+  const selected = picked === undefined ? remembered : picked;
+  const model = runSurface === "terminal" && selected?.chatOnly ? null : selected;
   // Over everything while open: images dropped anywhere come here, unless the task is a plain terminal.
-  const pics = useImageDraft(props.onError, { modal: true, enabled: !shell });
+  const pics = useImageDraft(props.onError, { modal: true, enabled: !shell, hidden: !visible });
   // 项目里没有 git 仓库时也能建：任务直接在项目文件夹里运行（git 是可选的）。
-  const canStart = !!project && (!!repo || repos?.length === 0) && (shell || (!noAgent && !!choice.writer && writerEnabled)) && !creating;
+  const canStart = !!current && (!!repo || repos?.length === 0) && (shell || (!noAgent && !!choice.writer && writerEnabled)) && !creating;
   const submit = async () => {
     if (!canStart || !project || !pics.ready) return;
     setCreating(true);
     let restore: (() => void) | undefined;
+    const images = shell ? [] : pics.take();
     let created = false;
     try {
-      rememberChoice(choice);
       // 没动过就交给后端按上次的定；动过的记下来，下次照着用。
       const chosen = pickedSurface.current && chatCapable ? surface : undefined;
       // Back unless the task was made, whatever went wrong. Another project's draft isn't this one's to take.
@@ -308,10 +364,17 @@ export function NewTaskPanel(props: Props) {
         // One picked in chat mode isn't kept after switching to a terminal that can't take it.
         model: picksModel ? model?.id ?? null : null,
         // Taken off the draft: the panel closing doesn't delete them.
-        images: shell ? [] : pics.take(),
+        images,
       });
+      if (created) {
+        rememberChoice(choice);
+        if (picksModel && modelKey && picked !== undefined) rememberModel(modelKey, model);
+      }
     } finally {
-      if (!created) restore?.();
+      if (!created) {
+        restore?.();
+        if (images.length) pics.restore(images);
+      }
       setCreating(false);
     }
   };
@@ -330,6 +393,8 @@ export function NewTaskPanel(props: Props) {
     input.current?.focus();
   };
 
+  if (!visible) return null;
+
   const listening = voice.targetKind === "text" && voice.phase.kind !== "idle";
   const recording = listening && (voice.phase.kind === "connecting" || voice.phase.kind === "recording");
   const repoLabel = (r: Repo) => r.name || current?.name || "";
@@ -338,9 +403,10 @@ export function NewTaskPanel(props: Props) {
   return (
     <div
       className="scrim panel-scrim"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => { outside.current = e.target === e.currentTarget; }}
+      onClick={(e) => outside.current && e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || composing(e.nativeEvent)) return;
         if (open) setOpen(null);
         else if (!branch.editing && voice.phase.kind === "idle") onClose();
       }}
@@ -367,7 +433,7 @@ export function NewTaskPanel(props: Props) {
             void loadIssue(text);
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (composing(e.nativeEvent)) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void submit();
@@ -428,6 +494,8 @@ export function NewTaskPanel(props: Props) {
                 snap={snap}
                 selected={project}
                 onPick={(id) => {
+                  const next = snap.projects.find((p) => p.id === id);
+                  if (next) props.onProjectChange?.(id, next.root);
                   setProject(id);
                   refocus();
                 }}
@@ -557,14 +625,18 @@ export function NewTaskPanel(props: Props) {
           )}
           {picksModel && project && (
             <ModelMenu
+              key={JSON.stringify([choice.writer, account, host])}
               agent={choice.writer}
-              account={account}
+              account={listAccount}
+              onAutoAccount={onAutoAccount}
+              signedOut={signedIn === false}
               surface={runSurface}
               // A remote host lists its agents' models there: typed in only.
               listed={!projectOn(project)}
               value={model}
               onPick={(m) => {
-                setModel(m);
+                pickedAgents.current = true;
+                setPicked(m);
                 refocus();
               }}
             />
@@ -574,7 +646,9 @@ export function NewTaskPanel(props: Props) {
             <AccountPicker
               agent={choice.writer}
               value={account}
+              onAccounts={onAccounts}
               onPick={(id) => {
+                pickedAgents.current = true;
                 setAccount(id);
                 refocus();
               }}
@@ -700,7 +774,8 @@ interface BranchNameState {
 }
 
 /** 新分支名：用户停止输入一会儿后让 AI 根据需求起名；用户自己改过、或者从 issue 建（`fixed`）就不再自动起。 */
-function useBranchName(prompt: string, fixed: boolean): BranchNameState {
+function useBranchName(prompt: string, fixed: boolean, visible: boolean): BranchNameState {
+  const suggestedFor = useRef<string | null>(null);
   const [suggested, setSuggested] = useState<string | null>(null);
   const [edited, setEdited] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
@@ -709,18 +784,26 @@ function useBranchName(prompt: string, fixed: boolean): BranchNameState {
     let active = true;
     const text = prompt.trim();
     setNaming(false);
-    if (text.length < 4 || fixed) setSuggested(null);
-    if (edited !== null || fixed || text.length < 4) return;
+    if (text.length < 4 || fixed) {
+      suggestedFor.current = null;
+      setSuggested(null);
+    }
+    if (!visible || edited !== null || fixed || text.length < 4 || suggestedFor.current === text) return;
     const timer = window.setTimeout(() => {
       setNaming(true);
       api
         .suggestBranch(text)
-        .then((name) => active && name && setSuggested(name))
+        .then((name) => {
+          if (active && name) {
+            suggestedFor.current = text;
+            setSuggested(name);
+          }
+        })
         .catch(() => {})
         .finally(() => active && setNaming(false));
     }, NAMING_DELAY_MS);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [prompt, edited, fixed]);
+  }, [prompt, edited, fixed, visible]);
 
   return {
     value: edited ?? (fixed ? null : suggested),
@@ -752,6 +835,7 @@ function BranchField({ branch, auto, namingEnabled }: { branch: BranchNameState;
         onBlur={() => finish(true)}
         onKeyDown={(e) => {
           e.stopPropagation();
+          if (composing(e.nativeEvent)) return;
           if (e.key === "Enter") finish(true);
           if (e.key === "Escape") finish(false);
         }}
@@ -807,7 +891,7 @@ function ProjectMenu({
             placeholder={t("newTask.searchProjects")}
             aria-label={t("newTask.searchProjects")}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && projects[0] && onPick(projects[0].id)}
+            onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && projects[0] && onPick(projects[0].id)}
           />
         </div>
       )}
@@ -895,7 +979,7 @@ function RepoMenu({
               placeholder={t("newTask.repoName")}
               aria-label={t("newTask.repoName")}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setNaming(false))}
+              onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), composing(e.nativeEvent) || setNaming(false))}
             />
             {busy && <span className="status status-running" />}
           </form>

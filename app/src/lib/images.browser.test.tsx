@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -29,7 +29,7 @@ function mount(options: Parameters<typeof useImageDraft>[1] = {}) {
   }
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   roots.push(root);
-  act(() => root.render(<Probe />));
+  act(() => root.render(<StrictMode><Probe /></StrictMode>));
   return { draft, unmount: () => act(() => root.unmount()) };
 }
 

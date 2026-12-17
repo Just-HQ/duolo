@@ -103,7 +103,7 @@
   "model.use": "“{model}” kullan",
   "model.loading": "Modeller alınıyor…",
   "model.refresh": "Modelleri yeniden al",
-  "model.hint": "Varsayılan, ajanın kendi seçimidir. Ajanın sunmadığı bir model kullanılmaz; görev varsayılanla çalışır.",
+  "model.hint": "Varsayılan ayarda modeli ajan seçer. Duolo bu ajan ve hesap için seçiminizi hatırlar.",
   "model.hintNoList": "Bu ajan modellerini burada listelemiyor: belgelerinde geçen, kabul ettiği kimliği yaz.",
   "model.unavailable": "{agent}, {model} modelini sunmuyor: varsayılan modeliyle çalışıyor.",
   "task.writer": "Bu görevi {agent} yapıyor. Başka bir ajana vermek için tıklayın",

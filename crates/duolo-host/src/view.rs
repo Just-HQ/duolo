@@ -793,6 +793,8 @@ impl From<&Plugin> for PluginView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelsView {
+    /// The account the picker resolved, including when the caller asked for Auto.
+    pub account: String,
     /// As last listed; empty when never listed.
     pub models: Vec<duolo_core::models::ModelInfo>,
     /// The list is good for the terminal too (otherwise for chat mode only).

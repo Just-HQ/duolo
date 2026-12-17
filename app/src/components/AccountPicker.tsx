@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, ChevronDown, Repeat, UserRound } from "lucide-react";
 
 import { useI18n } from "../i18n";
@@ -35,15 +35,20 @@ export function AccountPicker({
   task,
   value,
   onPick,
+  onAccounts,
 }: {
   agent: string;
   task?: number;
   value: string | null;
   onPick(id: string | null): void;
+  onAccounts?(accounts: AgentAccount[]): void;
 }) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const { accounts, rows } = useAccountUsage(agent, task, ignore);
+  useEffect(() => {
+    if (accounts) onAccounts?.(accounts);
+  }, [accounts, onAccounts]);
   if (!accounts || accounts.length < 2) return null;
   const at = value == null ? -1 : accounts.findIndex((a) => a.id === value);
   const chosen = accounts.findIndex((a) => a.chosen);

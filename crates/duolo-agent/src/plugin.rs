@@ -568,6 +568,19 @@ impl Plugin {
         })
     }
 
+    pub fn model_list_input(&self) -> Option<&str> {
+        self.manifest.models.as_ref()?.list_stdin.as_deref()
+    }
+
+    pub fn acp_model_list(&self) -> Option<&str> {
+        self.manifest.models.as_ref()?.acp_list.as_deref()
+    }
+
+    /// A provider configured by the user may serve models absent from the built-in catalog.
+    pub fn strict_models(&self, account: &Account) -> bool {
+        self.manifest.models.as_ref().is_some_and(|m| m.strict) && !self.uses_own_provider(account)
+    }
+
     /// The models in what [`Plugin::model_list`] printed.
     pub fn parse_models(&self, output: &str) -> Vec<duolo_core::models::ModelInfo> {
         let format = self.manifest.models.as_ref().map(|m| m.format).unwrap_or_default();
@@ -997,6 +1010,29 @@ mod tests {
         assert_eq!(p.launch(start(AgentRole::Reviewer, &[], false)).args, ["fix it"]);
         // An agent that can't be given one in the terminal is started without it.
         assert_eq!(plugin("prompt = \"argument\"").launch(start(AgentRole::Writer, &[], false)).args, ["fix it"]);
+    }
+
+    #[test]
+    fn structured_listings_keep_the_launch_id_and_ignore_unrelated_rows() {
+        use crate::manifest::{parse_models, ListFormat};
+        let kiro = parse_models(
+            ListFormat::Kiro,
+            r#"{"default_model":"auto","models":[{"model_id":"auto","description":"Automatic"},{"model_id":"auto"},{}]}"#,
+        );
+        assert_eq!(kiro.len(), 1);
+        assert!(kiro[0].default);
+        assert_eq!(kiro[0].description, "Automatic");
+        let pi = parse_models(
+            ListFormat::Pi,
+            r#"starting up
+{"type":"event","data":{"models":[{"provider":"x","id":"no"}]}}
+{"command":"get_available_models","success":true,"data":{"models":[{"id":"a","name":"Alpha","provider":"one"},{"id":"a","provider":"two"},{"id":"b"}]}}"#,
+        );
+        assert_eq!(pi.len(), 2);
+        assert_eq!(pi[0].id, "one/a");
+        assert_eq!(pi[0].name, "Alpha");
+        assert_eq!(pi[1].id, "two/a");
+        assert!(parse_models(ListFormat::Kiro, "Sign in first").is_empty());
     }
 
     #[test]

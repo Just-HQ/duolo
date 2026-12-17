@@ -1,10 +1,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { clearMocks, mockIPC, mockConvertFileSrc } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../styles.css";
-import type { IssueDraft, Project, Snapshot } from "../lib/api";
+import { api, type Image, type IssueDraft, type Project, type Snapshot } from "../lib/api";
+import { dropImages } from "../lib/images";
+import { loadPlugins } from "../lib/plugins";
 import { loadBundledPlugins } from "../lib/bundledPlugins";
 import { newTaskDraftKey, readNewTaskDraft, saveNewTaskDraft, type NewTaskDraft } from "../lib/newTaskDraft";
 import type { Voice } from "../lib/voice";
@@ -57,10 +59,11 @@ beforeEach(async () => {
   await loadBundledPlugins();
 });
 
-afterEach(() => {
-  act(() => roots.splice(0).forEach((r) => r.unmount()));
+afterEach(async () => {
+  await act(async () => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
   clearMocks();
+  vi.restoreAllMocks();
 });
 
 async function open(onCreate: () => Promise<boolean> = async () => true, at = "a") {
@@ -119,6 +122,96 @@ async function pick(host: HTMLElement, name: string) {
 }
 
 describe("new task panel draft", () => {
+  it("keeps the mounted form and in-flight images while hidden and after a failed creation", async () => {
+    mockConvertFileSrc("macos");
+    localStorage.setItem("duolo.lastAgents", JSON.stringify({ writer: "demo" }));
+    vi.spyOn(api, "agentPlugins").mockResolvedValue([{ id: "demo", name: "Demo", chat: true, models: true } as Awaited<ReturnType<typeof api.agentPlugins>>[number]]);
+    await loadPlugins();
+    vi.spyOn(api, "agentAccounts").mockResolvedValue(["a", "b"].map((id) => ({
+      id, source: "duolo", email: id + "@example.com", signedIn: true, chosen: id === "a",
+    })));
+    vi.spyOn(api, "agentUsage").mockResolvedValue([]);
+    vi.spyOn(api, "agentModels").mockResolvedValue({
+      account: "a", models: [{ id: "fast" }], terminal: true, checkedAt: 1, canList: true, stale: false,
+    });
+    const discard = vi.spyOn(api, "discardImage").mockImplementation(() => {});
+    let finish!: (image: Image) => void;
+    vi.spyOn(api, "saveImageFile").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const create = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const target = vi.fn();
+    const close = vi.fn();
+    const draw = async (visible: boolean, key = 1) => {
+      await act(async () => root.render(
+        <NewTaskPanel key={key} visible={visible} snap={snap} project="a" voice={voice}
+          setVoiceTarget={target} env={null} defaults={null} onRefreshEnv={() => {}}
+          onCreate={create} onAddProject={() => {}} onError={() => {}} onClose={close} />,
+      ));
+    };
+    const click = async (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+    const account = ".account-picker:not(.model-picker)";
+    await draw(true);
+    type(host, "Keep this");
+    act(() => input(host).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true })));
+    expect(create).not.toHaveBeenCalled();
+    act(() => input(host).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true })));
+    expect(close).not.toHaveBeenCalled();
+    await click(".segmented button:last-child");
+    await click(account + " .chip");
+    await click(account + " .menu-item:last-child");
+    await click(".model-picker .chip");
+    await click(".model-picker .menu-item:last-child");
+    await click(".branch-chip");
+    const branch = host.querySelector<HTMLInputElement>(".branch-input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(branch, "custom-branch");
+      branch.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => branch.blur());
+    act(() => { expect(dropImages(["diagram.png"])).toBe(true); });
+    act(() => input(host).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(close).toHaveBeenCalledOnce();
+    await draw(false);
+    expect(host.querySelector(".scrim")).toBeNull();
+    expect(target).toHaveBeenLastCalledWith(null);
+    expect(dropImages(["other.png"])).toBe(false);
+    const image = { id: "image-000000000001", mime: "image/png" } as Image;
+    await act(async () => finish(image));
+    await draw(true);
+    expect(input(host).value).toBe("Keep this");
+    expect(document.activeElement).toBe(input(host));
+    expect(host.querySelector(".draft-image img")).toBeTruthy();
+    expect(host.querySelector(".model-picker .chip")?.textContent).toContain("fast");
+    enter(host);
+    await act(async () => {});
+    expect(create.mock.calls[0]).toMatchObject(["a", "Keep this", {
+      account: "b", model: "fast", surface: "chat", images: [image], branch: "custom-branch",
+    }]);
+    expect(host.querySelector(".draft-image img")).toBeTruthy();
+    expect(discard).not.toHaveBeenCalled();
+    enter(host);
+    await act(async () => {});
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+    await draw(true, 2);
+    expect(input(host).value).toBe("");
+    expect(host.querySelector(".draft-image")).toBeNull();
+    expect(host.querySelector(".model-picker .chip")?.textContent).toContain("Default");
+    await click(account + " .chip");
+    await click(account + " .menu-item:last-child");
+    expect(host.querySelector(".model-picker .chip")?.textContent).toContain("fast");
+    await click(".model-picker .chip");
+    await click(".model-picker .menu-item");
+    enter(host);
+    await act(async () => {});
+    await draw(true, 3);
+    await click(account + " .chip");
+    await click(account + " .menu-item:last-child");
+    expect(host.querySelector(".model-picker .chip")?.textContent).toContain("Default");
+    expect(discard).not.toHaveBeenCalled();
+  });
+
   it("comes back when the panel opens again", async () => {
     let host = await open();
     type(host, "Fix the login page");
@@ -170,6 +263,7 @@ describe("new task panel draft", () => {
     expect(input(host).value).toBe(issue.prompt);
     expect(chip(host)).toContain("#42");
     enter(host);
+    await act(async () => {});
     expect(onCreate.mock.calls[0]).toMatchObject(["a", issue.prompt, { repo: "/work/a", issue: issue.issue }]);
   });
 
@@ -211,6 +305,7 @@ describe("new task panel draft", () => {
     await pick(host, "b");
     await act(async () => await new Promise((r) => setTimeout(r, 150)));
     enter(host);
+    await act(async () => {});
     expect(onCreate.mock.calls[0]).toMatchObject(["b", "", { repo: "/work/b" }]);
   });
 
@@ -221,6 +316,7 @@ describe("new task panel draft", () => {
     await pick(host, "b");
     await act(async () => await new Promise((r) => setTimeout(r, 150)));
     enter(host);
+    await act(async () => {});
     expect(onCreate.mock.calls[0]).toMatchObject(["b", "", { repo: "/work/b" }]);
   });
 });

@@ -10,6 +10,7 @@ import { ModelMenu, type ModelChoice } from "./ModelMenu";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const models = (over: Partial<AgentModels> = {}): AgentModels => ({
+  account: "",
   models: [
     { id: "opus", name: "Opus 5.5", description: "", default: true },
     { id: "haiku", name: "Haiku 5.5", description: "Fastest", default: false },
@@ -105,6 +106,12 @@ describe("ModelMenu", () => {
     });
     expect(items().map((i) => i.textContent)).toContainEqual(expect.stringContaining("kilo/b"));
     expect(items().map((i) => i.textContent)).not.toContainEqual(expect.stringContaining("kilo/a"));
+  });
+
+  it("keeps a selection missing from a partial catalog", async () => {
+    const { picks } = await render(models(), "terminal", { id: "custom", typed: false });
+    expect(chip().textContent).toContain("custom");
+    expect(picks).toEqual([]);
   });
 
   it("goes back to Default when the mode doesn't offer the model picked", async () => {

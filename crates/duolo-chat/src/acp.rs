@@ -127,17 +127,29 @@ impl Driver for Acp {
     }
 
     fn open(&self, link: &Link, spec: &Spec) -> Result<(), Failure> {
-        let init = json!({
-            "protocolVersion": 1,
-            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-            "clientInfo": {"name": "duolo", "version": env!("CARGO_PKG_VERSION")},
-        });
-        let reply = wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
+        let reply = Self::initialize(link)?;
         *self.logins.lock().unwrap_or_else(|p| p.into_inner()) = logins(&reply["authMethods"], spec);
         if let Some(method) = &spec.authenticate {
             self.authenticate(link, method)?;
         }
         self.open_session(link, spec, &reply["agentCapabilities"]).inspect_err(|failure| self.refused(link, failure))
+    }
+
+    fn list_models(&self, link: &Link, spec: &Spec) -> Result<Vec<ModelInfo>, Failure> {
+        let Some(method) = &spec.acp_model_list else { return Ok(Vec::new()) };
+        let init = Self::initialize(link)?;
+        let models = session_models(&json!({"models": init["_meta"]["modelState"]}));
+        if !models.is_empty() {
+            return Ok(models);
+        }
+        let reply = wait(&link.rpc.request(method, json!({})), Some(SETUP_TIMEOUT))?;
+        // Extensions return either a model state or a list of select options.
+        if reply["models"].is_array() {
+            return Ok(session_models(&json!({"configOptions": [{
+                "category": "model", "type": "select", "options": reply["models"]
+            }]})));
+        }
+        Ok(session_models(&json!({"models": reply})))
     }
 
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
@@ -172,6 +184,15 @@ impl Driver for Acp {
 }
 
 impl Acp {
+    fn initialize(link: &Link) -> Result<Value, Failure> {
+        let init = json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+            "clientInfo": {"name": "duolo", "version": env!("CARGO_PKG_VERSION")},
+        });
+        wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))
+    }
+
     /// Picks the earlier session up, or opens a new one.
     fn open_session(&self, link: &Link, spec: &Spec, caps: &Value) -> Result<(), Failure> {
         self.images.store(caps["promptCapabilities"]["image"].as_bool() == Some(true), Ordering::Relaxed);
@@ -195,8 +216,7 @@ impl Acp {
             match loaded {
                 Ok(loaded) => {
                     link.set_session(id);
-                    pick_model(link, spec, id, &loaded, false);
-                    return Ok(());
+                    return pick_model(link, spec, id, &loaded, false);
                 }
                 // Signing in comes first: the session is picked up after.
                 Err(failure) if wants_login(&failure) => return Err(failure),
@@ -210,8 +230,7 @@ impl Acp {
             match wait(&link.rpc.request("session/resume", resume), Some(SETUP_TIMEOUT)) {
                 Ok(resumed) => {
                     link.set_session(id);
-                    pick_model(link, spec, id, &resumed, false);
-                    return Ok(());
+                    return pick_model(link, spec, id, &resumed, false);
                 }
                 Err(failure) if wants_login(&failure) => return Err(failure),
                 Err(_) => {}
@@ -226,7 +245,7 @@ impl Acp {
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no sessionId".into() }))?;
         link.set_session(id);
-        pick_model(link, spec, id, &created, true);
+        pick_model(link, spec, id, &created, true)?;
         link.first_prompt(spec);
         Ok(())
     }
@@ -270,30 +289,34 @@ fn select_options(option: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// Lists the models the session offers, then sets the one asked for: as a config option where it is one, or as the
-/// session's model. One it doesn't offer, or refuses, leaves it on its own. A session picked up again (`created`
+/// session's model. A rejected choice leaves it on its own. A session picked up again (`created`
 /// false) whose reply lists no models says nothing of them: it may still be on the one set when it was made.
-fn pick_model(link: &Link, spec: &Spec, session: &str, reply: &Value, created: bool) {
+fn pick_model(link: &Link, spec: &Spec, session: &str, reply: &Value, created: bool) -> Result<(), Failure> {
     let offered = session_models(reply);
     if offered.is_empty() && !created {
-        return;
+        return Ok(());
     }
     link.models(offered);
-    let Some(model) = &spec.model else { return };
-    let option = model_option(reply).filter(|o| select_options(o).any(|v| v["value"] == model.as_str()));
-    let in_models = reply["models"]["availableModels"]
+    let Some(model) = &spec.model else { return Ok(()) };
+    // Prefer the setting that advertised this id. An incomplete picker can still accept a custom id.
+    let listed = reply["models"]["availableModels"]
         .as_array()
         .is_some_and(|list| list.iter().any(|m| m["modelId"] == model.as_str()));
+    let option = model_option(reply).filter(|o| !listed || select_options(o).any(|v| v["value"] == model.as_str()));
     let request = match option {
         Some(option) => link.rpc.request(
             "session/set_config_option",
             json!({"sessionId": session, "configId": option["id"], "value": model}),
         ),
-        None if in_models => link.rpc.request("session/set_model", json!({"sessionId": session, "modelId": model})),
-        None => return link.model_refused(model),
+        None => link.rpc.request("session/set_model", json!({"sessionId": session, "modelId": model})),
     };
-    if wait(&request, Some(SETUP_TIMEOUT)).is_err() {
-        link.model_refused(model);
+    match wait(&request, Some(SETUP_TIMEOUT)) {
+        Err(reason) if wants_login(&reason) => return Err(reason),
+        Err(Failure::Rejected(_)) => link.model_refused(model),
+        Err(reason) => return Err(reason),
+        Ok(_) => {}
     }
+    Ok(())
 }
 
 /// What the user says. Agents that don't take images get their paths, to open the files themselves.

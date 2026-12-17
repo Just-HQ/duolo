@@ -3,12 +3,15 @@ import { Check, ChevronDown, Cpu, RefreshCw, Search } from "lucide-react";
 
 import { useT } from "../i18n";
 import { api, type AgentModels, type ModelInfo, type Surface } from "../lib/api";
+import { composing } from "../lib/platform";
+import { pluginName } from "../lib/plugins";
 import { Popover } from "./AgentMenu";
 
 /** The model chosen for a new task: as the agent takes it; `typed` when the user wrote it rather than picked it. */
 export interface ModelChoice {
   id: string;
   typed: boolean;
+  chatOnly?: boolean;
 }
 
 /** A model's name as the agent gives it, its id otherwise. */
@@ -57,6 +60,8 @@ export function ModelMenu({
   account,
   surface,
   listed,
+  signedOut,
+  onAutoAccount,
   value,
   onPick,
 }: {
@@ -64,6 +69,8 @@ export function ModelMenu({
   account: string | null;
   surface: Surface;
   listed: boolean;
+  signedOut?: boolean;
+  onAutoAccount?(id: string): void;
   value: ModelChoice | null;
   onPick(model: ModelChoice | null): void;
 }) {
@@ -71,13 +78,20 @@ export function ModelMenu({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const { models, loading, refresh } = useModels(agent, account, listed);
-  const list = models && (surface === "chat" || models.terminal) ? models.models : [];
-  const ids = list.map((m) => m.id).join("\n");
-  // Picked from a list this mode doesn't offer (switched between terminal and chat): back to the default.
   useEffect(() => {
-    if (value && !value.typed && models && !list.some((m) => m.id === value.id)) onPick(null);
-  }, [ids, models === null]);
+    if (models && account === null) onAutoAccount?.(models.account);
+  }, [models, account, onAutoAccount]);
+  const list = models && (surface === "chat" || models.terminal) ? models.models : [];
+  // A refreshed catalog may be partial. Only a change to an incompatible mode invalidates a pick.
+  useEffect(() => {
+    if (surface === "terminal" && value && !value.typed && (value.chatOnly || models?.terminal === false && models.models.length > 0)) {
+      onPick(null);
+    }
+  }, [surface, value, models?.terminal]);
 
+  const fromList = (id: string): ModelChoice => ({
+    id, typed: false, ...(!models?.terminal ? { chatOnly: true } : {}),
+  });
   const pick = (model: ModelChoice | null) => {
     setOpen(false);
     setQuery("");
@@ -92,7 +106,7 @@ export function ModelMenu({
   const chosen = value && list.find((m) => m.id === value.id);
   const label = value ? (chosen ? modelName(chosen) : value.id) : t("model.default");
   const choose = () => {
-    if (exact) pick({ id: exact.id, typed: false });
+    if (exact) pick(fromList(exact.id));
     else if (q) pick({ id: q, typed: true });
   };
 
@@ -134,7 +148,7 @@ export function ModelMenu({
               aria-label={t(list.length > 0 ? "model.search" : "model.other")}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                if (e.key !== "Enter" || composing(e.nativeEvent)) return;
                 e.preventDefault();
                 choose();
               }}
@@ -156,14 +170,16 @@ export function ModelMenu({
             )}
             {/* Some agents list hundreds (Kilo): the search finds the rest. */}
             {shown.slice(0, 200).map((m) => (
-              <button key={m.id} className="menu-item" title={m.description || m.id} onClick={() => pick({ id: m.id, typed: false })}>
+              <button key={m.id} className="menu-item" title={m.description || m.id} onClick={() => pick(fromList(m.id))}>
                 <span className="check">{value?.id === m.id && <Check size={13} strokeWidth={2} />}</span>
                 <span className="ellipsis">{modelName(m)}</span>
                 {m.name && m.name !== m.id && <span className="meta ellipsis mono">{m.id}</span>}
               </button>
             ))}
           </div>
-          <div className="menu-hint">{t(list.length > 0 ? "model.hint" : "model.hintNoList")}</div>
+          <div className="menu-hint">
+            {signedOut ? t("chat.signInFirst", { agent: pluginName(agent) }) : t(list.length > 0 ? "model.hint" : "model.hintNoList")}
+          </div>
         </Popover>
       )}
     </div>

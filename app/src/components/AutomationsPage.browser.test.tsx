@@ -91,7 +91,7 @@ afterEach(() => {
 });
 
 async function render(onOpenTask = vi.fn()) {
-  mockIPC((cmd) => (cmd === "agent_defaults" ? { writer: "claude", reviewer: "codex" } : null));
+  mockIPC((cmd) => (cmd === "agent_defaults" ? { writer: "author", reviewer: "reader" } : null));
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () =>
     root.render(

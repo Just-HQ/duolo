@@ -22,8 +22,11 @@ impl UsageSource for ClaudeOauth {
             .filter(|e| !e.is_empty());
         let text = |key: &str| oauth.get(key).and_then(Value::as_str).unwrap_or_default();
         Ok(UsageQuery {
-            url: CLAUDE_USAGE,
-            headers: vec![("Authorization", format!("Bearer {token}")), ("anthropic-beta", "oauth-2025-04-20".into())],
+            url: CLAUDE_USAGE.to_string(),
+            headers: vec![
+                ("Authorization".into(), format!("Bearer {token}")),
+                ("anthropic-beta".into(), "oauth-2025-04-20".into()),
+            ],
             email,
             plan: claude_plan(text("subscriptionType"), text("rateLimitTier")),
             renews_at: None,
@@ -116,7 +119,7 @@ fn parse_claude(body: &Value) -> UsageReport {
             windows.push(w);
         }
     }
-    UsageReport { windows, extra: claude_spend(body), plan: None, reset_credits: None }
+    UsageReport { windows, extra: claude_spend(body), plan: None, email: None, reset_credits: None }
 }
 
 const WEEK: u32 = 7 * 24 * 60;
@@ -155,7 +158,13 @@ mod tests {
     const NOW: u64 = 1_795_000_000;
 
     fn place(dir: &Path) -> UsageLocation {
-        UsageLocation { explicit: Some(dir.to_path_buf()), default: dir.join("unused") }
+        UsageLocation {
+            explicit: Some(dir.to_path_buf()),
+            default: dir.join("unused"),
+            command: "claude".into(),
+            env: Vec::new(),
+            env_remove: Vec::new(),
+        }
     }
 
     fn w(minutes: u32, percent: f64, resets_at: Option<u64>, model: Option<&str>) -> UsageWindow {

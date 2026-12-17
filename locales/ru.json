@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "Исчерпано — сброс {time}",
   "usage.extraSpend": "Доп. использование (этот месяц)",
   "usage.extraCredits": "Кредиты",
+  "usage.extraBalance": "Баланс",
   "usage.spentOf": "{spent} из {limit}",
   "usage.spentNoLimit": "Потрачено {spent}, без лимита",
   "usage.creditsBalance": "{n} {n|кредит|кредита|кредитов}",

@@ -21,6 +21,7 @@ npm = "@github/copilot"
 # Signs in with a GitHub account (device code in the browser); an existing `gh` login is used too.
 [account]
 login_args = ["login"]
+usage = "copilot"
 
 [start]
 # Over ACP it read this from a working directory outside a git repository and followed it (checked on 1.0.121).

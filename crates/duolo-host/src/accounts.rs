@@ -174,13 +174,14 @@ fn phone_account(
                     .collect()
             })
             .unwrap_or_default(),
-        extra: usage.and_then(|u| u.extra.as_ref()).map(|extra| match extra {
+        extra: usage.and_then(|u| u.extra.as_ref()).and_then(|extra| match extra {
             ExtraUsageView::Spend { currency, spent, limit } => {
-                ExtraUsageOverview::Spend { currency: currency.clone(), spent: *spent, limit: *limit }
+                Some(ExtraUsageOverview::Spend { currency: currency.clone(), spent: *spent, limit: *limit })
             }
             ExtraUsageView::Credits { balance, unlimited } => {
-                ExtraUsageOverview::Credits { balance: *balance, unlimited: *unlimited }
+                Some(ExtraUsageOverview::Credits { balance: *balance, unlimited: *unlimited })
             }
+            ExtraUsageView::Balance { .. } => None,
         }),
         reset_credits: usage.and_then(|u| u.reset_credits),
         checked_at: usage.and_then(|u| u.checked_at).map(|s| s * 1000),

@@ -1,0 +1,2 @@
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"{now}","content":"<USER_REQUEST>\nExport orders\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n</ADDITIONAL_METADATA>"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"{now}","model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":0,"output_tokens":50,"content":"On it.","tool_calls":[{"name":"edit","args":{"Path":"src/orders.ts"}}]}

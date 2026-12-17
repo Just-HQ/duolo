@@ -14,6 +14,9 @@ icon_color = "#8e75b2"
 default = "npm install -g @google/gemini-cli"
 npm = "@google/gemini-cli"
 
+[account]
+usage = "gemini"
+
 [history]
 format = "gemini"
 home = "."
@@ -83,3 +86,8 @@ args = ["--acp"]
 [models]
 args = ["--model", "{model}"]
 flags = ["-m"]
+
+[transcript]
+format = "gemini"
+home = ".gemini"
+home_env = "GEMINI_CLI_HOME"

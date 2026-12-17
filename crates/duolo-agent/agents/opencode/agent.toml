@@ -16,6 +16,7 @@ npm = "opencode-ai"
 # 登录是选一家模型服务、填它的账号或密钥；没有查登录状态的命令，装好后直接接着登录。
 [account]
 login_args = ["auth", "login"]
+usage = "opencode"
 
 [start]
 # Over ACP it read this from a working directory outside a git repository and followed it (checked on 1.19.6).
@@ -88,3 +89,8 @@ env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
 args = ["--model", "{model}"]
 flags = ["-m"]
 list = ["models"]
+
+[transcript]
+format = "opencode"
+home = ".local/share"
+home_env = "XDG_DATA_HOME"

@@ -738,10 +738,11 @@ export interface UsageWindow {
   runsOutAt: number | null;
 }
 
-/** 订阅额度之外另外付费的用量：Claude 的超额用量（本月）、Codex 的 credits。 */
+/** Extra usage or prepaid balance reported beyond subscription quota windows. */
 export type ExtraUsage =
   | { kind: "spend"; currency: string; spent: number; limit: number | null }
-  | { kind: "credits"; balance: number; unlimited: boolean };
+  | { kind: "credits"; balance: number; unlimited: boolean }
+  | { kind: "balance"; currency: string; balance: number };
 
 /** 一种 Agent 的名字和图标。 */
 /** Settings → Appearance (see docs/plugin-p0.md, "Appearance"). */

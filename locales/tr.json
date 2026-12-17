@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "Tükendi — {time} sıfırlanır",
   "usage.extraSpend": "Ek kullanım (bu ay)",
   "usage.extraCredits": "Krediler",
+  "usage.extraBalance": "Bakiye",
   "usage.spentOf": "{spent} / {limit}",
   "usage.spentNoLimit": "{spent} harcandı, limit yok",
   "usage.creditsBalance": "{n} kredi",

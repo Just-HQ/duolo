@@ -27,6 +27,7 @@ pub struct UsageTarget {
     plugin: Plugin,
     account: Account,
     home: Home,
+    env_remove: Vec<String>,
 }
 
 impl UsageTarget {
@@ -146,11 +147,14 @@ impl Engine {
         self.account_usage_target(&kind, account)
     }
 
-    /// 查某个账号额度用的；插件不支持查额度时为 None。
+    /// Target for checking one account's quota; None when the plugin does not declare a usage source.
     pub fn account_usage_target(&self, kind: &AgentKind, account: Account) -> Option<UsageTarget> {
         let plugin = self.agents.get(kind).ok()?;
         let source = duolo_agent::usage_source(plugin.usage_source()?)?;
-        Some(UsageTarget { source, plugin: plugin.clone(), account, home: self.live.home.clone() })
+        let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
+        let home = self.live.home.with_vars(settings.env_for(&kind.0));
+        let env_remove = self.agents.env_remove();
+        Some(UsageTarget { source, plugin: plugin.clone(), account, home, env_remove })
     }
 
     /// 一种 Agent 所有账号（设置里的账号列表、详情里的"其他账号"）；插件不支持查额度时为空。
@@ -452,14 +456,28 @@ fn busy_for(retry_after: Option<&str>) -> Duration {
     asked.unwrap_or(BUSY_FOR).min(Duration::from_secs(60 * 60))
 }
 
-/// 读凭据、问接口。不带令牌的错误原因。
+/// Maximum number of sequential HTTP/command steps allowed per usage fetch.
+const MAX_STEPS: usize = 8;
+
+/// Read credentials and fetch usage from the provider (never includes tokens in error strings).
 fn fetch(target: &UsageTarget) -> Result<Fetched, Failure> {
     let signed_out = |why: &str| Failure::new(UsageProblem::SignedOut, why);
-    let at = target.plugin.usage_location(&target.home, &target.account).ok_or_else(|| signed_out("no folder"))?;
-    let query = target.source.query(&at, unix_now()).map_err(|why| match why {
+    let mut at = target.plugin.usage_location(&target.home, &target.account).ok_or_else(|| signed_out("no folder"))?;
+    at.env_remove = target.env_remove.clone();
+    let plan = target.source.plan(&at, unix_now()).map_err(|why| match why {
         duolo_agent::NoQuery::SignedOut => signed_out("no token"),
         duolo_agent::NoQuery::Expired => Failure::new(UsageProblem::Expired, "the token has expired"),
     })?;
+    match plan {
+        duolo_agent::UsagePlan::Http(query) => fetch_http(&query),
+        duolo_agent::UsagePlan::Steps { email, plan, renews_at, mut stepper } => {
+            fetch_steps(email, plan, renews_at, &mut *stepper, &at.env_remove)
+        }
+    }
+}
+
+fn fetch_http(query: &duolo_agent::UsageQuery) -> Result<Fetched, Failure> {
+    let signed_out = |why: &str| Failure::new(UsageProblem::SignedOut, why);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(TIMEOUT))
@@ -467,7 +485,7 @@ fn fetch(target: &UsageTarget) -> Result<Fetched, Failure> {
         .user_agent("duolo")
         .build()
         .into();
-    let mut request = agent.get(query.url);
+    let mut request = agent.get(&query.url);
     for (name, value) in query.headers() {
         request = request.header(name, value);
     }
@@ -487,13 +505,114 @@ fn fetch(target: &UsageTarget) -> Result<Fetched, Failure> {
     let body: serde_json::Value =
         response.body_mut().read_json().map_err(|err| failed(format!("unreadable answer: {err}")))?;
     let report = query.parse(&body);
-    if report.windows.is_empty() {
-        return Err(failed("no usage windows in the answer".into()));
+    finish_report(report, query.email.clone(), query.plan.clone(), query.renews_at)
+}
+
+fn fetch_steps(
+    email: Option<String>,
+    plan: Option<String>,
+    renews_at: Option<u64>,
+    stepper: &mut dyn duolo_agent::UsageStepper,
+    env_remove: &[String],
+) -> Result<Fetched, Failure> {
+    use duolo_agent::StepAction;
+    let mut action = stepper.start();
+    for _ in 0..MAX_STEPS {
+        match action {
+            StepAction::Done(report) => return finish_report(report, email, plan, renews_at),
+            StepAction::SignedOut(why) => return Err(Failure::new(UsageProblem::SignedOut, why)),
+            StepAction::Expired(why) => return Err(Failure::new(UsageProblem::Expired, why)),
+            StepAction::RateLimited { retry_after, why } => {
+                let wait = busy_for(retry_after.as_deref());
+                return Err(Failure { busy_for: Some(wait), ..Failure::new(UsageProblem::Failed, why) });
+            }
+            StepAction::Failed(why) => return Err(Failure::new(UsageProblem::Failed, why)),
+            StepAction::Http(req) => {
+                let input = run_http_step(&req);
+                action = stepper.step(input);
+            }
+            StepAction::Command(mut cmd) => {
+                if cmd.command.env_remove.is_empty() && !env_remove.is_empty() {
+                    cmd.command.env_remove = env_remove.to_vec();
+                }
+                let input = run_command_step(&cmd);
+                action = stepper.step(input);
+            }
+        }
+    }
+    Err(Failure::new(UsageProblem::Failed, "usage fetch exceeded step limit"))
+}
+
+fn run_http_step(req: &duolo_agent::UsageHttpRequest) -> duolo_agent::StepInput {
+    use duolo_agent::{HttpMethod, StepInput};
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(req.timeout))
+        .http_status_as_error(false)
+        .user_agent("duolo")
+        .build()
+        .into();
+    let response = match req.method {
+        HttpMethod::Get => {
+            let mut r = agent.get(&req.url);
+            for (k, v) in &req.headers {
+                r = r.header(k.as_str(), v.as_str());
+            }
+            r.call()
+        }
+        HttpMethod::Post => {
+            let mut r = agent.post(&req.url);
+            for (k, v) in &req.headers {
+                r = r.header(k.as_str(), v.as_str());
+            }
+            if let Some(ct) = req.content_type {
+                r = r.header("Content-Type", ct);
+            }
+            match &req.body {
+                Some(body) => r.send(body.as_str()),
+                None => r.send_empty(),
+            }
+        }
+    };
+    let mut response = match response {
+        Ok(r) => r,
+        Err(err) => return StepInput::HttpError(format!("no answer: {err}")),
+    };
+    let status = response.status().as_u16();
+    let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let body = response.body_mut().read_to_string().unwrap_or_default();
+    StepInput::Http { status, body, retry_after }
+}
+
+fn run_command_step(cmd: &duolo_agent::UsageCommandRequest) -> duolo_agent::StepInput {
+    use duolo_agent::StepInput;
+    use duolo_core::process::{output_tree_with_input, Prompted};
+    let Some(mut prompted) = Prompted::new(&cmd.command, None) else {
+        return StepInput::CommandError("command unavailable".into());
+    };
+    match output_tree_with_input(&mut prompted.cmd, &[], cmd.timeout) {
+        Ok(out) => StepInput::Command {
+            success: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        },
+        Err(err) => StepInput::CommandError(err.to_string()),
+    }
+}
+
+fn finish_report(
+    report: UsageReport,
+    email: Option<String>,
+    plan: Option<String>,
+    renews_at: Option<u64>,
+) -> Result<Fetched, Failure> {
+    if report.windows.is_empty() && report.extra.is_none() {
+        return Err(Failure::new(UsageProblem::Failed, "no usage windows in the answer"));
     }
     Ok(Fetched {
-        email: query.email,
-        plan: report.plan.clone().or(query.plan),
-        renews_at: query.renews_at,
+        email: report.email.clone().or(email),
+        plan: report.plan.clone().or(plan),
+        renews_at,
         report,
         at: Instant::now(),
         at_unix: unix_now(),

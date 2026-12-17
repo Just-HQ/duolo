@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "Đã dùng hết — đặt lại lúc {time}",
   "usage.extraSpend": "Dùng thêm (tháng này)",
   "usage.extraCredits": "Credits",
+  "usage.extraBalance": "Số dư",
   "usage.spentOf": "{spent} / {limit}",
   "usage.spentNoLimit": "Đã dùng {spent}, không giới hạn",
   "usage.creditsBalance": "{n} credits",

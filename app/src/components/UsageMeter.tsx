@@ -82,7 +82,7 @@ export function UsageMeter({
   onManage(): void;
   onConfirm(spec: ConfirmSpec): void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [usage, setUsage] = useState<{ task: number; data: AccountUsage } | null>(null);
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -123,14 +123,29 @@ export function UsageMeter({
         onClick={() => setOpen((v) => !v)}
       >
         {data.windows.length === 0 ? (
-          <span className="usage-row usage-unknown">
-            <span className="usage-label">{t("usage.title")}</span>
-            <span className="usage-pct">{data.problem ? "–" : t("usage.checking")}</span>
-          </span>
+          data.extra ? (
+            <span className="usage-row usage-normal">
+              <span className="usage-label">
+                {t(
+                  data.extra.kind === "spend"
+                    ? "usage.extraSpend"
+                    : data.extra.kind === "balance"
+                      ? "usage.extraBalance"
+                      : "usage.extraCredits",
+                )}
+              </span>
+              <span className="usage-pct">{extraText(t, data.extra, locale)}</span>
+            </span>
+          ) : (
+            <span className="usage-row usage-unknown">
+              <span className="usage-label">{t("usage.title")}</span>
+              <span className="usage-pct">{data.problem ? "–" : t("usage.checking")}</span>
+            </span>
+          )
         ) : (
           summaryWindows(data.windows)
             .map((w) => (
-              <span key={w.minutes} className={`usage-row usage-${w.level}`}>
+              <span key={`${w.minutes}-${w.model ?? ""}`} className={`usage-row usage-${w.level}`}>
                 <span className="usage-label">{shortName(t, w)}</span>
                 <Bar window={w} />
                 <span className="usage-pct">{Math.round(w.percent)}%</span>
@@ -334,7 +349,15 @@ function UsagePanel({
         <div className="usage-section usage-facts">
           {usage.extra && (
             <div className="usage-fact">
-              <span className="grow">{t(usage.extra.kind === "spend" ? "usage.extraSpend" : "usage.extraCredits")}</span>
+              <span className="grow">
+                {t(
+                  usage.extra.kind === "spend"
+                    ? "usage.extraSpend"
+                    : usage.extra.kind === "balance"
+                      ? "usage.extraBalance"
+                      : "usage.extraCredits",
+                )}
+              </span>
               <span>{extraText(t, usage.extra, locale)}</span>
             </div>
           )}

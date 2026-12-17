@@ -15,6 +15,7 @@ update_args = ["update"]
 # 它没有查登录状态的命令：装好后直接接着登录。
 [account]
 login_args = ["login"]
+usage = "grok"
 
 [start]
 # Extra rules appended to its system prompt (`grok --help`, 1.0.104).

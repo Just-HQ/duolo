@@ -20,6 +20,9 @@ default = "npm install -g --allow-scripts=@deepseek-ai/dsh-subprocess-local,koff
 update_args = ["update"]
 npm = "@deepseek-harness-tui/dsh-tui"
 
+[account]
+usage = "deepseek"
+
 [start]
 # Pins the official engine: dsh-TUI can also drive other agents' backends (experimental) and boots the one it last used.
 always_args = ["--backend=dsh"]

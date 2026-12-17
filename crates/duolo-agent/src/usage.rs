@@ -1,55 +1,60 @@
 //! Account usage reports and the interface implemented by native usage providers.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 
-/// 一个额度窗口。
+/// One quota window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageWindow {
-    /// 窗口多长：300 是 5 小时，10080 是一周。
+    /// Window length in minutes: 300 is 5 hours, 10080 is one week, 43200 is 30 days.
     pub minutes: u32,
-    /// 用了多少，0–100。
+    /// Usage percentage, 0-100.
     pub percent: f64,
-    /// 什么时候重新计算（Unix 秒），不知道时为 None（例如 5 小时窗口还没开始用）。
+    /// When the window resets (Unix seconds), or None when unknown (e.g. a 5-hour window not yet started).
     pub resets_at: Option<u64>,
-    /// 只算某个模型的窗口（接口给的模型名，例如 `Opus`）；None 是所有模型合起来的。
+    /// Model or pool scope reported by the provider (e.g. `Opus`, `Gemini Models`); None for account-wide limits.
     pub model: Option<String>,
 }
 
-/// 订阅额度之外另外付费的用量。
+/// Usage paid for beyond the subscription plan, or a prepaid balance.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Extra {
-    /// Claude 的超额用量：本月花了多少、上限多少（货币单位，已经换算成元 / 美元）。
+    /// Monthly extra spend beyond plan allowance (converted to major currency units).
     Spend { currency: String, spent: f64, limit: Option<f64> },
-    /// Codex 买的 credits 余额。
+    /// Purchased credits balance.
     Credits { balance: f64, unlimited: bool },
+    /// Prepaid monetary balance (e.g. DeepSeek API balance).
+    Balance { currency: String, balance: f64 },
 }
 
-/// 接口回答里读出来的。
+/// Parsed account usage report.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UsageReport {
-    /// 按窗口从短到长，按模型的排在后面。
+    /// Ordered from shortest to longest window, with per-model windows after account-wide ones.
     pub windows: Vec<UsageWindow>,
     pub extra: Option<Extra>,
-    /// 回答里给的套餐（比凭据里的新）。
+    /// Plan name reported by the provider (fresher than credentials).
     pub plan: Option<String>,
-    /// Codex：还能用几次"额度重置"。
+    /// Account email or login discovered from the response when not already known from credentials.
+    pub email: Option<String>,
+    /// Available usage-limit reset credits (Codex).
     pub reset_credits: Option<u32>,
 }
 
-/// 查一个账号的额度：一个 GET 请求和怎么读它的回答。
+/// A single GET request and parser for checking account usage.
 pub struct UsageQuery {
-    pub url: &'static str,
-    /// 带着令牌，不要打印。
-    pub headers: Vec<(&'static str, String)>,
-    /// 凭据里顺便读到的登录邮箱。
+    pub url: String,
+    /// Carries tokens: never printed in Debug output.
+    pub headers: Vec<(String, String)>,
+    /// Account email or login read from credentials.
     pub email: Option<String>,
-    /// 凭据里的套餐（`Max 20x`、`Pro`…）。
+    /// Subscription plan from credentials (`Max 20x`, `Pro`, ...).
     pub plan: Option<String>,
-    /// 订阅续到什么时候（Unix 秒），知道时才有。
+    /// Subscription renewal timestamp (Unix seconds), when known.
     pub renews_at: Option<u64>,
-    /// The agent holds what renews the token: refused, it is renewed the next time the agent runs with this account,
+    /// The agent holds what renews the token: if refused, it is renewed the next time the agent runs with this account,
     /// rather than signed out.
     pub renewable: bool,
     pub parse: fn(&Value) -> UsageReport,
@@ -67,16 +72,16 @@ pub enum NoQuery {
 
 impl UsageQuery {
     pub fn headers(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.headers.iter().map(|(k, v)| (*k, v.as_str()))
+        self.headers.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
-    /// 读接口的回答；读不懂的窗口不要。
+    /// Parse the response body; unrecognized windows are omitted.
     pub fn parse(&self, body: &Value) -> UsageReport {
         (self.parse)(body)
     }
 }
 
-// 令牌不能出现在调试输出里。
+// Tokens must never appear in debug output.
 impl std::fmt::Debug for UsageQuery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UsageQuery")
@@ -87,18 +92,109 @@ impl std::fmt::Debug for UsageQuery {
     }
 }
 
-/// Account paths used by the active provider.
+/// HTTP method for a [`UsageHttpRequest`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpMethod {
+    Get,
+    Post,
+}
+
+/// An HTTP step executed by the engine for a [`UsageStepper`].
+pub struct UsageHttpRequest {
+    pub method: HttpMethod,
+    pub url: String,
+    /// May carry tokens or cookies: never printed in Debug output.
+    pub headers: Vec<(String, String)>,
+    /// Optional request body; never printed in Debug output.
+    pub body: Option<String>,
+    pub content_type: Option<&'static str>,
+    pub timeout: Duration,
+}
+
+impl std::fmt::Debug for UsageHttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UsageHttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A local CLI command step executed by the engine for a [`UsageStepper`].
+#[derive(Debug, Clone)]
+pub struct UsageCommandRequest {
+    pub command: duolo_core::process::OneShot,
+    pub timeout: Duration,
+}
+
+/// Result of executing one [`UsageHttpRequest`] or [`UsageCommandRequest`].
+#[derive(Debug, Clone)]
+pub enum StepInput {
+    Http { status: u16, body: String, retry_after: Option<String> },
+    HttpError(String),
+    Command { success: bool, stdout: String, stderr: String },
+    CommandError(String),
+}
+
+/// Next action returned by a [`UsageStepper`].
+#[derive(Debug)]
+pub enum StepAction {
+    Http(UsageHttpRequest),
+    Command(Box<UsageCommandRequest>),
+    Done(UsageReport),
+    SignedOut(&'static str),
+    Expired(&'static str),
+    RateLimited { retry_after: Option<String>, why: String },
+    Failed(String),
+}
+
+/// Multi-step usage fetch state machine, driven outside the engine lock.
+pub trait UsageStepper: std::fmt::Debug + Send {
+    fn start(&mut self) -> StepAction;
+    fn step(&mut self, input: StepInput) -> StepAction;
+}
+
+/// How a usage source fetches its report.
+#[derive(Debug)]
+pub enum UsagePlan {
+    /// Single GET request.
+    Http(UsageQuery),
+    /// Multi-step HTTP and/or CLI command sequence.
+    Steps { email: Option<String>, plan: Option<String>, renews_at: Option<u64>, stepper: Box<dyn UsageStepper> },
+}
+
+/// Account paths and runtime context used by the active provider.
 #[derive(Debug, Clone)]
 pub struct UsageLocation {
     /// An explicitly selected account directory.
     pub explicit: Option<PathBuf>,
     /// Default agent directory when an explicit account is absent.
     pub default: PathBuf,
+    /// Agent CLI command name (e.g. `agy`, `grok`, `muse`).
+    pub command: String,
+    /// Environment variables configured for this agent (start env + user settings).
+    pub env: Vec<(String, String)>,
+    /// Environment variables stripped before spawning child processes.
+    pub env_remove: Vec<String>,
 }
 
 impl UsageLocation {
     pub fn dir(&self) -> &Path {
         self.explicit.as_deref().unwrap_or(&self.default)
+    }
+
+    /// Look up an environment variable in the agent's configured env first, then the host process env.
+    pub fn env_var(&self, name: &str) -> Option<String> {
+        let windows = cfg!(windows);
+        let found = self
+            .env
+            .iter()
+            .rev()
+            .find(|(k, _)| if windows { k.eq_ignore_ascii_case(name) } else { k == name })
+            .map(|(_, v)| v.clone())
+            .or_else(|| duolo_core::process::var_os(name).and_then(|v| v.into_string().ok()));
+        found.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
     }
 }
 
@@ -130,8 +226,15 @@ pub enum ResetOutcome {
 
 /// A compiled provider for an account usage source. Times are Unix seconds.
 pub trait UsageSource: std::fmt::Debug + Send + Sync {
-    /// Prepare a request outside the engine lock; why not, for missing or expired credentials.
-    fn query(&self, at: &UsageLocation, now: u64) -> Result<UsageQuery, NoQuery>;
+    /// Prepare a simple GET request outside the engine lock; default returns `SignedOut` for stepper-only sources.
+    fn query(&self, _at: &UsageLocation, _now: u64) -> Result<UsageQuery, NoQuery> {
+        Err(NoQuery::SignedOut)
+    }
+
+    /// Prepare a full fetch plan (simple GET, CLI command, or multi-step HTTP sequence).
+    fn plan(&self, at: &UsageLocation, now: u64) -> Result<UsagePlan, NoQuery> {
+        self.query(at, now).map(UsagePlan::Http)
+    }
 
     /// Whether the provider has usage-limit resets to spend ([`UsageSource::reset`]).
     fn offers_reset(&self) -> bool {

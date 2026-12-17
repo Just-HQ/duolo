@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "Sudah habis — direset {time}",
   "usage.extraSpend": "Pemakaian tambahan (bulan ini)",
   "usage.extraCredits": "Kredit",
+  "usage.extraBalance": "Saldo",
   "usage.spentOf": "{spent} dari {limit}",
   "usage.spentNoLimit": "{spent} terpakai, tanpa batas",
   "usage.creditsBalance": "{n} kredit",

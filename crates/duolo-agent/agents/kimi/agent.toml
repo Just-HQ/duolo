@@ -20,6 +20,7 @@ update_args = ["upgrade"]
 # Signs in to a Kimi account (device code in the browser). Other providers are added with `kimi provider`.
 [account]
 login_args = ["login"]
+usage = "kimi"
 
 [start]
 # Over ACP it read this (not a plain AGENTS.md) outside a git repository and followed it (checked on 2.9.0).
@@ -99,3 +100,8 @@ env = { KIMI_CODE_NO_AUTO_UPDATE = "1" }
 [models]
 args = ["--model", "{model}"]
 flags = ["-m"]
+
+[transcript]
+format = "kimi"
+home = ".kimi-code"
+home_env = "KIMI_CODE_HOME"

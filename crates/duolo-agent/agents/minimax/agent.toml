@@ -17,6 +17,7 @@ npm = "@minimax-ai/code"
 
 [account]
 login_args = ["login"]
+usage = "minimax"
 
 [start]
 prompt = "argument"

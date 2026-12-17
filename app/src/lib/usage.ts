@@ -7,23 +7,27 @@ const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** 很短的窗口名：5h、7d；按模型的加上模型名（Opus 7d）。 */
+/** Compact window label: 5h, 7d, 30m; prefixed with the model name when scoped (`Opus 7d`). */
 export function shortName(t: Translate, w: UsageWindow) {
   const span =
-    w.minutes % 1440 === 0
-      ? t("usage.daysShort", { n: w.minutes / 1440 })
-      : t("usage.hoursShort", { n: Math.round(w.minutes / 60) });
+    w.minutes < 60
+      ? t("usage.durationMinutes", { m: Math.max(1, Math.round(w.minutes)) })
+      : w.minutes % 1440 === 0
+        ? t("usage.daysShort", { n: w.minutes / 1440 })
+        : t("usage.hoursShort", { n: Math.round(w.minutes / 60) });
   return w.model ? `${w.model} ${span}` : span;
 }
 
-/** 窗口名：5 小时、每周；按模型的写成"Opus · 每周"。 */
+/** Full window label: 5 hours, Weekly; prefixed with the model name when scoped (`Opus · Weekly`). */
 export function windowName(t: Translate, w: UsageWindow) {
   const span =
-    w.minutes === 10080
-      ? t("usage.windowWeek")
-      : w.minutes % 1440 === 0
-        ? t("usage.windowDays", { n: w.minutes / 1440 })
-        : t("usage.windowHours", { n: Math.round(w.minutes / 60) });
+    w.minutes < 60
+      ? t("usage.durationMinutes", { m: Math.max(1, Math.round(w.minutes)) })
+      : w.minutes === 10080
+        ? t("usage.windowWeek")
+        : w.minutes % 1440 === 0
+          ? t("usage.windowDays", { n: w.minutes / 1440 })
+          : t("usage.windowHours", { n: Math.round(w.minutes / 60) });
   return w.model ? t("usage.windowModel", { model: w.model, window: span }) : span;
 }
 
@@ -75,12 +79,15 @@ export function money(amount: number, currency: string, locale: string) {
   }
 }
 
-/** 超额用量 / 余额的一行字。 */
+/** Formatted extra spend, credits, or prepaid balance line. */
 export function extraText(t: Translate, extra: ExtraUsage, locale: string) {
   if (extra.kind === "credits") {
     return extra.unlimited
       ? t("usage.creditsUnlimited")
       : t("usage.creditsBalance", { n: new Intl.NumberFormat(locale).format(extra.balance) });
+  }
+  if (extra.kind === "balance") {
+    return money(extra.balance, extra.currency, locale);
   }
   const spent = money(extra.spent, extra.currency, locale);
   return extra.limit != null
@@ -100,9 +107,14 @@ export function accountName(t: Translate, usage: Pick<AccountUsage, "email" | "s
   );
 }
 
-/** Prefer account-wide limits. When only model limits exist, show the most used one in the summary. */
+/** Prefer account-wide limits. When only model/pool limits exist, show the most used one per window duration. */
 export function summaryWindows(windows: UsageWindow[]) {
   const account = windows.filter((w) => !w.model);
   if (account.length || !windows.length) return account;
-  return [windows.reduce((best, w) => w.percent > best.percent ? w : best)];
+  const byMinutes = new Map<number, UsageWindow>();
+  for (const w of windows) {
+    const prev = byMinutes.get(w.minutes);
+    if (!prev || w.percent > prev.percent) byMinutes.set(w.minutes, w);
+  }
+  return Array.from(byMinutes.values());
 }

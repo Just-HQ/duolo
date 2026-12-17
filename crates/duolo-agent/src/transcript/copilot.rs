@@ -6,9 +6,10 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use duolo_core::tokens::Tokens;
 use serde_json::Value;
 
-use super::{modified, tool_target, user_text, Context, Entry, Format};
+use super::{modified, tool_target, user_text, Context, Entry, Format, Usage, UsageState};
 
 const FILE: &str = "events.jsonl";
 
@@ -59,6 +60,111 @@ impl Format for Copilot {
         let tokens = metrics["context_current_tokens"].as_f64().filter(|&t| t > 0.0)? as u64;
         Some(Context { tokens, window: metrics["context_token_limit"].as_f64().map(|w| w as u64) })
     }
+
+    fn usage_roots(&self, data: &Path) -> Vec<PathBuf> {
+        vec![data.join("session-state")]
+    }
+
+    fn usage_file(&self, path: &Path) -> bool {
+        path.file_name().is_some_and(|n| n == FILE)
+    }
+
+    fn usage_markers(&self) -> &'static [&'static str] {
+        &["\"session.start\"", "\"session.model_change\"", "\"session.shutdown\""]
+    }
+
+    /// `session.shutdown` reports per-model `modelMetrics`. Newer CLIs include `accountingSnapshot`
+    /// (cumulative across resumes), so we subtract the previous cumulative snapshot per model;
+    /// older CLIs reset metrics each run and add directly.
+    fn usage_many(&self, v: &Value, file: &mut UsageState) -> Vec<Usage> {
+        let data = &v["data"];
+        if v.get("agentId").is_some() || data.get("parentToolCallId").is_some() {
+            return Vec::new();
+        }
+        match v["type"].as_str() {
+            Some("session.start") => {
+                if let Some(id) = data["sessionId"].as_str().filter(|s| !s.is_empty()) {
+                    file.session = Some(id.to_string());
+                }
+                Vec::new()
+            }
+            Some("session.model_change") => {
+                if let Some(m) = data["newModel"].as_str().filter(|s| !s.is_empty()) {
+                    file.model = Some(m.to_string());
+                }
+                Vec::new()
+            }
+            Some("session.shutdown") => {
+                if let Some(m) = data["currentModel"].as_str().filter(|s| !s.is_empty()) {
+                    file.model = Some(m.to_string());
+                }
+                let cumulative = data["accountingSnapshot"].is_object();
+                let mut current: std::collections::BTreeMap<String, Tokens> = std::collections::BTreeMap::new();
+                if let Some(metrics) = data["modelMetrics"].as_object() {
+                    for (model, entry) in metrics {
+                        let tokens = parse_model_metric(entry);
+                        if !tokens.is_empty() {
+                            current.insert(model.clone(), tokens);
+                        }
+                    }
+                } else if let Some(snap_details) = data.pointer("/accountingSnapshot/tokenDetails") {
+                    let tokens = parse_token_details(snap_details);
+                    if !tokens.is_empty() {
+                        current.insert(file.model.clone().unwrap_or_default(), tokens);
+                    }
+                }
+                if current.is_empty() {
+                    return Vec::new();
+                }
+
+                let stamp = v["id"].as_str().or_else(|| v["timestamp"].as_str()).unwrap_or_default();
+                let mut out = Vec::new();
+                for (model_key, total_tokens) in &current {
+                    let mut delta = *total_tokens;
+                    if cumulative {
+                        if let Some(prev) = file.prev_models.get(model_key) {
+                            delta.sub(prev);
+                        }
+                    }
+                    if !delta.is_empty() {
+                        let model = (!model_key.is_empty()).then(|| model_key.clone()).or_else(|| file.model.clone());
+                        let key = (!stamp.is_empty())
+                            .then(|| format!("{}:{stamp}:{model_key}", file.session.as_deref().unwrap_or_default()));
+                        out.push(Usage { tokens: delta, model, key });
+                    }
+                }
+                if cumulative {
+                    file.prev_models = current;
+                } else {
+                    file.prev_models.clear();
+                }
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn parse_model_metric(entry: &Value) -> Tokens {
+    if entry["tokenDetails"].is_object() {
+        let t = parse_token_details(&entry["tokenDetails"]);
+        if !t.is_empty() {
+            return t;
+        }
+    }
+    let u = &entry["usage"];
+    let n = |key: &str| u[key].as_u64().unwrap_or(0);
+    let raw_input = n("inputTokens");
+    let cache_read = n("cacheReadTokens");
+    let cache_write = n("cacheWriteTokens");
+    // In Copilot CLI, `usage.inputTokens` includes cacheReadTokens and cacheWriteTokens.
+    let input = raw_input.saturating_sub(cache_read.saturating_add(cache_write));
+    Tokens { input, cache_read, cache_write, output: n("outputTokens") }
+}
+
+fn parse_token_details(details: &Value) -> Tokens {
+    let n = |key: &str| details[key]["tokenCount"].as_u64().unwrap_or(0);
+    Tokens { input: n("input"), cache_read: n("cache_read"), cache_write: n("cache_write"), output: n("output") }
 }
 
 /// The session's first event (`session.start`) names `worktree` as its folder. Only that line is read.
@@ -113,5 +219,45 @@ mod tests {
         assert_eq!(Copilot.locate(data.path(), worktree, SystemTime::UNIX_EPOCH), [found]);
         let later = SystemTime::now() + std::time::Duration::from_secs(60);
         assert!(Copilot.locate(data.path(), worktree, later).is_empty(), "old sessions are not opened");
+    }
+
+    #[test]
+    fn computes_cumulative_deltas_across_shutdown_snapshots() {
+        let mut state = UsageState::default();
+        assert!(Copilot
+            .usage_many(&json!({"type": "session.start", "data": {"sessionId": "s1"}}), &mut state)
+            .is_empty());
+        let first = json!({
+            "id": "e1",
+            "type": "session.shutdown",
+            "data": {
+                "accountingSnapshot": {},
+                "modelMetrics": {
+                    "mai-code-2-flash": {
+                        "usage": {"inputTokens": 4037, "outputTokens": 36, "cacheReadTokens": 2560, "cacheWriteTokens": 0},
+                        "tokenDetails": {"input": {"tokenCount": 1477}, "cache_read": {"tokenCount": 2560}, "cache_write": {"tokenCount": 0}, "output": {"tokenCount": 36}}
+                    }
+                }
+            }
+        });
+        let u1 = Copilot.usage_many(&first, &mut state);
+        assert_eq!(u1.len(), 1);
+        assert_eq!(u1[0].tokens, Tokens { input: 1477, cache_read: 2560, cache_write: 0, output: 36 });
+
+        let resumed = json!({
+            "id": "e2",
+            "type": "session.shutdown",
+            "data": {
+                "accountingSnapshot": {},
+                "modelMetrics": {
+                    "mai-code-2-flash": {
+                        "tokenDetails": {"input": {"tokenCount": 2477}, "cache_read": {"tokenCount": 3560}, "cache_write": {"tokenCount": 0}, "output": {"tokenCount": 136}}
+                    }
+                }
+            }
+        });
+        let u2 = Copilot.usage_many(&resumed, &mut state);
+        assert_eq!(u2.len(), 1);
+        assert_eq!(u2[0].tokens, Tokens { input: 1000, cache_read: 1000, cache_write: 0, output: 100 });
     }
 }

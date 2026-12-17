@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "모두 사용함 — {time}에 초기화",
   "usage.extraSpend": "추가 사용량(이번 달)",
   "usage.extraCredits": "크레딧",
+  "usage.extraBalance": "잔액",
   "usage.spentOf": "{spent} / {limit}",
   "usage.spentNoLimit": "{spent} 사용, 한도 없음",
   "usage.creditsBalance": "{n} 크레딧",

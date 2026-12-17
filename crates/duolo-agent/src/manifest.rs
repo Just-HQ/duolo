@@ -746,7 +746,6 @@ impl Manifest {
             );
             if let Some(usage) = &account.usage {
                 ensure!(!usage.trim().is_empty(), "account.usage needs a provider id");
-                ensure!(account.home.is_some(), "account.usage needs account.home");
             }
         }
         if self.start.prompt == PromptVia::Flag {
@@ -943,7 +942,6 @@ mod tests {
             "for the acp protocol only",
         );
         fails(&format!("{MINIMAL}[account]\nusage = \"\"\nhome_env = \"X\"\nhome = \"~/.x\"\n"), "provider id");
-        fails(&format!("{MINIMAL}[account]\nusage = \"claude\"\n"), "needs account.home");
         fails(&format!("{MINIMAL}icon_color = \"red;}}\"\n"), "icon_color");
         fails(&format!("{MINIMAL}[transcript]\nformat = \"nope\"\nhome = \".x\"\n"), "transcript format");
         fails(&format!("{MINIMAL}[transcript]\nformat = \"claude\"\nhome = \"../x\"\n"), "home directory");

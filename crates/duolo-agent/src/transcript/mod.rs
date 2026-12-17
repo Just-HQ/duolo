@@ -3,13 +3,18 @@
 //! 每种格式实现 [`Format`]，插件的声明按名字引用。只读文件末尾新写的部分；
 //! 只要 Agent 这次启动之后的记录（恢复会话时不重复以前的内容）。
 
+mod antigravity;
 mod claude;
 mod codex;
 mod copilot;
 mod dsh;
+mod gemini;
 mod grok;
 mod history;
+mod kimi;
 mod listing;
+mod muse;
+mod opencode;
 mod pi;
 mod qwen;
 
@@ -17,7 +22,7 @@ pub use history::HistoricalSession;
 pub(crate) use history::{file_history, has_file_session, indexed_history};
 pub(crate) use listing::list_history;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -55,6 +60,14 @@ pub(crate) struct Usage {
     pub key: Option<String>,
 }
 
+/// Result of reading a non-JSONL usage source (SQLite DB or whole-file JSON).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WholeFileUsage {
+    pub records: Vec<(u64, Usage)>,
+    /// True when `records` are incremental updates since `state` and should merge into existing records.
+    pub incremental: bool,
+}
+
 /// What earlier lines of a session file said, for reading the usage in the lines after them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct UsageState {
@@ -65,6 +78,12 @@ pub(crate) struct UsageState {
     /// The session's running total so far, where the record keeps one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u64>,
+    /// Previous cumulative token totals by model (used for Copilot's `accountingSnapshot` shutdown deltas).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prev_models: BTreeMap<String, duolo_core::tokens::Tokens>,
+    /// Highest SQLite rowid observed in the active table, so incremental scans also pick up out-of-order inserts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rowid: Option<i64>,
 }
 
 /// 一种会话记录的格式：一行一个 JSON 对象，`timestamp` 是 UTC 时间。
@@ -121,6 +140,54 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     /// The tokens a reply used, from one line of its record; `file` is what earlier lines of the file said.
     fn usage(&self, _line: &Value, _file: &mut UsageState) -> Option<Usage> {
         None
+    }
+
+    /// Multiple usage records from one line (e.g. Muse `retained_frame` batches or Copilot per-model shutdown metrics).
+    fn usage_many(&self, line: &Value, file: &mut UsageState) -> Vec<Usage> {
+        self.usage(line, file).into_iter().collect()
+    }
+
+    /// Whether `path` is a session record file that [`crate::tokens`] should scan.
+    fn usage_file(&self, path: &Path) -> bool {
+        path.extension().is_some_and(|e| e == "jsonl")
+    }
+
+    /// Optional session identifier derived from the file path before scanning lines.
+    fn usage_session_from_path(&self, _path: &Path) -> Option<String> {
+        None
+    }
+
+    /// Custom timestamp extraction (Unix seconds) when a format does not store UTC time in `timestamp`.
+    fn usage_timestamp(&self, _line: &Value) -> Option<u64> {
+        None
+    }
+
+    /// Whether this format reads whole/non-JSONL files (SQLite DBs or whole-file JSON) via [`Format::read_usage_file`].
+    fn has_whole_file_usage(&self) -> bool {
+        false
+    }
+
+    /// Read usage records `(unix_secs, Usage)` from a non-JSONL file (e.g. SQLite DB or whole-file JSON).
+    /// Return `None` to fall back to incremental JSONL line scanning.
+    fn read_usage_file(
+        &self,
+        _path: &Path,
+        _modified_secs: u64,
+        _cutoff_secs: u64,
+        _now_secs: u64,
+        _state: &mut UsageState,
+    ) -> Option<WholeFileUsage> {
+        None
+    }
+
+    /// Ordering priority when multiple files may claim the same session keys (lower wins, e.g. `opencode.db` before backups).
+    fn usage_file_priority(&self, _path: &Path) -> u8 {
+        0
+    }
+
+    /// Whether [`Watch`] should actively tail this format's session files; false for token-analytics-only formats.
+    fn watches(&self) -> bool {
+        true
     }
 
     /// 每行都带 `timestamp`：只读这次启动之后的。没有时间的格式（Grok）每行都读：
@@ -187,15 +254,20 @@ impl Stream {
     }
 }
 
-/// 按名字找格式。
+/// Look up a transcript format by manifest name.
 pub(crate) fn format(name: &str) -> Option<&'static dyn Format> {
     match name {
+        "antigravity" => Some(&antigravity::Antigravity),
         "claude" => Some(&claude::Claude),
         "codex" => Some(&codex::Codex),
-        "pi" => Some(&pi::Pi),
-        "grok" => Some(&grok::Grok),
         "copilot" => Some(&copilot::Copilot),
         "dsh" => Some(&dsh::Dsh),
+        "gemini" => Some(&gemini::Gemini),
+        "grok" => Some(&grok::Grok),
+        "kimi" => Some(&kimi::Kimi),
+        "muse" => Some(&muse::Muse),
+        "opencode" => Some(&opencode::OpenCode),
+        "pi" => Some(&pi::Pi),
         "qwen" => Some(&qwen::Qwen),
         _ => None,
     }
@@ -738,6 +810,7 @@ impl Reader {
             .filter(|v| {
                 !self.format.dated()
                     || v.get("timestamp")
+                        .or_else(|| v.get("created_at"))
                         .and_then(Value::as_str)
                         .is_some_and(|t| t.get(..19).unwrap_or(t) >= &self.since[..])
             })

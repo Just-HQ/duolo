@@ -44,7 +44,16 @@ impl UsageSource for ChatGpt {
             _ => None,
         });
         let renewable = renewable(&tokens);
-        Ok(UsageQuery { url: CHATGPT_USAGE, headers, email, plan, renews_at, renewable, parse: parse_chatgpt })
+        let headers = headers.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        Ok(UsageQuery {
+            url: CHATGPT_USAGE.to_string(),
+            headers,
+            email,
+            plan,
+            renews_at,
+            renewable,
+            parse: parse_chatgpt,
+        })
     }
 
     fn offers_reset(&self) -> bool {
@@ -113,6 +122,7 @@ fn parse_chatgpt(body: &Value) -> UsageReport {
         windows,
         extra,
         plan: body.get("plan_type").and_then(Value::as_str).and_then(plan_name),
+        email: None,
         reset_credits: body
             .pointer("/rate_limit_reset_credits/available_count")
             .and_then(Value::as_u64)
@@ -135,7 +145,13 @@ mod tests {
     const NOW: u64 = 1_795_000_000;
 
     fn place(dir: &Path) -> UsageLocation {
-        UsageLocation { explicit: Some(dir.to_path_buf()), default: dir.join("unused") }
+        UsageLocation {
+            explicit: Some(dir.to_path_buf()),
+            default: dir.join("unused"),
+            command: "codex".into(),
+            env: Vec::new(),
+            env_remove: Vec::new(),
+        }
     }
 
     fn jwt(claims: &Value) -> String {

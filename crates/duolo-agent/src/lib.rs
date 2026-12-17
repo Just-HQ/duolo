@@ -24,6 +24,7 @@ pub use plugin::{ChatLaunch, InstructionsVia, Launch, Plugin, Start};
 pub use registry::Registry;
 pub use transcript::{Context, Entry, HistoricalSession, Home, Sessions, Stream, StreamLine, Watch};
 pub use usage::{
-    Extra, NoQuery, ResetOutcome, ResetQuery, UsageLocation, UsageQuery, UsageReport, UsageSource, UsageWindow,
+    Extra, HttpMethod, NoQuery, ResetOutcome, ResetQuery, StepAction, StepInput, UsageCommandRequest, UsageHttpRequest,
+    UsageLocation, UsagePlan, UsageQuery, UsageReport, UsageSource, UsageStepper, UsageWindow,
 };
 pub use usage_sources::usage_source;

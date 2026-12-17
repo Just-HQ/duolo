@@ -335,7 +335,11 @@ impl Plugin {
             return None;
         }
         let explicit = account.dir.clone().or_else(|| spec.home_env.as_deref().and_then(|var| home.env_dir(var)));
-        Some(UsageLocation { explicit, default: expand(spec.home.as_deref()?) })
+        let default = spec.home.as_deref().map(expand).unwrap_or_else(|| home.home());
+        let mut env = self.start_env();
+        env.extend(home.vars());
+        env.extend(self.account_vars(account));
+        Some(UsageLocation { explicit, default, command: self.command().to_string(), env, env_remove: Vec::new() })
     }
 
     /// 用某个账号时的数据目录（读会话记录、写信任）。
@@ -991,7 +995,7 @@ impl Plugin {
         }
         let spec = self.manifest.transcript.as_ref()?;
         let format = transcript::format(&spec.format)?;
-        if sessions.pinned && !format.has_entries() {
+        if !format.watches() || (sessions.pinned && !format.has_entries()) {
             return None;
         }
         Some(Watch::start(format, worktree, home.data_dir(&spec.home, &transcript_envs(spec), worktree), sessions))

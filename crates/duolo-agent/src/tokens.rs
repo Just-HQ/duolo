@@ -31,7 +31,7 @@ const MAX_DEPTH: usize = 8;
 /// The start of a file and the end of what was read of it, to tell it was written over rather than added to.
 const GUARD_BYTES: usize = 64;
 /// Bumped when what is kept changes meaning: an older file is read again from the start.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// Records are kept by the quarter hour, the finest a time zone's offset goes: days and hours start at local midnight
 /// and on the local hour in every zone (India's +5:30, Nepal's +5:45).
 const QUARTER: u64 = 900;
@@ -87,6 +87,11 @@ struct Scanned {
     /// Its length and when it was last written (Unix milliseconds) when it was read.
     len: u64,
     modified: u64,
+    /// SQLite WAL file length and mtime (Unix milliseconds) when applicable; 0 when absent or empty.
+    #[serde(default)]
+    wal_len: u64,
+    #[serde(default)]
+    wal_modified: u64,
     /// Read up to here: the end of its last whole line.
     offset: u64,
     guard: u64,
@@ -174,18 +179,33 @@ impl Saved {
         let mut seen = HashSet::new();
         let mut changed = false;
         for source in sources {
+            let format = source.format();
             let mut roots: Vec<PathBuf> = source.roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
             roots.sort();
             roots.dedup();
+            let mut files = Vec::new();
             for root in roots {
-                for (path, len, modified) in session_files(&root, cutoff) {
-                    if !seen.insert(path.clone()) {
-                        continue;
-                    }
-                    let entry = self.files.entry(path.clone()).or_default();
-                    if entry.agent != source.agent || entry.len != len || entry.modified != millis(modified) {
-                        changed |= read(entry, &path, source, len, millis(modified));
-                    }
+                files.extend(session_files(&root, cutoff, format));
+            }
+            files.sort_by(|a, b| {
+                format.usage_file_priority(&a.0).cmp(&format.usage_file_priority(&b.0)).then_with(|| a.0.cmp(&b.0))
+            });
+            let cutoff_secs = millis(cutoff) / 1000;
+            let now_secs = millis(now) / 1000;
+            for (path, len, modified, wal_len, wal_modified) in files {
+                if !seen.insert(path.clone()) {
+                    continue;
+                }
+                let entry = self.files.entry(path.clone()).or_default();
+                let mod_ms = millis(modified);
+                let wal_mod_ms = wal_modified.map(millis).unwrap_or(0);
+                if entry.agent != source.agent
+                    || entry.len != len
+                    || entry.modified != mod_ms
+                    || entry.wal_len != wal_len
+                    || entry.wal_modified != wal_mod_ms
+                {
+                    changed |= read(entry, &path, source, len, mod_ms, wal_len, wal_mod_ms, cutoff_secs, now_secs);
                 }
             }
         }
@@ -294,9 +314,12 @@ fn biggest(a: &Tokens, b: &Tokens) -> Tokens {
     }
 }
 
-/// The `.jsonl` files under `root` (its real path) written since `cutoff`, by their real paths, with their lengths and
-/// when they were written. Only links are resolved: what is under a real folder is already at its real path.
-fn session_files(root: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64, SystemTime)> {
+/// Candidate session files under `root` written since `cutoff`, with length, mtime, and optional SQLite WAL stamp.
+fn session_files(
+    root: &Path,
+    cutoff: SystemTime,
+    format: &dyn Format,
+) -> Vec<(PathBuf, u64, SystemTime, u64, Option<SystemTime>)> {
     let mut found = Vec::new();
     let mut dirs = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = dirs.pop() {
@@ -316,7 +339,7 @@ fn session_files(root: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64, SystemTi
                 }
                 continue;
             }
-            if path.extension().is_none_or(|e| e != "jsonl") {
+            if !format.usage_file(&path) {
                 continue;
             }
             let meta = if kind.is_symlink() { fs::metadata(&path) } else { entry.metadata() };
@@ -326,17 +349,65 @@ fn session_files(root: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64, SystemTi
                 continue;
             }
             let Ok(modified) = meta.modified() else { continue };
-            if modified >= cutoff {
-                found.push((path, meta.len(), modified));
+            let (wal_len, wal_modified) = wal_stamp(&path);
+            let latest = wal_modified.map_or(modified, |w| w.max(modified));
+            if latest >= cutoff {
+                found.push((path, meta.len(), modified, wal_len, wal_modified));
             }
         }
     }
     found
 }
 
-/// Reads what was added to `path` since `file` was read, or all of it again when it was written over. True when
-/// anything changed.
-fn read(file: &mut Scanned, path: &Path, source: &TokenSource, len: u64, modified: u64) -> bool {
+/// For SQLite DBs in WAL mode, new writes may touch only `<db>-wal` until checkpoint.
+/// A 0-byte `-wal` carries no frames (read-only opens can leave one), so it counts as absent.
+fn wal_stamp(path: &Path) -> (u64, Option<SystemTime>) {
+    if path.extension().is_none_or(|e| e != "db") {
+        return (0, None);
+    }
+    let mut wal_os = path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    let wal_path = PathBuf::from(wal_os);
+    let Ok(meta) = fs::metadata(&wal_path) else { return (0, None) };
+    if !meta.is_file() || meta.len() == 0 {
+        return (0, None);
+    }
+    (meta.len(), meta.modified().ok())
+}
+
+/// Reads what was added to `path` since `file` was read, or all of it again when rewritten or non-JSONL.
+#[allow(clippy::too_many_arguments)]
+fn read(
+    file: &mut Scanned,
+    path: &Path,
+    source: &TokenSource,
+    len: u64,
+    modified: u64,
+    wal_len: u64,
+    wal_modified: u64,
+    cutoff_secs: u64,
+    now_secs: u64,
+) -> bool {
+    let format = source.format();
+    let mut state = if file.agent == source.agent { file.state.clone() } else { UsageState::default() };
+    if let Some(whole) = format.read_usage_file(path, modified / 1000, cutoff_secs, now_secs, &mut state) {
+        if !whole.incremental || file.agent != source.agent {
+            *file = Scanned { agent: source.agent.clone(), ..Scanned::default() };
+        }
+        file.len = len;
+        file.modified = modified;
+        file.wal_len = wal_len;
+        file.wal_modified = wal_modified;
+        file.state = state;
+        // Build a key index so incremental upserts update modified records in place without unbounded growth.
+        let mut by_key: HashMap<u64, usize> =
+            file.records.iter().enumerate().filter(|(_, r)| r.2 != 0).map(|(i, r)| (r.2, i)).collect();
+        for (at, usage) in whole.records {
+            upsert_usage(file, &source.agent, at, usage, &mut by_key);
+        }
+        return true;
+    }
+
     let Ok(mut f) = File::open(path) else { return false };
     let mut head = vec![0; GUARD_BYTES];
     let head_len = read_up_to(&mut f, &mut head);
@@ -346,12 +417,16 @@ fn read(file: &mut Scanned, path: &Path, source: &TokenSource, len: u64, modifie
     if file.agent != source.agent || len < file.offset || guard != file.guard || tail != file.tail {
         *file = Scanned { agent: source.agent.clone(), guard, ..Scanned::default() };
     }
+    if file.state.session.is_none() {
+        file.state.session = format.usage_session_from_path(path);
+    }
     file.len = len;
     file.modified = modified;
+    file.wal_len = wal_len;
+    file.wal_modified = wal_modified;
     if f.seek(SeekFrom::Start(file.offset)).is_err() {
         return true;
     }
-    let format = source.format();
     let markers = format.usage_markers();
     let mut reader = BufReader::new(f);
     let mut line = Vec::new();
@@ -367,38 +442,83 @@ fn read(file: &mut Scanned, path: &Path, source: &TokenSource, len: u64, modifie
             Ok(n) => file.offset += n as u64,
         }
         let Ok(text) = std::str::from_utf8(&line) else { continue };
+        let text = text.trim_start_matches('\u{feff}');
         if !markers.iter().any(|m| text.contains(m)) {
             continue;
         }
         let Ok(value) = serde_json::from_str::<Value>(text) else { continue };
-        let Some(usage) = format.usage(&value, &mut file.state) else { continue };
-        let at = timestamp(&value).unwrap_or(modified / 1000);
-        let model = match usage.model {
-            Some(model) => match file.models.iter().position(|m| *m == model) {
-                Some(i) => i as u32,
-                None => {
-                    file.models.push(model);
-                    (file.models.len() - 1) as u32
-                }
-            },
-            None => u32::MAX,
-        };
-        let key = usage.key.map(|k| hash(format!("{}\0{k}", source.agent).as_bytes()).max(1)).unwrap_or(0);
-        if let Some(&(_, i)) = recent.iter().find(|(k, _)| key != 0 && *k == key) {
-            let had = file.records[i].tokens();
-            file.records[i].set_tokens(&biggest(&had, &usage.tokens));
+        let usages = format.usage_many(&value, &mut file.state);
+        if usages.is_empty() {
             continue;
         }
-        let mut record = Record((at / QUARTER) as u32, model, key, 0, 0, 0, 0);
-        record.set_tokens(&usage.tokens);
-        file.records.push(record);
-        if key != 0 {
-            recent.insert(0, (key, file.records.len() - 1));
-            recent.truncate(RECENT);
+        let at = format.usage_timestamp(&value).or_else(|| timestamp(&value)).unwrap_or(modified / 1000);
+        for usage in usages {
+            push_usage(file, &source.agent, at, usage, &mut recent);
         }
     }
     file.tail = hash_before(reader.get_mut(), file.offset);
     true
+}
+
+fn push_usage(file: &mut Scanned, agent: &str, at: u64, usage: transcript::Usage, recent: &mut Vec<(u64, usize)>) {
+    let model = match usage.model {
+        Some(model) => match file.models.iter().position(|m| *m == model) {
+            Some(i) => i as u32,
+            None => {
+                file.models.push(model);
+                (file.models.len() - 1) as u32
+            }
+        },
+        None => u32::MAX,
+    };
+    let key = usage.key.map(|k| hash(format!("{agent}\0{k}").as_bytes()).max(1)).unwrap_or(0);
+    if let Some(&(_, i)) = recent.iter().find(|(k, _)| key != 0 && *k == key) {
+        let had = file.records[i].tokens();
+        file.records[i].set_tokens(&biggest(&had, &usage.tokens));
+        return;
+    }
+    let mut record = Record((at / QUARTER) as u32, model, key, 0, 0, 0, 0);
+    record.set_tokens(&usage.tokens);
+    file.records.push(record);
+    if key != 0 {
+        recent.insert(0, (key, file.records.len() - 1));
+        recent.truncate(RECENT);
+    }
+}
+
+fn upsert_usage(file: &mut Scanned, agent: &str, at: u64, usage: transcript::Usage, by_key: &mut HashMap<u64, usize>) {
+    let model = match usage.model {
+        Some(model) => match file.models.iter().position(|m| *m == model) {
+            Some(i) => i as u32,
+            None => {
+                file.models.push(model);
+                (file.models.len() - 1) as u32
+            }
+        },
+        None => u32::MAX,
+    };
+    let key = usage.key.map(|k| hash(format!("{agent}\0{k}").as_bytes()).max(1)).unwrap_or(0);
+    if key != 0 {
+        if let Some(&i) = by_key.get(&key) {
+            let quarter = (at / QUARTER) as u32;
+            if quarter > 0 {
+                file.records[i].0 = quarter;
+            }
+            if model != u32::MAX {
+                file.records[i].1 = model;
+            }
+            let had = file.records[i].tokens();
+            file.records[i].set_tokens(&biggest(&had, &usage.tokens));
+            return;
+        }
+    }
+    let mut record = Record((at / QUARTER) as u32, model, key, 0, 0, 0, 0);
+    record.set_tokens(&usage.tokens);
+    let idx = file.records.len();
+    file.records.push(record);
+    if key != 0 {
+        by_key.insert(key, idx);
+    }
 }
 
 /// The hash of the [`GUARD_BYTES`] (or fewer, at the start) before `end`.
@@ -440,7 +560,11 @@ fn timestamp(line: &Value) -> Option<u64> {
 /// The format named `name`, for a [`TokenSource`].
 pub(crate) fn source(agent: &str, format: &str, roots: Vec<PathBuf>) -> Option<TokenSource> {
     let found = transcript::format(format)?;
-    (!found.usage_markers().is_empty()).then(|| TokenSource { agent: agent.into(), format: format.into(), roots })
+    (!found.usage_markers().is_empty() || found.has_whole_file_usage()).then(|| TokenSource {
+        agent: agent.into(),
+        format: format.into(),
+        roots,
+    })
 }
 
 #[cfg(test)]
@@ -688,5 +812,116 @@ mod tests {
         write!(f, "{}", &claude_line("2026-12-15T11:00:00Z", "8", 3, 0)[..40]).unwrap();
         let third = TokenLedger::new(dir.path().join("tokens.json"));
         assert_eq!(third.report(&[claude(dir.path())], 1, 0, now).total.input, 7);
+    }
+
+    #[test]
+    fn scans_antigravity_muse_kimi_copilot_gemini_and_opencode() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = at("2026-12-15T12:00:00Z");
+
+        // Antigravity: transcript.jsonl counted, transcript_full.jsonl ignored.
+        let agy_logs = dir.path().join("gemini/antigravity-cli/brain/c1/.system_generated/logs");
+        let agy_line = r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-15T10:00:00Z","model":"gemini-4-neon-high","input_tokens":500,"cache_read_tokens":200,"output_tokens":50}"#;
+        write(&agy_logs.join("transcript.jsonl"), &[agy_line.to_string()]);
+        write(&agy_logs.join("transcript_full.jsonl"), &[agy_line.to_string()]);
+
+        // Muse: retained_frame + microsecond timestamp.
+        let muse_line = r#"{"payload_type":"runtime.session","recorded_at":1797328800000000,"payload":{"event":{"kind":"model_completed","model":"llama-4","usage":{"input_tokens":300,"cached_tokens":100,"output_tokens":40}}}}"#;
+        write(&dir.path().join("share/muse/sessions/2026/12/15/s1/session.jsonl"), &[muse_line.to_string()]);
+
+        // Kimi: turn counted, session summary skipped.
+        let kimi_lines = [
+            r#"{"type":"usage.record","agentId":"main","model":"kimi-k2.5","usage":{"inputOther":120,"output":30,"inputCacheRead":80,"inputCacheCreation":10},"usageScope":"turn","time":1797328800000}"#.to_string(),
+            r#"{"type":"usage.record","agentId":"main","model":"kimi-k2.5","usage":{"inputOther":999,"output":999},"usageScope":"session","time":1797328801000}"#.to_string(),
+        ];
+        write(&dir.path().join("kimi/sessions/ws/s1/agents/main/wire.jsonl"), &kimi_lines);
+
+        // Copilot: cumulative accountingSnapshot deltas.
+        let copilot_lines = [
+            r#"{"id":"e0","timestamp":"2026-12-15T10:00:00Z","type":"session.start","data":{"sessionId":"cp1"}}"#.to_string(),
+            r#"{"id":"e1","timestamp":"2026-12-15T10:05:00Z","type":"session.shutdown","data":{"accountingSnapshot":{},"modelMetrics":{"gpt-5":{"tokenDetails":{"input":{"tokenCount":100},"cache_read":{"tokenCount":50},"cache_write":{"tokenCount":0},"output":{"tokenCount":20}}}}}}"#.to_string(),
+            r#"{"id":"e2","timestamp":"2026-12-15T10:10:00Z","type":"session.shutdown","data":{"accountingSnapshot":{},"modelMetrics":{"gpt-5":{"tokenDetails":{"input":{"tokenCount":160},"cache_read":{"tokenCount":90},"cache_write":{"tokenCount":0},"output":{"tokenCount":35}}}}}}"#.to_string(),
+        ];
+        write(&dir.path().join("copilot/session-state/cp1/events.jsonl"), &copilot_lines);
+
+        // Gemini: rewritten message ID deduplicated.
+        let gemini_lines = [
+            r#"{"sessionId":"g1","startTime":"2026-12-15T10:00:00Z"}"#.to_string(),
+            r#"{"id":"m1","timestamp":"2026-12-15T10:01:00Z","type":"gemini","model":"gemini-2.5-pro","tokens":{"input":100,"cached":20,"output":10,"total":110}}"#.to_string(),
+            r#"{"id":"m1","timestamp":"2026-12-15T10:02:00Z","type":"gemini","model":"gemini-2.5-pro","tokens":{"input":150,"cached":30,"output":25,"total":175}}"#.to_string(),
+        ];
+        write(&dir.path().join("gemini-cli/tmp/proj/chats/session-1.jsonl"), &gemini_lines);
+
+        // OpenCode: SQLite DB.
+        let oc_dir = dir.path().join("share/opencode");
+        fs::create_dir_all(&oc_dir).unwrap();
+        let conn = rusqlite::Connection::open(oc_dir.join("opencode.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session (id TEXT PRIMARY KEY, model TEXT, time_created INTEGER, time_updated INTEGER);
+             CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+             INSERT INTO session VALUES ('oc1', NULL, 1797328800000, 1797328800000);
+             INSERT INTO message VALUES ('om1', 'oc1', 1797328800000, 1797328800000, \
+             '{\"role\":\"assistant\",\"modelID\":\"deepseek-v4\",\"providerID\":\"opencode\",\"tokens\":{\"input\":210,\"output\":45,\"reasoning\":15,\"cache\":{\"read\":90,\"write\":5}}}');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let sources = vec![
+            source("antigravity", "antigravity", vec![dir.path().join("gemini/antigravity-cli/brain")]).unwrap(),
+            source("muse", "muse", vec![dir.path().join("share/muse/sessions")]).unwrap(),
+            source("kimi", "kimi", vec![dir.path().join("kimi/sessions")]).unwrap(),
+            source("copilot", "copilot", vec![dir.path().join("copilot/session-state")]).unwrap(),
+            source("gemini", "gemini", vec![dir.path().join("gemini-cli/tmp")]).unwrap(),
+            source("opencode", "opencode", vec![oc_dir]).unwrap(),
+        ];
+
+        let ledger = TokenLedger::new(dir.path().join("tokens.json"));
+        let report = ledger.report(&sources, 1, 0, now);
+        assert_eq!(report.agents.len(), 6);
+        let by = |id: &str| report.agents.iter().find(|a| a.agent == id).unwrap().tokens;
+        assert_eq!(by("antigravity"), Tokens { input: 500, cache_read: 200, cache_write: 0, output: 50 });
+        assert_eq!(by("muse"), Tokens { input: 200, cache_read: 100, cache_write: 0, output: 40 });
+        assert_eq!(by("kimi"), Tokens { input: 120, cache_read: 80, cache_write: 10, output: 30 });
+        assert_eq!(by("copilot"), Tokens { input: 160, cache_read: 90, cache_write: 0, output: 35 });
+        assert_eq!(by("gemini"), Tokens { input: 120, cache_read: 30, cache_write: 0, output: 25 });
+        assert_eq!(by("opencode"), Tokens { input: 210, cache_read: 90, cache_write: 5, output: 60 });
+    }
+
+    #[test]
+    fn upsert_updates_time_bucket_and_model_for_existing_key() {
+        let mut file = Scanned { agent: "opencode".into(), ..Scanned::default() };
+        let mut by_key = HashMap::new();
+        let t1 = millis(at("2026-12-14T10:00:00Z")) / 1000;
+        let t2 = millis(at("2026-12-15T11:30:00Z")) / 1000;
+        upsert_usage(
+            &mut file,
+            "opencode",
+            t1,
+            transcript::Usage {
+                tokens: Tokens { input: 100, cache_read: 0, cache_write: 0, output: 20 },
+                model: None,
+                key: Some("session:s1".into()),
+            },
+            &mut by_key,
+        );
+        assert_eq!(file.records.len(), 1);
+        assert_eq!(file.records[0].0, (t1 / QUARTER) as u32);
+        assert_eq!(file.records[0].1, u32::MAX);
+
+        upsert_usage(
+            &mut file,
+            "opencode",
+            t2,
+            transcript::Usage {
+                tokens: Tokens { input: 350, cache_read: 50, cache_write: 0, output: 80 },
+                model: Some("opencode/deepseek-v4".into()),
+                key: Some("session:s1".into()),
+            },
+            &mut by_key,
+        );
+        assert_eq!(file.records.len(), 1);
+        assert_eq!(file.records[0].0, (t2 / QUARTER) as u32);
+        assert_eq!(file.models.get(file.records[0].1 as usize).map(String::as_str), Some("opencode/deepseek-v4"));
+        assert_eq!(file.records[0].tokens(), Tokens { input: 350, cache_read: 50, cache_write: 0, output: 80 });
     }
 }

@@ -20,6 +20,7 @@ bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/agy/bin"]
 update_args = ["update"]
 
 [account]
+usage = "antigravity"
 # Its desktop app uses the same account: with it installed and this CLI not, Duolo offers to install the CLI.
 apps = [
   { name = "Antigravity", macos = ["/Applications/Antigravity.app", "~/Applications/Antigravity.app"], windows = ["{LOCALAPPDATA}/Programs/Antigravity/Antigravity.exe"] },
@@ -107,3 +108,8 @@ env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1" }
 args = ["--model", "{model}"]
 list = ["models"]
 format = "tsv"
+
+[transcript]
+format = "antigravity"
+home = ".gemini"
+home_env = "GEMINI_HOME"

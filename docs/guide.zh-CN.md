@@ -117,7 +117,7 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 
 ### Token 用量
 
-- **Token 用量**：侧边栏顶部的图表按钮（闹钟旁边；⌘K 里也能搜"Token 用量"）显示这台电脑上各 Agent 最近 24 小时、7 天、30 天或 90 天用了多少 token：总量分成输入、读缓存、写缓存、输出，每小时或每天按 Agent 叠起来，再按 Agent 和模型列出。数据来自各 Agent 自己的会话记录（目前支持 Claude Code、Codex、Qwen Code、pi），不在 Duolo 里运行的会话也算，算法和 T3 Code 的用量页一样；每条回复只算一次，恢复或归档的会话里复制过去的也不重复算。第一次打开要读 90 天的记录，几秒钟；之后只读新写的部分（记在 `~/.duolo/token-usage.json`，删掉会重新读）。读过的会话以后被 Agent 删掉（Claude Code 默认删一个月前的）也照样算。显示的是 token 数，不是账单：订阅收多少钱这里不算。手机上有同样的页面，在底栏里。它是内置插件"Token 用量"，在 设置 → 插件 里关掉后，按钮和手机上的入口都会消失。
+- **Token 用量**：侧边栏顶部的图表按钮（闹钟旁边；⌘K 里也能搜"Token 用量"）显示这台电脑上各 Agent 最近 24 小时、7 天、30 天或 90 天用了多少 token：总量分成输入、读缓存、写缓存、输出，每小时或每天按 Agent 叠起来，再按 Agent 和模型列出。数据来自各 Agent 自己的会话记录（支持 Claude Code、Codex、Antigravity、OpenCode、Gemini CLI、GitHub Copilot、Kimi Code、Muse Code、Qwen Code 和 pi），不在 Duolo 里运行的会话也算，算法和 T3 Code 的用量页一样；每条回复只算一次，恢复或归档的会话里复制过去的也不重复算。第一次打开要读 90 天的记录，几秒钟；之后只读新写的部分（记在 `~/.duolo/token-usage.json`，删掉会重新读）。读过的会话以后被 Agent 删掉（Claude Code 默认删一个月前的）也照样算。显示的是 token 数，不是账单：订阅收多少钱这里不算。手机上有同样的页面，在底栏里。它是内置插件"Token 用量"，在 设置 → 插件 里关掉后，按钮和手机上的入口都会消失。
 
 ### 定时任务
 

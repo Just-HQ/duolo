@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "Esgotado — reinicia {time}",
   "usage.extraSpend": "Uso extra (este mês)",
   "usage.extraCredits": "Créditos",
+  "usage.extraBalance": "Saldo",
   "usage.spentOf": "{spent} de {limit}",
   "usage.spentNoLimit": "{spent} gasto, sem limite",
   "usage.creditsBalance": "{n} {n|crédito|créditos}",

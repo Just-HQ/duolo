@@ -21,3 +21,11 @@ it("handles an unused model window and an empty report", () => {
   expect(summaryWindows([unused])).toEqual([unused]);
   expect(summaryWindows([])).toEqual([]);
 });
+
+it("keeps the tightest model window for each distinct window length", () => {
+  const g5 = window(300, 27, "Gemini");
+  const c5 = window(300, 0, "Claude & GPT");
+  const g7 = window(10080, 7, "Gemini");
+  const c7 = window(10080, 0, "Claude & GPT");
+  expect(summaryWindows([g5, c5, g7, c7])).toEqual([g5, g7]);
+});

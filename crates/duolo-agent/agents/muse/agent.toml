@@ -14,6 +14,9 @@ icon_color = "#0866ff"
 default = "curl -fsSL https://dev.meta.ai/install.sh | bash"
 macos = "brew install --cask muse-code"
 
+[account]
+usage = "muse"
+
 [start]
 # Trusts the task's folder instead of asking first.
 always_args = ["--trust-workspace"]
@@ -29,3 +32,8 @@ full = ["--yolo"]
 may_write = true
 args = ["exec", "--disable-approval"]
 separator = "--"
+
+[transcript]
+format = "muse"
+home = ".local/share"
+home_env = "XDG_DATA_HOME"

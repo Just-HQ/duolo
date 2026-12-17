@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "使い切りました — {time} にリセット",
   "usage.extraSpend": "追加使用量（今月）",
   "usage.extraCredits": "クレジット",
+  "usage.extraBalance": "残高",
   "usage.spentOf": "{spent} / {limit}",
   "usage.spentNoLimit": "{spent} 使用、上限なし",
   "usage.creditsBalance": "{n} クレジット",

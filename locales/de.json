@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "Aufgebraucht – zurückgesetzt {time}",
   "usage.extraSpend": "Zusatznutzung (dieser Monat)",
   "usage.extraCredits": "Credits",
+  "usage.extraBalance": "Guthaben",
   "usage.spentOf": "{spent} von {limit}",
   "usage.spentNoLimit": "{spent} ausgegeben, kein Limit",
   "usage.creditsBalance": "{n} {n|Credit|Credits}",

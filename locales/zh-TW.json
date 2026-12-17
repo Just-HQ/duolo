@@ -1323,6 +1323,7 @@
   "usage.paceUsedUp": "已用完，{time} 重置",
   "usage.extraSpend": "超額用量（本月）",
   "usage.extraCredits": "Credits",
+  "usage.extraBalance": "餘額",
   "usage.spentOf": "{spent} / {limit}",
   "usage.spentNoLimit": "已用 {spent}，不設上限",
   "usage.creditsBalance": "{n} credits",

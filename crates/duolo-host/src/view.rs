@@ -1462,9 +1462,12 @@ pub enum ExtraUsageView {
     /// Claude 的超额用量：本月花了多少、上限多少。
     #[serde(rename_all = "camelCase")]
     Spend { currency: String, spent: f64, limit: Option<f64> },
-    /// Codex 买的 credits。
+    /// Purchased credits balance.
     #[serde(rename_all = "camelCase")]
     Credits { balance: f64, unlimited: bool },
+    /// Prepaid monetary balance (e.g. DeepSeek API balance).
+    #[serde(rename_all = "camelCase")]
+    Balance { currency: String, balance: f64 },
 }
 
 impl UsageView {
@@ -1503,6 +1506,7 @@ impl UsageView {
                     ExtraUsageView::Spend { currency, spent, limit }
                 }
                 duolo_engine::Extra::Credits { balance, unlimited } => ExtraUsageView::Credits { balance, unlimited },
+                duolo_engine::Extra::Balance { currency, balance } => ExtraUsageView::Balance { currency, balance },
             }),
             reset_credits: usage.reset_credits,
             checked_at: usage.checked_at,

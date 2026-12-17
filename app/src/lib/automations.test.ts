@@ -54,8 +54,10 @@ describe("runKind", () => {
 });
 
 describe("needsLook", () => {
-  it("looks at the latest run and at an automatic pause", () => {
+  it("looks at the latest run that ran and at an automatic pause", () => {
     expect(needsLook(automation())).toBe(false);
+    const skipped = run({ outcome: "skipped", task: null, code: "busy" });
+    expect(needsLook(automation({ runs: [skipped, run({ result: result("waiting") })] }))).toBe(true);
     expect(needsLook(automation({ runs: [run({ result: result("attention") }), run({ result: result("ok") })] }))).toBe(true);
     expect(needsLook(automation({ runs: [run({ result: result("ok") }), run({ result: result("failed") })] }))).toBe(false);
     expect(needsLook(automation({ enabled: false, autoPaused: true }))).toBe(true);
@@ -98,6 +100,13 @@ describe("runsByDay", () => {
     const days = runsByDay(runs);
     expect(days.map((d) => d.runs.length)).toEqual([1, 2]);
     expect(days[0].day).toBe(new Date(2026, 11, 16).getTime() / 1000);
+  });
+
+  it("orders a day's runs by when they ran, not when they started", () => {
+    const nine = new Date(2026, 11, 16, 9, 0).getTime() / 1000;
+    const late = run({ scheduledFor: nine, at: nine + 2 * 3_600 });
+    const manual = run({ manual: true, scheduledFor: 0, at: nine + 3_600 });
+    expect(runsByDay([late, manual])[0].runs).toEqual([manual, late]);
   });
 });
 

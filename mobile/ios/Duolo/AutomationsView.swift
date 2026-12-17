@@ -71,7 +71,7 @@ extension AutomationOverview {
     func style(_ t: Localizer) -> StatusStyle {
         if !enabled && autoPaused { return StatusStyle(run: .failed, label: t("automation.autoPaused", ["count": "\(failuresToPause)"])) }
         if !enabled { return StatusStyle(run: nil, paused: true, label: t("automation.paused")) }
-        guard let latest = runs.first(where: { $0.kind != .skipped }) else { return StatusStyle(run: nil, label: t("automation.noRuns")) }
+        guard let latest = latestRun else { return StatusStyle(run: nil, label: t("automation.noRuns")) }
         return StatusStyle(run: latest.kind, label: latest.label(t))
     }
 
@@ -239,9 +239,12 @@ struct AutomationDetailView: View {
                 }
                 .environment(model)
             }
-        } else {
+        } else if model.overview != nil {
             // Deleted on the computer while open.
             Color.clear.onAppear { dismiss() }
+        } else {
+            // No overview for now: stays open, as on Android, and shows it again once one comes.
+            Palette.bg
         }
     }
 

@@ -17,8 +17,9 @@ use duolo_core::wire::{
     TaskOverview, TaskState, VoiceOverview,
 };
 use duolo_core::{
-    AgentKind, AgentRole, Automation, AutomationRun, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId,
+    AgentKind, AgentRole, AutomationRun, Command, CommandResult, RunOutcome, RunTrigger, TaskEvent, TaskId,
 };
+use duolo_engine::automation::LatestRuns;
 use duolo_engine::Engine;
 
 use serde_json::json;
@@ -30,10 +31,8 @@ use crate::HostState;
 const PLAN_PROMPT_CHARS: usize = 2_000;
 /// How much of a task's last message phones get: they show its first sentence, so a long report needn't go whole.
 const LAST_CHARS: usize = 200;
-/// Runs of each automation phones get: all the engine keeps (`Automation::KEEP_RUNS`), for its run history.
-const AUTOMATION_RUNS: usize = Automation::KEEP_RUNS;
-/// Of those, the newest ones come with their summary; older ones only say when, what they came to and their task,
-/// so the overview stays small.
+/// Phones get every run an automation keeps, for its run history; the newest ones come with their summary, older
+/// ones only say when, what they came to and their task, so the overview stays small.
 const AUTOMATION_SUMMARIES: usize = 5;
 
 /// 项目的分支列表多久重新读一次（要跑 git，不放进 250 毫秒一次的快照里）。
@@ -107,13 +106,12 @@ impl BranchCache {
     }
 }
 
-/// One run of an automation as phones get it; `summary` false leaves its result's summary out.
-fn run_overview(state: &duolo_core::State, r: &AutomationRun, summary: bool) -> AutomationRunOverview {
+/// One run of an automation as phones get it; `stopped` as [`LatestRuns::stopped`] tells, `summary` false leaves its
+/// result's summary out.
+fn run_overview(stopped: bool, r: &AutomationRun, summary: bool) -> AutomationRunOverview {
     let (status, reason, task) = match (&r.result, &r.outcome) {
         (Some(result), RunOutcome::Started { task }) => (result.status.code(), None, Some(*task)),
-        (None, RunOutcome::Started { task }) if duolo_engine::automation::run_stopped(state, r) => {
-            ("stopped", None, Some(*task))
-        }
+        (None, RunOutcome::Started { task }) if stopped => ("stopped", None, Some(*task)),
         (None, RunOutcome::Started { task }) => ("running", None, Some(*task)),
         (_, RunOutcome::Starting) => ("running", None, None),
         (_, RunOutcome::Skipped { reason }) => ("skipped", Some(reason.clone()), None),
@@ -159,6 +157,7 @@ impl PhoneView {
 
     fn automations_overview(engine: &Engine) -> Vec<AutomationOverview> {
         let state = engine.state();
+        let latest = LatestRuns::new(state);
         state
             .automations
             .iter()
@@ -179,9 +178,8 @@ impl PhoneView {
                     .runs
                     .iter()
                     .rev()
-                    .take(AUTOMATION_RUNS)
                     .enumerate()
-                    .map(|(i, r)| run_overview(state, r, i < AUTOMATION_SUMMARIES))
+                    .map(|(i, r)| run_overview(latest.stopped(state, a.id, r), r, i < AUTOMATION_SUMMARIES))
                     .collect(),
             })
             .collect()
@@ -1047,18 +1045,16 @@ mod tests {
                 reminded: false,
             }),
         };
-        let state = duolo_core::State::default();
-        let full = run_overview(&state, &r, true);
+        let full = run_overview(false, &r, true);
         assert_eq!(
             (full.at, full.task, full.status.as_str(), full.summary.as_str()),
             (100_000, Some(TaskId(7)), "ok", "All good.")
         );
-        let short = run_overview(&state, &r, false);
+        let short = run_overview(false, &r, false);
         assert_eq!((short.status.as_str(), short.summary.as_str()), ("ok", ""));
-        // Its task closed before a result came.
-        let stopped = run_overview(&state, &AutomationRun { result: None, ..r }, true);
+        // Its task closed before a result came, or a later run went into it.
+        let stopped = run_overview(true, &AutomationRun { result: None, ..r }, true);
         assert_eq!(stopped.status, "stopped");
-        assert_eq!(AUTOMATION_RUNS, Automation::KEEP_RUNS);
     }
 
     /// What a plugin may not do yet is told apart by the task's or project's id alone.

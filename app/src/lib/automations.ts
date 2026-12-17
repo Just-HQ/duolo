@@ -26,14 +26,16 @@ export function runKind(run: AutomationRun): RunKind {
 /** When it ran (Unix seconds): a run started by hand at that moment, a scheduled one at its time. */
 export const runTime = (run: AutomationRun) => (run.manual ? run.at : run.scheduledFor);
 
-/** Wants a look: paused after failing, or its latest run found something, failed or waits for you. */
-export function needsLook(a: Automation): boolean {
-  const latest = a.runs[0] ? runKind(a.runs[0]) : null;
-  return a.autoPaused || latest === "attention" || latest === "failed";
-}
-
 /** Its latest run that did run (not skipped). */
 export const latestRun = (a: Automation): AutomationRun | undefined => a.runs.find((r) => runKind(r) !== "skipped");
+
+/** Wants a look: paused after failing, or its latest run that did run found something, failed or waits for you (a
+ * later skip, say while that run's task is still busy, doesn't hide it). */
+export function needsLook(a: Automation): boolean {
+  const latest = latestRun(a);
+  const kind = latest ? runKind(latest) : null;
+  return a.autoPaused || kind === "attention" || kind === "failed";
+}
 
 /** The automation's own state, for its icon: paused, else what its latest run came to. */
 export function automationKind(a: Automation): RunKind | "paused" | "idle" {
@@ -49,11 +51,11 @@ export function runCounts(runs: AutomationRun[]): Record<RunKind, number> {
   return counts;
 }
 
-/** Runs (newest first) grouped by the local day they ran on, newest day first. A late run (started after its time)
- * can sit among another day's runs: it still goes to its own day. */
+/** Runs grouped by the local day they ran on, newest day first, each day's newest first, all by when they ran
+ * (`runTime`): a late run (started after its time) still goes to its own day and place. */
 export function runsByDay(runs: AutomationRun[]): { day: number; runs: AutomationRun[] }[] {
   const days = new Map<number, AutomationRun[]>();
-  for (const run of runs) {
+  for (const run of [...runs].sort((a, b) => runTime(b) - runTime(a))) {
     const d = new Date(runTime(run) * 1000);
     const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
     const list = days.get(day);

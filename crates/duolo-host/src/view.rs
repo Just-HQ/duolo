@@ -936,7 +936,10 @@ pub fn snapshot(engine: &mut Engine, by_recent: bool) -> Snapshot {
     Snapshot {
         projects,
         projects_by_recent: by_recent,
-        automations: state.automations.iter().map(|a| automation_view(&state, a)).collect(),
+        automations: {
+            let latest = duolo_engine::automation::LatestRuns::new(&state);
+            state.automations.iter().map(|a| automation_view(&state, &latest, a)).collect()
+        },
         automations_project: state.automations_project.clone().map(|p| p.0),
         bot: state.bot.filter(|id| dispatch && state.task(*id).is_some()).map(|id| id.0),
         dispatch,
@@ -1063,7 +1066,11 @@ fn projects_by_touch(mut projects: Vec<(Option<u64>, ProjectView)>) -> Vec<Proje
     projects.into_iter().map(|(_, project)| project).collect()
 }
 
-fn automation_view(state: &State, automation: &Automation) -> AutomationView {
+fn automation_view(
+    state: &State,
+    latest: &duolo_engine::automation::LatestRuns,
+    automation: &Automation,
+) -> AutomationView {
     let runs = automation
         .runs
         .iter()
@@ -1077,7 +1084,7 @@ fn automation_view(state: &State, automation: &Automation) -> AutomationView {
             };
             let manual = run.trigger == RunTrigger::Manual;
             let result = run.result.clone();
-            let stopped = duolo_engine::automation::run_stopped(state, run);
+            let stopped = latest.stopped(state, automation.id, run);
             RunView {
                 scheduled_for: run.scheduled_for,
                 at: run.at,

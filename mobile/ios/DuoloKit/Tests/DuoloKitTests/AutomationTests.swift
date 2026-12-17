@@ -46,6 +46,7 @@ import Testing
         let runs = try JSONDecoder().decode([AutomationRunOverview].self, from: Data(json.utf8))
         let days = RunHistory.byDay(runs, calendar: calendar)
         #expect(days.map(\.runs.count) == [2, 1])
+        #expect(days[0].runs.map(\.at) == [at[0], at[2]])
         #expect(calendar.component(.day, from: days[0].day) == 16)
     }
 }

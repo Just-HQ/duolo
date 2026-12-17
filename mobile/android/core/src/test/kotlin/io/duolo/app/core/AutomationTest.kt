@@ -57,6 +57,7 @@ class AutomationTest {
         val at = listOf(1_797_412_800_000 + 22_800_000, 1_797_326_400_000, 1_797_412_800_000)
         val days = RunHistory.byDay(at.map { AutomationRunOverview(at = it, status = "ok") }, ZoneId.of("Asia/Shanghai"))
         assertEquals(listOf(2, 1), days.map { it.runs.size })
+        assertEquals(listOf(at[0], at[2]), days[0].runs.map { it.at })
         assertEquals(16, days[0].day.dayOfMonth)
     }
 }

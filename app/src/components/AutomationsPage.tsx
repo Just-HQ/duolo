@@ -293,14 +293,20 @@ function StateOf({ automation: a, size = 14 }: { automation: Automation; size?: 
   return <RunKindIcon kind={kind} label={label} size={size} />;
 }
 
-/** What a run came to, in a word or two. */
+/** What a run came to, in a word or two; for a run that started no task, why. */
 function runLabel(t: Translate, run: AutomationRun): string {
   const kind = runKind(run);
   if (kind === "skipped") return t("automation.skipped");
   if (run.result) return t(`automation.result.${run.result.status}`);
   if (kind === "stopped") return t("automation.result.stopped");
-  return kind === "failed" ? t("automation.runFailedUnknown") : t("automation.result.running");
+  return run.outcome === "failed" ? startFailure(t, run) : t("automation.result.running");
 }
+
+/** Why a run started no task, the same wherever it shows. */
+const startFailure = (t: Translate, run: AutomationRun) =>
+  run.code && run.code !== "internal"
+    ? t("automation.runFailed", { reason: t(`error.${run.code}` as never, run.params) })
+    : t("automation.runFailedUnknown");
 
 /** When it runs next, or why it doesn't. */
 function nextText(t: Translate, locale: string, a: Automation): string {
@@ -346,9 +352,9 @@ function Row({
         {a.runs
           .slice(0, LIST_RUNS)
           .reverse()
-          .map((r, i) => (
+          .map((r) => (
             <span
-              key={`${r.scheduledFor}-${r.at}-${i}`}
+              key={runKey(r)}
               className={`automation-dot is-${runKind(r)}`}
               title={`${formatWhen(locale, runTime(r))} · ${runLabel(t, r)}`}
             />
@@ -579,10 +585,7 @@ function RunItem({
       text = t(`automation.skip.${run.code ?? "missed"}` as never);
       break;
     case "failed":
-      text =
-        run.code && run.code !== "internal"
-          ? t("automation.runFailed", { reason: t(`error.${run.code}` as never, run.params) })
-          : t("automation.runFailedUnknown");
+      text = startFailure(t, run);
       break;
   }
   const summary = run.result ? plainLine(run.result.summary) : "";
@@ -594,7 +597,11 @@ function RunItem({
         <span className="automation-run-time">
           {new Date(runTime(run) * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
         </span>
-        {kind !== "skipped" && <span className={`automation-chip is-${kind}`}>{runLabel(t, run)}</span>}
+        {kind !== "skipped" && (
+          <span className={`automation-chip is-${kind}`}>
+            {run.outcome === "failed" ? t("automation.runFailedUnknown") : runLabel(t, run)}
+          </span>
+        )}
         {run.manual && <span className="dim">{t("automation.manual")}</span>}
         <span className="grow ellipsis">{open ? "" : summary || text}</span>
         {took != null && <span className="dim">{t("automation.took", { duration: duration(t, took) })}</span>}

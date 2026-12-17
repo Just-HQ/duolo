@@ -58,23 +58,26 @@ enum class RunKind {
 
 val AutomationRunOverview.kind: RunKind get() = RunKind.of(status)
 
+/** Its latest run that did run (not skipped). */
+val AutomationOverview.latestRun: AutomationRunOverview? get() = runs.firstOrNull { it.kind != RunKind.SKIPPED }
+
 /**
- * Wants a look (contract `automations.needsLook`): paused after failing, or its latest run found something, failed or
- * waits for you.
+ * Wants a look (contract `automations.needsLook`): paused after failing, or its latest run that did run found
+ * something, failed or waits for you (a later skip doesn't hide it).
  */
 val AutomationOverview.needsLook: Boolean
-    get() = autoPaused || runs.firstOrNull()?.kind in setOf(RunKind.ATTENTION, RunKind.FAILED)
+    get() = autoPaused || latestRun?.kind in setOf(RunKind.ATTENTION, RunKind.FAILED)
 
 /** Runs of one day, as the run history groups them. */
 data class RunDay(val day: LocalDate, val runs: List<AutomationRunOverview>)
 
 object RunHistory {
     /**
-     * Runs (newest first) grouped by the day they ran on, newest day first. A late run (started after its time) can sit
-     * among another day's runs: it still goes to its own day.
+     * Runs grouped by the day they ran on, newest day first, each day's newest first, all by when they ran (`at`): a late
+     * run (started after its time) still goes to its own day and place.
      */
     fun byDay(runs: List<AutomationRunOverview>, zone: ZoneId = ZoneId.systemDefault()): List<RunDay> =
-        runs.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
+        runs.sortedByDescending { it.at }.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
             .map { (day, runs) -> RunDay(day, runs) }
             .sortedByDescending { it.day }
 }

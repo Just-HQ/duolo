@@ -67,10 +67,13 @@ extension AutomationRunOverview {
 }
 
 extension AutomationOverview {
-    /// Wants a look (contract `automations.needsLook`): paused after failing, or its latest run found something,
-    /// failed or waits for you.
+    /// Its latest run that did run (not skipped).
+    public var latestRun: AutomationRunOverview? { runs.first { $0.kind != .skipped } }
+
+    /// Wants a look (contract `automations.needsLook`): paused after failing, or its latest run that did run found
+    /// something, failed or waits for you (a later skip doesn't hide it).
     public var needsLook: Bool {
-        autoPaused || [.attention, .failed].contains(runs.first?.kind)
+        autoPaused || [.attention, .failed].contains(latestRun?.kind)
     }
 }
 
@@ -82,11 +85,11 @@ public struct RunDay: Sendable {
 }
 
 public enum RunHistory {
-    /// Runs (newest first) grouped by the day they ran on, newest day first. A late run (started after its time) can
-    /// sit among another day's runs: it still goes to its own day.
+    /// Runs grouped by the day they ran on, newest day first, each day's newest first, all by when they ran (`at`):
+    /// a late run (started after its time) still goes to its own day and place.
     public static func byDay(_ runs: [AutomationRunOverview], calendar: Calendar = .current) -> [RunDay] {
         var days: [RunDay] = []
-        for run in runs {
+        for run in runs.sorted(by: { $0.at > $1.at }) {
             let day = calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(run.at) / 1000))
             if let i = days.firstIndex(where: { $0.day == day }) {
                 days[i].runs.append(run)

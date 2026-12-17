@@ -16,6 +16,7 @@
 //! 等你处理超过 [`REMIND_AFTER_SECS`] 还没人管的再提醒一次；连续失败 [`FAILURES_TO_PAUSE`] 次自动暂停，免得每次白跑。
 //! 结果正常、没改代码、你也没再管的任务，过几天自动归档（[`archive_quiet`]），侧边栏不被一串同名任务塞满。
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -439,11 +440,32 @@ fn run_of(state: &State, task: TaskId) -> Option<(RunRef, &AutomationRun)> {
         .map(|(automation, run)| (RunRef { automation, at: run.at }, run))
 }
 
-/// A run that started a task and will get no result: its task was closed before one came, or a later run went into
-/// the same task. Shown as stopped, not as still running.
-pub fn run_stopped(state: &State, run: &AutomationRun) -> bool {
-    let RunOutcome::Started { task } = run.outcome else { return false };
-    run.result.is_none() && (state.task(task).is_none() || run_of(state, task).is_some_and(|(r, _)| r.at != run.at))
+/// The run last sent into each task (the one [`run_of`] finds), built once to tell which runs stopped.
+#[derive(Debug)]
+pub struct LatestRuns(HashMap<TaskId, (AutomationId, u64)>);
+
+impl LatestRuns {
+    pub fn new(state: &State) -> Self {
+        let mut latest = HashMap::new();
+        for a in &state.automations {
+            for r in &a.runs {
+                let RunOutcome::Started { task } = r.outcome else { continue };
+                // On a tie the later one wins, as with `max_by_key` in `run_of`.
+                if latest.get(&task).is_none_or(|&(_, at)| r.at >= at) {
+                    latest.insert(task, (a.id, r.at));
+                }
+            }
+        }
+        Self(latest)
+    }
+
+    /// A run of `automation` that started a task and will get no result: its task was closed before one came, or a
+    /// later run (of this or another automation) went into the same task. Shown as stopped, not as still running.
+    pub fn stopped(&self, state: &State, automation: AutomationId, run: &AutomationRun) -> bool {
+        let RunOutcome::Started { task } = run.outcome else { return false };
+        run.result.is_none()
+            && (state.task(task).is_none() || self.0.get(&task).is_some_and(|&latest| latest != (automation, run.at)))
+    }
 }
 
 /// 把结果记到这次执行上。
@@ -919,10 +941,19 @@ mod tests {
         a.push_run(run(1, 1));
         a.push_run(run(2, 1));
         a.push_run(run(3, 2));
-        state.automations.push(a);
-        let runs = &state.automations[0].runs;
-        let stopped: Vec<bool> = runs.iter().map(|r| run_stopped(&state, r)).collect();
-        assert_eq!(stopped, [true, false, true], "an earlier run into the same task, a run whose task was closed");
+        let mut b = automation("0 9 * * *", 0);
+        b.id = AutomationId(2);
+        b.push_run(run(2, 1));
+        state.automations.extend([a, b]);
+        let latest = LatestRuns::new(&state);
+        let stopped: Vec<bool> =
+            state.automations.iter().flat_map(|a| a.runs.iter().map(|r| latest.stopped(&state, a.id, r))).collect();
+        assert_eq!(
+            stopped,
+            [true, true, true, false],
+            "an earlier run into the same task, one sent at the same moment by another automation (which gets the \
+             result), a run whose task was closed"
+        );
     }
 
     /// The kept change count can be minutes old: a file added since keeps the task from being archived.

@@ -51,6 +51,7 @@ import io.duolo.app.core.RunHistory
 import io.duolo.app.core.RunKind
 import io.duolo.app.core.Schedule
 import io.duolo.app.core.kind
+import io.duolo.app.core.latestRun
 import io.duolo.app.core.needsLook
 import java.time.LocalDate
 import java.time.LocalTime
@@ -119,7 +120,7 @@ private fun runStyle(kind: RunKind?, label: String, paused: Boolean = false): St
 private fun AutomationOverview.style(t: Localizer): StatusStyle {
     if (!enabled && autoPaused) return runStyle(RunKind.FAILED, t("automation.autoPaused", "count" to FAILURES_TO_PAUSE))
     if (!enabled) return runStyle(null, t("automation.paused"), paused = true)
-    val latest = runs.firstOrNull { it.kind != RunKind.SKIPPED } ?: return runStyle(null, t("automation.noRuns"))
+    val latest = latestRun ?: return runStyle(null, t("automation.noRuns"))
     return runStyle(latest.kind, latest.label(t))
 }
 

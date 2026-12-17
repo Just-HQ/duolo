@@ -1329,7 +1329,7 @@ mod tests {
         assert!(!engine.prepare_bot_instructions(key, &cursor, false, text, false).unwrap());
         let rule = read(".cursor/rules/duolo-bot.mdc").unwrap();
         assert!(
-            rule.starts_with("---\n") && rule.contains("alwaysApply: true") && rule.contains(BOT_FILE_MARK),
+            rule.lines().next() == Some("---") && rule.contains("alwaysApply: true") && rule.contains(BOT_FILE_MARK),
             "{rule}"
         );
 

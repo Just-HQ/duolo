@@ -95,9 +95,9 @@ afterEach(() => {
 
 async function render(onOpenTask = vi.fn(), filter: string | null = null) {
   mockIPC((cmd) => (cmd === "agent_defaults" ? { writer: "author", reviewer: "reader" } : null));
-  root ??= createRoot(document.body.appendChild(document.createElement("div")));
+  const r = (root ??= createRoot(document.body.appendChild(document.createElement("div"))));
   await act(async () =>
-    root.render(
+    r.render(
       <AutomationsPage
         snap={snap}
         filter={filter}

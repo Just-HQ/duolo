@@ -288,7 +288,7 @@ export function SetupDialog({
               <Copy size={13} strokeWidth={1.75} />
               {t(copied ? "setup.aiPromptCopied" : "setup.copyForAi")}
             </button>
-            {agent.app && (
+            {agent.app && agent.appOpens && (
               <button className="btn small" onClick={() => void api.openAgentApp(agent.id).catch(() => {})}>
                 <ExternalLink size={13} strokeWidth={1.75} />
                 {t("setup.openApp", { app: agent.app })}

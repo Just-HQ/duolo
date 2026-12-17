@@ -334,10 +334,12 @@ impl Plugin {
         apps.iter().find(|app| app.paths().iter().any(|p| expand(p).exists())).map(|app| app.name.as_str())
     }
 
-    /// Where that desktop app is, to open it.
+    /// Where that desktop app can be started from: a `.app` on macOS, a program elsewhere. None when only its folder
+    /// says it is installed (a Windows Store app's `Packages` folder), which opening would only show.
     pub fn installed_app_path(&self) -> Option<std::path::PathBuf> {
         let apps = &self.manifest.account.as_ref()?.apps;
-        apps.iter().flat_map(|app| app.paths().iter().map(|p| expand(p))).find(|p| p.exists())
+        let opens = |p: &std::path::Path| if cfg!(target_os = "macos") { p.exists() } else { p.is_file() };
+        apps.iter().flat_map(|app| app.paths().iter().map(|p| expand(p))).find(|p| opens(p))
     }
 
     /// 单色的 SVG 图标。
@@ -1393,6 +1395,8 @@ disable = ["--disable", "{feature}"]
         let changed = p.with(&AgentOverride { install: Some("npm i -g x".into()), ..Default::default() });
         assert_eq!(changed.install_runnable(), Some("npm i -g x"));
         assert_eq!(changed.update_command(Some("1.3.0")).unwrap(), ["x", "update"]);
+        let brew = changed.with(&AgentOverride { install: Some("brew install x".into()), ..Default::default() });
+        assert_eq!(brew.install_runnable().is_some(), !cfg!(windows), "no Homebrew on Windows");
     }
 
     /// An argument only newer versions take is left out for an older one, which would refuse to run with it; kept

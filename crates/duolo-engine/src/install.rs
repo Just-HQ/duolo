@@ -35,9 +35,13 @@ pub fn npm_install(command: &str) -> Option<NpmInstall> {
         return None;
     }
     let (mut packages, mut options, mut global) = (Vec::new(), Vec::new(), false);
-    for word in words {
+    while let Some(word) = words.next() {
         match word {
             "-g" | "--global" => global = true,
+            // npm's options that take the next word as their value.
+            "--prefix" | "--registry" | "--tag" | "--cache" | "--userconfig" | "--allow-scripts" | "-C" => {
+                options.push(format!("{word}={}", words.next()?));
+            }
             _ if word.starts_with('-') => options.push(word.to_string()),
             _ => packages.push(word.to_string()),
         }
@@ -384,6 +388,11 @@ mod tests {
         assert_eq!(dsh.packages, ["@deepseek-ai/dsh", "@deepseek-harness-tui/dsh-tui"]);
         assert_eq!(dsh.options, ["--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi"]);
         assert_eq!(npm_install("npm i -g openclaw@latest").unwrap().packages, ["openclaw@latest"]);
+        let spaced = npm_install("npm install -g --registry https://r.test x").unwrap();
+        assert_eq!(
+            (spaced.packages, spaced.options),
+            (vec!["x".to_string()], vec!["--registry=https://r.test".to_string()])
+        );
         assert_eq!(npm_install("npm install cline"), None, "not global");
         assert_eq!(npm_install("curl -fsSL https://x.dev/install.sh | bash"), None);
         assert_eq!(npm_install("npm install -g a && rm -rf b"), None);

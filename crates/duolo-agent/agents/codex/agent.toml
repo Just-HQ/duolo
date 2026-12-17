@@ -22,9 +22,11 @@ npm = "@openai/codex"
 [account]
 status_args = ["login", "status"]
 login_args = ["login"]
+# On Windows both come from the Microsoft Store: their folder under Packages (OpenAI's publisher id) says they are
+# installed; ChatGPT can also be started through its app execution alias.
 apps = [
-  { name = "ChatGPT", macos = ["/Applications/ChatGPT.app", "~/Applications/ChatGPT.app"] },
-  { name = "Codex", macos = ["/Applications/Codex.app", "~/Applications/Codex.app"] },
+  { name = "ChatGPT", macos = ["/Applications/ChatGPT.app", "~/Applications/ChatGPT.app"], windows = ["{LOCALAPPDATA}/Microsoft/WindowsApps/chatgpt-desktop.exe", "{LOCALAPPDATA}/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0"] },
+  { name = "Codex", macos = ["/Applications/Codex.app", "~/Applications/Codex.app"], windows = ["{LOCALAPPDATA}/Packages/OpenAI.Codex_2p2nqsd0c76g0"] },
 ]
 # 多个账号：每个账号一个 CODEX_HOME。对话记录、配置链接到 ~/.codex，换了账号能接着做。
 home_env = "CODEX_HOME"

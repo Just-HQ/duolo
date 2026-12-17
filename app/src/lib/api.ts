@@ -526,6 +526,8 @@ export interface Check {
   minimum: string;
   /** 本机装了的、用同一个账号的桌面客户端，没有时为空。 */
   app: string;
+  /** That desktop app can be opened from Duolo; missing from older hosts. */
+  appOpens?: boolean;
   /** 有没有登录；不知道时为 null。 */
   signedIn: boolean | null;
   /** 能一键安装、太旧时能一键升级、能一键登录。 */

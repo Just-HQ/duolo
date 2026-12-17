@@ -178,6 +178,68 @@ fn shell(script: &str) -> (String, Vec<String>) {
     (shell, vec!["-lc".into(), script.into()])
 }
 
+/// Installs through a real terminal (ConPTY on Windows): the user's npm in their shell, npm with a given Node into
+/// Duolo's folder, and an install npm refuses for the user's Node, recognized from what the terminal showed.
+#[cfg(test)]
+#[test]
+#[ignore = "runs npm, over the network"]
+fn installs_through_a_terminal() {
+    use crate::install::{diagnose, plain_text, Cause};
+    use std::sync::{Arc, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = dir.path().join("prefix");
+    let write = |id: &str, install: &str| {
+        let plugin = dir.path().join("agents").join(id);
+        std::fs::create_dir_all(&plugin).unwrap();
+        let toml = format!(
+            "schema = 1\nid = \"{id}\"\nname = \"{id}\"\ncommand = \"cowsay\"\n\n[install]\ndefault = {install:?}\n"
+        );
+        std::fs::write(plugin.join("agent.toml"), toml).unwrap();
+    };
+    write("toy", "npm install -g cowsay@1.6.0");
+    write("mine", &format!("npm install -g --prefix {} cowsay@1.6.0", prefix.display()));
+    write("strict", &format!("npm install -g --prefix {} @deepseek-ai/dsh", prefix.display()));
+    let (agents, problems) = Registry::load(&duolo_core::Config::default(), &dir.path().join("agents"));
+    assert!(problems.is_empty(), "{problems:?}");
+    let run = |kind: &str, with: &InstallWith| {
+        let printed = Arc::new(Mutex::new(Vec::new()));
+        let sink = {
+            let printed = Arc::clone(&printed);
+            Box::new(move |bytes: &[u8]| printed.lock().unwrap().extend_from_slice(bytes))
+        };
+        let kind = AgentKind(kind.into());
+        let mut session =
+            start_setup(&agents, &kind, SetupStep::Install, None, Size::new(30, 120), sink, with).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        let exit = loop {
+            if let Some(exit) = session.poll_exit() {
+                break exit;
+            }
+            assert!(std::time::Instant::now() < end, "still running");
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        let text = plain_text(&printed.lock().unwrap());
+        (exit.success, text)
+    };
+    // The user's npm, in PowerShell on Windows (whose npm.ps1 the execution policy may refuse).
+    let (ok, text) = run("mine", &InstallWith::default());
+    assert!(ok, "{text}");
+    assert!(prefix.exists());
+    // npm with a given Node (the user's here), into Duolo's folder.
+    let node = process::find("node").unwrap();
+    let managed = Managed::in_runtime(&dir.path().join("runtime"), node);
+    let (ok, text) = run("toy", &InstallWith { managed: Some(managed.clone()), registry: None });
+    assert!(ok, "{text}");
+    assert!(managed.write_commands().unwrap().contains(&"cowsay".to_string()), "{text}");
+    // Too old a Node for the package: npm says ETARGET, and Duolo knows why.
+    let user_node = crate::install::user_node().unwrap();
+    if !duolo_core::text::satisfies(&user_node, "^24.22.3 || >=26.13.1") {
+        let (ok, text) = run("strict", &InstallWith::default());
+        assert!(!ok);
+        assert_eq!(diagnose(&text), Some(Cause::NodeTooOld), "{text}");
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

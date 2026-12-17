@@ -152,11 +152,15 @@ pub struct Install {
 }
 
 impl Install {
-    /// 一键运行的安装命令：Windows 上只用专门写的（默认的一般是 `curl … | sh` 这样的 shell 写法，PowerShell 跑不了），
-    /// 除非默认的本来就不分系统（例如 `npm install -g …`）。没有时为 None，只能复制。
+    /// The install command run with one click: on Windows only one written for it (the default is usually shell,
+    /// `curl … | sh`, which PowerShell can't run, or Homebrew, which Windows doesn't have), unless the default works
+    /// everywhere (`npm install -g …`). None when there is none, and the command can only be copied.
     pub fn runnable(&self) -> Option<&str> {
         let command = self.command();
-        let posix_only = command.contains("| sh") || command.contains("| bash") || command.contains("|sh");
+        let posix_only = command.contains("| sh")
+            || command.contains("| bash")
+            || command.contains("|sh")
+            || command.starts_with("brew ");
         let shell_only_here = cfg!(windows) && self.windows.is_none() && posix_only;
         (!command.is_empty() && !shell_only_here).then_some(command)
     }

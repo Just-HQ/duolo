@@ -1227,6 +1227,7 @@ function chatLoginOption(id: string): AgentOption {
     install: "",
     tooOld: null,
     app: "",
+    appOpens: false,
     signedIn: null,
     canInstall: false,
     canUpdate: false,

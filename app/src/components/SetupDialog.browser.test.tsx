@@ -168,7 +168,7 @@ describe("SetupDialog", () => {
     vi.spyOn(api, "setupResize").mockResolvedValue();
     vi.spyOn(api, "setupAiPrompt").mockResolvedValue("Please help me install Reviewer A");
     const copied = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    const env = [agent("writer-agent", "Writer", true), { ...agent("reviewer-a", "Reviewer A", false), app: "Reviewer Desktop" }];
+    const env = [agent("writer-agent", "Writer", true), { ...agent("reviewer-a", "Reviewer A", false), app: "Reviewer Desktop", appOpens: true }];
     const option = agentOptions(env)[1];
     root = createRoot(document.body.appendChild(document.createElement("div")));
     act(() => root!.render(<SetupDialog agent={option} step="install" checkEnv={async () => env} onClose={() => {}} />));

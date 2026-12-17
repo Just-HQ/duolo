@@ -18,6 +18,8 @@ export interface AgentOption {
   tooOld: { version: string; minimum: string } | null;
   /** 本机装了的、用同一个账号的桌面客户端（例如 ChatGPT），没有时为空。 */
   app: string;
+  /** That desktop app can be opened from Duolo. */
+  appOpens: boolean;
   /** 有没有登录；不知道时为 null。 */
   signedIn: boolean | null;
   /** 能一键安装、太旧时能一键升级、能一键登录。 */
@@ -47,6 +49,7 @@ export function agentOptions(env: Check[] | null): AgentOption[] {
       install: c.install,
       tooOld: c.minimum ? { version: c.version, minimum: c.minimum } : null,
       app: c.app,
+      appOpens: c.appOpens ?? false,
       signedIn: c.signedIn,
       canInstall: c.canInstall,
       canUpdate: c.canUpdate,

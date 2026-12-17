@@ -41,6 +41,8 @@ pub struct Check {
     pub minimum: String,
     /// 本机装了的、用同一个账号的桌面客户端（Agent 才有），没有时为空。
     pub app: String,
+    /// That desktop app can be opened from Duolo (not only seen installed).
+    pub app_opens: bool,
     /// 有没有登录；没装、插件不知道怎么查或者查不出来时为 None。
     pub signed_in: Option<bool>,
     /// 能一键安装（这个系统上有能直接运行的安装命令）。
@@ -77,6 +79,7 @@ pub fn check_environment(config: &Config, agents: &Registry) -> Vec<Check> {
         minimum: String::new(),
         detail: if config.server.is_empty() { t("env.notConfigured") } else { t("env.configured") },
         app: String::new(),
+        app_opens: false,
         signed_in: None,
         can_install: false,
         can_update: false,
@@ -101,6 +104,7 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
                 },
                 minimum: too_old.unwrap_or_default().to_string(),
                 app: plugin.installed_app().unwrap_or_default().to_string(),
+                app_opens: plugin.installed_app_path().is_some(),
                 signed_in: if check.ok && plugin.uses_own_provider(&duolo_agent::Account::default_account()) {
                     Some(true)
                 } else {
@@ -127,6 +131,7 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
             install: String::new(),
             minimum: String::new(),
             app: String::new(),
+            app_opens: false,
             signed_in: None,
             can_install: false,
             can_update: false,
@@ -158,6 +163,7 @@ fn check_within(kind: CheckKind, name: &str, command: OneShot, timeout: Duration
         detail: tf("env.missing", &[("command", &command.program())]),
         minimum: String::new(),
         app: String::new(),
+        app_opens: false,
         signed_in: None,
         can_install: false,
         can_update: false,

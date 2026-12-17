@@ -234,7 +234,8 @@ xterm.js 画面 ◀─ Channel（原始字节）◀─ Session::attach ◀─┤
   自己的文件夹（Duolo Bot 的）里，Duolo 每次启动时把说明写进这个文件，带标记；你自己有同名文件时不覆盖，说明放进文件末尾
   `<!-- duolo:begin … -->` 到 `<!-- duolo:end -->` 之间，只改这一段。换成别的 Agent 时删掉带标记的旧文件，或从你的文件里去掉这一段。
   聊天模式能在 ACP 会话的 `_meta` 里收说明的（Antigravity、Grok、Kiro）写 `[chat].instructions_meta`（只用于 ACP），每个任务都带。
-  这些文件只在启动 bot 写代码的 Agent 时写、清理，bot 任务里开的终端不碰。
+  这些文件只在启动 bot 写代码的 Agent 时写、清理，bot 任务里开的终端不碰；读不了的（不是 UTF-8）不覆盖，
+  链接到文件夹外的（文件或路上的文件夹是链接）不碰。
 
 - **存在 `state.json`**：`State.automations`，每个记最近 20 次执行（时间、手动还是按时、结果：建了哪个任务 / 跳过的原因 / 失败的错误码）。
   时间表是 5 段 cron，按电脑的时区，用 `croner` 计算。任务上的 `automation` 记着是哪个定时任务建的。

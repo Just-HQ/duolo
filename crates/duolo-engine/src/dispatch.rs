@@ -18,6 +18,7 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 use duolo_agent::{InstructionsVia, Plugin};
+use duolo_core::store::save_bytes;
 use duolo_core::text::{now_secs, truncate_chars};
 
 use duolo_core::{
@@ -74,6 +75,21 @@ fn with_bot_block(existing: Option<&str>, whole: &str, text: &str) -> String {
         Some((start, end)) => format!("{}{block}{}", &existing[..start], &existing[end..]),
         None => format!("{}\n\n{block}\n", existing.trim_end()),
     }
+}
+
+/// `path` is a file in `folder` itself, not one a link leads out to (the file, or a folder on the way, being a link
+/// elsewhere): what Duolo writes and removes stays in the bot's folder.
+fn stays_in(folder: &Path, path: &Path) -> bool {
+    let link = path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
+    // The nearest folder on the way that exists, `folder` at worst.
+    let near = path.ancestors().skip(1).find(|dir| dir.exists()).and_then(|dir| dir.canonicalize().ok());
+    let folder = folder.canonicalize().ok();
+    !link && near.zip(folder).is_some_and(|(near, folder)| near.starts_with(folder))
+}
+
+/// The messages but Duolo's asking the bot to read its instructions, which belongs to the session it went to.
+pub(crate) fn without_bot_brief(messages: Vec<duolo_chat::Outgoing>) -> Vec<duolo_chat::Outgoing> {
+    messages.into_iter().filter(|m| !m.text.starts_with(BOT_BRIEF)).collect()
 }
 
 /// A file of the user's without Duolo's block, when it has one.
@@ -188,8 +204,10 @@ impl Engine {
         let bot = self.state().bot.filter(|id| self.state().task(*id).is_some()).ok_or(UserError::TaskNotFound)?;
         let key = self.writer_key(bot)?;
         self.save_previous_conversation(bot)?;
+        let running = self.is_running(key);
+        self.stop_agent(key);
         // What waited for this conversation goes with it (`chat_new_session` keeps it for the new one).
-        let _ = self.stop_bot_agent(key);
+        self.live.pending.remove(&key);
         self.update(|state| {
             if let Some(agent) = state.task_mut(bot).and_then(|t| t.agent_mut(key.agent)) {
                 agent.launched = false;
@@ -199,19 +217,11 @@ impl Engine {
             }
             Ok(())
         })?;
+        if running {
+            self.record(bot, EventKind::Status { agent: key.agent, status: "exited".into() });
+        }
         self.record(bot, EventKind::ConversationStarted);
         Ok(())
-    }
-
-    /// Ends the bot's conversation on `key`'s agent, saved before ([`Engine::save_previous_conversation`]): the agent
-    /// stops. Returns whether it was running, and the messages that waited for it.
-    fn stop_bot_agent(&mut self, key: AgentKey) -> (bool, Option<Vec<duolo_chat::Outgoing>>) {
-        let running = self.is_running(key);
-        self.stop_agent(key);
-        if running {
-            self.record(key.task, EventKind::Status { agent: key.agent, status: "exited".into() });
-        }
-        (running, self.live.pending.remove(&key))
     }
 
     fn save_previous_conversation(&self, bot: TaskId) -> Result<()> {
@@ -230,7 +240,7 @@ impl Engine {
         }
         let writer = self.default_writer();
         let sure = |p: &Plugin| p.bot_surface().1 != InstructionsVia::Message;
-        if self.available_agent(&writer).is_ok_and(sure) {
+        if self.available_agent(&writer).is_ok_and(|p| sure(p) && p.is_installed()) {
             return writer;
         }
         let available = self.available_agents();
@@ -258,31 +268,36 @@ impl Engine {
         let old = bot.map(|bot| self.writer_key(bot)).transpose()?;
         let current = |old: &AgentKey| self.state().task(old.task).and_then(|t| t.agent(old.agent)).map(|a| &a.kind);
         let moving = old.filter(|old| current(old) != Some(&kind));
-        // What can fail goes first, so the setting changes only along with the bot.
-        if let Some(old) = moving {
-            self.check_open(old.task)?;
-            self.save_previous_conversation(old.task)?;
-        }
-        Settings::update(&self.paths().settings_file(), |s| s.bot_agent = Some(kind.clone()))?;
-        let Some(old) = moving else { return Ok(()) };
+        let save =
+            |engine: &Self| Settings::update(&engine.paths().settings_file(), |s| s.bot_agent = Some(kind.clone()));
+        let Some(old) = moving else { return save(self) };
         let bot = old.task;
-        // Sent while it started or picked its session up: they go to the new agent.
-        let (running, waiting) = self.stop_bot_agent(old);
+        self.check_open(bot)?;
+        self.save_previous_conversation(bot)?;
+        let running = self.is_running(old);
         let departure = Departure { at: now_secs(), seq: self.live.log.last_seq(bot), commit: None };
+        // Taking its place stops the old agent and hands what it had not sent yet to the new one (`Engine::adopt`).
         let next = self.replace_writer(bot, old.agent, departure, |t| {
             Ok(AgentSpec { surface, ..AgentSpec::new(t.next_agent_id(), kind.clone(), AgentRole::Writer) })
         })?;
         let key = AgentKey { task: bot, agent: next };
-        if let Some(waiting) = waiting {
-            self.live.pending.insert(key, waiting);
+        save(self)?;
+        if running {
+            self.record(bot, EventKind::Status { agent: old.agent, status: "exited".into() });
         }
-        self.record(bot, EventKind::WriterChanged { from: old.agent, to: next, kind: kind.0 });
+        self.record(bot, EventKind::WriterChanged { from: old.agent, to: next, kind: kind.0.clone() });
         self.record(bot, EventKind::ConversationStarted);
+        // The user's, after what its start sends first (a new session's request to read its instructions).
+        let waiting: Vec<_> =
+            [key, old].iter().filter_map(|k| self.live.pending.remove(k)).flat_map(without_bot_brief).collect();
         // It is on the new agent now: one that cannot start shows that in the task, as a fresh session does.
         if running {
             if let Err(err) = self.start_agent(key) {
                 eprintln!("cannot start Duolo Bot's new agent: {err:#}");
             }
+        }
+        if !waiting.is_empty() {
+            self.live.pending.entry(key).or_default().extend(waiting);
         }
         Ok(())
     }
@@ -312,21 +327,29 @@ impl Engine {
             let marked = format!("{BOT_FILE_MARK}\n\n{text}");
             let whole = if name == BOT_BRIEF_FILE { marked } else { plugin.instructions_file_text(&marked) };
             let path = folder.join(name);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
+            // A file that can't be read (not UTF-8) is not taken for none and written over.
+            let existing = match std::fs::read_to_string(&path) {
+                Ok(existing) => Some(existing),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(err) => return Err(err.into()),
+            };
+            let body = with_bot_block(existing.as_deref(), &format!("{}\n", whole.trim_end()), text);
+            if stays_in(&folder, &path) {
+                save_bytes(&path, body.as_bytes())?;
             }
-            let existing = std::fs::read_to_string(&path).ok();
-            std::fs::write(&path, with_bot_block(existing.as_deref(), &format!("{}\n", whole.trim_end()), text))?;
         }
         let mut names: BTreeSet<&str> = self.agents.iter().filter_map(Plugin::instructions_file).collect();
         names.insert(BOT_BRIEF_FILE);
         for name in names.into_iter().filter(|name| via != Some(*name)) {
             let path = folder.join(name);
             let Ok(existing) = std::fs::read_to_string(&path) else { continue };
+            if !stays_in(&folder, &path) {
+                continue;
+            }
             let _ = if existing.contains(BOT_FILE_MARK) {
-                std::fs::remove_file(&path)
+                std::fs::remove_file(&path).map_err(anyhow::Error::from)
             } else {
-                without_bot_block(&existing).map_or(Ok(()), |rest| std::fs::write(&path, rest))
+                without_bot_block(&existing).map_or(Ok(()), |rest| save_bytes(&path, rest.as_bytes()))
             };
         }
         Ok(via == Some(BOT_BRIEF_FILE))
@@ -1254,11 +1277,16 @@ mod tests {
         assert_eq!(chosen(), None);
         engine.closing.remove(&bot);
 
-        engine.live.pending.insert(old, vec!["And the import".into()]);
+        // The old session's request to read its instructions doesn't go along.
+        engine
+            .live
+            .pending
+            .insert(old, vec![format!("{BOT_BRIEF}{BOT_READY}").as_str().into(), "And the import".into()]);
         engine.set_bot_agent(AgentKind("codex".into())).unwrap();
         let key = engine.writer_key(bot).unwrap();
         assert_eq!(chosen(), Some(AgentKind("codex".into())));
-        assert_eq!(engine.live.pending[&key][0].text, "And the import", "what waited goes to the new agent");
+        let waiting: Vec<_> = engine.live.pending[&key].iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(waiting, ["And the import"], "what waited goes to the new agent");
         let task = engine.state().task(bot).unwrap();
         let agent = task.agent(key.agent).unwrap();
         assert_eq!((agent.kind.0.as_str(), agent.surface), ("codex", Surface::Chat));
@@ -1330,6 +1358,27 @@ mod tests {
         assert!(theirs.starts_with("My notes\n\n") && theirs.ends_with("More notes\n"), "{theirs}");
         engine.prepare_bot_instructions(key, &claude, true, text, true).unwrap();
         assert_eq!(read("AGENTS.md").as_deref(), Some("My notes\nMore notes\n"));
+        // One it can't read (UTF-16) is left as it is.
+        let utf16 = [0xff, 0xfe, b'h', 0, b'i', 0];
+        std::fs::write(folder.join("AGENTS.md"), utf16).unwrap();
+        assert!(engine.prepare_bot_instructions(key, &dsh, true, text, false).is_err());
+        assert_eq!(std::fs::read(folder.join("AGENTS.md")).unwrap(), utf16);
+        // Nor does a link lead it out of the folder, the file's or a folder's on the way.
+        #[cfg(unix)]
+        {
+            let elsewhere = tempfile::tempdir().unwrap();
+            let theirs = elsewhere.path().join("AGENTS.md");
+            std::fs::write(&theirs, "Another project's").unwrap();
+            std::fs::remove_file(folder.join("AGENTS.md")).unwrap();
+            std::os::unix::fs::symlink(&theirs, folder.join("AGENTS.md")).unwrap();
+            engine.prepare_bot_instructions(key, &dsh, true, text, false).unwrap();
+            assert!(folder.join("AGENTS.md").symlink_metadata().unwrap().file_type().is_symlink());
+            std::fs::remove_dir_all(folder.join(".cursor")).unwrap();
+            std::os::unix::fs::symlink(elsewhere.path(), folder.join(".cursor")).unwrap();
+            engine.prepare_bot_instructions(key, &cursor, false, text, false).unwrap();
+            assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "Another project's");
+            assert!(!elsewhere.path().join("rules").exists());
+        }
 
         let task = engine.create_task(&project, "Fix it").unwrap();
         let worktree = engine.state().task(task).unwrap().worktree.clone();

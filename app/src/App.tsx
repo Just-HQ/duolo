@@ -46,7 +46,7 @@ import { SetupDialog } from "./components/SetupDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Dock } from "./components/Dock";
 import { onSetupRequest, type SetupRequest } from "./lib/setup";
-import { onAskBot, requestBotHome } from "./lib/botHome";
+import { onAskBot, requestBotHome, takeBotDraft } from "./lib/botHome";
 import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
 import { setDropHandler, type DropZone } from "./lib/paneDrag";
@@ -654,14 +654,21 @@ export function App() {
       fail(err);
     }
   }, [refresh, openTask, fail]);
-  // Another page asked for the bot (`askBot`): close settings and open it; its chat takes the text.
+  // Another page asked for the bot (`askBot`): close settings and open it; its chat takes the text. A bot in its
+  // terminal has no input to fill: the text is sent, as its side panel does.
   useEffect(
     () =>
       onAskBot(() => {
         setSettingsOpen(false);
-        void openBot();
+        void openBot().then(() => {
+          const s = snapRef.current;
+          const bot = findTask(s, s?.bot ?? null)?.task;
+          if (!bot || writerOf(bot)?.surface === "chat") return;
+          const text = takeBotDraft();
+          if (text) api.execute({ type: "send_message", task: bot.id, text }).catch(fail);
+        });
       }),
-    [openBot],
+    [openBot, fail],
   );
 
   const runHandoff = useCallback(

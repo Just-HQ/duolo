@@ -464,9 +464,10 @@ impl Engine {
         // Duolo Bot starts a new conversation its own way, from its notes rather than a handoff of this one.
         if self.state.bot == Some(task) {
             // Sent while it tried to pick the session up: they go to the new conversation.
-            let waiting = self.live.pending.remove(&key);
+            // Not the old session's request to read its instructions: the new one starts with its own.
+            let waiting = self.live.pending.remove(&key).map(crate::dispatch::without_bot_brief);
             self.new_bot_conversation()?;
-            if let Some(waiting) = waiting {
+            if let Some(waiting) = waiting.filter(|w| !w.is_empty()) {
                 self.live.pending.insert(key, waiting);
             }
             return self.start_agent(key);

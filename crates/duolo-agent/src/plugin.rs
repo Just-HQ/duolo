@@ -838,10 +838,25 @@ pub enum InstructionsVia {
 }
 
 /// `args` with the instructions in place of `{instructions}`, and quoted as a JSON string in place of
-/// `{instructions_json}`.
+/// `{instructions_json}`. Each arg is read once, so a placeholder in the text itself stays as it is.
 fn fill_instructions(args: &[String], text: &str) -> Vec<String> {
     let json = serde_json::Value::from(text).to_string();
-    args.iter().map(|a| a.replace(INSTRUCTIONS_JSON, &json).replace(INSTRUCTIONS, text)).collect()
+    args.iter()
+        .map(|arg| {
+            let mut filled = String::new();
+            let mut rest = arg.as_str();
+            while let Some(at) = rest.find(INSTRUCTIONS_JSON).into_iter().chain(rest.find(INSTRUCTIONS)).min() {
+                let (placeholder, value) = match rest[at..].starts_with(INSTRUCTIONS_JSON) {
+                    true => (INSTRUCTIONS_JSON, json.as_str()),
+                    false => (INSTRUCTIONS, text),
+                };
+                filled.push_str(&rest[..at]);
+                filled.push_str(value);
+                rest = &rest[at + placeholder.len()..];
+            }
+            filled + rest
+        })
+        .collect()
 }
 
 /// The window of a context `found` answered by `model` (see [`Plugin::context`]): the record's own, else the declared
@@ -1141,6 +1156,11 @@ mod tests {
         assert_eq!(
             plugin.instructions_args("say \"hi\"\nthen go"),
             ["-c", r#"developer_instructions="say \"hi\"\nthen go""#]
+        );
+        // A placeholder in the text is text: the quoted value stays whole.
+        assert_eq!(
+            plugin.instructions_args("run \"{instructions}\""),
+            ["-c", r#"developer_instructions="run \"{instructions}\"""#]
         );
         // Its other settings go through `-c` too: a refused one is not the instructions'.
         assert_eq!(plugin.instructions_option(), Some("developer_instructions"));

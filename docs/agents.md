@@ -31,8 +31,8 @@ Duolo 里的每一种编程 Agent 都是一个插件：一份声明 `agent.toml`
 `npm install -g <packages>`, Duolo asks npm for the packages' `engines.node` before running it, and when the user's Node
 is missing or too old, says which Node it needs instead of running npm. Duolo installs no Node of its own (neither do
 Orca and T3 Code), so prefer the vendor's native installer where there is one: it needs no Node. A plugin never writes
-the Node it needs: npm says. A plugin that has a PowerShell installer writes `windows = …`; one with only `| bash` can
-only be copied on Windows.
+the Node it needs: npm says. A plugin that has a PowerShell installer writes `windows = …`; a default using Homebrew or piping to `sh` or
+`bash` is unavailable on Windows for both copy and one-click install.
 还可以填一条 **ACP 命令**（`[chat]`，聊天模式用）；只填 ACP 命令、不填终端命令的是"只有聊天模式"的 Agent（`[chat].only`）。
 两种都填的，Duolo 不知道它两边的会话：聊天模式里开始过的对话不切回终端（`UserError::TerminalCannotContinue`，终端会从头开始、重发需求），
 终端里开始过的也不切到聊天模式（写上 `[chat].continues_terminal = false`，在关掉终端之前就说明原因）。

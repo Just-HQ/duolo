@@ -52,7 +52,7 @@ fn every_folder_is_a_builtin_plugin() {
 #[test]
 fn has_what_the_interface_shows() {
     for p in builtin().iter() {
-        assert!(!p.install().is_empty(), "{} 没有安装命令", p.id());
+        assert_eq!(p.install(), p.install_runnable().unwrap_or_default(), "{}", p.id());
         let icon = p.icon().unwrap();
         assert!(icon.starts_with("<svg") && icon.contains("viewBox") && icon.contains("xmlns"), "{} 的图标", p.id());
         assert!(!icon.contains("<script"), "{} 的图标", p.id());

@@ -2,7 +2,7 @@
 
 状态（2026-12-17）：已实现（P0、P1、P2），基于 origin/main `3da3e7b8`。和讨论稿不同的地方：
 - 用户定了：Duolo 自己装的 Agent 要在用户自己的终端里也能用。所以 `~/.duolo/runtime/bin` 会加进用户的 PATH：
-  macOS、Linux 上写进 shell 的配置文件（zsh 的 `.zshrc`，bash 的 `.bashrc` 和 `.bash_profile`/`.profile`，fish 的
+  macOS、Linux 上写进 shell 的配置文件（zsh 的 `.zshrc`，bash 的 `.bashrc`，和 `.bash_profile`、`.bash_login`、`.profile` 里已有的第一个，fish 的
   `conf.d/duolo.fish`，其他 shell 写 `.profile`；带一行说明，已经有了就不再写），Windows 上写进用户的 `Path`（注册表，
   并通知正在运行的程序）。不再是"不写用户的 shell 配置"。
 - 第二级没有新建任务：任务要放在项目里，装 Agent 不属于任何项目。改为在同一个安装窗口的终端里启动帮忙的 Agent，
@@ -11,6 +11,14 @@
   `[trust]`）；在家目录里启动的话，它会先问用户信不信任整个家目录。
 - Windows 的终端（ConPTY）按"屏幕是空的"从左上角开始画：安装命令启动前，Duolo 先把自己说过的几行推进回滚区，
   免得被安装命令的输出盖掉。
+- 自己装的 Agent 都放在一个 `~/.duolo/runtime/npm`（命令在 `runtime/bin`），不按 Agent 分文件夹。Duolo 找命令时
+  `runtime/bin` 排在 PATH **前面**（`process::add_first_search_dirs`），和写进用户 PATH 的位置一致：用户自己那份太旧、
+  升级不了时，Duolo 另装的新版才用得上。`runtime/bin` 里只有用户让 Duolo 装的命令。
+- Duolo 写的启动命令（`runtime/bin` 下的 sh 脚本和 `.cmd`）、以及 Duolo 直接启动 npm 的 `.cmd` 时，都把对应的 Node
+  放在 PATH 最前面：Agent 自己再用 `node` 启动别的程序时，用的是同一个 Node。
+- 插件安装命令里自己写的 `--prefix`、`--registry`，用 Duolo 的 Node 装时去掉（npm 以最后一个为准，会盖掉 Duolo 的）。
+- 镜像只用在 Duolo 自己运行的 npm 上；升级时运行的是 Agent 自己的升级命令，不换镜像。没能尝试修复的原因（不是 npm 的
+  安装命令，或者这条命令换不了镜像），界面上只说原因，不说"也试过了"。
 - 安装命令本来就用 `-ExecutionPolicy Bypass` 运行，PowerShell 执行策略那条规则不需要。
 - 客户端里自带的 CLI（1.1 的最后一条）没有做：按讨论稿，默认不做。
 - Windows 上的 ChatGPT 和 Codex 客户端是微软商店版：用 `Packages` 下的文件夹认出装了，用 App 执行别名

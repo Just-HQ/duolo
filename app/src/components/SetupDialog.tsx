@@ -36,9 +36,10 @@ const CAUSE = {
 } as const satisfies Record<NonNullable<SetupExit["cause"]>, string>;
 
 /**
- * 一键安装、升级 Agent，登录账号：在窗口里的终端运行插件声明的命令（参考 T3 Code、Orca）。
- * 没装的先装（太旧的用它自己的升级命令），装好后查一遍，没登录的接着登录；登录会打开浏览器，
- * 要粘贴授权码时直接在终端里粘贴。失败时终端里的输出留着，看得到原因。
+ * One-click install, update and sign-in: runs the commands the plugin declares in a terminal in the window (as T3
+ * Code and Orca do). One not installed is installed first (one too old updated with its own command), then checked;
+ * one not signed in is signed in next, which opens the browser, and an authorization code is pasted into the terminal.
+ * When it fails, the terminal's output stays, showing why.
  * An install Duolo could not fix itself (docs/design/agent-auto-setup.md) can be handed to another agent on this
  * computer, in this same terminal, or copied for the user's own AI.
  */
@@ -158,7 +159,7 @@ export function SetupDialog({
     };
   }, [run]);
 
-  /** 一步结束：重新检查环境，决定下一步。 */
+  /** A step ended: checks the environment again and picks the next step. */
   const next = async (finished: SetupStep, exit: Omit<SetupExit, "run">) => {
     const { success } = exit;
     // Signed in the way the chat offered: that task's chat starts again (also when it sits idle, refused a turn),

@@ -1,5 +1,6 @@
-//! 一键安装、升级 Agent，登录账号（见 `duolo_engine::start_setup`）：画面推给界面显示，用户可以在里面输入（粘贴授权码）。
-//! 同一时间只运行一个，结束时发 `setup-exit` 事件（带着是第几次，界面只认自己开始的那次），界面重新检查环境。
+//! One-click install, update and sign-in of agents (see `duolo_engine::start_setup`): the screen goes to the UI, and
+//! the user can type in it (paste an authorization code). One runs at a time; when it ends a `setup-exit` event says
+//! which run it was (the UI only takes the one it started), and the UI checks the environment again.
 //!
 //! Installing goes in this order (docs/design/agent-auto-setup.md): Duolo fixes what it can itself (the Node an npm
 //! package needs, with its own Node when the user's can't; a mirror when npm's registry can't be reached), then
@@ -23,7 +24,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{AppState, OrInternal, Res};
 
-/// 结束时通知界面的事件：`{ "run": 第几次, "success": bool, "cause"?, "need"?, "helpers": [...] }`。
+/// The event a run ends with: `{ "run", "success", "cause"?, "detail"?, "helpers" }` (see [`Outcome`]).
 const EXIT_EVENT: &str = "setup-exit";
 /// The most of a run's output kept, to recognize why it failed and to tell an AI.
 const KEEP_OUTPUT: usize = 64 * 1024;
@@ -35,7 +36,7 @@ const NODE_MIRROR: &str = "https://npmmirror.com/mirrors/node";
 /// The run going on, and its terminal once it has one (not while Node is checked or downloaded).
 type Running = Arc<Mutex<Option<(u64, Option<Session>)>>>;
 
-/// 正在运行的安装或登录，和它是第几次（换成新的一次后，旧的那次的等待线程就不管了）。
+/// The install or sign-in running, and which run it is (a newer run takes over; the older one's thread then gives up).
 #[derive(Debug, Default)]
 pub struct Setup {
     running: Running,
@@ -528,7 +529,8 @@ pub fn setup_resize(state: State<'_, AppState>, rows: u16, cols: u16) -> Res<()>
     Ok(())
 }
 
-/// 取消：结束整棵进程树。还在查 Node、下载 Node 时，下载做完就停（下好的留着下次用）。
+/// Cancels: ends the whole process tree. While Node is checked or downloaded, the run stops once that is done (a
+/// finished download is kept for next time).
 #[tauri::command]
 pub fn setup_stop(state: State<'_, AppState>) {
     if let Some((_, Some(mut session))) = lock(&state.setup.running).take() {

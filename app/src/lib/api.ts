@@ -610,7 +610,7 @@ export interface AppUpdate {
   ready: boolean;
 }
 
-/** 一键安装、升级 Agent，或者登录它的账号；`fix` is another agent on this computer installing it. */
+/** Installing or updating an agent, or signing in to its account; `fix` is another agent on this computer installing it. */
 export type SetupStep = "install" | "update" | "login" | "chatLogin" | "fix";
 
 /** How a setup run ended (the `setup-exit` event). */

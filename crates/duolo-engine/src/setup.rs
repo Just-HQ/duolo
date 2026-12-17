@@ -42,6 +42,8 @@ pub fn start_setup(
 ) -> Result<Session> {
     let plugin = agents.get(kind)?;
     let missing = || UserError::CommandNotFound { program: plugin.command().into() };
+    // The one a desktop app carries is updated by installing the CLI of the user's own, which goes ahead of it.
+    let step = if step == SetupStep::Update && plugin.runs_from_app() { SetupStep::Install } else { step };
     let (program, args, env) = match step {
         SetupStep::Install => {
             let (program, args) = shell(plugin.install_runnable().ok_or_else(missing)?);

@@ -21,10 +21,38 @@ const KILL_WAIT: Duration = Duration::from_secs(2);
 /// may be reading it, and changing it then isn't safe.
 static EXTRA_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
-/// Programs found at a given path when nowhere else: the command-line tool a desktop app carries inside it (the
-/// Codex CLI in ChatGPT's app), used only when the user installed none of their own. Only to find that program: the
-/// app's folder isn't put on any PATH, as it holds other programs too.
-static FALLBACKS: RwLock<Vec<(OsString, PathBuf)>> = RwLock::new(Vec::new());
+/// Programs found where a desktop app carries them when nowhere else (the Codex CLI in Codex's app), used only when
+/// the user installed none of their own. Only to find that program: the app's folder isn't put on any PATH, as it
+/// holds other programs too. Looked up when asked, as Orca does: the app may be installed or updated (a Store app's
+/// folder is named by its version) while Duolo runs.
+static FALLBACKS: RwLock<Vec<Fallback>> = RwLock::new(Vec::new());
+
+/// How long where a fallback was found (or not) is trusted before looking again (Orca's figure).
+const FALLBACK_TTL: Duration = Duration::from_secs(30);
+
+type Locate = Box<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
+struct Fallback {
+    program: OsString,
+    /// Where the program may be, in order.
+    locate: Locate,
+    /// The last answer, and when.
+    found: Mutex<Option<(Instant, Option<PathBuf>)>>,
+}
+
+impl Fallback {
+    fn find(&self) -> Option<PathBuf> {
+        let mut found = self.found.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((at, path)) = found.as_ref() {
+            if at.elapsed() < FALLBACK_TTL && path.as_ref().is_none_or(|p| p.is_file()) {
+                return path.clone();
+            }
+        }
+        let path = (self.locate)().into_iter().find(|p| p.is_file());
+        *found = Some((Instant::now(), path.clone()));
+        path
+    }
+}
 
 /// What the user's login shell sets, when it was read after other threads started (`duolo_host::shell_env::start`):
 /// given to the processes started from then on, not set in this process (changing its environment then isn't safe).
@@ -125,13 +153,26 @@ pub fn add_search_dirs(dirs: impl IntoIterator<Item = PathBuf>) {
     }
 }
 
-/// Finds `program` at `path` when it is found nowhere else, see [`FALLBACKS`].
-pub fn add_fallback(program: impl Into<OsString>, path: PathBuf) {
-    let entry = (program.into(), path);
+/// Finds `program` at the first of the paths `locate` gives that exists, when it is found nowhere else; replaces
+/// what was given for it before. See [`FALLBACKS`].
+pub fn set_fallback(program: impl Into<OsString>, locate: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static) {
+    let fallback = Fallback { program: program.into(), locate: Box::new(locate), found: Mutex::new(None) };
     let mut fallbacks = FALLBACKS.write().unwrap_or_else(|p| p.into_inner());
-    if !entry.1.as_os_str().is_empty() && !fallbacks.contains(&entry) {
-        fallbacks.push(entry);
-    }
+    fallbacks.retain(|f| f.program != fallback.program);
+    fallbacks.push(fallback);
+}
+
+/// Whether `program` is found only where a desktop app carries it ([`set_fallback`]): it isn't the user's own to
+/// update there.
+pub fn found_in_app(program: impl AsRef<OsStr>) -> bool {
+    let program = program.as_ref();
+    find(program).is_some_and(|path| fallback(program).as_ref() == Some(&path))
+}
+
+fn fallback(program: &OsStr) -> Option<PathBuf> {
+    let same = |name: &OsStr| if cfg!(windows) { name.eq_ignore_ascii_case(program) } else { name == program };
+    let fallbacks = FALLBACKS.read().unwrap_or_else(|p| p.into_inner());
+    fallbacks.iter().find(|f| same(&f.program)).and_then(Fallback::find)
 }
 
 /// A child's PATH: the login shell's PATH (see [`ShellEnv`]) or this process's, then [`EXTRA_DIRS`]. Otherwise a command
@@ -159,11 +200,7 @@ pub fn find(program: impl AsRef<OsStr>) -> Option<PathBuf> {
             let paths = (!extra.is_empty()).then(|| std::env::join_paths(extra.iter()).ok()).flatten()?;
             which::which_in(program, Some(paths), std::env::current_dir().ok()?).ok()
         })
-        .or_else(|| {
-            let same = |name: &OsStr| if cfg!(windows) { name.eq_ignore_ascii_case(program) } else { name == program };
-            let fallbacks = FALLBACKS.read().unwrap_or_else(|p| p.into_inner());
-            fallbacks.iter().find(|(name, path)| same(name) && path.is_file()).map(|(_, path)| path.clone())
-        })
+        .or_else(|| fallback(program))
 }
 
 /// Where a Microsoft Store app is installed, by its package family (`OpenAI.Codex_2p2nqsd0c76g0`): the newest
@@ -927,12 +964,29 @@ mod tests {
     #[test]
     fn falls_back_to_a_program_inside_an_app() {
         let dir = tempfile::tempdir().unwrap();
-        let tool = dir.path().join(if cfg!(windows) { "inside.exe" } else { "inside" });
-        add_fallback("duolo-test-fallback", tool.clone());
+        let name = |n: &str| if cfg!(windows) { format!("{n}.exe") } else { n.to_string() };
+        let (old, new) = (dir.path().join("1.0").join(name("inside")), dir.path().join("2.0").join(name("inside")));
+        let versions = std::sync::Arc::new(Mutex::new(vec![old.clone()]));
+        let locate = std::sync::Arc::clone(&versions);
+        set_fallback("duolo-test-fallback", move || locate.lock().unwrap().clone());
         assert_eq!(find("duolo-test-fallback"), None, "the app isn't installed");
-        std::fs::write(&tool, "").unwrap();
-        assert_eq!(find("duolo-test-fallback"), Some(tool));
+        assert!(!found_in_app("duolo-test-fallback"));
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "").unwrap();
+        // Not found is trusted a while; found again once looked for again (here: given anew).
+        set_fallback("duolo-test-fallback", {
+            let versions = std::sync::Arc::clone(&versions);
+            move || versions.lock().unwrap().clone()
+        });
+        assert_eq!(find("duolo-test-fallback"), Some(old.clone()));
+        assert!(found_in_app("duolo-test-fallback"));
         assert_eq!(find("inside"), None, "only by the name it was given for");
+        // The app updated: its old folder is gone, the new one is found at once.
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "").unwrap();
+        std::fs::remove_file(&old).unwrap();
+        *versions.lock().unwrap() = vec![new.clone()];
+        assert_eq!(find("duolo-test-fallback"), Some(new));
         let path = search_path().unwrap_or_default();
         assert!(!std::env::split_paths(&path).any(|d| d == dir.path()));
         assert_eq!(store_package_root("Duolo.NoSuchApp_0000000000000"), None);

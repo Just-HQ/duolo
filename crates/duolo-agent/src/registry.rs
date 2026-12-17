@@ -104,11 +104,10 @@ impl Registry {
         }
         // 官方安装脚本放命令的目录不一定在 PATH 里（脚本不一定改 shell 配置），也去那里找。
         duolo_core::process::add_search_dirs(found.iter().flat_map(|p| p.bin_dirs()));
-        // What a desktop app carries, only when found nowhere else.
-        for plugin in found.iter() {
-            for path in plugin.app_commands() {
-                duolo_core::process::add_fallback(plugin.command(), path);
-            }
+        // What a desktop app carries, only when found nowhere else; looked for when asked (the app may come later).
+        for plugin in found.iter().filter(|p| p.has_app_commands()) {
+            let owned = plugin.clone();
+            duolo_core::process::set_fallback(plugin.command(), move || owned.app_commands());
         }
         (found, problems)
     }

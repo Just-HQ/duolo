@@ -29,6 +29,9 @@ const EXIT_EVENT: &str = "setup-exit";
 const KEEP_OUTPUT: usize = 64 * 1024;
 /// Lines of output given to an AI.
 const PROMPT_LINES: usize = 60;
+/// And at most this many characters: an agent on this computer gets it on its command line, which Windows limits
+/// (8191 characters through `cmd.exe`, which runs npm's `.cmd` shims).
+const PROMPT_CHARS: usize = 4000;
 
 /// The run going on, and its terminal once it has one (not while Node is checked).
 type Running = Arc<Mutex<Option<(u64, Option<Session>)>>>;
@@ -313,13 +316,18 @@ impl Run {
             let ranges = install::node_ranges(&npm.packages);
             let need = match install::node_need(install::user_node().as_deref(), &ranges) {
                 NodeNeed::Met => None,
-                NodeNeed::Missing { need } if need.is_empty() => Some(Outcome::failed("nodeMissing", None)),
+                NodeNeed::Missing { need } if need.is_empty() => {
+                    Some((Outcome::failed("nodeMissing", None), t("setup.cause.nodeMissing")))
+                }
                 NodeNeed::Missing { need } | NodeNeed::TooOld { need, .. } => {
-                    Some(Outcome::failed("nodeNeeded", Some(need)))
+                    let name = agents.get(kind).map(|p| p.name().to_string()).unwrap_or_else(|_| kind.0.clone());
+                    let why = tf("setup.cause.nodeNeeded", &[("agent", &name), ("need", &need)]);
+                    Some((Outcome::failed("nodeNeeded", Some(need)), why))
                 }
             };
-            if let Some(outcome) = need {
-                *lock(failed) = Some((kind.0.clone(), self.output.text()));
+            // What an AI is told is what the user sees: which Node it needs, not only that it was checked.
+            if let Some((outcome, why)) = need {
+                *lock(failed) = Some((kind.0.clone(), format!("{}\n{why}", self.output.text().trim_end())));
                 return Ok(outcome);
             }
             if !self.current() {
@@ -332,7 +340,7 @@ impl Run {
         let outcome = self.wait(session).ok_or_default()?;
         let printed = self.output.text();
         // Kept when it succeeds too: the command may still not be found, and what it printed says where it went.
-        *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES)));
+        *lock(failed) = Some((kind.0.clone(), install::last_lines(&printed, PROMPT_LINES, PROMPT_CHARS)));
         if outcome.success {
             agent_path::refresh_path();
             return Ok(outcome);

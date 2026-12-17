@@ -20,8 +20,6 @@ const TIMEOUT: Duration = Duration::from_secs(8);
 pub struct NpmInstall {
     /// As written, `@scope/name@tag` included.
     pub packages: Vec<String>,
-    /// Its other options (`--allow-scripts=…`), without `-g`.
-    pub options: Vec<String>,
 }
 
 /// Reads `npm install -g …` (or `npm i -g`); None for anything else, or a line that runs more than npm.
@@ -33,19 +31,19 @@ pub fn npm_install(command: &str) -> Option<NpmInstall> {
     if words.next()? != "npm" || !matches!(words.next()?, "install" | "i" | "add") {
         return None;
     }
-    let (mut packages, mut options, mut global) = (Vec::new(), Vec::new(), false);
+    let (mut packages, mut global) = (Vec::new(), false);
     while let Some(word) = words.next() {
         match word {
             "-g" | "--global" => global = true,
             // npm's options that take the next word as their value.
             "--prefix" | "--registry" | "--tag" | "--cache" | "--userconfig" | "--allow-scripts" | "-C" => {
-                options.push(format!("{word}={}", words.next()?));
+                words.next()?;
             }
-            _ if word.starts_with('-') => options.push(word.to_string()),
+            _ if word.starts_with('-') => {}
             _ => packages.push(word.to_string()),
         }
     }
-    (global && !packages.is_empty()).then_some(NpmInstall { packages, options })
+    (global && !packages.is_empty()).then_some(NpmInstall { packages })
 }
 
 /// `@scope/name@tag` → (`@scope/name`, `tag`); the tag is `latest` when none is given.
@@ -91,10 +89,14 @@ pub enum NodeNeed {
     },
 }
 
-/// The ranges joined as one, to show the user (`^24.22.3 || >=26.13.1`); the strictest first.
+/// The ranges, each once, to show the user (`^24.22.3 || >=26.13.1, >=20`).
 fn joined(ranges: &[(String, String)]) -> String {
-    let mut needs: Vec<&str> = ranges.iter().map(|(_, r)| r.as_str()).filter(|r| *r != "*" && !r.is_empty()).collect();
-    needs.dedup();
+    let mut needs: Vec<&str> = Vec::new();
+    for (_, range) in ranges {
+        if range != "*" && !range.is_empty() && !needs.contains(&range.as_str()) {
+            needs.push(range);
+        }
+    }
     needs.join(", ")
 }
 
@@ -134,7 +136,13 @@ pub enum Cause {
 
 /// Recognizes the failures of common tools (npm, node, curl, PowerShell), never of a particular agent.
 pub fn diagnose(output: &str) -> Option<Cause> {
-    let text = output.to_ascii_lowercase();
+    // npm's warnings (`npm warn EBADENGINE` about a dependency) don't make an install fail: only its errors tell why.
+    let text: String = output
+        .to_ascii_lowercase()
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("npm warn"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let any = |needles: &[&str]| needles.iter().any(|n| text.contains(n));
     if any(&[
         "npm: command not found",
@@ -213,10 +221,25 @@ pub fn plain_text(bytes: &[u8]) -> String {
     out
 }
 
-/// The last `lines` lines of `text`.
-pub fn last_lines(text: &str, lines: usize) -> String {
+/// The last `lines` lines of `text` that aren't blank, at most `chars` characters in all.
+pub fn last_lines(text: &str, lines: usize, chars: usize) -> String {
     let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    all[all.len().saturating_sub(lines)..].join("\n")
+    let mut kept: Vec<&str> = Vec::new();
+    let mut count = 0;
+    for line in all.iter().rev().take(lines) {
+        count += line.chars().count() + 1;
+        if count > chars {
+            // A line longer than all of it: its end.
+            if kept.is_empty() {
+                let skip = line.chars().count().saturating_sub(chars);
+                return line.chars().skip(skip).collect();
+            }
+            break;
+        }
+        kept.push(line);
+    }
+    kept.reverse();
+    kept.join("\n")
 }
 
 #[cfg(test)]
@@ -230,13 +253,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dsh.packages, ["@deepseek-ai/dsh", "@deepseek-harness-tui/dsh-tui"]);
-        assert_eq!(dsh.options, ["--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi"]);
         assert_eq!(npm_install("npm i -g openclaw@latest").unwrap().packages, ["openclaw@latest"]);
         let spaced = npm_install("npm install -g --registry https://r.test x").unwrap();
-        assert_eq!(
-            (spaced.packages, spaced.options),
-            (vec!["x".to_string()], vec!["--registry=https://r.test".to_string()])
-        );
+        assert_eq!(spaced.packages, ["x"], "an option's value isn't a package");
         assert_eq!(npm_install("npm install cline"), None, "not global");
         assert_eq!(npm_install("curl -fsSL https://x.dev/install.sh | bash"), None);
         assert_eq!(npm_install("npm install -g a && rm -rf b"), None);
@@ -249,7 +268,9 @@ mod tests {
     fn terminal_output_as_text() {
         let raw = b"\x1b]0;title\x07\x1b[31mnpm error\x1b[0m code ETARGET\r\n\x1b[2Knext\rover\r\n";
         assert_eq!(plain_text(raw), "npm error code ETARGET\nnext\nover\n");
-        assert_eq!(last_lines("a\n\nb\nc\n", 2), "b\nc");
+        assert_eq!(last_lines("a\n\nb\nc\n", 2, 100), "b\nc");
+        assert_eq!(last_lines("aaaa\nbb\ncc\n", 10, 6), "bb\ncc", "whole lines within the characters");
+        assert_eq!(last_lines("abcdefgh", 10, 3), "fgh");
     }
 
     #[test]
@@ -275,6 +296,8 @@ mod tests {
         assert_eq!(node_need(None, &ranges), NodeNeed::Missing { need });
         assert_eq!(node_need(Some("24.24.0"), &ranges), NodeNeed::Met);
         assert_eq!(node_need(Some("1.0.0"), &[]), NodeNeed::Met, "no package says");
+        let same = [("a", ">=20"), ("b", ">=22"), ("c", ">=20")].map(|(p, r)| (p.to_string(), r.to_string()));
+        assert_eq!(node_need(None, &same), NodeNeed::Missing { need: ">=20, >=22".into() }, "each range once");
     }
 
     #[test]
@@ -292,6 +315,10 @@ mod tests {
             Some(Cause::Permission)
         );
         assert_eq!(diagnose("npm error code ECONNRESET\nnpm error network aborted"), Some(Cause::Network));
+        // A dependency's engine warning isn't why it failed.
+        let warned = "npm warn EBADENGINE Unsupported engine {\nnpm error code EACCES\nnpm error syscall mkdir";
+        assert_eq!(diagnose(warned), Some(Cause::Permission));
+        assert_eq!(diagnose("npm WARN EBADENGINE Unsupported engine {\nError: something else broke"), None);
         assert_eq!(diagnose("curl: (28) Failed to connect to claude.ai port 443"), Some(Cause::Network));
         assert_eq!(diagnose("Error: something else broke"), None);
     }

@@ -94,6 +94,12 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
         Ok(plugin) => {
             let check = command_check(CheckKind::Agent, plugin.name(), plugin.command());
             let too_old = plugin.minimum_version().filter(|min| check.ok && is_older(&check.version, min));
+            // The one a desktop app carries is updated by installing the CLI of the user's own.
+            let updatable = if plugin.runs_from_app() {
+                plugin.install_runnable().is_some()
+            } else {
+                plugin.update_command(Some(&check.version)).is_some()
+            };
             Check {
                 agent: kind.0.clone(),
                 install: plugin.install().to_string(),
@@ -114,8 +120,8 @@ fn agent_check(agents: &Registry, kind: &AgentKind) -> Check {
                         .and_then(|status| signed_in(OneShot { env_remove: agents.env_remove(), ..status }))
                 },
                 can_install: plugin.install_runnable().is_some(),
-                can_update: too_old.is_some() && plugin.update_command(Some(&check.version)).is_some(),
-                updatable: plugin.update_command(Some(&check.version)).is_some(),
+                can_update: too_old.is_some() && updatable,
+                updatable,
                 can_sign_in: plugin.login_args().is_some(),
                 ..check
             }

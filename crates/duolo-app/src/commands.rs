@@ -1189,11 +1189,22 @@ pub fn open_url(url: String) -> Res<()> {
 }
 
 /// Opens the desktop app that shares an agent's account (its plugin's `[account].apps`), to ask its AI for help.
+/// Off the main thread: the system may take a while to start it.
 #[tauri::command]
-pub fn open_agent_app(state: State<'_, AppState>, agent: String) -> Res<()> {
-    let path = state.engine().agents().get(&AgentKind(agent))?.installed_app_path();
-    let path = path.ok_or(UserError::CommandNotFound { program: String::new() })?;
-    Ok(crate::platform::open_app(&path)?)
+pub async fn open_agent_app(app: AppHandle, agent: String) -> Res<()> {
+    blocking(app, move |state| {
+        let engine = state.engine();
+        let agents = engine.agents();
+        let plugin = agents.get(&AgentKind(agent))?;
+        // Gone since it was found (uninstalled): named by the agent, as it has no path any more.
+        let path = plugin.installed_app_path().ok_or(UserError::CannotOpenFile { path: plugin.name().to_string() })?;
+        if crate::platform::open_app(&path) {
+            Ok(())
+        } else {
+            Err(UserError::CannotOpenFile { path: path.display().to_string() }.into())
+        }
+    })
+    .await
 }
 
 // ---- 语音 ----

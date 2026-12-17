@@ -314,7 +314,7 @@ fn fnm_dirs(home: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The Node nvm uses: its `default` alias (`22`, `v22.3.1`, or another alias such as `lts/iron`), else the newest
+/// The Node nvm uses: its `default` alias (`22`, `v22.3.1`, or other aliases such as `lts/*`), else the newest
 /// installed, as nvm does without one.
 fn nvm_node(home: &Path) -> Option<PathBuf> {
     let nvm = home.join(".nvm");
@@ -327,9 +327,12 @@ fn nvm_node(home: &Path) -> Option<PathBuf> {
         .collect();
     let read = |alias: &str| std::fs::read_to_string(nvm.join("alias").join(alias)).ok().map(|t| t.trim().to_string());
     let mut wanted = read("default");
-    // An alias naming another one (`lts/iron`): one step is enough for what nvm writes.
-    if let Some(other) = wanted.as_deref().and_then(read) {
-        wanted = Some(other);
+    // An alias naming another one, up to a few steps as nvm writes them: `lts/*` names `lts/jod`, which names `v22.…`.
+    for _ in 0..4 {
+        match wanted.as_deref().and_then(read) {
+            Some(other) => wanted = Some(other),
+            None => break,
+        }
     }
     let prefix = wanted.map(|w| version(&w)).filter(|v| !v.is_empty());
     let matches = |name: &&String| prefix.as_ref().is_none_or(|p| version(name).starts_with(p));
@@ -547,6 +550,10 @@ mod tests {
         assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
         std::fs::write(home.path().join(".nvm/alias/default"), "lts/old").unwrap();
         std::fs::write(home.path().join(".nvm/alias/lts/old"), "v9.1.0").unwrap();
+        assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
+        // nvm's most common: `default` → `lts/*` → `lts/old` → the version.
+        std::fs::write(home.path().join(".nvm/alias/default"), "lts/*").unwrap();
+        std::fs::write(home.path().join(".nvm/alias/lts/*"), "lts/old").unwrap();
         assert!(install_dirs(home.path()).contains(&home.path().join(".nvm/versions/node/v9.1.0/bin")));
         // One it doesn't have: the newest.
         std::fs::write(home.path().join(".nvm/alias/default"), "18").unwrap();

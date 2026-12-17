@@ -240,13 +240,16 @@ export function SetupDialog({
     setPhase({ kind: "running" });
     setRun((r) => ({ step: "fix", helper: id, n: r.n + 1 }));
   };
+  // What went wrong with a way of getting help shows where why it failed did.
+  const helpFailed = (err: unknown) =>
+    setPhase({ kind: "failed", why: errorMessage(t, err), helpers: phase.kind === "failed" ? phase.helpers : [] });
   const copyForAi = async () => {
     if (aiPrompt === null) return;
     try {
       await navigator.clipboard.writeText(aiPrompt);
       setCopied(true);
     } catch (err) {
-      setPhase({ kind: "failed", why: errorMessage(t, err), helpers: phase.kind === "failed" ? phase.helpers : [] });
+      helpFailed(err);
     }
   };
 
@@ -311,7 +314,7 @@ export function SetupDialog({
               {t(copied ? "setup.aiPromptCopied" : "setup.copyForAi")}
             </button>
             {agent.app && agent.appOpens && (
-              <button className="btn small" onClick={() => void api.openAgentApp(agent.id).catch(() => {})}>
+              <button className="btn small" onClick={() => void api.openAgentApp(agent.id).catch(helpFailed)}>
                 <ExternalLink size={13} strokeWidth={1.75} />
                 {t("setup.openApp", { app: agent.app })}
               </button>

@@ -8,13 +8,18 @@
   winget）；macOS、Linux 的兜底目录补上了 fnm 的 XDG 位置、nvm 的默认版本、macOS 的 `~/Library/pnpm`。插件的 `bin_dirs`
   可以写 `{LOCALAPPDATA}`：Codex、Antigravity、Qwen、oh-my-pi 官方 Windows 安装器的目录（和官方脚本核对过）。
 - **客户端里自带的 CLI**（1.1 最后一条，改成做了，和 Orca 一样）：插件声明 `[install].bundled`（客户端里这个命令的完整路径），
-  只有 PATH 和兜底目录里都找不到时才用，只用来找这一个命令，不把客户端的文件夹加进任何 PATH（`process::add_fallback`）。
+  只有 PATH 和兜底目录里都找不到时才用，只用来找这一个命令，不把客户端的文件夹加进任何 PATH（`process::set_fallback`）。
   Windows 商店版用 `{package:<包系列名>}` 从注册表查安装位置（`process::store_package_root`）。现在只有 codex 写了
-  （Codex、ChatGPT 客户端，路径按 Orca 的）：装了客户端就能直接用 Codex。
+  （Codex、ChatGPT 客户端，路径按 Orca 的）：装了客户端就能直接用 Codex。和 Orca 一样在找命令时才查、结果信 30 秒：
+  商店版的文件夹名带版本号，Duolo 开着时客户端升级或新装都能跟上。客户端带的太旧时，"升级"是装一份用户自己的 CLI
+  （排在客户端的前面，Orca 也这样），不在客户端的只读目录里运行升级命令。
+- **找 nvm 的默认版本**：顺着别名找到底（`default` → `lts/*` → `lts/jod` → 版本号），和 nvm 自己一样。
 - **能不用 npm 就不用**：有官方原生安装脚本的改用脚本（OpenCode、Copilot、oh-my-pi），不再受 Node 版本影响。
 - **装之前查 Node**（1.2 第一条）：npm 装的插件，装之前查包的 `engines.node`，用户没有 Node 或者太旧时不运行 npm，
   直接说"需要 Node.js X，到 nodejs.org 装好再试"。
 - **失败时说清楚**（1.3 的识别规则还在，只用来说原因）：没装 Node、Node 太旧、没权限、连不上网，各一句话；不自动重试。
+  只看 npm 的报错，不看警告（依赖的 `npm warn EBADENGINE` 不是失败的原因）。发给 AI 的安装输出最多 60 行、4000 个字符
+  （本机 Agent 从命令行拿到它，Windows 上经过 `cmd.exe` 时最长 8191 个字符）；查 Node 时就停下的，写上需要哪个版本。
 - **第二级、第三级照旧**：让本机另一个 Agent 在同一个安装窗口里帮你装（在 Duolo 自己的空文件夹 `~/.duolo/setup-help`
   里启动，提前记下信任）；或者"复制给你的 AI"，装了客户端的再给一个"打开 X"按钮。Windows 上提示词里不说 sudo、shell 配置。
 - Windows 的终端（ConPTY）按"屏幕是空的"从左上角开始画：安装命令启动前，Duolo 先把自己说过的几行推进回滚区。

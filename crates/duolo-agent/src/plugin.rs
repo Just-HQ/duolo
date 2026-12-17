@@ -185,6 +185,17 @@ impl Plugin {
         self.manifest.install.bin_dirs.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()
     }
 
+    /// Its command is the one a desktop app carries (found nowhere else): updating it there isn't the user's to do,
+    /// and installing the CLI of their own puts a newer one ahead of it (as Orca does).
+    pub fn runs_from_app(&self) -> bool {
+        self.has_app_commands() && process::found_in_app(self.command())
+    }
+
+    /// Desktop apps may carry the command, see `[install].bundled`.
+    pub fn has_app_commands(&self) -> bool {
+        !self.manifest.install.bundled.is_empty()
+    }
+
     /// Where desktop apps carry the command, see `[install].bundled`; those this system can't have are left out.
     pub fn app_commands(&self) -> Vec<std::path::PathBuf> {
         self.manifest.install.bundled.iter().map(|d| expand(d)).filter(|d| !d.as_os_str().is_empty()).collect()

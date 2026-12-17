@@ -1535,8 +1535,9 @@ export const api = {
   },
 
   /**
-   * 在单独的终端里安装、升级 Agent 或登录账号，返回这是第几次（结束时发带着这个编号的 `setup-exit` 事件）。
-   * 登录时 `account` 是要登录的账号，`new` 是新添加一个，返回里的 `account` 是新账号的文件夹。
+   * Installs or updates an agent, or signs in to an account, in a terminal of its own; returns which run this is
+   * (it ends with a `setup-exit` event carrying that number). Signing in, `account` is the account to sign in to, or
+   * `new` to add one, and the `account` returned is the new account's folder.
    * `chatLogin` runs the sign-in method `chat.method` that task `chat.task`'s chat-mode writer offered; `fix` has
    * agent `helper` install it.
    */

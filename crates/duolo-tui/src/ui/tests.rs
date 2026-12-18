@@ -41,7 +41,15 @@ fn fixture() -> Fixture {
     .unwrap();
     // 断言用的是英文文案，不随运行测试的机器的系统语言变化。
     duolo_core::i18n::set_locale("en");
-    let engine = Engine::open(Paths::at(&home)).unwrap();
+    let mut engine = Engine::open(Paths::at(&home)).unwrap();
+    // Each screen starts an environment check. Probe only the fixture's agents, never the user's installed CLIs.
+    let packages: Vec<_> = engine
+        .agents()
+        .iter()
+        .filter(|p| engine.config().agents.contains_key(p.id()))
+        .filter_map(|p| p.package())
+        .collect();
+    engine.set_agent_packages(move |id| packages.contains(&id));
     let app = App::new(engine, &repo);
     Fixture { _dir: dir, repo, app }
 }

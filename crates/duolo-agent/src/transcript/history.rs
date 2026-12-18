@@ -1,9 +1,10 @@
 //! On-demand discovery in the folder the agent will resume in. Only the selected session gets a conversation
 //! excerpt, so browsing a long history never loads all the transcripts or publishes them to task events.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use duolo_core::{paths::same_folder, text::truncate_chars, UserError};
@@ -13,18 +14,38 @@ use serde_json::Value;
 use super::{first_lines, is_session_id, modified, recent_sessions, short, sorted_dirs, Entry, Format, TAIL_BYTES};
 use crate::manifest::HistoryFormat;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct HistoricalSession {
     pub id: String,
     pub title: String,
+    /// Unix seconds.
     pub updated: u64,
+    /// When it started (Unix seconds); its last change when that isn't known.
+    pub created: u64,
+    /// The user never said anything in it: there is nothing to resume. Only set when its whole beginning was read;
+    /// a session listed by an index or a command without a title is not known to be empty.
+    pub empty: bool,
+    /// The file it is kept in, when it is one.
+    pub log: Option<PathBuf>,
     pub messages: Vec<Entry>,
 }
 
 impl HistoricalSession {
     pub(super) fn new(id: &str, title: Option<&str>, updated: u64) -> Self {
         let title = title.filter(|s| !s.trim().is_empty()).map(short).unwrap_or_else(|| id.to_owned());
-        Self { id: id.into(), title, updated, messages: Vec::new() }
+        Self { id: id.into(), title, updated, created: updated, empty: false, log: None, messages: Vec::new() }
+    }
+
+    /// The session kept in the file `path`: its times are the file's.
+    fn in_file(id: &str, title: Option<&str>, path: &Path) -> Self {
+        let mut row = Self::new(id, title, timestamp(path));
+        row.created = fs::metadata(path)
+            .and_then(|m| m.created())
+            .ok()
+            .and_then(|c| c.duration_since(UNIX_EPOCH).ok())
+            .map_or(row.updated, |d| d.as_secs().min(row.updated));
+        row.log = Some(path.to_path_buf());
+        row
     }
 }
 
@@ -91,41 +112,120 @@ fn scan_file_history(
             format
                 .history_files(data, folder, wanted)
                 .into_iter()
-                .filter_map(|path| {
-                    let id = format.session_id(&path)?;
-                    if !is_session_id(&id) || wanted.is_some_and(|w| w != id) || !path.is_file() {
-                        return None;
-                    }
-                    let mut title = titles.get(&id).cloned();
-                    if format.has_entries() && title.is_none() {
-                        let mut readable = false;
-                        // Folder names with escaped punctuation can collide. Check the recorded path too when available.
-                        for record in head(&path) {
-                            readable = true;
-                            if record["cwd"].as_str().is_some_and(|p| !same_folder(Path::new(p), folder)) {
-                                return None;
-                            }
-                            title = format.parse(&record).into_iter().find_map(|e| match e {
-                                Entry::User(text) => Some(text),
-                                _ => None,
-                            });
-                            if title.is_some() {
-                                break;
-                            }
-                        }
-                        if !readable {
-                            return None;
-                        }
-                    }
-                    let mut row = HistoricalSession::new(&id, title.as_deref(), timestamp(&path));
-                    if with_excerpt && wanted.is_some() && format.has_entries() {
-                        row.messages = excerpt(&path, |line| format.parse(line));
-                    }
-                    Some(row)
-                })
+                .filter_map(|path| file_row(format, &path, folder, &titles, wanted, with_excerpt))
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// [`file_history`] for several folders, reading the agent's records once: `(index in folders, session)`.
+pub(crate) fn file_history_many(
+    format: &dyn Format,
+    data: &Path,
+    folders: &[PathBuf],
+) -> Vec<(usize, HistoricalSession)> {
+    let titles = format.history_titles(data);
+    // Each folder as given and as it really is (a link), like `scan_file_history`.
+    let mut names: Vec<(usize, PathBuf)> = Vec::new();
+    for (index, folder) in folders.iter().enumerate() {
+        names.push((index, folder.clone()));
+        if let Some(real) = folder.canonicalize().ok().filter(|p| p != folder) {
+            names.push((index, real));
+        }
+    }
+    let paths: Vec<&Path> = names.iter().map(|(_, p)| p.as_path()).collect();
+    let mut seen = HashSet::new();
+    format
+        .history_files_many(data, &paths)
+        .into_iter()
+        .filter(|(_, path)| seen.insert(path.clone()))
+        .filter_map(|(name, path)| {
+            let (index, folder) = &names[name];
+            Some((*index, file_row(format, &path, folder, &titles, None, false)?))
+        })
+        .collect()
+}
+
+/// The session in the file `path`, working in `folder`; None when it isn't one or works elsewhere.
+fn file_row(
+    format: &dyn Format,
+    path: &Path,
+    folder: &Path,
+    titles: &HashMap<String, String>,
+    wanted: Option<&str>,
+    with_excerpt: bool,
+) -> Option<HistoricalSession> {
+    // Reading the file is remembered until it changes: the next listing only reads what changed.
+    let (id, said) = super::memo("history-row", path, folder, || file_head(format, path, folder))?;
+    if wanted.is_some_and(|w| w != id) {
+        return None;
+    }
+    let title = titles.get(&id).or(said.as_ref());
+    let mut row = HistoricalSession::in_file(&id, title.map(String::as_str), path);
+    // Formats without readable messages can't tell an empty session from another.
+    row.empty = format.has_entries() && said.is_none() && title.is_none();
+    if with_excerpt && wanted.is_some() && format.has_entries() {
+        row.messages = excerpt(path, |line| format.parse(line));
+    }
+    Some(row)
+}
+
+/// The id and the first thing the user said in the file `path`, when it is a session working in `folder`.
+fn file_head(format: &dyn Format, path: &Path, folder: &Path) -> Option<(String, Option<String>)> {
+    let id = format.session_id(path)?;
+    if !is_session_id(&id) || !path.is_file() {
+        return None;
+    }
+    let mut said = None;
+    if format.has_entries() {
+        let mut readable = false;
+        // Folder names with escaped punctuation can collide. Check the recorded path too when available.
+        for record in head(path) {
+            readable = true;
+            if record["cwd"].as_str().is_some_and(|p| !same_folder(Path::new(p), folder)) {
+                return None;
+            }
+            said = format.parse(&record).into_iter().find_map(|e| match e {
+                Entry::User(text) => Some(text),
+                _ => None,
+            });
+            if said.is_some() {
+                break;
+            }
+        }
+        if !readable {
+            return None;
+        }
+    }
+    Some((id, said))
+}
+
+/// Every session in the agent's records with the folder it works in, newest first: the `limit` newest of those
+/// whose folder `keep` takes, and whether there were more. None when its records don't say the folder.
+pub(crate) fn file_history_all(
+    format: &dyn Format,
+    data: &Path,
+    keep: &dyn Fn(&Path) -> bool,
+    limit: usize,
+) -> Option<(Vec<(PathBuf, HistoricalSession)>, bool)> {
+    let mut files: Vec<_> = format
+        .history_files_all(data)?
+        .into_iter()
+        .filter(|(cwd, _)| keep(cwd))
+        .filter_map(|(cwd, path)| Some((modified(&path)?, cwd, path)))
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+    let more = files.len() > limit;
+    let titles = format.history_titles(data);
+    let rows = files
+        .into_iter()
+        .take(limit)
+        .filter_map(|(_, cwd, path)| {
+            let row = file_row(format, &path, &cwd, &titles, None, false)?;
+            Some((cwd, row))
+        })
+        .collect();
+    Some((rows, more))
 }
 
 /// These formats provide an index for import but aren't used by the live terminal watcher.
@@ -139,7 +239,53 @@ pub(crate) fn indexed_history(
         HistoryFormat::CodeBuddy => Ok(codebuddy(data, cwd, wanted)),
         HistoryFormat::Gemini => Ok(gemini(data, cwd, wanted)),
         HistoryFormat::Hermes | HistoryFormat::Antigravity => {
-            database(format, data, cwd).map_err(|_| UserError::HistoryUnavailable.into())
+            let rows = database(format, data, &|dir| same_folder(dir, cwd).then_some(0));
+            Ok(rows.map_err(|_| UserError::HistoryUnavailable)?.into_iter().map(|(_, row)| row).collect())
+        }
+    }
+}
+
+/// Every session in the index with the folder it works in, newest first: the `limit` newest of those whose folder
+/// `keep` takes, and whether there were more.
+pub(crate) fn indexed_history_all(
+    format: HistoryFormat,
+    data: &Path,
+    keep: &dyn Fn(&Path) -> bool,
+    limit: usize,
+) -> anyhow::Result<(Vec<(PathBuf, HistoricalSession)>, bool)> {
+    let seen = std::cell::RefCell::new(Vec::<PathBuf>::new());
+    let here = |dir: &Path| {
+        if !keep(dir) {
+            return None;
+        }
+        let mut seen = seen.borrow_mut();
+        Some(seen.iter().position(|d| d == dir).unwrap_or_else(|| {
+            seen.push(dir.to_path_buf());
+            seen.len() - 1
+        }))
+    };
+    let mut rows = indexed_rows(format, data, &here)?;
+    rows.sort_by(|a, b| b.1.updated.cmp(&a.1.updated));
+    let more = rows.len() > limit;
+    let folders = seen.into_inner();
+    Ok((rows.into_iter().take(limit).map(|(i, row)| (folders[i].clone(), row)).collect(), more))
+}
+
+fn indexed_rows(format: HistoryFormat, data: &Path, here: FolderOf) -> anyhow::Result<Vec<(usize, HistoricalSession)>> {
+    match format {
+        HistoryFormat::CodeBuddy => {
+            Ok(codebuddy_files(data, None).filter_map(|p| indexed_file(&p, Some(here), None, false)).collect())
+        }
+        HistoryFormat::Gemini => Ok(gemini_dirs(data)
+            .into_iter()
+            .filter_map(|(root, dir)| Some((here(&root)?, dir)))
+            .flat_map(|(index, dir)| {
+                let rows = recent_sessions(&dir.join("chats"), UNIX_EPOCH).into_iter();
+                rows.filter_map(move |path| Some((index, indexed_file(&path, None, None, true)?.1)))
+            })
+            .collect()),
+        HistoryFormat::Hermes | HistoryFormat::Antigravity => {
+            database(format, data, here).map_err(|_| UserError::HistoryUnavailable.into())
         }
     }
 }
@@ -271,58 +417,76 @@ fn gemini_excerpt(path: &Path) -> Vec<Entry> {
     surviving
 }
 
-fn indexed_file(path: &Path, cwd: Option<&Path>, wanted: Option<&str>, gemini_log: bool) -> Option<HistoricalSession> {
+/// Which folder a recorded `cwd` is: its index, None when it is none of them.
+type FolderOf<'a> = &'a dyn Fn(&Path) -> Option<usize>;
+
+/// The session in `path` and the folder (`here`) it works in; without `here`, the folder isn't checked (index 0).
+fn indexed_file(
+    path: &Path,
+    here: Option<FolderOf>,
+    wanted: Option<&str>,
+    gemini_log: bool,
+) -> Option<(usize, HistoricalSession)> {
     let mut records = head(path);
     let first = records.next()?;
     let id = first["sessionId"].as_str()?.to_owned();
     if !is_session_id(&id) || wanted.is_some_and(|w| w != id) || first["kind"].as_str().is_some_and(|k| k != "main") {
         return None;
     }
-    let mut matched = cwd.is_none();
+    let mut matched = here.is_none().then_some(0);
     let mut title = None;
     for record in std::iter::once(first).chain(records) {
-        if let (Some(cwd), Some(p)) = (cwd, record["cwd"].as_str()) {
-            if !same_folder(Path::new(p), cwd) {
+        if let (Some(here), Some(p)) = (here, record["cwd"].as_str()) {
+            let index = here(Path::new(p))?;
+            if matched.is_some_and(|m| m != index) {
                 return None;
             }
-            matched = true;
+            matched = Some(index);
         }
         if let Some(Entry::User(text)) = message(&record).into_iter().next() {
             title = Some(text);
             break;
         }
     }
-    if !matched {
-        return None;
-    }
-    let mut row = HistoricalSession::new(&id, title.as_deref(), timestamp(path));
+    let index = matched?;
+    let mut row = HistoricalSession::in_file(&id, title.as_deref(), path);
     if wanted.is_some() {
         row.messages = if gemini_log { gemini_excerpt(path) } else { excerpt(path, message) };
     }
-    Some(row)
+    Some((index, row))
 }
 
-fn codebuddy(data: &Path, cwd: &Path, wanted: Option<&str>) -> Vec<HistoricalSession> {
+fn codebuddy_files(data: &Path, wanted: Option<&str>) -> impl Iterator<Item = PathBuf> {
+    let wanted = wanted.map(str::to_owned);
     sorted_dirs(&data.join("projects"))
         .into_iter()
         .flat_map(|dir| recent_sessions(&dir, UNIX_EPOCH))
-        .filter(|p| wanted.is_none_or(|id| p.file_stem().is_some_and(|s| s == id)))
-        .filter_map(|path| indexed_file(&path, Some(cwd), wanted, false))
+        .filter(move |p| wanted.as_deref().is_none_or(|id| p.file_stem().is_some_and(|s| s == id)))
+}
+
+fn codebuddy(data: &Path, cwd: &Path, wanted: Option<&str>) -> Vec<HistoricalSession> {
+    let here = |dir: &Path| same_folder(dir, cwd).then_some(0);
+    codebuddy_files(data, wanted).filter_map(|path| Some(indexed_file(&path, Some(&here), wanted, false)?.1)).collect()
+}
+
+/// Gemini's per-project folders with the project folder each names (`.project_root`).
+fn gemini_dirs(data: &Path) -> Vec<(PathBuf, PathBuf)> {
+    sorted_dirs(&data.join(".gemini/tmp"))
+        .into_iter()
+        .filter_map(|dir| Some((PathBuf::from(fs::read_to_string(dir.join(".project_root")).ok()?.trim()), dir)))
         .collect()
 }
 
 fn gemini(data: &Path, cwd: &Path, wanted: Option<&str>) -> Vec<HistoricalSession> {
-    sorted_dirs(&data.join(".gemini/tmp"))
+    gemini_dirs(data)
         .into_iter()
-        .filter(|dir| {
-            fs::read_to_string(dir.join(".project_root")).is_ok_and(|p| same_folder(Path::new(p.trim()), cwd))
-        })
-        .flat_map(|dir| recent_sessions(&dir.join("chats"), UNIX_EPOCH))
-        .filter_map(|path| indexed_file(&path, None, wanted, true))
+        .filter(|(root, _)| same_folder(root, cwd))
+        .flat_map(|(_, dir)| recent_sessions(&dir.join("chats"), UNIX_EPOCH))
+        .filter_map(|path| Some(indexed_file(&path, None, wanted, true)?.1))
         .collect()
 }
 
-fn database(format: HistoryFormat, data: &Path, cwd: &Path) -> rusqlite::Result<Vec<HistoricalSession>> {
+fn database(format: HistoryFormat, data: &Path, here: FolderOf) -> rusqlite::Result<Vec<(usize, HistoricalSession)>> {
     let hermes = matches!(format, HistoryFormat::Hermes);
     let (path, query) =
         if hermes {
@@ -345,23 +509,117 @@ fn database(format: HistoryFormat, data: &Path, cwd: &Path) -> rusqlite::Result<
     let mut sessions = Vec::new();
     while let Some(row) = rows.next()? {
         let Some(dir) = row.get::<_, Option<String>>(3)? else { continue };
-        let here = if hermes {
-            same_folder(Path::new(&dir), cwd)
+        let index = if hermes {
+            here(Path::new(&dir))
         } else {
             let uris = serde_json::from_str::<Vec<String>>(&dir).unwrap_or_default();
-            uris.len() == 1
-                && url::Url::parse(&uris[0])
-                    .ok()
-                    .and_then(|url| url.to_file_path().ok())
-                    .is_some_and(|path| same_folder(&path, cwd))
+            let folder = (uris.len() == 1).then(|| url::Url::parse(&uris[0]).ok()?.to_file_path().ok()).flatten();
+            folder.and_then(|path| here(&path))
         };
-        if here {
+        if let Some(index) = index {
             let Some(id) = row.get::<_, Option<String>>(0)? else { continue };
             let title: Option<String> = row.get(1)?;
-            sessions.push(HistoricalSession::new(&id, title.as_deref(), row.get::<_, u64>(2).unwrap_or_default()));
+            let updated = row.get::<_, u64>(2).unwrap_or_default();
+            sessions.push((index, HistoricalSession::new(&id, title.as_deref(), updated)));
         }
     }
     Ok(sessions)
+}
+
+/// Every session kept in an OpenCode-style database (`session` table): with the folder it works in, newest first.
+/// Sessions an agent started for itself (with a parent) and archived ones are left out.
+pub(crate) fn session_database_all(path: &Path) -> anyhow::Result<Vec<(PathBuf, HistoricalSession)>> {
+    session_database_rows(path, None)
+}
+
+/// Session `id` in an OpenCode-style database, with its latest turns; None when it isn't there (or is a child or
+/// archived session). Looked up by its id, so a session older than what its command lists can still be resumed.
+pub(crate) fn session_database_one(path: &Path, id: &str) -> anyhow::Result<Option<(PathBuf, HistoricalSession)>> {
+    let Some(mut found) = session_database_rows(path, Some(id))?.pop() else { return Ok(None) };
+    found.1.messages = database_excerpt(path, id);
+    Ok(Some(found))
+}
+
+fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+}
+
+fn session_database_rows(path: &Path, wanted: Option<&str>) -> anyhow::Result<Vec<(PathBuf, HistoricalSession)>> {
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let read = || -> rusqlite::Result<Vec<(PathBuf, HistoricalSession)>> {
+        let db = open_read_only(path)?;
+        let columns: Vec<String> = db
+            .prepare("SELECT name FROM pragma_table_info('session')")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let archived = if columns.iter().any(|c| c == "time_archived") { " AND time_archived IS NULL" } else { "" };
+        let one = if wanted.is_some() { " AND id = ?1" } else { "" };
+        let query = format!(
+            "SELECT id, title, directory, time_created, time_updated FROM session WHERE parent_id IS NULL{archived}{one} \
+             ORDER BY time_updated DESC"
+        );
+        let mut stmt = db.prepare(&query)?;
+        let to_row = |row: &rusqlite::Row| {
+            let (id, title, dir): (String, Option<String>, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            let (created, updated): (Option<i64>, Option<i64>) = (row.get(3)?, row.get(4)?);
+            let secs = |ms: Option<i64>| ms.map_or(0, |ms| (ms.max(0) / 1000) as u64);
+            let mut session = HistoricalSession::new(&id, title.as_deref(), secs(updated));
+            if secs(created) > 0 {
+                session.created = secs(created);
+            }
+            Ok((PathBuf::from(dir), session))
+        };
+        let rows: Vec<_> = match wanted {
+            Some(id) => stmt.query_map([id], to_row)?.filter_map(Result::ok).collect(),
+            None => stmt.query_map([], to_row)?.filter_map(Result::ok).collect(),
+        };
+        Ok(rows.into_iter().filter(|(dir, row)| !dir.as_os_str().is_empty() && is_session_id(&row.id)).collect())
+    };
+    read().map_err(|_| UserError::HistoryUnavailable.into())
+}
+
+/// The latest turns of session `id` (at most 20, oldest first) from the `message` and `part` tables; empty when
+/// the database keeps them some other way.
+fn database_excerpt(path: &Path, id: &str) -> Vec<Entry> {
+    let read = || -> rusqlite::Result<Vec<Entry>> {
+        let db = open_read_only(path)?;
+        let mut stmt = db.prepare(
+            "SELECT m.id, m.data, p.data FROM message m JOIN part p ON p.message_id = m.id WHERE m.session_id = ?1 \
+             ORDER BY m.time_created DESC, m.id DESC, p.id ASC LIMIT 400",
+        )?;
+        let parts = stmt.query_map([id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        })?;
+        // One turn per message, its text parts joined; read newest first.
+        let mut turns: Vec<(String, bool, String)> = Vec::new();
+        for (key, message, part) in parts.filter_map(Result::ok) {
+            let (Ok(message), Ok(part)) =
+                (serde_json::from_str::<Value>(&message), serde_json::from_str::<Value>(&part))
+            else {
+                continue;
+            };
+            let Some(text) = part["text"].as_str().filter(|_| part["type"] == "text" && part["synthetic"] != true)
+            else {
+                continue;
+            };
+            let user = message["role"] == "user";
+            match turns.last_mut() {
+                Some((last, _, said)) if *last == key => {
+                    said.push('\n');
+                    said.push_str(text);
+                }
+                _ => turns.push((key, user, text.to_owned())),
+            }
+        }
+        let latest = turns.into_iter().filter(|(_, _, text)| !text.trim().is_empty()).take(20);
+        let mut entries: Vec<Entry> =
+            latest.map(|(_, user, text)| if user { Entry::User(text) } else { Entry::Agent(text) }).collect();
+        entries.reverse();
+        Ok(entries)
+    };
+    read().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -414,6 +672,47 @@ mod tests {
         assert_eq!(selected[0].messages.len(), 20);
         assert_eq!(selected[0].messages[0], Entry::User("5".into()));
         assert_eq!(selected[0].messages[19], Entry::User("24".into()));
+    }
+
+    #[test]
+    fn every_folder_is_listed_with_the_folder_each_session_works_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (shop, api, other) = (dir.path().join("shop"), dir.path().join("shop/api"), dir.path().join("other"));
+        let home = Home::At(dir.path().into());
+        let registry = Registry::builtin();
+        let codex = registry.get(&AgentKind("codex".into())).unwrap();
+        for (day, id, folder) in [(1, "s-1", &shop), (2, "a-1", &api), (3, "o-1", &other)] {
+            let meta = json!({"type":"session_meta","payload":{"id":id,"cwd":folder,"source":"cli"}});
+            write(
+                &dir.path().join(format!(".codex/sessions/2024/01/0{day}/rollout-t-{id}.jsonl")),
+                format!("{meta}\n"),
+            );
+        }
+        let copilot = registry.get(&AgentKind("copilot".into())).unwrap();
+        let start = json!({"type":"session.start","data":{"context":{"cwd":api}}});
+        let said = json!({"type":"user.message","data":{"content":"Fix api"}});
+        write(&dir.path().join(".copilot/session-state/c-1/events.jsonl"), format!("{start}\n{said}\n"));
+
+        let every = |_: &Path| true;
+        // These agents record the folder: the projects' folders are never walked for them.
+        let unwalked = || -> Vec<PathBuf> { panic!("folders walked") };
+        let ids = |(rows, _): (Vec<(PathBuf, HistoricalSession)>, bool)| {
+            let mut ids = rows.into_iter().map(|(dir, r)| (dir, r.id)).collect::<Vec<_>>();
+            ids.sort();
+            ids
+        };
+        // Every folder, whatever folders are known; then only those `keep` takes, and the newest `limit`.
+        let all = ids(codex.history_everywhere(&unwalked, &every, 10, &home, vec![]).unwrap());
+        assert_eq!(all, [(other.clone(), "o-1".into()), (shop.clone(), "s-1".into()), (api.clone(), "a-1".into())]);
+        let in_shop = |dir: &Path| duolo_core::paths::is_within(dir, &shop);
+        let found = ids(codex.history_everywhere(&unwalked, &in_shop, 10, &home, vec![]).unwrap());
+        assert_eq!(found, [(shop.clone(), "s-1".into()), (api.clone(), "a-1".into())]);
+        let (one, more) = codex.history_everywhere(&unwalked, &every, 1, &home, vec![]).unwrap();
+        assert!(one.len() == 1 && more);
+        let (found, _) = copilot.history_everywhere(&unwalked, &every, 10, &home, vec![]).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((&found[0].0, found[0].1.title.as_str(), found[0].1.empty), (&api, "Fix api", false));
+        assert!(found[0].1.log.as_ref().is_some_and(|log| log.ends_with("c-1/events.jsonl")));
     }
 
     #[test]
@@ -474,23 +773,74 @@ mod tests {
     }
 
     #[test]
+    fn opencode_database_lists_every_folder_without_child_or_archived_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("opencode.db");
+        assert!(session_database_all(&file).unwrap().is_empty());
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(
+            "CREATE TABLE session(id TEXT, parent_id TEXT, directory TEXT, title TEXT, time_created INTEGER,
+               time_updated INTEGER, time_archived INTEGER);
+             INSERT INTO session VALUES('ses_a',NULL,'/shop','Billing',1000,5000,NULL),
+               ('ses_b',NULL,'/docs','Guide',2000,9000,NULL),
+               ('ses_c','ses_a','/shop','Child',1000,9500,NULL),
+               ('ses_d',NULL,'/shop','Old',1000,9900,7);",
+        )
+        .unwrap();
+        let rows = session_database_all(&file).unwrap();
+        let found: Vec<_> =
+            rows.iter().map(|(dir, r)| (dir.to_str().unwrap(), r.id.as_str(), r.created, r.updated)).collect();
+        assert_eq!(found, [("/docs", "ses_b", 2, 9), ("/shop", "ses_a", 1, 5)]);
+    }
+
+    #[test]
+    fn claude_sessions_everywhere_name_their_folder_and_skip_background_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::At(dir.path().into());
+        let claude = Registry::builtin().get(&AgentKind("claude".into())).unwrap().clone();
+        let projects = dir.path().join(".claude/projects");
+        let line = |cwd: &str, entry: &str, text: &str| {
+            json!({"type":"user","cwd":cwd,"entrypoint":entry,"message":{"content":text}}).to_string() + "\n"
+        };
+        write(&projects.join("-a/one.jsonl"), line("/work/a", "cli", "Fix login"));
+        write(&projects.join("-a/quiet.jsonl"), json!({"type":"summary","cwd":"/work/a"}).to_string() + "\n");
+        write(&projects.join("-b/review.jsonl"), line("/work/b", "sdk-cli", "Review"));
+        // Many summaries before the first record with a folder: still found.
+        let summaries = json!({"type":"summary","summary":"Earlier work"}).to_string() + "\n";
+        write(&projects.join("-c/late.jsonl"), summaries.repeat(40) + &line("/work/c", "cli", "Continue"));
+        let unwalked = || -> Vec<PathBuf> { panic!("folders walked") };
+        let (rows, more) = claude.history_everywhere(&unwalked, &|_| true, 10, &home, vec![]).unwrap();
+        let mut found: Vec<_> = rows.iter().map(|(dir, r)| (dir.to_str().unwrap(), r.id.as_str(), r.empty)).collect();
+        found.sort();
+        assert_eq!(found, [("/work/a", "one", false), ("/work/a", "quiet", true), ("/work/c", "late", false)]);
+        assert!(!more);
+        assert_eq!(rows.iter().find(|(_, r)| r.id == "one").unwrap().1.title, "Fix login");
+    }
+
+    fn database_in(format: HistoryFormat, data: &Path, cwd: &Path) -> rusqlite::Result<Vec<HistoricalSession>> {
+        Ok(database(format, data, &|dir| same_folder(dir, cwd).then_some(0))?.into_iter().map(|(_, row)| row).collect())
+    }
+
+    #[test]
     fn database_history_is_scoped_and_does_not_create_databases() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
         let cwd = data.join("the shop");
-        assert!(database(HistoryFormat::Hermes, data, &cwd).unwrap().is_empty());
+        assert!(database_in(HistoryFormat::Hermes, data, &cwd).unwrap().is_empty());
         assert!(!data.join("state.db").exists());
         let db = Connection::open(data.join("state.db")).unwrap();
         db.execute_batch("CREATE TABLE sessions(id,title,started_at,last_activity_at,cwd,source,parent_session_id);")
             .unwrap();
         db.execute(
-            "INSERT INTO sessions VALUES('a','Tax',10,20,?1,'local',NULL),('b','Tool',10,20,?1,'tool',NULL)",
+            "INSERT INTO sessions VALUES('a',NULL,10,20,?1,'local',NULL),('b','Tool',10,20,?1,'tool',NULL)",
             [cwd.to_str()],
         )
         .unwrap();
-        let rows = database(HistoryFormat::Hermes, data, &cwd).unwrap();
+        let rows = database_in(HistoryFormat::Hermes, data, &cwd).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].updated, 20);
+        // An index's session without a title isn't known to be empty.
+        assert!(!rows[0].empty);
         fs::create_dir(data.join("antigravity-cli")).unwrap();
         let db = Connection::open(data.join("antigravity-cli/conversation_summaries.db")).unwrap();
         db.execute_batch("CREATE TABLE conversation_summaries(conversation_id,title,preview,last_modified_time,workspace_uris,nesting_depth);").unwrap();
@@ -500,10 +850,10 @@ mod tests {
             [uris.to_string()],
         )
         .unwrap();
-        let rows = database(HistoryFormat::Antigravity, data, &cwd).unwrap();
+        let rows = database_in(HistoryFormat::Antigravity, data, &cwd).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "Test");
-        assert!(database(HistoryFormat::Antigravity, data, data).unwrap().is_empty());
+        assert!(database_in(HistoryFormat::Antigravity, data, data).unwrap().is_empty());
     }
 
     #[test]

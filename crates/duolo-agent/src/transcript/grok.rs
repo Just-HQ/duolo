@@ -26,6 +26,20 @@ impl Format for Grok {
             .collect()
     }
 
+    /// Each group of sessions names its folder (`.cwd`, or the group's encoded name).
+    fn history_files_all(&self, data: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let mut files = Vec::new();
+        for group in subdirs(&data.join("sessions")) {
+            let recorded = std::fs::read_to_string(group.join(".cwd")).ok().map(|s| s.trim().to_owned());
+            let named = || group.file_name().and_then(|n| decode(&n.to_string_lossy()));
+            let Some(cwd) = recorded.filter(|s| !s.is_empty()).or_else(named).map(PathBuf::from) else { continue };
+            for session in subdirs(&group).into_iter().filter(|dir| !headless(dir)) {
+                files.push((cwd.clone(), session.join(FILE)));
+            }
+        }
+        Some(files)
+    }
+
     /// 会话目录的名字。
     fn session_id(&self, path: &Path) -> Option<String> {
         path.parent()?.file_name().map(|n| n.to_string_lossy().into_owned())

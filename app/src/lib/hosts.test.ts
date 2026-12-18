@@ -129,6 +129,23 @@ it("sends a new task in a remote project to its host and numbers the result", as
   );
 });
 
+it("gives a remote project's session history the desktop's project and task numbers", async () => {
+  hostIndex("wsl:Ubuntu");
+  const session = { id: "s1", title: "Fix", updated: 1, kind: "writer-a", project: "shop", repo: null };
+  vi.mocked(invoke).mockResolvedValue({
+    agents: [["writer-a", "Writer"]],
+    sessions: [{ ...session, task: 4 }, { ...session, id: "s2", task: null }],
+    failed: [],
+  });
+  const project = remoteProject("wsl:Ubuntu", "shop");
+  const history = (await route("session_history", { project })) as { sessions: unknown[] };
+  expect(invoke).toHaveBeenCalledWith("host_call", { host: "wsl:Ubuntu", method: "session_history", args: { project: "shop" } });
+  expect(history.sessions).toEqual([
+    { ...session, project, task: remoteTask("wsl:Ubuntu", 4), host: "wsl:Ubuntu" },
+    { ...session, id: "s2", project, task: null, host: "wsl:Ubuntu" },
+  ]);
+});
+
 it("numbers a remote task's earlier events the desktop's way, as the ones pushed later", async () => {
   hostIndex("wsl:Ubuntu");
   const id = remoteTask("wsl:Ubuntu", 1);

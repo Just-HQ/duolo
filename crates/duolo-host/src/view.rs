@@ -35,11 +35,46 @@ pub struct Snapshot {
     pub needs_input: usize,
 }
 
+/// A session to resume (`session_history`).
 #[derive(Debug, Serialize)]
 pub struct SessionView {
     pub id: String,
     pub title: String,
+    /// Unix seconds.
     pub updated: u64,
+    pub created: u64,
+    /// The user never said anything in it.
+    pub empty: bool,
+    /// The file it is kept in.
+    pub log: Option<String>,
+    /// The agent's kind.
+    pub kind: String,
+    /// The folder it works in.
+    pub folder: String,
+    /// The project that folder is in; None: resuming adds one.
+    pub project: Option<String>,
+    /// The folder inside that project's root; empty at the root or in no project.
+    pub inside: String,
+    /// The nested repository it works in.
+    pub repo: Option<String>,
+    /// The task already resuming it.
+    pub task: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SessionHistoryView {
+    /// Newest first.
+    pub sessions: Vec<SessionView>,
+    /// Only the newest were read: there are more.
+    pub more: bool,
+}
+
+/// One turn of a session's conversation (`session_preview`).
+#[derive(Debug, Serialize)]
+pub struct TurnView {
+    /// Said by the user; otherwise by the agent.
+    pub user: bool,
+    pub text: String,
 }
 
 /// Starting at login and staying awake (Settings → General).

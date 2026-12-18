@@ -70,23 +70,33 @@ pub(crate) fn list_history(
     spec: &SessionListSpec,
     cwd: &Path,
 ) -> anyhow::Result<Vec<super::HistoricalSession>> {
+    let real = cwd.canonicalize().ok();
+    let here =
+        |dir: &Path| [Some(cwd), real.as_deref()].into_iter().flatten().any(|d| duolo_core::paths::same_folder(d, dir));
+    Ok(list_history_all(command, spec, cwd)?.into_iter().filter(|(dir, _)| here(dir)).map(|(_, row)| row).collect())
+}
+
+/// What its command lists when run in `cwd`, with the folder each session works in.
+pub(crate) fn list_history_all(
+    command: &OneShot,
+    spec: &SessionListSpec,
+    cwd: &Path,
+) -> anyhow::Result<Vec<(PathBuf, super::HistoricalSession)>> {
     let mut cmd = Prompted::new(command, None).ok_or(duolo_core::UserError::HistoryUnavailable)?;
     cmd.in_dir(cwd);
     let (status, output) = output_within(cmd, TIMEOUT).map_err(|_| duolo_core::UserError::HistoryUnavailable)?;
     anyhow::ensure!(status.success(), duolo_core::UserError::HistoryUnavailable);
-    parse_history(&output, spec, cwd)
+    parse_history(&output, spec)
 }
 
-fn parse_history(output: &str, spec: &SessionListSpec, cwd: &Path) -> anyhow::Result<Vec<super::HistoricalSession>> {
+fn parse_history(output: &str, spec: &SessionListSpec) -> anyhow::Result<Vec<(PathBuf, super::HistoricalSession)>> {
     let items: Vec<Value> = serde_json::from_str(output).map_err(|_| duolo_core::UserError::HistoryUnavailable)?;
-    let real = cwd.canonicalize().ok();
     Ok(items
         .iter()
         .filter_map(|item| {
-            let dir = Path::new(item[&spec.directory].as_str()?);
+            let dir = item[&spec.directory].as_str().filter(|d| !d.is_empty())?;
             let id = item[&spec.id].as_str()?;
-            if ![Some(cwd), real.as_deref()].into_iter().flatten().any(|d| duolo_core::paths::same_folder(d, dir))
-                || !is_session_id(id)
+            if !is_session_id(id)
                 || item["parentID"].is_string()
                 || item["parent_session_id"].is_string()
                 || !item["archived_at"].is_null()
@@ -100,7 +110,11 @@ fn parse_history(output: &str, spec: &SessionListSpec, cwd: &Path) -> anyhow::Re
                 .into_iter()
                 .find_map(|key| created_ms(&item[key]))
                 .unwrap_or_default();
-            Some(super::HistoricalSession::new(id, title, time / 1000))
+            let mut row = super::HistoricalSession::new(id, title, time / 1000);
+            if let Some(created) = created_ms(&item[&spec.created]) {
+                row.created = created / 1000;
+            }
+            Some((PathBuf::from(dir), row))
         })
         .collect())
 }
@@ -152,6 +166,7 @@ mod tests {
             id: "id".into(),
             directory: "directory".into(),
             created: "created".into(),
+            database: None,
         }
     }
 
@@ -182,11 +197,14 @@ mod tests {
             {"sessionId":"b","cwd":"/shop/other"},
             {"sessionId":"c","cwd":"/shop","parent_session_id":"a"}
         ]"#;
-        let rows = parse_history(history, &spec, Path::new("/shop")).unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].title, "Billing");
-        assert_eq!(rows[0].updated, 1_796_574_899);
-        assert!(parse_history("invalid", &spec, Path::new("/shop")).is_err());
+        let rows = parse_history(history, &spec).unwrap();
+        let ids: Vec<_> = rows.iter().map(|(dir, row)| (dir.to_str().unwrap(), row.id.as_str())).collect();
+        assert_eq!(ids, [("/shop", "a"), ("/shop/other", "b")]);
+        assert_eq!(rows[0].1.title, "Billing");
+        // Untitled is not empty: a command's listing doesn't say whether anything was said.
+        assert_eq!((rows[1].1.title.as_str(), rows[1].1.empty), ("b", false));
+        assert_eq!((rows[0].1.updated, rows[0].1.created), (1_796_574_899, 1_796_574_899));
+        assert!(parse_history("invalid", &spec).is_err());
     }
 
     #[test]

@@ -32,28 +32,32 @@ impl Format for Codex {
     fn history_files(&self, data: &Path, worktree: &Path, wanted: Option<&str>) -> Vec<PathBuf> {
         let candidates = match wanted {
             Some(id) => self.find(data, worktree, id).into_iter().collect(),
-            None => sorted_dirs(&data.join("sessions"))
-                .into_iter()
-                .flat_map(|year| sorted_dirs(&year))
-                .flat_map(|month| sorted_dirs(&month))
-                .flat_map(|day| recent_sessions(&day, SystemTime::UNIX_EPOCH))
-                .collect::<Vec<_>>(),
+            None => all_sessions(data),
         };
-        candidates
+        let here =
+            |path: &PathBuf| interactive_cwd(path).is_some_and(|dir| duolo_core::paths::same_folder(&dir, worktree));
+        candidates.into_iter().filter(here).collect()
+    }
+
+    fn history_files_all(&self, data: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let files = all_sessions(data).into_iter();
+        Some(
+            files
+                .filter_map(|path| {
+                    Some((super::memo("codex-cwd", &path, Path::new(""), || interactive_cwd(&path))?, path))
+                })
+                .collect(),
+        )
+    }
+
+    /// Reads every session's first line once, whatever the number of folders.
+    fn history_files_many(&self, data: &Path, folders: &[&Path]) -> Vec<(usize, PathBuf)> {
+        all_sessions(data)
             .into_iter()
-            .filter(|path| {
-                let Some(meta) = first_lines(path).next().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else {
-                    return false;
-                };
-                let p = &meta["payload"];
-                meta["type"] == "session_meta"
-                    && p["source"] != "exec"
-                    && p["source"] != "subagent"
-                    && p["source"].get("subagent").is_none()
-                    && p["cwd"].as_str().is_some_and(|dir| duolo_core::paths::same_folder(Path::new(dir), worktree))
-                    && p["id"].as_str().is_some_and(|id| {
-                        path.file_stem().is_some_and(|stem| stem.to_string_lossy().ends_with(&format!("-{id}")))
-                    })
+            .filter_map(|path| {
+                let dir = interactive_cwd(&path)?;
+                let index = folders.iter().position(|folder| duolo_core::paths::same_folder(&dir, folder))?;
+                Some((index, path))
             })
             .collect()
     }
@@ -265,6 +269,31 @@ impl Format for Codex {
 }
 
 /// 第一行说它在 `worktree` 里，而且不是后台运行的。
+/// Every session file, oldest day first.
+fn all_sessions(data: &Path) -> Vec<PathBuf> {
+    sorted_dirs(&data.join("sessions"))
+        .into_iter()
+        .flat_map(|year| sorted_dirs(&year))
+        .flat_map(|month| sorted_dirs(&month))
+        .flat_map(|day| recent_sessions(&day, SystemTime::UNIX_EPOCH))
+        .collect()
+}
+
+/// The folder a session the user started works in; None for background runs (`exec`), subagents and files whose
+/// name doesn't end with the id they record.
+fn interactive_cwd(path: &Path) -> Option<PathBuf> {
+    let meta = serde_json::from_str::<Value>(&first_lines(path).next()?).ok()?;
+    let p = &meta["payload"];
+    let started = meta["type"] == "session_meta"
+        && p["source"] != "exec"
+        && p["source"] != "subagent"
+        && p["source"].get("subagent").is_none()
+        && p["id"]
+            .as_str()
+            .is_some_and(|id| path.file_stem().is_some_and(|stem| stem.to_string_lossy().ends_with(&format!("-{id}"))));
+    started.then(|| p["cwd"].as_str().map(PathBuf::from)).flatten()
+}
+
 fn matches(path: &Path, worktree: &Path) -> bool {
     let Some(first) = first_lines(path).next() else { return false };
     let Ok(meta) = serde_json::from_str::<Value>(&first) else { return false };

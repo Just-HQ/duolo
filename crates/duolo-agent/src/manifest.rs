@@ -552,6 +552,28 @@ pub struct SessionListSpec {
     pub id: String,
     pub directory: String,
     pub created: String,
+    /// Where it keeps every session, read to list them all at once (its command lists one folder's project only).
+    #[serde(default)]
+    pub database: Option<SessionDatabaseSpec>,
+}
+
+/// A session database an agent keeps (`[session_list.database]`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionDatabaseSpec {
+    /// Its layout: `opencode` (a `session` table with `directory`, `title`, `time_updated`, as OpenCode and Kilo).
+    pub format: SessionDatabaseFormat,
+    /// The data folder under the home folder, and the environment variable that moves it.
+    pub home: String,
+    pub home_env: String,
+    /// The database file in the data folder.
+    pub file: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionDatabaseFormat {
+    OpenCode,
 }
 
 /// 钩子：它在会话开始、请求授权这些时候运行 Duolo 给的命令（见 `hooks` 模块）。

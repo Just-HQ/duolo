@@ -183,10 +183,26 @@ fn assignment(lines: &[String], start: usize, end: usize, key: &str) -> Option<(
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_leaves_the_configuration_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        let events = [("session_start", None), ("pre_tool", None)];
+        assert!(Jcode.install(&file, MARK, &events).unwrap().is_empty());
+        assert!(!file.exists());
+        let user = "[hooks]\nsession_start = \"notify.exe\"\n";
+        std::fs::write(&file, user).unwrap();
+        assert!(Jcode.install(&file, MARK, &events).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), user);
+    }
+
+    #[cfg(not(windows))]
     fn hooks_of(text: &str) -> toml::Table {
         text.parse::<toml::Table>().unwrap()["hooks"].as_table().unwrap().clone()
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn duolos_commands_join_the_users() {
         let dir = tempfile::tempdir().unwrap();
@@ -218,6 +234,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), once, "unchanged");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn a_new_hooks_table_and_files_left_alone() {
         let dir = tempfile::tempdir().unwrap();

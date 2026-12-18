@@ -410,7 +410,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.path().join("config.toml.duolo-backup")).unwrap(), original);
         let text = std::fs::read_to_string(&config).unwrap();
         let table: toml::Table = text.parse().unwrap();
-        let real = std::fs::canonicalize(home.path()).unwrap().join("hooks.json").display().to_string();
+        let real =
+            std::fs::canonicalize(home.path()).unwrap().join("hooks.json").display().to_string().replace('\\', "/");
         let state = &table["hooks"]["state"][&format!("{real}:pre_tool_use:1:0")];
         assert_eq!(
             state["trusted_hash"].as_str(),

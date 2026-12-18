@@ -265,7 +265,7 @@ pub(crate) fn indexed_history_all(
         }))
     };
     let mut rows = indexed_rows(format, data, &here)?;
-    rows.sort_by(|a, b| b.1.updated.cmp(&a.1.updated));
+    rows.sort_by_key(|(_, session)| std::cmp::Reverse(session.updated));
     let more = rows.len() > limit;
     let folders = seen.into_inner();
     Ok((rows.into_iter().take(limit).map(|(i, row)| (folders[i].clone(), row)).collect(), more))

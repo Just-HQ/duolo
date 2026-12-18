@@ -1077,7 +1077,7 @@ impl Plugin {
                 }
             };
             let mut listed: Vec<_> = listed.into_iter().filter(|(dir, _)| keep(dir)).collect();
-            listed.sort_by(|a, b| b.1.updated.cmp(&a.1.updated));
+            listed.sort_by_key(|(_, session)| std::cmp::Reverse(session.updated));
             let more = listed.len() > limit;
             listed.truncate(limit);
             (listed, more)

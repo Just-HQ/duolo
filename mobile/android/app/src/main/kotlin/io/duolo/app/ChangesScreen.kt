@@ -74,10 +74,11 @@ fun ChangesScreen(task: Long, initialPath: String? = null, close: () -> Unit) {
     LaunchedEffect(changes, open) {
         if (changes != null && changes !== cached && open != null && fileIndex == null) open = null
     }
-    BackHandler(open != null) { open = null }
+    // By what's shown: a file opened by its path that the list hasn't got shows the list, and back then leaves.
+    BackHandler(fileIndex != null) { open = null }
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(R.drawable.ic_chevron_left, t("mobile.back")) { if (open != null) open = null else close() }
+            IconButton(R.drawable.ic_chevron_left, t("mobile.back")) { if (fileIndex != null) open = null else close() }
             Label(
                 file?.name ?: t("changes.title"), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, maxLines = 1,
                 align = TextAlign.Center,

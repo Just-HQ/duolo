@@ -413,8 +413,10 @@ private final class InteractivePopHook: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         // SwiftUI gestures on the screen (the swipe down that hides the keyboard, taps) would otherwise keep the pop from
-        // starting at all; scroll views still take their own drags.
-        !(other.view is UIScrollView)
+        // starting at all; scroll views still take their own drags. A press held down (the microphone while it listens)
+        // keeps the finger too: moving it right then isn't going back.
+        if let press = other as? UILongPressGestureRecognizer, press.minimumPressDuration > 0 { return false }
+        return !(other.view is UIScrollView)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {

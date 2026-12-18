@@ -324,9 +324,8 @@ fun ProblemNotice(modifier: Modifier = Modifier) {
         val shape = RoundedCornerShape(16.dp)
         Label(
             shown?.let(model::message).orEmpty(),
-            Modifier.offset { IntOffset(0, shownDragY.coerceAtMost(0f).roundToInt()) }
-                .padding(16.dp).fillMaxWidth().clip(shape).background(palette.raised).border(1.dp, palette.line, shape)
-                .clickable { model.problem = null }
+            // The drag is read before the offset that follows it, so it's measured against the screen, not the moving banner.
+            Modifier.padding(16.dp)
                 .pointerInput(problem) {
                     detectVerticalDragGestures(
                         onDragStart = { dragging = true },
@@ -341,6 +340,9 @@ fun ProblemNotice(modifier: Modifier = Modifier) {
                         },
                     )
                 }
+                .offset { IntOffset(0, shownDragY.coerceAtMost(0f).roundToInt()) }
+                .fillMaxWidth().clip(shape).background(palette.raised).border(1.dp, palette.line, shape)
+                .clickable { model.problem = null }
                 .padding(horizontal = 16.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
             size = 14.sp,
         )

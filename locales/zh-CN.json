@@ -1550,6 +1550,7 @@
   "review.insist": "还是要改",
   "review.accepted": "你同意不改",
   "review.sentBack": "已交回修改",
+  "review.queued": "等待发送",
   "review.sendItems": "把 {n} 条交给 {agent}",
   "review.recheck": "复审",
   "review.noReviewers": "还没有能审阅的 Agent。装一个，或者在设置 → 插件里打开它的插件。",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "每小时",
   "tokens.byDay": "每天",
   "tokens.byAgent": "按 Agent",
-  "tokens.byModel": "按模型"
+  "tokens.byModel": "按模型",
+  "queued.held": "有 {n} 条消息等待发送 — 请先发送或清空输入框，或立即发送",
+  "queued.waiting": "有 {n} 条消息排队中 — Agent 准备好后自动发送",
+  "queued.sendNow": "立即发送",
+  "queued.cancel": "取消排队的消息",
+  "queued.confirmHeld": "如果终端输入框里还有未清空的草稿，会和排队消息一起发出去。",
+  "queued.sendAnyway": "仍然发送"
 }

@@ -1550,6 +1550,7 @@
   "review.insist": "Tetap Perbaiki",
   "review.accepted": "Kamu setuju membiarkannya",
   "review.sentBack": "Dikembalikan untuk diperbaiki",
+  "review.queued": "Dalam antrean kirim",
   "review.sendItems": "Kirim {n} ke {agent}",
   "review.recheck": "Tinjau Ulang",
   "review.noReviewers": "Belum ada agen yang bisa meninjau. Pasang satu, atau aktifkan pluginnya di Pengaturan → Plugin.",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "Per jam",
   "tokens.byDay": "Per hari",
   "tokens.byAgent": "Per agen",
-  "tokens.byModel": "Per model"
+  "tokens.byModel": "Per model",
+  "queued.held": "{n} dalam antrean — kirim atau kosongkan kotak input, atau kirim sekarang",
+  "queued.waiting": "{n} dalam antrean — akan dikirim saat agen siap",
+  "queued.sendNow": "Kirim sekarang",
+  "queued.cancel": "Batalkan pesan dalam antrean",
+  "queued.confirmHeld": "Apa pun yang masih ada di kotak input terminal akan dikirim bersama pesan dalam antrean.",
+  "queued.sendAnyway": "Tetap kirim"
 }

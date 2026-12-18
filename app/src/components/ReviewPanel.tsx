@@ -367,6 +367,9 @@ function FindingItem({
       )}
       {f.decision === "accepted" && <div className="finding-decision">{t("review.accepted")}</div>}
       {(f.decision === "must_fix" || f.sent) && !f.reply && <div className="finding-decision">{t("review.sentBack")}</div>}
+      {f.queued && !f.sent && f.decision !== "must_fix" && !f.reply && (
+        <div className="finding-decision">{t("review.queued")}</div>
+      )}
       {onDecide && awaitingYou(f) && (
         <div className="finding-actions">
           <button className="btn small" onClick={() => onDecide(f, "accepted")}>

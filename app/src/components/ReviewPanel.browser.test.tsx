@@ -7,6 +7,7 @@ import "../styles.css";
 import { api, type AgentPlugin, type Task } from "../lib/api";
 import type { AgentOption, EnvStatus } from "../lib/agents";
 import { loadPlugins } from "../lib/plugins";
+import { QueuedMessagesBar } from "./QueuedMessagesBar";
 import { ReviewPanel } from "./ReviewPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -340,6 +341,51 @@ describe("Sending findings", () => {
     expect(document.querySelector(".review-note.is-warning")?.textContent).toContain("approach itself needs rethinking");
     expect(sendButton().disabled).toBe(true);
     expect(sendButton().textContent).toBe("Send 0 to Writer");
+  });
+
+  it("shows queued findings as waiting to send and prevents sending them twice", () => {
+    const queued = toFix("issues") as unknown as { review: { findings: Array<Record<string, unknown>> } };
+    queued.review.findings = [{ ...open(1, "critical", "Charges twice"), queued: true }];
+    renderPanel(many, "done", null, queued as unknown as Task);
+    expect(document.querySelector(".finding-decision")?.textContent).toBe("Queued to send");
+    expect(document.querySelector(".finding-pick")).toBeNull();
+    expect(sendButton()).toBeUndefined();
+  });
+});
+
+describe("QueuedMessagesBar", () => {
+  it("warns before flushing a held input box and supports cancel when held or waiting", async () => {
+    const flush = vi.spyOn(api, "flushQueued").mockResolvedValue();
+    const clear = vi.spyOn(api, "clearQueued").mockResolvedValue();
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    const heldAgent = { ...task.agents[0], queuedMessages: 1, inputHeld: true };
+    act(() => root!.render(<QueuedMessagesBar task={task.id} agent={heldAgent} onError={() => {}} />));
+    expect(host.textContent).toContain("1 queued");
+    const button = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label);
+    // First click warns about merging with any draft still in the input box without flushing yet.
+    act(() => button("Send now")!.click());
+    expect(flush).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("sent together");
+    // Backing out keeps it un-flushed.
+    act(() => button("Cancel")!.click());
+    expect(flush).not.toHaveBeenCalled();
+    expect(button("Send now")).toBeDefined();
+    // Confirming "Send anyway" flushes.
+    act(() => button("Send now")!.click());
+    await act(async () => button("Send anyway")!.click());
+    expect(flush).toHaveBeenCalledWith({ task: task.id, agent: task.agents[0].id });
+
+    const cancel = host.querySelector<HTMLButtonElement>("button[aria-label='Cancel queued messages']")!;
+    await act(async () => cancel.click());
+    expect(clear).toHaveBeenCalledWith({ task: task.id, agent: task.agents[0].id });
+
+    const waitingAgent = { ...task.agents[0], queuedMessages: 2, inputHeld: false };
+    act(() => root!.render(<QueuedMessagesBar task={task.id} agent={waitingAgent} onError={() => {}} />));
+    expect(host.textContent).toContain("2 queued");
+    expect(button("Send now")).toBeUndefined();
   });
 });
 

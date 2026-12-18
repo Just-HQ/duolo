@@ -61,14 +61,15 @@ tools: Read, Grep, Glob
 You review code changes and report problems. You only read files; you never change anything.
 '''
 
-# "Trust this project?": one record per folder in ~/.kimi-code/workspace-trust (KIMI_CODE_HOME when set),
-# removed when the task is closed.
+# "Trust this project?": one record per folder in ~/.kimi-code/workspace-trust (KIMI_CODE_HOME when set).
+# Kimi asks about the main repository even when run in one of its git worktrees (checked on 2.9.0: a record for
+# the worktree still asks), so the record is for the main repository and is kept.
 [trust]
 format = "kimi"
 file = ".kimi-code/workspace-trust"
 env = "KIMI_CODE_HOME"
 env_file = "workspace-trust"
-scope = "worktree"
+scope = "repo"
 
 [screen]
 # It reports its status (OSC 7501, checked on 2.9.0); the screen is only the fallback.

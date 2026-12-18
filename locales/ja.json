@@ -1550,6 +1550,7 @@
   "review.insist": "やはり直す",
   "review.accepted": "このままでよいと判断済み",
   "review.sentBack": "修正に戻しました",
+  "review.queued": "送信待ち",
   "review.sendItems": "{n} 件を {agent} に送る",
   "review.recheck": "再レビュー",
   "review.noReviewers": "レビューできるエージェントがまだありません。インストールするか、設定 → プラグインでそのプラグインをオンにしてください。",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "時間別",
   "tokens.byDay": "日別",
   "tokens.byAgent": "エージェント別",
-  "tokens.byModel": "モデル別"
+  "tokens.byModel": "モデル別",
+  "queued.held": "{n} 件の送信待ち — 入力欄を送信またはクリアするか、今すぐ送信してください",
+  "queued.waiting": "{n} 件の送信待ち — エージェントの準備ができ次第送信します",
+  "queued.sendNow": "今すぐ送信",
+  "queued.cancel": "送信待ちをキャンセル",
+  "queued.confirmHeld": "端末の入力欄に残っている内容がある場合、送信待ちメッセージと一緒に送信されます。",
+  "queued.sendAnyway": "そのまま送信"
 }

@@ -421,6 +421,8 @@ fn main() {
             commands::attach,
             commands::write,
             commands::newline,
+            commands::flush_queued,
+            commands::clear_queued,
             commands::send_chat_context,
             commands::insert_context,
             commands::send_text,

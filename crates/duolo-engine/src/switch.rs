@@ -48,7 +48,10 @@ impl Engine {
             Some(worktree) => duolo_git::snapshot_commit(&worktree, SNAPSHOT_MESSAGE).ok(),
             None => return self.writer_key(id),
         };
-        self.switch_writer_at(id, kind, snapshot, request)
+        match self.switch_writer_at(id, kind, snapshot, request)? {
+            Some(key) => Ok(key),
+            None => self.writer_key(id),
+        }
     }
 
     /// 换人前的检查。返回要记下样子的 worktree；已经是它时为 None。
@@ -66,15 +69,16 @@ impl Engine {
 
     /// 换人。`snapshot` 是现在代码的样子（[`duolo_git::snapshot_commit`]），换回原来的 Agent 时告诉它改了什么。
     /// `request` 是用户要接手的 Agent 做的事，跟在交接说明后面。
+    /// None when the writer already is `kind` (switched meanwhile): nothing was done, `request` not given.
     pub(crate) fn switch_writer_at(
         &mut self,
         id: TaskId,
         kind: AgentKind,
         snapshot: Option<String>,
         request: &str,
-    ) -> Result<AgentKey> {
+    ) -> Result<Option<AgentKey>> {
         if self.prepare_switch(id, &kind)?.is_none() {
-            return self.writer_key(id);
+            return Ok(None);
         }
         let old = self.writer_key(id)?;
         let was_running = self.sessions.contains_key(&old) || self.chats.contains_key(&old);
@@ -105,7 +109,7 @@ impl Engine {
         if was_running {
             self.start_agent(key)?;
         }
-        Ok(key)
+        Ok(Some(key))
     }
 
     /// 把写代码的 Agent `old` 换成 `next` 给的（可以从 `retired` 里取），`old` 记进 `retired`。返回接手的 Agent。
@@ -434,6 +438,68 @@ mod tests {
         assert_eq!(task.agents[0].kind.0, "codex");
         let sent: Vec<bool> = task.review.as_ref().unwrap().findings.iter().map(|f| f.sent_at.is_some()).collect();
         assert_eq!(sent, [true, false]);
+        engine.shutdown();
+    }
+
+    /// Handing findings to another agent starts the fixer even when the previous writer was stopped.
+    #[test]
+    fn findings_start_the_new_fixer_when_the_previous_writer_is_stopped() {
+        let (_dir, mut engine, project) = engine();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let worktree = engine.state().task(id).unwrap().worktree.clone();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(id).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        let engine = std::sync::Mutex::new(engine);
+        crate::ops::send_findings(&engine, None, id, 1, None, Some(&AgentKind("codex".into()))).unwrap();
+        let mut engine = engine.into_inner().unwrap();
+        let handoff = read_when_written(&worktree.join("started-codex"));
+        assert!(handoff.contains("1. [P0] a.rs:1 — charges twice"), "{handoff}");
+        let key = engine.writer_key(id).unwrap();
+        assert!(engine.agent_status(key).is_live());
+        engine.shutdown();
+    }
+
+    /// Handing findings to a `prompt = "paste"` fixer keeps them queued while the handoff waits in `live.pending`.
+    /// The handoff is the fixer's request, Duolo's own: not shown as the user's waiting message, nor cancelled with
+    /// theirs (the agent would start with nothing to do).
+    #[test]
+    fn paste_fixer_findings_stay_queued_until_delivered() {
+        let (dir, engine, project) = engine();
+        drop(engine);
+        let plugin = dir.path().join("home/agents/paster");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = "schema = 1\nid = \"paster\"\nname = \"Paster\"\ncommand = \"sh\"\n\
+                        [start]\nargs = [\"-c\", \"sleep 30\", \"paster\"]\nprompt = \"paste\"\n\
+                        [screen]\napproval = []\nbusy = []\nchoosing = []\n";
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let id = engine.create_task(&project, "Export orders").unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(id).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        let engine = std::sync::Mutex::new(engine);
+        crate::ops::send_findings(&engine, None, id, 1, None, Some(&AgentKind("paster".into()))).unwrap();
+        let mut engine = engine.into_inner().unwrap();
+        let key = engine.writer_key(id).unwrap();
+        assert_eq!(engine.queued_messages(key), 0, "the handoff is not the user's to cancel");
+        assert!(engine.is_finding_queued(id, 1, 1));
+        assert!(
+            engine.state().task(id).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_none(),
+            "not marked sent while handoff is still queued"
+        );
+        engine.clear_queued(key).unwrap();
+        assert_eq!(engine.queued_texts(key).map(|q| q.len()), Some(1), "the handoff stays");
+        assert!(engine.is_finding_queued(id, 1, 1));
         engine.shutdown();
     }
 

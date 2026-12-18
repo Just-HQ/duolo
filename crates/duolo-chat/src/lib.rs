@@ -122,6 +122,8 @@ pub struct Spec {
     pub prompt: Option<String>,
     /// Images that go with `prompt`.
     pub images: Vec<Attachment>,
+    /// The sender's number for `prompt` ([`Outgoing::delivery`]), handed back with its [`Update::Sent`].
+    pub prompt_delivery: Option<u64>,
     /// 不问你能做多少事，之后可以用 [`Chat::set_permission`] 换。
     pub permission: Permission,
     /// Raised on every line the program writes, for whoever shows what the chat says (see `duolo_core::wake`).
@@ -182,6 +184,9 @@ pub struct Outgoing {
     pub references: Vec<ContextReference>,
     pub text: String,
     pub images: Vec<Attachment>,
+    /// The sender's own number for this message, handed back with [`Update::Sent`] once it goes: what rides on it
+    /// (review findings) is confirmed by number, not by words another message may share.
+    pub delivery: Option<u64>,
 }
 
 impl Outgoing {
@@ -283,6 +288,8 @@ pub enum Update {
     Sent {
         text: String,
         images: Vec<Image>,
+        /// The sender's number for it ([`Outgoing::delivery`]).
+        delivery: Option<u64>,
     },
     /// 接回会话时它重放的以前的对话（之前可能已经记过，由调用方去重）。
     History(Vec<Entry>),
@@ -927,7 +934,7 @@ impl Link {
             (self.deliver)(&message.references);
         }
         let images = message.images.iter().map(|a| a.image.clone()).collect();
-        self.inner().updates.push(Update::Sent { text: message.text.clone(), images });
+        self.inner().updates.push(Update::Sent { text: message.text.clone(), images, delivery: message.delivery });
     }
 
     /// 这次用的会话编号；变了才报。
@@ -945,6 +952,7 @@ impl Link {
             text: spec.prompt.as_deref().unwrap_or_default().trim().to_string(),
             images: spec.images.clone(),
             references: Vec::new(),
+            delivery: spec.prompt_delivery,
         };
         if !first.is_empty() {
             self.inner().queue.push_front(first);

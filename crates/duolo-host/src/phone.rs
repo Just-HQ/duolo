@@ -633,6 +633,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
                 decision: f.decision.map(str::to_string),
                 open: f.open,
                 sent: f.sent,
+                queued: f.queued,
                 blocking: Some(f.blocking),
                 looked: f.looked,
             })
@@ -648,7 +649,7 @@ pub fn review_overview(r: &ReviewView) -> ReviewOverview {
 pub fn review_round(engine: &Engine, task: TaskId, round: u32) -> Option<(ReviewOverview, String)> {
     let model = engine.state().task(task)?;
     let review = model.review.iter().chain(&model.earlier_reviews).find(|r| r.round.max(1) == round.max(1))?;
-    let view = crate::view::review_view(engine, review, &model.base);
+    let view = crate::view::review_view(engine, task, review, &model.base);
     Some((review_overview(&view), review.output.clone()))
 }
 

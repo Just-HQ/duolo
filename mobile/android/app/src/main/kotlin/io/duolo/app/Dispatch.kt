@@ -589,6 +589,7 @@ fun FindingRow(f: FindingOverview, modifier: Modifier = Modifier, decide: ((Stri
         }
         if (f.decision == "accepted") Label(t("review.accepted"), size = 13.sp, color = palette.muted)
         if ((f.decision == "must_fix" || f.sent) && f.fixed == null) Label(t("review.sentBack"), size = 13.sp, color = palette.muted)
+        else if (f.queued && f.fixed == null) Label(t("review.queued"), size = 13.sp, color = palette.muted)
         if (f.awaitsYou && decide != null && LocalModel.current.overview?.reviewsDisabled != true) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BigButton(t("review.accept"), Modifier.weight(1f), primary = false) { decide("accepted") }

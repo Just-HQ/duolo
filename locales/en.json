@@ -1550,6 +1550,7 @@
   "review.insist": "Fix It Anyway",
   "review.accepted": "You agreed to leave it",
   "review.sentBack": "Sent back to fix",
+  "review.queued": "Queued to send",
   "review.sendItems": "Send {n} to {agent}",
   "review.recheck": "Re-review",
   "review.noReviewers": "No agent can review yet. Install one, or turn its plugin on in Settings → Plugins.",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "By hour",
   "tokens.byDay": "By day",
   "tokens.byAgent": "By agent",
-  "tokens.byModel": "By model"
+  "tokens.byModel": "By model",
+  "queued.held": "{n} queued — finish or clear the input box, or send now",
+  "queued.waiting": "{n} queued — will send once the agent is ready",
+  "queued.sendNow": "Send now",
+  "queued.cancel": "Cancel queued messages",
+  "queued.confirmHeld": "Anything still in the terminal input box will be sent together with the queued message.",
+  "queued.sendAnyway": "Send anyway"
 }

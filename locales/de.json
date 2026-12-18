@@ -1550,6 +1550,7 @@
   "review.insist": "Trotzdem beheben",
   "review.accepted": "Du hast zugestimmt, es so zu lassen",
   "review.sentBack": "Zum Beheben zurückgegeben",
+  "review.queued": "In der Warteschlange",
   "review.sendItems": "{n} an {agent} senden",
   "review.recheck": "Erneut prüfen",
   "review.noReviewers": "Noch kann kein Agent prüfen. Installiere einen oder schalte sein Plugin unter Einstellungen → Plugins ein.",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "Pro Stunde",
   "tokens.byDay": "Pro Tag",
   "tokens.byAgent": "Nach Agent",
-  "tokens.byModel": "Nach Modell"
+  "tokens.byModel": "Nach Modell",
+  "queued.held": "{n} in der Warteschlange — Eingabefeld absenden oder leeren, oder jetzt senden",
+  "queued.waiting": "{n} in der Warteschlange — wird gesendet, sobald der Agent bereit ist",
+  "queued.sendNow": "Jetzt senden",
+  "queued.cancel": "Warteschlange verwerfen",
+  "queued.confirmHeld": "Alles, was noch im Terminaleingabefeld steht, wird zusammen mit der wartenden Nachricht gesendet.",
+  "queued.sendAnyway": "Trotzdem senden"
 }

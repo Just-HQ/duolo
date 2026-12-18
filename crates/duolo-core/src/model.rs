@@ -589,6 +589,11 @@ pub struct Finding {
     /// waits for them in Duolo Bot's list until it changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looked: Option<u64>,
+    /// Handed back, and waiting in the desktop's queue to reach the agent (the input box holds a draft, the agent is
+    /// starting): not to be handed back again meanwhile, from here or from another process (the command line, a
+    /// phone). The desktop keeps it in step with its queue, and clears what it finds when it starts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
 }
 
 /// A finding's priority. Stored as the older names: `critical` is P0, `suggestion` P1 and `style` P2.
@@ -639,7 +644,18 @@ pub enum Decision {
 impl Finding {
     /// A newly reported issue has no replies or decisions yet.
     pub fn new(id: u32, severity: Severity, location: Option<String>, text: String) -> Self {
-        Self { revision: 0, id, severity, location, text, reply: None, decision: None, sent_at: None, looked: None }
+        Self {
+            revision: 0,
+            id,
+            severity,
+            location,
+            text,
+            reply: None,
+            decision: None,
+            sent_at: None,
+            looked: None,
+            queued: false,
+        }
     }
 
     /// 还要处理：没改、也没有被你同意不改。

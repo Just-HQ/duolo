@@ -459,6 +459,7 @@ mod tests {
             decision: None,
             open: true,
             sent: false,
+            queued: false,
             blocking: Some(true),
             looked: false,
         };

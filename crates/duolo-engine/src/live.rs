@@ -26,6 +26,12 @@ const STATUS_SETTLE: Duration = Duration::from_millis(1500);
 const SCREEN_LINES: usize = 16;
 /// The bottom rows where an agent's dialogs are (as `duolo_pty` looks for them).
 const DIALOG_ROWS: usize = 14;
+/// How long queued messages wait after a terminal Enter submission for the agent to report working on it, so a message
+/// is not typed into the box while that turn starts. (Each report goes to its own Enter anyway, see [`Turns`].)
+const AWAITING_WORKING_WINDOW: Duration = Duration::from_secs(5);
+/// How long an Enter waits for the working report it started: one that started nothing (an empty box, a command that
+/// runs no turn) must not take a later turn for its own. Generous: a late report is still that Enter's.
+const TURN_CLAIM_EXPIRY: Duration = Duration::from_secs(60);
 
 /// [`Engine::waits_for_user`] for a session whose agent declares `screen`; also for one nobody sees (a reviewer in a
 /// hidden terminal), which an Enter mustn't answer for either.
@@ -69,8 +75,23 @@ pub(crate) struct LiveState {
     settling: HashMap<AgentKey, (String, Instant)>,
     pub(crate) prompt: HashMap<AgentKey, OpenPrompt>,
     diff: HashMap<TaskId, duolo_git::DiffStat>,
-    /// Agent 还没准备好时收到的消息，准备好后再发。
+    /// Messages waiting until the agent is ready to accept them.
     pub(crate) pending: HashMap<AgentKey, Vec<Outgoing>>,
+    /// Review findings carried by messages still queued or in flight, marked sent once actually delivered.
+    pub(crate) pending_findings: HashMap<AgentKey, Vec<PendingFindings>>,
+    /// Delivered review findings whose `mark_findings_sent` store write failed and will be retried on poll.
+    pub(crate) unsaved_findings: Vec<(TaskId, u32, Vec<u32>)>,
+    /// The last number given to a message whose delivery is followed ([`Outgoing::delivery`]).
+    pub(crate) next_delivery: u64,
+    /// Which findings this process last saved as waiting ([`Engine::sync_queued_marks`]); None until it first did.
+    pub(crate) marked: Option<HashMap<TaskId, HashMap<u32, HashSet<u32>>>>,
+    /// Messages Duolo queued on its own (a start's prompt to paste, a resume note, a brief), by number: not the user's
+    /// to see waiting or to cancel. One number per start or note, kept for the life of the app.
+    pub(crate) own_queued: HashSet<u64>,
+    /// The number of the prompt `key`'s last start gave it to send (pasted once ready, or a chat's first message).
+    pub(crate) start_prompt: HashMap<AgentKey, u64>,
+    /// Which Enter each working report of an agent's terminal answers (see [`Turns`]).
+    pub(crate) enters: HashMap<AgentKey, Turns>,
     /// Images of messages typed into an agent's terminal, with the text typed, until the agent's record of the
     /// message is read back (see `record`): the agent's record has no images, or only their paths. A chat says what
     /// it sent itself (`Update::Sent`).
@@ -116,8 +137,11 @@ pub(crate) struct Submitting {
     pub(crate) written: Option<Instant>,
     /// The process the message was pasted into (see [`Engine::session_id`]): Enter is never pressed in another.
     pub(crate) process: Option<u64>,
-    /// How many times the agent had reported working at the paste: more since means it took the message.
+    /// How many times the agent had reported working at the paste: more since means it took the message, when its
+    /// Enter could not be followed ([`Submitting::claim`]).
     pub(crate) working: u64,
+    /// Its Enter, once pressed, waiting for the working report that answers it ([`Turns`]).
+    pub(crate) claim: Option<u64>,
 }
 
 impl Submitting {
@@ -130,17 +154,77 @@ impl Submitting {
     ) -> Self {
         let now = Instant::now();
         let delay = (!delay.is_zero()).then_some(delay);
-        Self { message: message.into(), retry, sent: now, pressed: now, delay, written: None, process, working }
+        Self {
+            message: message.into(),
+            retry,
+            sent: now,
+            pressed: now,
+            delay,
+            written: None,
+            process,
+            working,
+            claim: None,
+        }
     }
 }
 
+/// Each working report of an agent's terminal goes to the Enter it answers: the oldest one still waiting, pressed
+/// before the report (the way Orca correlates a prompt with the turn it started). One report answers one Enter; a
+/// report no Enter waits for is a turn of its own (a background job, a hook, the user answering a dialog). So a late
+/// report of an earlier Enter is never taken for a later message's, nor for a draft typed meanwhile going.
+#[derive(Debug, Default)]
+pub(crate) struct Turns {
+    /// The process the counts are of ([`Engine::session_id`]).
+    process: Option<u64>,
+    /// Working reports handed out so far.
+    seen: u64,
+    /// Enters waiting for their report, oldest first: a number of their own and when they were pressed.
+    waiting: VecDeque<(u64, Instant)>,
+    /// The latest Enters reports went to (an Enter that waited too long got none, though a later one did).
+    answered: VecDeque<u64>,
+    next: u64,
+}
+
+/// Where a message carrying review findings currently sits before delivery is confirmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FindingsDelivery {
+    /// Sitting in [`LiveState::pending`] (terminal or starting chat).
+    Queued,
+    /// Pasted into a terminal, waiting for its delayed Enter ([`LiveState::submitting`] / [`LiveState::held`]).
+    AwaitingEnter,
+    /// Handed to [`duolo_chat::Chat::send`], waiting for `Update::Sent`.
+    InChat,
+}
+
+/// What a start does with the agent's first prompt (see [`Engine::start_prompt_goes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartPrompt {
+    Later(FindingsDelivery),
+    Given,
+    None,
+}
+
+/// Review findings waiting until the message carrying them is actually delivered. The message is known by its
+/// number ([`Outgoing::delivery`]), never by its words: another message (rewritten by a hook) may say the same.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingFindings {
+    pub(crate) round: u32,
+    pub(crate) items: Vec<u32>,
+    pub(crate) delivery: u64,
+    pub(crate) state: FindingsDelivery,
+}
+
 /// Duolo delivers nothing into an agent's input box until the user sends (Enter) or clears (Ctrl+C) what
-/// is there: they typed into it, or Duolo's own message is there and its Enter could not be confirmed.
+/// is there, or asks to send now: they typed into it, or Duolo's own message is there and its Enter could not be
+/// confirmed. The agent starting to work does not release it: a background job or a hook starts turns too, and a
+/// half-written draft must not go with the queued message. (Answering a dialog Duolo didn't recognize leaves the
+/// queue waiting for "Send now".)
 #[derive(Debug)]
 pub(crate) struct Held {
     process: Option<u64>,
-    /// Duolo's own message: the agent's working reports at the time; one more means it went after all.
-    mine: Option<u64>,
+    /// Duolo's own Enter, pressed but not known to be taken, with nothing typed over it since: the report answering
+    /// it means its message went.
+    claim: Option<u64>,
     /// Duolo's own message, when its Enter was never pressed: not sent, it goes to the next process.
     unsent: Option<Outgoing>,
 }
@@ -154,32 +238,42 @@ enum Keystrokes {
     Send,
     /// Ctrl+C. (Ctrl+U deletes only what is before the cursor: an edit.)
     Clear,
-    /// Not the input box: answers the terminal gives the agent (where the cursor is), arrows, focus.
+    /// Not the input box: answers the terminal gives the agent (where the cursor is), navigation, focus, UI toggles.
     Other,
 }
 
-fn keystrokes(bytes: &[u8], newline: &[u8]) -> Keystrokes {
+fn keystrokes(bytes: &[u8], newline: &[u8], arrows_scroll: bool) -> Keystrokes {
     match bytes {
         [] => Keystrokes::Other,
         [0x03] => Keystrokes::Clear,
         _ if !newline.is_empty() && bytes.ends_with(newline) => Keystrokes::Edit,
-        _ if bytes.ends_with(b"\r") => Keystrokes::Send,
-        _ if leaves_the_input_box(bytes) => Keystrokes::Other,
+        _ if bytes.ends_with(b"\r") || is_kitty_enter(bytes) => Keystrokes::Send,
+        _ if leaves_the_input_box(bytes, arrows_scroll) => Keystrokes::Other,
         _ => Keystrokes::Edit,
     }
 }
 
-/// Escape sequences that do not change what is in the input box: the terminal's answers to the agent (where the
-/// cursor is, focus, device attributes, colors), mouse reports, moving the cursor along the line, function keys.
-/// Every one of them must be: Up and Down bring earlier messages into it, the keypad types digits, Delete
+/// Plain Enter encoded with the Kitty keyboard protocol (no modifiers).
+fn is_kitty_enter(bytes: &[u8]) -> bool {
+    bytes.ends_with(b"\x1b[13u") || bytes.ends_with(b"\x1b[13;1u")
+}
+
+/// Bytes that do not change what is in the input box: the terminal's answers to the agent (where the cursor is,
+/// focus, device attributes, colors, Kitty capability queries), mouse reports, moving the cursor along the line,
+/// function keys, Shift+Tab mode toggles, and non-editing UI/navigation control keys.
+/// Every one of them must be safe: Up and Down bring earlier messages into the input box unless the terminal is in
+/// the alternate screen without mouse tracking (where wheel scrolls emit Up/Down), the keypad types digits, Delete
 /// (`ESC[3~`) and Alt+Backspace (`ESC DEL`) change it, and so does what is not known.
-fn leaves_the_input_box(bytes: &[u8]) -> bool {
+fn leaves_the_input_box(bytes: &[u8], arrows_scroll: bool) -> bool {
     let mut rest = bytes;
     while !rest.is_empty() {
         let len = match rest {
             [0x1b] => 1,
-            // SS3: Left, Right, Home, End and F1-F4 in application mode (not Up, Down or the keypad).
+            // Line navigation (Ctrl+A/B/E/F), redraw (Ctrl+L), and TUI view toggles (Ctrl+O/T).
+            [0x01 | 0x02 | 0x05 | 0x06 | 0x0c | 0x0f | 0x14, ..] => 1,
+            // SS3: Left, Right, Home, End and F1-F4 in application mode (Up/Down only when wheel scrolls with arrows).
             [0x1b, b'O', b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'R' | b'S', ..] => 3,
+            [0x1b, b'O', b'A' | b'B', ..] if arrows_scroll => 3,
             // OSC, DCS, APC: answers, up to BEL or ST.
             [0x1b, b']' | b'P' | b'_', body @ ..] => match body.iter().position(|&b| b == 0x07 || b == 0x1b) {
                 Some(at) if body[at] == 0x07 => at + 3,
@@ -192,8 +286,10 @@ fn leaves_the_input_box(bytes: &[u8]) -> bool {
                 let Some(end) = body.iter().position(|b| (0x40..=0x7e).contains(b)) else { return false };
                 let params = &body[..end];
                 let moves = match body[end] {
-                    b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'S' => true,
+                    b'A' | b'B' => arrows_scroll,
+                    b'C' | b'D' | b'H' | b'F' | b'P' | b'Q' | b'S' | b'Z' => true,
                     b'R' | b'I' | b'O' | b'c' | b'n' | b'y' | b't' => true,
+                    b'u' => params.starts_with(b"?"),
                     b'M' | b'm' => params.starts_with(b"<"),
                     // Home, End, Page Up/Down, F5 and up; not Insert (2), Delete (3) or a paste (200).
                     b'~' => !matches!(params.split(|&b| b == b';').next(), Some(b"2" | b"3" | b"200" | b"201")),
@@ -393,6 +489,13 @@ impl LiveState {
             prompt: HashMap::new(),
             diff: HashMap::new(),
             pending: HashMap::new(),
+            pending_findings: HashMap::new(),
+            unsaved_findings: Vec::new(),
+            enters: HashMap::new(),
+            next_delivery: 0,
+            own_queued: HashSet::new(),
+            marked: None,
+            start_prompt: HashMap::new(),
             sent_images: HashMap::new(),
             typed: HashMap::new(),
             rewrites: HashMap::new(),
@@ -419,6 +522,9 @@ impl Engine {
         self.poll_agent_states();
         self.poll_held();
         self.poll_submits();
+        self.sweep_findings();
+        self.retry_unsaved_findings();
+        self.sync_queued_marks();
         self.follow_up_dispatched();
         self.follow_up_automations();
         self.poll_diffs();
@@ -433,6 +539,11 @@ impl Engine {
         let live = |key: &AgentKey| self.sessions.contains_key(key) || self.chats.contains_key(key);
         self.live.settling.keys().any(live)
             || !self.live.submitting.is_empty()
+            // Messages waiting out the time after an Enter (`accepts_message`): looked at again when it is up.
+            || self.live.enters.iter().any(|(key, turns)| {
+                self.live.pending.contains_key(key)
+                    && turns.waiting.back().is_some_and(|(_, at)| at.elapsed() < AWAITING_WORKING_WINDOW)
+            })
             || self.reviews_running()
             || self.diffs.waiting()
     }
@@ -812,22 +923,402 @@ impl Engine {
                 }
             }
             if status == AgentStatus::Idle && self.live.pending.contains_key(&key) && self.accepts_message(key) {
-                if self.watches_submits(key) {
-                    // One at a time: the next once this one is known to be sent (see `accepts_message`).
-                    let next = self.live.pending.get_mut(&key).and_then(|q| (!q.is_empty()).then(|| q.remove(0)));
-                    if self.live.pending.get(&key).is_some_and(Vec::is_empty) {
-                        self.live.pending.remove(&key);
-                    }
-                    if let Some(message) = next {
-                        let _ = self.type_message(key, &message);
-                    }
-                } else if let Some(queued) = self.live.pending.remove(&key) {
-                    for message in queued {
-                        let _ = self.type_message(key, &message);
-                    }
-                }
+                let _ = self.deliver_pending(key);
             }
         }
+    }
+
+    /// Delivers queued terminal messages for `key` (one at a time when submits are watched). Keeps any failed
+    /// message at the front of the queue and returns the error.
+    fn deliver_pending(&mut self, key: AgentKey) -> Result<()> {
+        if self.watches_submits(key) {
+            // One at a time: the next once this one is known to be sent (see `accepts_message`).
+            let next = self.live.pending.get_mut(&key).and_then(|q| (!q.is_empty()).then(|| q.remove(0)));
+            if self.live.pending.get(&key).is_some_and(Vec::is_empty) {
+                self.live.pending.remove(&key);
+            }
+            if let Some(message) = next {
+                if let Err(err) = self.type_message(key, &message) {
+                    // Kept for the next look; nothing changed, so the poller backs off rather than retrying at once.
+                    self.live.pending.entry(key).or_default().insert(0, message);
+                    return Err(err);
+                }
+                self.changes.raise();
+            }
+        } else if let Some(queued) = self.live.pending.remove(&key) {
+            let mut iter = queued.into_iter();
+            while let Some(message) = iter.next() {
+                if let Err(err) = self.type_message(key, &message) {
+                    let mut remaining = Vec::with_capacity(1 + iter.len());
+                    remaining.push(message);
+                    remaining.extend(iter);
+                    self.live.pending.insert(key, remaining);
+                    return Err(err);
+                }
+            }
+            self.changes.raise();
+        }
+        Ok(())
+    }
+
+    /// How many of the user's messages are queued in Duolo waiting to be delivered to `key` (not Duolo's own, see
+    /// [`LiveState::own_queued`]).
+    pub fn queued_messages(&self, key: AgentKey) -> usize {
+        self.live.pending.get(&key).map_or(0, |q| q.iter().filter(|m| !self.is_own(m)).count())
+    }
+
+    fn is_own(&self, message: &Outgoing) -> bool {
+        message.delivery.is_some_and(|d| self.live.own_queued.contains(&d))
+    }
+
+    /// Whether Duolo is holding queued messages back because the terminal input box may have an unsent draft.
+    pub fn input_held(&self, key: AgentKey) -> bool {
+        self.live.held.contains_key(&key)
+    }
+
+    /// Whether review round `round`'s finding `item` is currently queued or in flight waiting to be delivered/saved:
+    /// here, or by the desktop as saved ([`duolo_core::Finding::queued`], for another process). The process that
+    /// saves the marks ([`LiveState::marked`]) goes by its own queues only: its saved marks may lag behind them.
+    pub fn is_finding_queued(&self, task: TaskId, round: u32, item: u32) -> bool {
+        let round = round.max(1);
+        let saved = self.live.marked.is_none()
+            && self.state.task(task).is_some_and(|t| {
+                t.review
+                    .iter()
+                    .chain(&t.earlier_reviews)
+                    .any(|r| r.round.max(1) == round && r.findings.iter().any(|f| f.id == item && f.queued))
+            });
+        saved
+            || self
+                .live
+                .pending_findings
+                .iter()
+                .filter(|(k, _)| k.task == task)
+                .flat_map(|(_, list)| list)
+                .any(|pf| pf.round.max(1) == round && pf.items.contains(&item))
+            || self
+                .live
+                .unsaved_findings
+                .iter()
+                .any(|(t, r, items)| *t == task && (*r).max(1) == round && items.contains(&item))
+    }
+
+    /// The findings of `task` currently queued or awaiting delivery/persistence, by review round: here, or by the
+    /// desktop as saved (see [`Engine::is_finding_queued`]).
+    pub(crate) fn queued_findings(&self, task: TaskId) -> HashMap<u32, HashSet<u32>> {
+        let mut queued = self.queued_here(task);
+        let saved = self.state.task(task).filter(|_| self.live.marked.is_none());
+        for review in saved.into_iter().flat_map(|t| t.review.iter().chain(&t.earlier_reviews)) {
+            let items = review.findings.iter().filter(|f| f.queued).map(|f| f.id);
+            queued.entry(review.round.max(1)).or_default().extend(items);
+        }
+        queued.retain(|_, items| !items.is_empty());
+        queued
+    }
+
+    /// [`Engine::queued_findings`] of this process only.
+    fn queued_here(&self, task: TaskId) -> HashMap<u32, HashSet<u32>> {
+        let mut queued: HashMap<u32, HashSet<u32>> = HashMap::new();
+        let entries = self.live.pending_findings.iter().filter(|(k, _)| k.task == task).flat_map(|(_, list)| list);
+        for pf in entries {
+            queued.entry(pf.round.max(1)).or_default().extend(pf.items.iter().copied());
+        }
+        for (_, round, items) in self.live.unsaved_findings.iter().filter(|(t, _, _)| *t == task) {
+            queued.entry((*round).max(1)).or_default().extend(items.iter().copied());
+        }
+        queued
+    }
+
+    /// A new number for a message whose delivery is followed ([`Outgoing::delivery`]).
+    pub(crate) fn new_delivery(&mut self) -> u64 {
+        self.live.next_delivery += 1;
+        self.live.next_delivery
+    }
+
+    /// The findings riding on message `delivery` to `key` move on to `to` (pasted, or handed to the chat).
+    pub(crate) fn mark_findings_in_flight(&mut self, key: AgentKey, delivery: Option<u64>, to: FindingsDelivery) {
+        let Some(delivery) = delivery else { return };
+        if let Some(pf) =
+            self.live.pending_findings.get_mut(&key).and_then(|l| l.iter_mut().find(|p| p.delivery == delivery))
+        {
+            pf.state = to;
+        }
+    }
+
+    /// Message `delivery` went to `key`: the findings riding on it are saved as sent.
+    pub(crate) fn confirm_findings(&mut self, key: AgentKey, delivery: Option<u64>) {
+        for pf in self.take_findings(key, delivery) {
+            self.persist_findings_sent(key.task, pf.round, pf.items);
+        }
+    }
+
+    /// Message `delivery` to `key` will not go: the findings riding on it can be handed back again.
+    fn drop_findings(&mut self, key: AgentKey, delivery: Option<u64>) {
+        if !self.take_findings(key, delivery).is_empty() {
+            self.changes.raise();
+        }
+    }
+
+    /// The findings riding on message `delivery` (more than one hand-back may ride on a start's prompt).
+    fn take_findings(&mut self, key: AgentKey, delivery: Option<u64>) -> Vec<PendingFindings> {
+        let (Some(delivery), Some(list)) = (delivery, self.live.pending_findings.get_mut(&key)) else { return vec![] };
+        let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(list).into_iter().partition(|pf| pf.delivery == delivery);
+        if kept.is_empty() {
+            self.live.pending_findings.remove(&key);
+        } else {
+            *list = kept;
+        }
+        taken
+    }
+
+    /// What became of the prompt `key`'s start gives it to send ([`LiveState::start_prompt`]), with the findings
+    /// riding on it (they stay with it across a start that failed or a process replaced before it went): it goes
+    /// `Later` (pasted once ready, or a chat's first message), under the number returned; it was `Given` with the
+    /// start itself (on the command line); or there is `None` (a session picked up again).
+    pub(crate) fn start_prompt_goes(&mut self, key: AgentKey, how: StartPrompt) -> Option<u64> {
+        let current = self.live.start_prompt.get(&key).copied();
+        match how {
+            StartPrompt::Later(state) => {
+                let id = match current {
+                    Some(id) => id,
+                    None => self.new_delivery(),
+                };
+                self.live.start_prompt.insert(key, id);
+                // Duolo's own wherever it waits (in a chat, or carried back here): not the user's to cancel.
+                self.live.own_queued.insert(id);
+                for pf in self.live.pending_findings.get_mut(&key).into_iter().flatten() {
+                    if pf.delivery == id {
+                        pf.state = state;
+                    }
+                }
+                Some(id)
+            }
+            StartPrompt::Given => {
+                self.live.start_prompt.remove(&key);
+                // A copy taken off the process before (carried back to the queue) does not go a second time.
+                if let Some(id) = current {
+                    self.drop_delivery(key, id);
+                }
+                self.confirm_findings(key, current);
+                None
+            }
+            StartPrompt::None => {
+                self.live.start_prompt.remove(&key);
+                // Still waiting in the queue (taken off a process replaced before it went): they go with it.
+                let waits = self
+                    .live
+                    .pending
+                    .get(&key)
+                    .is_some_and(|q| q.iter().any(|m| m.delivery.is_some() && m.delivery == current));
+                if !waits {
+                    self.drop_findings(key, current);
+                }
+                None
+            }
+        }
+    }
+
+    /// The `dropped` messages will not go: the findings riding on them can be handed back again.
+    fn drop_findings_of(&mut self, key: AgentKey, dropped: &[Outgoing]) {
+        for message in dropped {
+            self.drop_findings(key, message.delivery);
+        }
+    }
+
+    /// Persists `sent_at` for delivered findings; on storage error keeps them in `unsaved_findings` to retry on poll.
+    fn persist_findings_sent(&mut self, task: TaskId, round: u32, items: Vec<u32>) {
+        if items.is_empty() {
+            return;
+        }
+        if let Err(err) = self.mark_findings_delivered(task, round, &items) {
+            eprintln!("cannot save sent review findings for task {task}: {err:#}");
+            self.live.unsaved_findings.push((task, round, items));
+        }
+    }
+
+    /// Retries persisting any delivered findings whose earlier store write failed.
+    fn retry_unsaved_findings(&mut self) {
+        if self.live.unsaved_findings.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.live.unsaved_findings);
+        for (task, round, items) in pending {
+            if self.state.task(task).is_none() {
+                continue;
+            }
+            if let Err(err) = self.mark_findings_delivered(task, round, &items) {
+                eprintln!("still cannot save sent review findings for task {task}: {err:#}");
+                self.live.unsaved_findings.push((task, round, items));
+            }
+        }
+    }
+
+    /// Tracks review findings handed to a freshly switched fixer as its request: they ride on the prompt its start
+    /// gives it to send (queued to paste, or a chat's first message, followed from the start: a chat that fails its
+    /// handshake has not sent it), or on a queued note carrying `request` (a session picked up again). One that
+    /// failed to `start` gets its request when started again: they wait for that start's prompt. A prompt given
+    /// with the start itself (on the command line) went with it.
+    pub(crate) fn track_or_mark_findings(
+        &mut self,
+        key: AgentKey,
+        task: TaskId,
+        round: u32,
+        items: &[u32],
+        request: &str,
+        started: bool,
+    ) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let start = self.live.start_prompt.get(&key).copied();
+        let queued = start
+            .is_some_and(|id| self.live.pending.get(&key).is_some_and(|q| q.iter().any(|m| m.delivery == Some(id))));
+        let tracked = match start {
+            Some(id) if queued => Some((id, FindingsDelivery::Queued)),
+            Some(id) if started && self.chats.contains_key(&key) => Some((id, FindingsDelivery::InChat)),
+            // Waiting for the start that gives it.
+            Some(id) if !started => Some((id, FindingsDelivery::Queued)),
+            _ => None,
+        };
+        let tracked = tracked.or_else(|| {
+            let fresh = self.live.next_delivery + 1;
+            let note = self.live.pending.get_mut(&key)?.iter_mut().find(|m| m.text.contains(request))?;
+            let id = *note.delivery.get_or_insert(fresh);
+            if id == fresh {
+                self.live.next_delivery = fresh;
+            }
+            Some((id, FindingsDelivery::Queued))
+        });
+        let tracked = match tracked {
+            Some(tracked) => Some(tracked),
+            None if !started => {
+                let id = self.new_delivery();
+                self.live.start_prompt.insert(key, id);
+                Some((id, FindingsDelivery::Queued))
+            }
+            None => None,
+        };
+        let Some((delivery, state)) = tracked else { return self.mark_findings_sent(task, round, items) };
+        self.live.pending_findings.entry(key).or_default().push(PendingFindings {
+            round,
+            items: items.to_vec(),
+            delivery,
+            state,
+        });
+        self.changes.raise();
+        Ok(())
+    }
+
+    /// Removes recorded prompt rewrites for queued messages that were discarded without being sent.
+    fn forget_rewrites(&mut self, key: AgentKey, dropped: &[Outgoing]) {
+        let Some(queue) = self.live.rewrites.get_mut(&key) else { return };
+        for msg in dropped {
+            if let Some(pos) = queue.iter().rposition(|(_, t)| t.sent == msg.text) {
+                queue.remove(pos);
+            }
+        }
+        if queue.is_empty() {
+            self.live.rewrites.remove(&key);
+        }
+    }
+
+    /// Releases the input-box hold for `key` and sends queued messages now when the agent can take them.
+    /// Duolo's own message still in the box (its Enter never pressed) goes first: its Enter is pressed again the
+    /// way it was due ([`Engine::poll_submits`], which still never answers a dialog), and the queue follows.
+    pub fn flush_queued(&mut self, key: AgentKey) -> Result<()> {
+        self.require_task_plugin(key.task)?;
+        if let Some(held) = self.live.held.remove(&key) {
+            match held.unsent {
+                Some(message) if held.process.is_some() && held.process == self.session_id(key) => {
+                    let retry = self.plugin_of(key).ok().and_then(|p| p.keys().submit_retry);
+                    let working = self.sessions.get(&key).map_or(0, Session::working_reports);
+                    let mut submit = Submitting::new(message, retry, Duration::from_millis(1), held.process, working);
+                    submit.written = Some(Instant::now());
+                    self.live.submitting.insert(key, submit);
+                    self.changes.raise();
+                    return Ok(());
+                }
+                // Typed into a process that is gone: it did not go.
+                Some(message) => self.drop_findings(key, message.delivery),
+                None => {}
+            }
+        }
+        if self.sessions.get_mut(&key).is_some_and(|s| s.poll_exit().is_none())
+            && self.live.pending.contains_key(&key)
+            && self.agent_status(key) == AgentStatus::Idle
+            && self.accepts_message(key)
+        {
+            self.deliver_pending(key)?;
+        }
+        self.changes.raise();
+        Ok(())
+    }
+
+    /// Discards queued messages waiting to be delivered to `key`, their pending review-finding markers, and their
+    /// recorded prompt rewrites.
+    /// Duolo's own (the start's prompt, notes) stay: the agent needs them.
+    pub fn clear_queued(&mut self, key: AgentKey) -> Result<()> {
+        if let Some(queue) = self.live.pending.remove(&key) {
+            let (own, dropped): (Vec<Outgoing>, Vec<Outgoing>) = queue.into_iter().partition(|m| self.is_own(m));
+            if !own.is_empty() {
+                self.live.pending.insert(key, own);
+            }
+            self.forget_rewrites(key, &dropped);
+            self.drop_findings_of(key, &dropped);
+        }
+        self.changes.raise();
+        Ok(())
+    }
+
+    /// Hands the working reports `key`'s terminal made since last time to the Enters waiting for them ([`Turns`]).
+    fn sync_turns(&mut self, key: AgentKey) {
+        let process = self.session_id(key);
+        let Some(reports) = self.sessions.get(&key).map(Session::working_reports) else {
+            self.live.enters.remove(&key);
+            return;
+        };
+        let turns = self.live.enters.entry(key).or_default();
+        if turns.process != process {
+            *turns = Turns { process, seen: reports, next: turns.next, ..Turns::default() };
+        }
+        while turns.seen < reports {
+            turns.seen += 1;
+            // A report no Enter waited for is a turn of its own: nobody's.
+            if let Some((claim, _)) = turns.waiting.pop_front() {
+                if turns.answered.len() >= 64 {
+                    turns.answered.pop_front();
+                }
+                turns.answered.push_back(claim);
+            }
+        }
+        // An Enter that started nothing for this long no longer waits: it would take another turn for its own.
+        while turns.waiting.front().is_some_and(|(_, at)| at.elapsed() >= TURN_CLAIM_EXPIRY) {
+            turns.waiting.pop_front();
+        }
+    }
+
+    /// An Enter went into `key`'s idle terminal: the next working report no earlier Enter waits for is its turn
+    /// ([`Turns`]). Its number, for an agent that reports its state (only then is the report known).
+    pub(crate) fn note_terminal_submit(&mut self, key: AgentKey) -> Option<u64> {
+        self.sessions.get(&key).filter(|s| s.reported().is_some_and(|r| r != Reported::Working))?;
+        self.sync_turns(key);
+        let turns = self.live.enters.get_mut(&key)?;
+        turns.next += 1;
+        turns.waiting.push_back((turns.next, Instant::now()));
+        Some(turns.next)
+    }
+
+    /// The working report answering Enter `claim` came.
+    fn turn_claimed(&mut self, key: AgentKey, claim: Option<u64>) -> bool {
+        self.sync_turns(key);
+        let Some(claim) = claim else { return false };
+        self.live.enters.get(&key).is_some_and(|t| t.answered.contains(&claim))
+    }
+
+    /// An Enter went into `key`'s terminal less than `within` ago and the agent has not started the turn it asked for.
+    fn awaits_working(&mut self, key: AgentKey, within: Duration) -> bool {
+        self.sync_turns(key);
+        self.live.enters.get(&key).is_some_and(|t| t.waiting.back().is_some_and(|(_, at)| at.elapsed() < within))
     }
 
     /// The user typed or pasted into an agent's terminal (every way in: the desktop, the terminal UI, voice that
@@ -835,8 +1326,15 @@ impl Engine {
     /// queued messages wait until the user sends or clears what is there ([`Held`]). Keys that answer a choice
     /// the agent waits on, and the terminal's own answers to the agent, are not editing.
     pub(crate) fn user_typed(&mut self, key: AgentKey, bytes: &[u8]) {
+        self.user_typed_with(key, bytes, false);
+    }
+
+    /// [`Engine::user_typed`] where `from_scroll` is true when bytes were generated by a mouse wheel scroll in the
+    /// terminal (only then are Up/Down arrows treated as non-editing in an alternate screen without mouse tracking).
+    pub(crate) fn user_typed_with(&mut self, key: AgentKey, bytes: &[u8], from_scroll: bool) {
         let newline = self.plugin_of(key).map(|p| p.keys().newline.clone()).unwrap_or_default();
-        let keys = keystrokes(bytes, newline.as_bytes());
+        let arrows_scroll = from_scroll && self.sessions.get(&key).is_some_and(Session::scrolls_with_arrows);
+        let keys = keystrokes(bytes, newline.as_bytes(), arrows_scroll);
         // Typed into its terminal: the user took it over, it no longer goes on by itself after a usage limit.
         if keys != Keystrokes::Other {
             self.user_took_over(key);
@@ -844,12 +1342,46 @@ impl Engine {
         if keys == Keystrokes::Other || self.agent_status(key) == AgentStatus::NeedsInput {
             return;
         }
-        self.live.submitting.remove(&key);
-        if keys == Keystrokes::Edit {
-            let process = self.session_id(key);
-            self.live.held.insert(key, Held { process, mine: None, unsent: None });
-        } else {
-            self.live.held.remove(&key);
+        let cancelled_submit = self.live.submitting.remove(&key);
+        match keys {
+            Keystrokes::Edit => {
+                let process = self.session_id(key);
+                // Typing more into a box already held keeps what that hold knew: Duolo's own message still there
+                // and the working count it went by.
+                let prior = self.live.held.remove(&key).filter(|h| h.process == process);
+                // Typed over: what the box holds is the user's now, an earlier Enter's report doesn't say it went.
+                let unsent =
+                    cancelled_submit.filter(|s| s.delay.is_some()).map(|s| s.message).or(prior.and_then(|h| h.unsent));
+                self.live.held.insert(key, Held { process, claim: None, unsent });
+            }
+            Keystrokes::Send => {
+                let held = self.live.held.remove(&key);
+                if let Some(msg) = cancelled_submit
+                    .filter(|s| s.delay.is_some())
+                    .map(|s| s.message)
+                    .or_else(|| held.and_then(|h| h.unsent))
+                {
+                    self.confirm_findings(key, msg.delivery);
+                }
+                self.note_terminal_submit(key);
+                if self.live.pending.contains_key(&key) {
+                    self.changes.raise();
+                }
+            }
+            Keystrokes::Clear => {
+                let held = self.live.held.remove(&key);
+                if let Some(msg) = cancelled_submit
+                    .filter(|s| s.delay.is_some())
+                    .map(|s| s.message)
+                    .or_else(|| held.and_then(|h| h.unsent))
+                {
+                    self.drop_findings(key, msg.delivery);
+                }
+                if self.live.pending.contains_key(&key) {
+                    self.changes.raise();
+                }
+            }
+            Keystrokes::Other => {}
         }
     }
 
@@ -857,31 +1389,184 @@ impl Engine {
     fn hold_mine(&mut self, key: AgentKey) {
         let Some(submit) = self.live.submitting.remove(&key) else { return };
         let unsent = submit.delay.is_some().then_some(submit.message);
-        self.live.held.insert(key, Held { process: submit.process, mine: Some(submit.working), unsent });
+        let held = Held { process: submit.process, claim: submit.claim, unsent };
+        self.live.held.insert(key, held);
+        if self.live.pending.contains_key(&key) {
+            self.changes.raise();
+        }
     }
 
     /// Duolo's message known not to be sent from this process (pasted, its Enter never pressed), taken off: it goes
     /// first to the process taking over. One whose Enter was pressed may have gone, so it is not sent twice.
+    /// Review findings riding on the messages taken are queued again with them (see [`Engine::requeue_findings`]).
     pub(crate) fn take_unsent(&mut self, key: AgentKey) -> Vec<Outgoing> {
+        self.drain_chat(key);
         let submitting = self.live.submitting.remove(&key).filter(|s| s.delay.is_some()).map(|s| s.message);
         let held = self.live.held.remove(&key).and_then(|h| h.unsent);
         let in_chat = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
         let pending = self.live.pending.remove(&key).unwrap_or_default();
-        submitting.or(held).into_iter().chain(in_chat).chain(pending).collect()
+        let taken: Vec<Outgoing> = submitting.or(held).into_iter().chain(in_chat).chain(pending).collect();
+        self.requeue_findings(key, &taken);
+        taken
     }
 
-    /// Lets queued messages go again: the process changed, or Duolo's own message went after all (the agent
-    /// reported working).
+    /// `taken` were taken off `key` without going: the review findings riding on them wait again as queued, and so do
+    /// those whose message still waits in Duolo's queue, and those riding on the start's prompt (the next start gives
+    /// it again, see [`Engine::start_prompt_goes`]). Any other was not confirmed to go (a chat says so with
+    /// `Update::Sent`, read before this) and is no longer waiting: it can be handed back again.
+    fn requeue_findings(&mut self, key: AgentKey, taken: &[Outgoing]) {
+        let Some(list) = self.live.pending_findings.remove(&key) else { return };
+        let queued: HashSet<u64> =
+            self.live.pending.get(&key).into_iter().flatten().chain(taken).filter_map(|m| m.delivery).collect();
+        let start = self.live.start_prompt.get(&key).copied();
+        let mut kept = Vec::new();
+        for mut pf in list {
+            if queued.contains(&pf.delivery) {
+                pf.state = FindingsDelivery::Queued;
+                kept.push(pf);
+            } else if start == Some(pf.delivery) {
+                kept.push(pf);
+            }
+        }
+        if !kept.is_empty() {
+            self.live.pending_findings.insert(key, kept);
+        }
+        self.changes.raise();
+    }
+
+    /// `key`'s chat is about to be dropped (stopped, or exited): what it said it sent counts as sent; anything else
+    /// (still waiting in it, taken to run but not sent, its first message) did not go.
+    pub(crate) fn release_chat(&mut self, key: AgentKey) {
+        if !self.chats.contains_key(&key) {
+            return;
+        }
+        self.drain_chat(key);
+        let dropped = self.chats.get(&key).map(duolo_chat::Chat::take_queued).unwrap_or_default();
+        self.forget_rewrites(key, &dropped);
+        self.drop_findings_of(key, &dropped);
+        self.requeue_findings(key, &[]);
+        // Its first message not sent: not that it never will be (it is the agent's request when started again), but
+        // nothing will say so from here.
+        self.start_prompt_goes(key, StartPrompt::None);
+    }
+
+    /// A chat about to be replaced by a new process (it exited, or the agent moves to the terminal): what still waited
+    /// in it goes first to the new one, with the findings riding on it.
+    pub(crate) fn carry_chat_queue(&mut self, key: AgentKey) {
+        self.drain_chat(key);
+        let Some(chat) = self.chats.get(&key) else { return };
+        let carried = chat.take_queued();
+        self.requeue_findings(key, &carried);
+        if !carried.is_empty() {
+            let queue = self.live.pending.entry(key).or_default();
+            queue.splice(0..0, carried);
+        }
+    }
+
+    /// Saves which findings wait in this process's queues ([`duolo_core::Finding::queued`]), for other processes and
+    /// phones, when that changed. The first time, marks left by an earlier run (its queues are gone) are cleared.
+    /// Only the process that runs the agents polls: the command line never clears the desktop's marks.
+    fn sync_queued_marks(&mut self) {
+        let mut tasks: HashSet<TaskId> = self.live.pending_findings.keys().map(|k| k.task).collect();
+        tasks.extend(self.live.unsaved_findings.iter().map(|(t, _, _)| *t));
+        let wanted: HashMap<TaskId, HashMap<u32, HashSet<u32>>> =
+            tasks.into_iter().map(|t| (t, self.queued_here(t))).collect();
+        if self.live.marked.as_ref() == Some(&wanted) {
+            return;
+        }
+        let first = self.live.marked.is_none();
+        let previous = self.live.marked.clone().unwrap_or_default();
+        let concerned = |id: TaskId| first || wanted.contains_key(&id) || previous.contains_key(&id);
+        let wants = |task: TaskId, round: u32, item: u32| {
+            wanted.get(&task).and_then(|w| w.get(&round.max(1))).is_some_and(|items| items.contains(&item))
+        };
+        let differs = self.state.tasks.iter().filter(|t| concerned(t.id)).any(|t| {
+            t.review
+                .iter()
+                .chain(&t.earlier_reviews)
+                .any(|r| r.findings.iter().any(|f| f.queued != wants(t.id, r.round, f.id)))
+        });
+        let result = match differs {
+            false => Ok(()),
+            true => self.update(|state| {
+                for task in state.tasks.iter_mut().filter(|t| concerned(t.id)) {
+                    let id = task.id;
+                    for review in task.review.iter_mut().chain(task.earlier_reviews.iter_mut()) {
+                        let round = review.round;
+                        for f in review.findings.iter_mut() {
+                            f.queued = wants(id, round, f.id);
+                        }
+                    }
+                }
+                Ok(())
+            }),
+        };
+        match result {
+            Ok(()) => self.live.marked = Some(wanted),
+            Err(err) => eprintln!("cannot save which review findings wait to be sent: {err:#}"),
+        }
+    }
+
+    /// Findings whose message is nowhere any more no longer wait: not queued, in a chat that is gone, or not in the
+    /// input box waiting for an Enter. They can be handed back again.
+    fn sweep_findings(&mut self) {
+        let keys: Vec<AgentKey> = self.live.pending_findings.keys().copied().collect();
+        for key in keys {
+            // An exited chat stays until it is stopped or started again, but sends nothing more.
+            if self.chats.get_mut(&key).is_some_and(|c| matches!(c.status(), duolo_chat::Status::Exited { .. })) {
+                self.release_chat(key);
+            }
+            let chat = self.chats.contains_key(&key);
+            let queued: HashSet<u64> =
+                self.live.pending.get(&key).into_iter().flatten().filter_map(|m| m.delivery).collect();
+            let in_box = self
+                .live
+                .submitting
+                .get(&key)
+                .filter(|s| s.delay.is_some())
+                .map(|s| &s.message)
+                .or_else(|| self.live.held.get(&key).and_then(|h| h.unsent.as_ref()))
+                .and_then(|m| m.delivery);
+            let start = self.live.start_prompt.get(&key).copied();
+            let Some(list) = self.live.pending_findings.get_mut(&key) else { continue };
+            let before = list.len();
+            // On a start's prompt: waiting for that start (one that failed is started again).
+            list.retain(|pf| {
+                start == Some(pf.delivery)
+                    || match pf.state {
+                        FindingsDelivery::Queued => queued.contains(&pf.delivery),
+                        FindingsDelivery::InChat => chat,
+                        FindingsDelivery::AwaitingEnter => in_box == Some(pf.delivery),
+                    }
+            });
+            let changed = list.len() != before;
+            if list.is_empty() {
+                self.live.pending_findings.remove(&key);
+            }
+            if changed {
+                self.changes.raise();
+            }
+        }
+    }
+
+    /// Lets queued messages go again: the process changed or exited, or the report answering Duolo's own Enter came.
     fn poll_held(&mut self) {
         let keys: Vec<AgentKey> = self.live.held.keys().copied().collect();
         for key in keys {
             let process = self.session_id(key);
-            let Some(held) = self.live.held.get(&key) else { continue };
-            let mine = held.mine;
-            let current = process.is_some() && held.process == process;
-            let went = self.sessions.get(&key).is_some_and(|s| mine.is_some_and(|w| s.working_reports() > w));
+            let Some((claim, held_process)) = self.live.held.get(&key).map(|h| (h.claim, h.process)) else { continue };
+            let went = self.turn_claimed(key, claim);
+            let exited = self.sessions.get_mut(&key).is_some_and(|s| s.poll_exit().is_some());
+            let current = process.is_some() && held_process == process && !exited;
             if !current || went {
-                self.live.held.remove(&key);
+                let unsent = self.live.held.remove(&key).and_then(|h| h.unsent).and_then(|m| m.delivery);
+                match went {
+                    true => self.confirm_findings(key, unsent),
+                    false => self.drop_findings(key, unsent),
+                }
+                if self.live.pending.contains_key(&key) {
+                    self.changes.raise();
+                }
             }
         }
     }
@@ -894,18 +1579,30 @@ impl Engine {
         for key in keys {
             let Some(submit) = self.live.submitting.get(&key) else { continue };
             let current = submit.process.is_some() && submit.process == self.session_id(key);
-            let (retry, delay, written, sent, pressed, working) =
-                (submit.retry, submit.delay, submit.written, submit.sent, submit.pressed, submit.working);
-            let Some(session) = self.sessions.get(&key).filter(|_| current) else {
-                // Restarted, stopped or replaced: the message went with the old process.
-                self.live.submitting.remove(&key);
+            let (retry, delay, written, sent, pressed, working, claim) =
+                (submit.retry, submit.delay, submit.written, submit.sent, submit.pressed, submit.working, submit.claim);
+            let exited = self.sessions.get_mut(&key).is_some_and(|s| s.poll_exit().is_some());
+            let Some(session) = self.sessions.get(&key).filter(|_| current && !exited) else {
+                // Restarted, stopped, replaced or exited: the message went with the old process.
+                if let Some(removed) = self.live.submitting.remove(&key) {
+                    if removed.delay.is_some() {
+                        self.drop_findings(key, removed.message.delivery);
+                    }
+                }
                 continue;
             };
-            if session.working_reports() > working {
-                self.live.submitting.remove(&key);
+            // Taken: the report answering its Enter came. One whose Enter could not be followed goes by any report
+            // since; before its Enter is pressed, a report is an earlier turn's, not this message going.
+            let unfollowed = claim.is_none() && delay.is_none() && session.working_reports() > working;
+            let (reports, all_written) = (session.reported().is_some(), session.written());
+            if unfollowed || self.turn_claimed(key, claim) {
+                if let Some(removed) = self.live.submitting.remove(&key) {
+                    if removed.delay.is_some() {
+                        self.confirm_findings(key, removed.message.delivery);
+                    }
+                }
                 continue;
             }
-            let (reports, all_written) = (session.reported().is_some(), session.written());
             if let Some(delay) = delay {
                 // Counted from when the paste reached the terminal: an Enter right behind a big one would arrive
                 // with its end, as a new line.
@@ -922,12 +1619,16 @@ impl Engine {
                     self.hold_mine(key);
                     continue;
                 }
-                if let Some(session) = self.sessions.get_mut(&key) {
-                    let _ = session.write(b"\r");
+                let delivery = self.live.submitting.get(&key).and_then(|s| s.message.delivery);
+                let entered = self.sessions.get_mut(&key).is_some_and(|s| s.write(b"\r").is_ok());
+                let claim = if entered { self.note_terminal_submit(key) } else { None };
+                if entered {
+                    self.confirm_findings(key, delivery);
                 }
                 match self.live.submitting.get_mut(&key) {
                     Some(submit) if retry.is_some() => {
                         submit.delay = None;
+                        submit.claim = claim;
                         submit.pressed = Instant::now();
                     }
                     _ => {
@@ -961,7 +1662,9 @@ impl Engine {
     /// Duolo watches this agent's messages until they are sent ([`duolo_agent::Keys::submit_retry`],
     /// [`duolo_agent::Keys::submit_delay_ms`]).
     fn watches_submits(&self, key: AgentKey) -> bool {
-        self.plugin_of(key).is_ok_and(|p| p.keys().submit_retry.is_some() || p.keys().submit_delay_ms > 0)
+        self.plugin_of(key).is_ok_and(|p| {
+            p.keys().submit_retry.is_some() || crate::engine::submit_delay_ms(p.keys().submit_delay_ms) > 0
+        })
     }
 
     /// Agent 现在等着用户选的提示，和区分它的标识：聊天模式下是它问的问题，终端里看画面。
@@ -1020,6 +1723,11 @@ impl Engine {
         if self.live.submitting.contains_key(&key) || self.live.held.contains_key(&key) {
             return false;
         }
+        // An Enter just went in and the agent has not said it works on it: a message typed now would have that
+        // report taken for its own (its delayed Enter dropped, its findings marked sent).
+        if self.awaits_working(key, AWAITING_WORKING_WINDOW) {
+            return false;
+        }
         // 说在工作、画面上却停着确认框（Claude Code 的 auto 模式弹框问用户时这样）：回车会替用户选，先排着。
         if self.sessions.get(&key).is_some_and(|s| s.reported() == Some(Reported::Working) && s.shows_dialog()) {
             return false;
@@ -1058,11 +1766,19 @@ impl Engine {
             match status {
                 // Kept here until the chat has picked its session up, and after what was kept before (see
                 // `Engine::chat_ready`).
-                duolo_chat::Status::Starting => self.live.pending.entry(key).or_default().push(message),
-                _ if !self.chat_ready(key) => self.live.pending.entry(key).or_default().push(message),
+                duolo_chat::Status::Starting => {
+                    self.live.pending.entry(key).or_default().push(message);
+                    self.changes.raise();
+                }
+                _ if !self.chat_ready(key) => {
+                    self.live.pending.entry(key).or_default().push(message);
+                    self.changes.raise();
+                }
                 _ => {
+                    let delivery = message.delivery;
                     if let Some(chat) = self.chats.get(&key) {
                         chat.send(message);
+                        self.mark_findings_in_flight(key, delivery, FindingsDelivery::InChat);
                     }
                 }
             }
@@ -1106,6 +1822,11 @@ impl Engine {
     fn type_message(&mut self, key: AgentKey, message: &Outgoing) -> Result<()> {
         let text = self.terminal_text(key, message);
         self.paste_into_terminal(key, &text, Some(message))?;
+        if self.live.submitting.get(&key).is_some_and(|s| s.delay.is_some()) {
+            self.mark_findings_in_flight(key, message.delivery, FindingsDelivery::AwaitingEnter);
+        } else {
+            self.confirm_findings(key, message.delivery);
+        }
         if !message.references.is_empty() {
             self.context_delivery(key)(&message.references);
         }
@@ -1198,6 +1919,43 @@ impl Engine {
         self.send_message_with(task, text, sent, &[], vec![])
     }
 
+    /// Sends review findings to `task`'s writer and marks them sent only once delivered (immediately when the agent
+    /// takes the message, or later when the queued or in-flight message carrying them goes): the message gets its own
+    /// number ([`Outgoing::delivery`]) and they ride on it.
+    pub(crate) fn send_findings_message(
+        &mut self,
+        task: TaskId,
+        round: u32,
+        items: &[u32],
+        text: &str,
+        sent: &str,
+    ) -> Result<()> {
+        let key = self.writer_key(task)?;
+        let delivery = (!items.is_empty()).then(|| self.new_delivery());
+        if let Some(delivery) = delivery {
+            self.live.pending_findings.entry(key).or_default().push(PendingFindings {
+                round,
+                items: items.to_vec(),
+                delivery,
+                state: FindingsDelivery::Queued,
+            });
+        }
+        if let Err(err) = self.send_numbered(task, text, sent, &[], vec![], delivery) {
+            self.take_findings(key, delivery);
+            return Err(err);
+        }
+        // Not queued anywhere nor in flight: it went with the start (the request it became).
+        let waiting = self.live.pending_findings.get(&key).into_iter().flatten().any(|pf| {
+            Some(pf.delivery) == delivery
+                && (pf.state != FindingsDelivery::Queued
+                    || self.live.pending.get(&key).is_some_and(|q| q.iter().any(|m| m.delivery == delivery)))
+        });
+        if !waiting {
+            self.confirm_findings(key, delivery);
+        }
+        Ok(())
+    }
+
     /// [`Engine::send_message_as`] with images (files under `attachments/`); the text may then be empty.
     pub(crate) fn send_message_with(
         &mut self,
@@ -1206,6 +1964,19 @@ impl Engine {
         sent: &str,
         images: &[Image],
         references: Vec<duolo_chat::ContextReference>,
+    ) -> Result<()> {
+        self.send_numbered(task, text, sent, images, references, None)
+    }
+
+    /// [`Engine::send_message_with`] where the message carries the number `delivery` ([`Outgoing::delivery`]).
+    fn send_numbered(
+        &mut self,
+        task: TaskId,
+        text: &str,
+        sent: &str,
+        images: &[Image],
+        references: Vec<duolo_chat::ContextReference>,
+        delivery: Option<u64>,
     ) -> Result<()> {
         self.require_task_plugin(task)?;
         let text = text.trim();
@@ -1234,15 +2005,61 @@ impl Engine {
             })?;
         }
         self.name_task_with_prompt(task, text, None, initial)?;
-        let message = Outgoing { text: sent.trim().to_string(), images: files, references };
+        let message = Outgoing { text: sent.trim().to_string(), images: files, references, delivery };
         if self.is_running(key) {
             self.submit(key, message)
         } else {
-            self.start_agent(key)?;
+            // Given with the start: what rides on it follows the start's prompt (a chat that fails its handshake, or
+            // a terminal that exits before the paste, has not sent it). On the prompt of an earlier start, if any.
+            let given = delivery.filter(|_| becomes_prompt || is_request);
+            let numbered = given.filter(|_| !self.live.start_prompt.contains_key(&key));
+            let moved = given.map(|id| {
+                let start = *self.live.start_prompt.entry(key).or_insert(id);
+                (id, start, self.renumber_findings(key, id, start))
+            });
+            if let Err(err) = self.start_agent(key) {
+                // Not started: the message was not taken, nor numbered as the start's prompt; what rides on it is
+                // under its own number again, for the caller to take back (not what rode on that prompt before).
+                if numbered.is_some() && self.live.start_prompt.get(&key).copied() == numbered {
+                    self.live.start_prompt.remove(&key);
+                }
+                if let Some((id, start, at)) = moved {
+                    for pf in
+                        self.live.pending_findings.get_mut(&key).into_iter().flatten().filter(|pf| pf.delivery == start)
+                    {
+                        if at.iter().any(|(round, items)| *round == pf.round && *items == pf.items) {
+                            pf.delivery = id;
+                        }
+                    }
+                }
+                return Err(err);
+            }
             if !becomes_prompt && !is_request {
                 self.queue_message(key, message);
             }
             Ok(())
+        }
+    }
+
+    /// The findings riding on message `from` to `key` ride on message `to` instead; returns which (round, items).
+    fn renumber_findings(&mut self, key: AgentKey, from: u64, to: u64) -> Vec<(u32, Vec<u32>)> {
+        let mut moved = Vec::new();
+        for pf in self.live.pending_findings.get_mut(&key).into_iter().flatten() {
+            if pf.delivery == from && from != to {
+                pf.delivery = to;
+                moved.push((pf.round, pf.items.clone()));
+            }
+        }
+        moved
+    }
+
+    /// Takes message `delivery` off `key`'s queue: it is queued again (or sent by the chat) as a new process's own.
+    pub(crate) fn drop_delivery(&mut self, key: AgentKey, delivery: u64) {
+        if let Some(queue) = self.live.pending.get_mut(&key) {
+            queue.retain(|queued| queued.delivery != Some(delivery));
+            if queue.is_empty() {
+                self.live.pending.remove(&key);
+            }
         }
     }
 
@@ -1272,18 +2089,31 @@ impl Engine {
             .get_mut(&key)
             .is_some_and(|c| !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }));
         if ready && self.chat_ready(key) {
+            let delivery = message.delivery;
             if let Some(chat) = self.chats.get(&key) {
                 chat.send(message);
+                self.mark_findings_in_flight(key, delivery, FindingsDelivery::InChat);
             }
             return;
         }
         self.live.pending.entry(key).or_default().push(message);
+        self.changes.raise();
     }
 
     /// Like [`Engine::queue_message`], but ahead of messages already waiting (a new session's prompt or resume note).
+    /// Duolo's own: not shown to the user as waiting, nor cancelled with theirs.
     pub(crate) fn queue_first(&mut self, key: AgentKey, message: impl Into<Outgoing>) {
         self.note_turn(key);
-        self.live.pending.entry(key).or_default().insert(0, message.into());
+        let mut message = message.into();
+        let delivery = match message.delivery {
+            Some(d) => d,
+            None => self.new_delivery(),
+        };
+        message.delivery = Some(delivery);
+        self.live.own_queued.insert(delivery);
+        // Given again by a new process's start: its copy taken off the one before does not go twice.
+        self.drop_delivery(key, delivery);
+        self.live.pending.entry(key).or_default().insert(0, message);
         let ready = self
             .chats
             .get_mut(&key)
@@ -1364,9 +2194,15 @@ impl Engine {
     pub fn interrupt(&mut self, task: TaskId) -> Result<()> {
         let key = self.writer_key(task)?;
         if let Some(chat) = self.chats.get(&key) {
+            // What waits for this turn is cancelled with it; the message it is running went (its `Update::Sent`
+            // confirms the findings on it).
+            let mut dropped = chat.take_queued();
             chat.cancel();
             // Those kept while it was starting are cancelled too.
-            self.live.pending.remove(&key);
+            dropped.extend(self.live.pending.remove(&key).unwrap_or_default());
+            self.forget_rewrites(key, &dropped);
+            self.drop_findings_of(key, &dropped);
+            self.changes.raise();
             return Ok(());
         }
         let interrupt = self.plugin_of(key)?.keys().interrupt.clone();
@@ -1397,9 +2233,20 @@ impl Engine {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
         }
         self.forget_sent_images(key);
-        let queued = self.take_unsent(key);
+        self.live.enters.remove(&key);
+        // Its start's prompt is its own (the successor's start gives it another): findings riding on it that did not
+        // go can be handed back again, and so can those riding on Duolo's other messages to it (its notes).
+        self.live.start_prompt.remove(&key);
+        let (own, queued): (Vec<Outgoing>, Vec<Outgoing>) =
+            self.take_unsent(key).into_iter().partition(|m| self.is_own(m));
+        self.drop_findings_of(key, &own);
+        // Findings left are those riding on `queued` (see `Engine::take_unsent`): they go with them.
+        let findings = self.live.pending_findings.remove(&key).unwrap_or_default();
         if let Some(successor) = successor.filter(|_| !queued.is_empty()) {
             self.live.pending.entry(successor).or_default().extend(queued);
+            if !findings.is_empty() {
+                self.live.pending_findings.entry(successor).or_default().extend(findings);
+            }
         }
     }
 
@@ -1411,6 +2258,10 @@ impl Engine {
         self.live.settling.retain(|k, _| k.task != task);
         self.live.prompt.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
+        self.live.pending_findings.retain(|k, _| k.task != task);
+        self.live.unsaved_findings.retain(|(t, _, _)| *t != task);
+        self.live.enters.retain(|k, _| k.task != task);
+        self.live.start_prompt.retain(|k, _| k.task != task);
         self.live.sent_images.retain(|k, _| k.task != task);
         self.live.submitting.retain(|k, _| k.task != task);
         self.live.held.retain(|k, _| k.task != task);
@@ -2180,6 +3031,18 @@ mod tests {
         });
         assert!(kept.is_err());
         assert_eq!(engine.live.rewrites.get(&key).map(|q| q.len()), Some(2));
+        // Discarding a queued message also drops its recorded prompt rewrite.
+        let queued_transform =
+            Some(duolo_core::PromptTransform { sent: "queued text".into(), plugins: vec!["polite".into()] });
+        engine
+            .send_transformed(key, "orig queued", queued_transform, |engine, sent| {
+                engine.queue_message(key, sent);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(engine.live.rewrites.get(&key).map(|q| q.len()), Some(3));
+        engine.clear_queued(key).unwrap();
+        assert_eq!(engine.live.rewrites.get(&key).map(|q| q.len()), Some(2));
     }
 
     /// The request given as an argument to an agent whose record Duolo doesn't read is in the conversation, once.
@@ -2667,32 +3530,1099 @@ mod tests {
     #[test]
     fn what_keystrokes_do_to_the_input_box() {
         let newline = b"\x1b\r";
-        assert_eq!(keystrokes(b"\r", newline), Keystrokes::Send);
-        assert_eq!(keystrokes(b"fix it\r", newline), Keystrokes::Send);
-        assert_eq!(keystrokes(b"\x1b\r", newline), Keystrokes::Edit, "Shift+Enter");
-        assert_eq!(keystrokes(b"a", newline), Keystrokes::Edit);
-        assert_eq!(keystrokes(b"\x7f", newline), Keystrokes::Edit);
-        assert_eq!(keystrokes(b"\x1b[200~text\x1b[201~", newline), Keystrokes::Edit);
-        assert_eq!(keystrokes(b"\x03", newline), Keystrokes::Clear);
-        assert_eq!(keystrokes(b"\x15", newline), Keystrokes::Edit, "text after the cursor stays");
-        assert_eq!(keystrokes(b"\x1b[12;5R", newline), Keystrokes::Other, "where the cursor is");
-        assert_eq!(keystrokes(b"\x1b[D", newline), Keystrokes::Other, "Left");
-        assert_eq!(keystrokes(b"\x1b[A", newline), Keystrokes::Edit, "Up brings an earlier message");
-        assert_eq!(keystrokes(b"\x1bOB", newline), Keystrokes::Edit, "Down in application mode");
-        assert_eq!(keystrokes(b"\x1bOq", newline), Keystrokes::Edit, "1 on the keypad");
-        assert_eq!(keystrokes(b"\x1b[I", newline), Keystrokes::Other, "focus");
-        assert_eq!(keystrokes(b"\x1b[1;5C", newline), Keystrokes::Other, "Ctrl+Right");
-        assert_eq!(keystrokes(b"\x1bOH", newline), Keystrokes::Other, "Home in application mode");
-        assert_eq!(keystrokes(b"\x1b[5~", newline), Keystrokes::Other, "Page Up");
-        assert_eq!(keystrokes(b"\x1b[<64;10;5M\x1b[<64;10;5M", newline), Keystrokes::Other, "the wheel");
-        assert_eq!(keystrokes(b"\x1b]11;rgb:0000/0000/0000\x1b\\", newline), Keystrokes::Other, "a color answer");
-        assert_eq!(keystrokes(b"\x1b[?1;2c", newline), Keystrokes::Other, "device attributes");
-        assert_eq!(keystrokes(b"\x1b", newline), Keystrokes::Other, "Esc");
-        assert_eq!(keystrokes(b"\x1b[3~", newline), Keystrokes::Edit, "Delete");
-        assert_eq!(keystrokes(b"\x1b\x7f", newline), Keystrokes::Edit, "Alt+Backspace");
-        assert_eq!(keystrokes(b"\x1bd", newline), Keystrokes::Edit, "Alt+D");
-        assert_eq!(keystrokes(b"\x1b[Ca", newline), Keystrokes::Edit, "a key after an arrow");
-        assert_eq!(keystrokes(b"\x1b[99;1u", newline), Keystrokes::Edit, "a key not known");
+        assert_eq!(keystrokes(b"\r", newline, false), Keystrokes::Send);
+        assert_eq!(keystrokes(b"fix it\r", newline, false), Keystrokes::Send);
+        assert_eq!(keystrokes(b"\x1b[13u", newline, false), Keystrokes::Send, "Kitty Enter");
+        assert_eq!(keystrokes(b"\x1b[13;1u", newline, false), Keystrokes::Send, "Kitty plain Enter");
+        assert_eq!(keystrokes(b"\x1b[13;2u", newline, false), Keystrokes::Edit, "Kitty Shift+Enter");
+        assert_eq!(keystrokes(b"\x1b\r", newline, false), Keystrokes::Edit, "Shift+Enter");
+        assert_eq!(keystrokes(b"a", newline, false), Keystrokes::Edit);
+        assert_eq!(keystrokes(b"\x7f", newline, false), Keystrokes::Edit);
+        assert_eq!(keystrokes(b"\x1b[200~text\x1b[201~", newline, false), Keystrokes::Edit);
+        assert_eq!(keystrokes(b"\x03", newline, false), Keystrokes::Clear);
+        assert_eq!(keystrokes(b"\x15", newline, false), Keystrokes::Edit, "text after the cursor stays");
+        assert_eq!(keystrokes(b"\x1b[12;5R", newline, false), Keystrokes::Other, "where the cursor is");
+        assert_eq!(keystrokes(b"\x1b[D", newline, false), Keystrokes::Other, "Left");
+        assert_eq!(keystrokes(b"\x1b[A", newline, false), Keystrokes::Edit, "Up brings an earlier message");
+        assert_eq!(keystrokes(b"\x1bOB", newline, false), Keystrokes::Edit, "Down in application mode");
+        assert_eq!(keystrokes(b"\x1b[A\x1b[A", newline, true), Keystrokes::Other, "alt-screen wheel Up");
+        assert_eq!(keystrokes(b"\x1bOB", newline, true), Keystrokes::Other, "alt-screen wheel Down");
+        assert_eq!(keystrokes(b"\x1b[Z", newline, false), Keystrokes::Other, "Shift+Tab mode toggle");
+        assert_eq!(keystrokes(b"\x0f", newline, false), Keystrokes::Other, "Ctrl+O toggle output");
+        assert_eq!(keystrokes(b"\x0c", newline, false), Keystrokes::Other, "Ctrl+L redraw");
+        assert_eq!(keystrokes(b"\x01\x05", newline, false), Keystrokes::Other, "Ctrl+A/E line motion");
+        assert_eq!(keystrokes(b"\x1b[?0u", newline, false), Keystrokes::Other, "Kitty capability reply");
+        assert_eq!(keystrokes(b"\x1bOq", newline, false), Keystrokes::Edit, "1 on the keypad");
+        assert_eq!(keystrokes(b"\x1b[I", newline, false), Keystrokes::Other, "focus");
+        assert_eq!(keystrokes(b"\x1b[1;5C", newline, false), Keystrokes::Other, "Ctrl+Right");
+        assert_eq!(keystrokes(b"\x1bOH", newline, false), Keystrokes::Other, "Home in application mode");
+        assert_eq!(keystrokes(b"\x1b[5~", newline, false), Keystrokes::Other, "Page Up");
+        assert_eq!(keystrokes(b"\x1b[<64;10;5M\x1b[<64;10;5M", newline, false), Keystrokes::Other, "the wheel");
+        assert_eq!(
+            keystrokes(b"\x1b]11;rgb:0000/0000/0000\x1b\\", newline, false),
+            Keystrokes::Other,
+            "a color answer"
+        );
+        assert_eq!(keystrokes(b"\x1b[?1;2c", newline, false), Keystrokes::Other, "device attributes");
+        assert_eq!(keystrokes(b"\x1b", newline, false), Keystrokes::Other, "Esc");
+        assert_eq!(keystrokes(b"\x1b[3~", newline, false), Keystrokes::Edit, "Delete");
+        assert_eq!(keystrokes(b"\x1b\x7f", newline, false), Keystrokes::Edit, "Alt+Backspace");
+        assert_eq!(keystrokes(b"\x1bd", newline, false), Keystrokes::Edit, "Alt+D");
+        assert_eq!(keystrokes(b"\x1b[Ca", newline, false), Keystrokes::Edit, "a key after an arrow");
+        assert_eq!(keystrokes(b"\x1b[99;1u", newline, false), Keystrokes::Edit, "a key not known");
+    }
+
+    /// Wheel scrolling in an alternate-screen agent without mouse tracking emits Up/Down arrows and must not hold
+    /// back later messages, while a real keyboard Up arrow still holds the input box.
+    #[cfg(unix)]
+    #[test]
+    fn alt_screen_wheel_scroll_does_not_hold_messages() {
+        let script = r#"stty raw -echo; printf '\033[?1049h\033[?2004h\033]7501;state=idle\033\\> '; cat"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(engine.session(key).unwrap().scrolls_with_arrows());
+        engine.write_scroll(key, b"\x1b[A\x1b[A\x1b[A").unwrap();
+        assert!(!engine.input_held(key), "alt-screen wheel scroll must not hold the input box");
+        engine.submit(key, "fix the bug").unwrap();
+        assert_eq!(engine.queued_messages(key), 0, "message delivered immediately");
+        // Real keyboard Up arrow in the same alternate screen still recalls history and holds the input box.
+        engine.write(key, b"\x1b[A").unwrap();
+        assert!(engine.input_held(key), "keyboard Up arrow must still hold the input box");
+        engine.shutdown();
+    }
+
+    /// Review findings handed back while the terminal input box is held stay queued (not persisted as sent):
+    /// cancelling clears them cleanly, and flushing sends them and only then marks them sent.
+    #[cfg(unix)]
+    #[test]
+    fn review_findings_stay_queued_while_held_until_flushed_or_cleared() {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> '; cat"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        // User has a draft in the terminal input box.
+        engine.write(key, b"draft").unwrap();
+        assert!(engine.input_held(key));
+
+        let engine = Mutex::new(engine);
+        crate::ops::send_findings(&engine, None, task, 1, None, None).unwrap();
+        {
+            let engine = engine.lock().unwrap();
+            assert_eq!(engine.queued_messages(key), 1);
+            assert!(engine.is_finding_queued(task, 1, 1));
+            assert!(
+                engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_none(),
+                "not marked sent while still queued"
+            );
+            assert!(engine.findings_to_send(task, 1, None).is_err(), "queued finding is not picked twice");
+        }
+
+        // Cancelling drops the queued message and returns the finding to unsent.
+        engine.lock().unwrap().clear_queued(key).unwrap();
+        {
+            let engine = engine.lock().unwrap();
+            assert_eq!(engine.queued_messages(key), 0);
+            assert!(!engine.is_finding_queued(task, 1, 1));
+            assert!(engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_none());
+            assert!(engine.findings_to_send(task, 1, None).is_ok());
+        }
+
+        // Handing back again while still held, then clicking "Send now" flushes and marks sent.
+        crate::ops::send_findings(&engine, None, task, 1, None, None).unwrap();
+        engine.lock().unwrap().flush_queued(key).unwrap();
+        {
+            let mut engine = engine.lock().unwrap();
+            assert_eq!(engine.queued_messages(key), 0);
+            assert!(!engine.input_held(key));
+            assert!(!engine.is_finding_queued(task, 1, 1));
+            assert!(
+                engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_some(),
+                "marked sent once actually delivered"
+            );
+            engine.shutdown();
+        }
+    }
+
+    /// The agent starting to work does not release a held box, even right after an idle keystroke (it may be a
+    /// background job, not the keys going: a half-written draft must not go with queued messages); "Send now" does.
+    /// Typing while the agent is already working stays held across mid-turn working reports.
+    #[cfg(unix)]
+    #[test]
+    fn working_reports_never_release_a_held_draft() {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> ';
+            while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+              if [ "$c" = "y" ]; then
+                printf '\033]7501;state=working\033\\'
+              elif [ "$c" = "w" ]; then
+                printf '\033]7501;state=working\033\\'
+              fi
+            done"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        // Pressing "y" while idle triggers a turn (working report): the box stays held.
+        let first = engine.session(key).unwrap().working_reports();
+        engine.write(key, b"y").unwrap();
+        assert!(engine.input_held(key));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session(key).unwrap().working_reports() == first {
+            assert!(Instant::now() < deadline, "working report did not arrive");
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(engine.input_held(key), "a turn starting is not the draft going");
+        engine.flush_queued(key).unwrap();
+        assert!(!engine.input_held(key), "Send now releases it");
+
+        // Now the agent is already working: typing a draft stays held across another working report.
+        let before = engine.session(key).unwrap().working_reports();
+        engine.write(key, b"w").unwrap();
+        assert!(engine.input_held(key));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session(key).unwrap().working_reports() == before {
+            assert!(Instant::now() < deadline, "second working report did not arrive");
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(engine.input_held(key), "mid-turn working report must not clear a draft typed while working");
+        engine.shutdown();
+    }
+
+    /// A delayed `Reported::Working` from an earlier Enter submission must not clear a new draft typed right after
+    /// Enter before the working report arrived.
+    #[cfg(unix)]
+    #[test]
+    fn delayed_working_report_from_prior_submit_does_not_clear_new_draft() {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> ';
+            while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+              if [ "$c" = "w" ]; then
+                printf '\033]7501;state=working\033\\'
+              fi
+            done"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        // Submit previous message via Enter (agent has not reported working yet).
+        engine.write(key, b"\r").unwrap();
+        assert!(!engine.input_held(key));
+        // User immediately begins typing a new draft before the delayed working report arrives.
+        let before = engine.session(key).unwrap().working_reports();
+        engine.write(key, b"w").unwrap();
+        assert!(engine.input_held(key));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session(key).unwrap().working_reports() == before {
+            assert!(Instant::now() < deadline, "delayed working report did not arrive");
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(engine.input_held(key), "delayed working report from prior submit must not clear the new draft");
+        engine.shutdown();
+    }
+
+    /// When two batches of review findings share the same effective text (for example after a prompt hook),
+    /// delivering the first batch confirms only the first batch and cancelling the second leaves it unsent.
+    #[cfg(unix)]
+    #[test]
+    fn same_text_review_batches_confirm_one_at_a_time() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        let task = key.task;
+        let output = "[ISSUES 2] two\n1. [P0] a.rs:1 — first\n2. [P0] b.rs:2 — second";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        // Hold the box so both batches queue with the same rewritten text.
+        engine.write(key, b"draft").unwrap();
+        // Wait for the echoed draft to settle back to Idle before flushing.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.agent_status(key) != AgentStatus::Idle {
+            assert!(Instant::now() < deadline, "did not settle to idle");
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.send_findings_message(task, 1, &[1], "orig 1", "rewritten").unwrap();
+        engine.send_findings_message(task, 1, &[2], "orig 2", "rewritten").unwrap();
+        assert_eq!(engine.queued_messages(key), 2);
+        // Flush delivers one message at a time (watches_submits is true for delayed_enter_agent).
+        engine.flush_queued(key).unwrap();
+        assert_eq!(engine.queued_messages(key), 1);
+        // Cancel the second queued batch before its turn.
+        engine.clear_queued(key).unwrap();
+        assert_eq!(engine.queued_messages(key), 0);
+        // Let the first batch's delayed Enter finish.
+        wait_screen(&mut engine, key, "SENT:draftrewritten");
+        let findings = &engine.state().task(task).unwrap().review.as_ref().unwrap().findings;
+        assert!(findings[0].sent_at.is_some(), "first batch was delivered");
+        assert!(findings[1].sent_at.is_none(), "second batch was cancelled and stays unsent");
+        engine.shutdown();
+    }
+
+    /// For a delayed-Enter agent, review findings pasted into the terminal are not marked sent until Enter is
+    /// actually pressed; if a dialog holds Enter or the user clears the box with Ctrl+C, they stay unsent.
+    #[cfg(unix)]
+    #[test]
+    fn delayed_enter_finding_is_not_confirmed_before_enter() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        let task = key.task;
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.send_findings_message(task, 1, &[1], "fix 1", "fix 1").unwrap();
+        // Pasted into terminal, delayed Enter not pressed yet.
+        assert!(engine.live.submitting.contains_key(&key));
+        assert!(engine.is_finding_queued(task, 1, 1));
+        assert!(
+            engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_none(),
+            "not marked sent before Enter is pressed"
+        );
+        // User cancels with Ctrl+C before Enter fires.
+        engine.write(key, b"\x03").unwrap();
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        assert!(engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_none());
+        engine.shutdown();
+    }
+
+    /// When a queued message fails to write to the terminal, it stays in the queue with its pending findings and the
+    /// error is returned to the caller instead of silently dropping the message.
+    #[cfg(unix)]
+    #[test]
+    fn failed_pending_delivery_keeps_message_and_returns_error() {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> '; cat"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.write(key, b"draft").unwrap();
+        engine.send_findings_message(task, 1, &[1], "fix 1", "fix 1").unwrap();
+        assert_eq!(engine.queued_messages(key), 1);
+        // Stop the underlying session so delivering fails with AgentNotRunning.
+        engine.stop_agent(key);
+        let err = engine.deliver_pending(key).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::AgentNotRunning));
+        assert_eq!(engine.queued_messages(key), 1, "failed message stays queued");
+        assert!(engine.is_finding_queued(task, 1, 1));
+        engine.clear_queued(key).unwrap();
+        assert_eq!(engine.queued_messages(key), 0);
+        assert!(!engine.is_finding_queued(task, 1, 1));
+    }
+
+    /// If persisting `sent_at` fails after delivery, the finding stays tracked and is retried on the next poll.
+    #[cfg(unix)]
+    #[test]
+    fn failed_mark_findings_sent_retries_on_next_poll() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        // Make the state directory read-only so writing the temp file for state.json fails.
+        let home = dir.path().join("home");
+        let orig = std::fs::metadata(&home).unwrap().permissions();
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o555)).unwrap();
+        engine.persist_findings_sent(task, 1, vec![1]);
+        assert!(engine.is_finding_queued(task, 1, 1), "still tracked while unsaved");
+        assert!(engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_none());
+        // Restore permissions and poll: the retry persists `sent_at`.
+        std::fs::set_permissions(&home, orig).unwrap();
+        engine.poll_events();
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        assert!(engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_some());
+        let _ = key;
+    }
+
+    /// Pushes a one-finding review round for `task`.
+    fn one_finding(engine: &mut Engine, task: TaskId) {
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn sent_at(engine: &Engine, task: TaskId) -> Option<u64> {
+        engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at
+    }
+
+    /// The user types several keys over Duolo's pasted findings before its Enter, then presses Enter: the findings
+    /// are marked sent, not left waiting for good.
+    #[cfg(unix)]
+    #[test]
+    fn typing_more_over_pasted_findings_keeps_them_tracked_until_enter() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        let task = key.task;
+        one_finding(&mut engine, task);
+        engine.send_findings_message(task, 1, &[1], "fix 1", "fix 1").unwrap();
+        assert!(engine.live.submitting.contains_key(&key));
+        engine.write(key, b"a").unwrap();
+        engine.write(key, b"b").unwrap();
+        assert!(engine.is_finding_queued(task, 1, 1));
+        assert!(engine.live.held.get(&key).is_some_and(|h| h.unsent.is_some()), "the second key keeps the message");
+        wait_screen(&mut engine, key, "> fix 1ab");
+        engine.write(key, b"\r").unwrap();
+        wait_screen(&mut engine, key, "SENT:fix 1ab");
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        assert!(sent_at(&engine, task).is_some());
+        engine.shutdown();
+    }
+
+    /// "Send now" while Duolo's own findings message sits in the box with its Enter held: that Enter is pressed and
+    /// the findings are marked sent, then the queue follows.
+    #[cfg(unix)]
+    #[test]
+    fn send_now_presses_the_held_enter_of_duolos_own_message() {
+        let (_dir, mut engine, key) = delayed_enter_agent(0.0);
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "SENT:Export orders");
+        settle_sends(&mut engine);
+        let task = key.task;
+        one_finding(&mut engine, task);
+        engine.send_findings_message(task, 1, &[1], "fix 1", "fix 1").unwrap();
+        // Its Enter could not be pressed (a dialog showed): left in the box.
+        engine.hold_mine(key);
+        assert!(engine.input_held(key));
+        engine.send_message(task, "And the import").unwrap();
+        assert_eq!(engine.queued_messages(key), 1);
+        engine.flush_queued(key).unwrap();
+        assert!(!engine.input_held(key));
+        wait_screen(&mut engine, key, "SENT:fix 1");
+        wait_screen(&mut engine, key, "SENT:And the import");
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        assert!(sent_at(&engine, task).is_some());
+        engine.shutdown();
+    }
+
+    /// A draft typed while the agent is idle stays held when the agent starts a turn on its own (a background job, a
+    /// hook), even right after the keystroke: queued messages are not pasted onto it.
+    #[cfg(unix)]
+    #[test]
+    fn a_late_turn_does_not_release_the_users_draft() {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> ';
+            while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+              if [ "$c" = "z" ]; then
+                printf '\033]7501;state=working\033\\'
+              fi
+            done"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.write(key, b"draft").unwrap();
+        assert!(engine.input_held(key));
+        // The agent starts a turn on its own (not through the user's keys).
+        let before = engine.session(key).unwrap().working_reports();
+        engine.session_mut(key).unwrap().write(b"z").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session(key).unwrap().working_reports() == before {
+            assert!(Instant::now() < deadline, "working report did not arrive");
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(engine.input_held(key), "a late turn must not release the user's draft");
+        engine.shutdown();
+    }
+
+    /// Messages taken off an agent carry their findings along as queued; a chat's message it never said it sent, and
+    /// an Enter no longer due, did not go.
+    #[test]
+    fn findings_follow_the_messages_taken_off_an_agent() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        let entry =
+            |items: &[u32], delivery, state| PendingFindings { round: 1, items: items.to_vec(), delivery, state };
+        engine.live.pending.insert(key, vec![Outgoing { delivery: Some(2), ..Outgoing::from("queued") }]);
+        engine.live.pending_findings.insert(
+            key,
+            vec![
+                entry(&[1], 1, FindingsDelivery::InChat),
+                entry(&[2], 2, FindingsDelivery::Queued),
+                entry(&[3], 3, FindingsDelivery::AwaitingEnter),
+            ],
+        );
+        let next = AgentKey { task, agent: key.agent + 1 };
+        engine.hand_over(key, Some(next));
+        assert!(sent_at(&engine, task).is_none(), "not confirmed by the chat: not taken for sent");
+        assert!(!engine.live.pending_findings.contains_key(&key));
+        let moved = &engine.live.pending_findings[&next];
+        assert_eq!(moved.len(), 1);
+        assert_eq!((moved[0].items.as_slice(), moved[0].state), (&[2][..], FindingsDelivery::Queued));
+        assert_eq!(engine.queued_texts(next), Some(vec!["queued".to_string()]));
+    }
+
+    /// A plain message that says the same as a findings message (a hook rewrote both alike) going does not confirm
+    /// the findings: only the message carrying them does. Cancelling that one leaves them to hand back again.
+    #[test]
+    fn a_message_with_the_same_words_does_not_confirm_findings() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        engine.start_agent(key).unwrap();
+        let delivery = engine.new_delivery();
+        let findings = PendingFindings { round: 1, items: vec![1], delivery, state: FindingsDelivery::Queued };
+        engine.live.pending_findings.insert(key, vec![findings]);
+        engine.live.pending.insert(key, vec![Outgoing { delivery: Some(delivery), ..Outgoing::from("fix") }]);
+        engine.type_message(key, &Outgoing::from("fix")).unwrap();
+        assert!(sent_at(&engine, task).is_none(), "the plain message is not the findings'");
+        assert!(engine.is_finding_queued(task, 1, 1));
+        engine.clear_queued(key).unwrap();
+        assert!(sent_at(&engine, task).is_none());
+        assert!(!engine.is_finding_queued(task, 1, 1), "can be handed back again");
+        engine.shutdown();
+    }
+
+    /// Findings waiting on a chat that is gone, or on an Enter no longer due, can be handed back again.
+    #[test]
+    fn orphaned_findings_are_swept() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        engine.live.pending_findings.insert(
+            key,
+            vec![PendingFindings { round: 1, items: vec![1], delivery: 1, state: FindingsDelivery::InChat }],
+        );
+        assert!(engine.is_finding_queued(task, 1, 1));
+        engine.poll_events();
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        assert!(engine.findings_to_send(task, 1, None).is_ok());
+    }
+
+    /// Round 1's findings delivered after round 2 was reviewed are marked sent in round 1, and while still waiting
+    /// a later review does not list them as left as they are.
+    #[test]
+    fn findings_delivered_after_a_newer_round_count_for_their_round() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        engine.live.pending_findings.insert(
+            key,
+            vec![PendingFindings { round: 1, items: vec![1], delivery: 1, state: FindingsDelivery::Queued }],
+        );
+        let output = "[ISSUES 1] one\n1. [P1] b.rs:2 — naming";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        let queued = engine.queued_findings(task);
+        assert_eq!(queued.get(&1), Some(&HashSet::from([1])));
+        engine.confirm_findings(key, Some(1));
+        let first = engine.state().task(task).unwrap().earlier_reviews.iter().find(|r| r.round == 1).unwrap();
+        assert!(first.findings[0].sent_at.is_some(), "marked in its own round");
+    }
+
+    /// A message waits while the agent has not yet reported working on an Enter just submitted: that report must
+    /// not be taken for the new message's (its delayed Enter dropped, its findings marked sent).
+    #[cfg(unix)]
+    #[test]
+    fn messages_wait_for_the_report_of_an_enter_just_submitted() {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> ';
+            while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+              if [ "$c" = "$(printf '\r')" ]; then
+                sleep 1; printf '\033]7501;state=working\033\\'
+              fi
+            done"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        one_finding(&mut engine, task);
+        engine.write(key, b"\r").unwrap();
+        engine.send_findings_message(task, 1, &[1], "fixme", "fixme").unwrap();
+        assert_eq!(engine.queued_messages(key), 1, "waits for the report of the Enter before it");
+        assert!(sent_at(&engine, task).is_none());
+        engine.shutdown();
+    }
+
+    /// A draft typed long after an Enter whose working report is still to come stays held when that late report
+    /// arrives: it may be the earlier submission's, not the draft going.
+    #[cfg(unix)]
+    #[test]
+    fn a_late_report_of_an_earlier_enter_does_not_release_a_draft() {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> ';
+            while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+              if [ "$c" = "z" ]; then
+                printf '\033]7501;state=working\033\\'
+              fi
+            done"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.write(key, b"\r").unwrap();
+        // Past the time deliveries wait for it, still unreported.
+        engine.live.enters.get_mut(&key).unwrap().waiting.back_mut().unwrap().1 =
+            Instant::now() - AWAITING_WORKING_WINDOW;
+        engine.poll_events();
+        engine.write(key, b"d").unwrap();
+        assert!(engine.input_held(key));
+        let before = engine.session(key).unwrap().working_reports();
+        engine.session_mut(key).unwrap().write(b"z").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session(key).unwrap().working_reports() == before {
+            assert!(Instant::now() < deadline, "working report did not arrive");
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(engine.input_held(key), "the late report must not release the draft");
+        engine.shutdown();
+    }
+
+    /// The late working report of the user's Enter goes to that Enter, not to Duolo's message pasted after it whose
+    /// own Enter is still due: the message is not taken for sent and its findings still wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_late_report_of_an_earlier_enter_is_not_a_pasted_message_going() {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> ';
+            while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+              if [ "$c" = "z" ]; then
+                printf '\033]7501;state=working\033\\'
+              fi
+            done"#;
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        one_finding(&mut engine, task);
+        engine.write(key, b"\r").unwrap();
+        // Duolo's findings pasted behind it, their Enter still due.
+        let delivery = engine.new_delivery();
+        let findings = PendingFindings { round: 1, items: vec![1], delivery, state: FindingsDelivery::AwaitingEnter };
+        engine.live.pending_findings.insert(key, vec![findings]);
+        let working = engine.session(key).unwrap().working_reports();
+        let message = Outgoing { delivery: Some(delivery), ..Outgoing::from("fixme") };
+        let mut submit = Submitting::new(message, None, Duration::from_secs(30), engine.session_id(key), working);
+        submit.written = Some(Instant::now());
+        engine.live.submitting.insert(key, submit);
+        // The user's Enter is reported working on only now.
+        engine.session_mut(key).unwrap().write(b"z").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session(key).unwrap().working_reports() == working {
+            assert!(Instant::now() < deadline, "working report did not arrive");
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(engine.live.submitting.contains_key(&key), "its Enter is still due");
+        assert!(sent_at(&engine, task).is_none());
+        assert!(engine.is_finding_queued(task, 1, 1));
+        engine.shutdown();
+    }
+
+    /// Findings handed to a fixer whose start failed wait for the prompt its next start gives (it carries them as its
+    /// request): not marked sent, not swept meanwhile, and that start's prompt takes them along.
+    #[test]
+    fn findings_for_a_fixer_that_failed_to_start_wait_for_its_next_start() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        engine.track_or_mark_findings(key, task, 1, &[1], "charges twice", false).unwrap();
+        engine.poll_events();
+        assert!(sent_at(&engine, task).is_none(), "not delivered");
+        assert!(engine.is_finding_queued(task, 1, 1), "waiting for the next start");
+        let id = engine.start_prompt_goes(key, StartPrompt::Later(FindingsDelivery::Queued));
+        assert_eq!(engine.live.pending_findings[&key][0].delivery, id.unwrap(), "rides on that start's prompt");
+        engine.start_prompt_goes(key, StartPrompt::Given);
+        assert!(sent_at(&engine, task).is_some(), "given with the start: sent");
+    }
+
+    /// A fixer that failed to start and was replaced (the user switched to another agent): its findings no longer
+    /// wait for it, and can be handed back to the new writer.
+    #[test]
+    fn findings_for_a_fixer_replaced_before_it_started_can_go_again() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        engine.track_or_mark_findings(key, task, 1, &[1], "charges twice", false).unwrap();
+        engine.poll_events();
+        assert!(engine.is_finding_queued(task, 1, 1), "waiting for the fixer's next start");
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().agents[0].id = key.agent + 1;
+                Ok(())
+            })
+            .unwrap();
+        engine.poll_events();
+        assert!(!engine.live.start_prompt.contains_key(&key));
+        assert!(!engine.is_finding_queued(task, 1, 1), "no longer waiting");
+        assert!(engine.findings_to_send(task, 1, None).is_ok(), "can go to the new writer");
+    }
+
+    /// A writer replaced while its start's prompt and Duolo's own notes still wait: those are its own, so they do
+    /// not go to the successor, and the findings riding on them can be handed back again. The user's message goes on.
+    #[test]
+    fn a_replaced_writers_own_messages_stay_with_it() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        let entry =
+            |items: &[u32], delivery, state| PendingFindings { round: 1, items: items.to_vec(), delivery, state };
+        engine.live.start_prompt.insert(key, 1);
+        engine.live.own_queued.insert(2);
+        engine.live.pending.insert(
+            key,
+            vec![
+                Outgoing { delivery: Some(2), ..Outgoing::from("handoff") },
+                Outgoing { delivery: Some(3), ..Outgoing::from("users") },
+            ],
+        );
+        engine.live.pending_findings.insert(
+            key,
+            vec![
+                entry(&[1], 1, FindingsDelivery::InChat),
+                entry(&[2], 2, FindingsDelivery::Queued),
+                entry(&[3], 3, FindingsDelivery::Queued),
+            ],
+        );
+        let next = AgentKey { task, agent: key.agent + 1 };
+        engine.hand_over(key, Some(next));
+        assert!(!engine.live.start_prompt.contains_key(&key));
+        assert!(!engine.live.pending_findings.contains_key(&key));
+        assert_eq!(engine.queued_texts(next), Some(vec!["users".to_string()]));
+        let moved = &engine.live.pending_findings[&next];
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].items, [3]);
+        assert!(!engine.is_finding_queued(task, 1, 1) && !engine.is_finding_queued(task, 1, 2));
+    }
+
+    /// A start that picks the session up gives no prompt of its own: findings riding on the earlier start's prompt
+    /// still waiting in the queue (taken off the process replaced) go with it, and a start that gives that prompt
+    /// again does not queue it twice.
+    #[test]
+    fn a_start_prompt_still_queued_keeps_its_findings() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        let id = engine.new_delivery();
+        engine.live.start_prompt.insert(key, id);
+        engine.live.own_queued.insert(id);
+        engine.live.pending.insert(key, vec![Outgoing { delivery: Some(id), ..Outgoing::from("handoff") }]);
+        let findings = PendingFindings { round: 1, items: vec![1], delivery: id, state: FindingsDelivery::Queued };
+        engine.live.pending_findings.insert(key, vec![findings]);
+        engine.start_prompt_goes(key, StartPrompt::None);
+        engine.poll_events();
+        assert!(engine.is_finding_queued(task, 1, 1), "still riding on the queued prompt");
+        engine.live.start_prompt.insert(key, id);
+        let again = engine.start_prompt_goes(key, StartPrompt::Later(FindingsDelivery::Queued));
+        engine.queue_first(key, Outgoing { delivery: again, ..Outgoing::from("handoff") });
+        assert_eq!(engine.queued_texts(key), Some(vec!["handoff".to_string()]), "given once");
+        assert!(engine.is_finding_queued(task, 1, 1));
+    }
+
+    /// A fixer picking its session up again in the terminal (started again after failing) is given its handover
+    /// note as the start's prompt: the findings ride on it until it is pasted and entered.
+    #[test]
+    fn findings_on_a_resumed_terminals_note_ride_on_it() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        engine
+            .update(|state| {
+                let agent = state.task_mut(task).unwrap().agent_mut(key.agent).unwrap();
+                agent.launched = true;
+                agent.session = Some("0b0e2f1c-6a4e-4c8e-9f55-3f1f2b7c9d10".into());
+                agent.resume_note = Some("You are back on this task. fix charges twice".into());
+                Ok(())
+            })
+            .unwrap();
+        engine.track_or_mark_findings(key, task, 1, &[1], "fix charges twice", false).unwrap();
+        let id = engine.live.start_prompt[&key];
+        engine.start_agent(key).unwrap();
+        let queued = engine.live.pending.get(&key).cloned().unwrap_or_default();
+        assert_eq!(queued.len(), 1, "{queued:?}");
+        assert_eq!(queued[0].delivery, Some(id), "the note goes under the start's number");
+        assert!(engine.is_finding_queued(task, 1, 1), "riding on the note");
+        assert_eq!(engine.queued_messages(key), 0, "Duolo's own");
+        engine.shutdown();
+    }
+
+    /// A start's prompt is Duolo's own wherever it waits (a chat's first message carried back here): not shown to
+    /// the user as waiting, nor cancelled. One given again with the start itself does not go a second time.
+    #[test]
+    fn a_start_prompt_is_duolos_own_and_goes_once() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let id = engine.start_prompt_goes(key, StartPrompt::Later(FindingsDelivery::InChat));
+        engine.live.pending.insert(key, vec![Outgoing { delivery: id, ..Outgoing::from("handoff") }]);
+        assert_eq!(engine.queued_messages(key), 0);
+        engine.clear_queued(key).unwrap();
+        assert_eq!(engine.queued_texts(key), Some(vec!["handoff".to_string()]), "not cancelled");
+        engine.start_prompt_goes(key, StartPrompt::Given);
+        assert_eq!(engine.queued_texts(key), None, "given with the start: its copy does not go again");
+    }
+
+    /// Findings sent to a blank task whose start fails, while an earlier start's prompt waits with findings of its
+    /// own: the new ones are taken back, the earlier ones keep waiting.
+    #[test]
+    fn findings_of_a_failed_first_start_are_taken_back_alone() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let home = dir.path().join("home");
+        std::fs::write(home.join("config.toml"), "[agents.claude]\ncommand = \"duolo-test-no-such-program\"\n")
+            .unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let output = "[ISSUES 2] two\n1. [P0] a.rs:1 — charges twice\n2. [P1] b.rs:2 — naming";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.track_or_mark_findings(key, task, 1, &[2], "naming", false).unwrap();
+        let start = engine.live.start_prompt[&key];
+        assert!(engine.send_findings_message(task, 1, &[1], "fix it", "fix it").is_err());
+        let left = &engine.live.pending_findings[&key];
+        assert_eq!(left.len(), 1);
+        assert_eq!((left[0].items.as_slice(), left[0].delivery), (&[2][..], start));
+        assert!(!engine.is_finding_queued(task, 1, 1), "can be handed back again");
+        assert!(engine.is_finding_queued(task, 1, 2));
+    }
+
+    /// Once this process saves the marks, it goes by its own queues: findings just cancelled can be handed back
+    /// before the next poll saves that.
+    #[test]
+    fn findings_cancelled_here_can_go_again_before_the_marks_are_saved() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        let delivery = engine.new_delivery();
+        let findings = PendingFindings { round: 1, items: vec![1], delivery, state: FindingsDelivery::Queued };
+        engine.live.pending_findings.insert(key, vec![findings]);
+        engine.live.pending.insert(key, vec![Outgoing { delivery: Some(delivery), ..Outgoing::from("fix") }]);
+        engine.poll_events();
+        engine.clear_queued(key).unwrap();
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        assert!(engine.findings_to_send(task, 1, None).is_ok());
+    }
+
+    /// The round of a direct call is the current review's only: an earlier review is changed only by a late
+    /// delivery.
+    #[test]
+    fn marking_sent_directly_changes_only_the_current_round() {
+        let (_dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        one_finding(&mut engine, task);
+        let output = "[ISSUES 1] one\n1. [P1] b.rs:2 — naming";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        let first = |engine: &Engine| {
+            engine.state().task(task).unwrap().earlier_reviews.iter().find(|r| r.round == 1).unwrap().findings[0]
+                .sent_at
+        };
+        engine.mark_findings_sent(task, 1, &[1]).unwrap();
+        assert!(first(&engine).is_none(), "an out-of-date round does not change an earlier review");
+        engine.mark_findings_delivered(task, 1, &[1]).unwrap();
+        assert!(first(&engine).is_some(), "a late delivery does");
+    }
+
+    /// Findings waiting in the desktop's queue are saved as such: another process (the command line) does not hand
+    /// them back again; once they no longer wait, the mark goes. Marks left by an earlier run are cleared.
+    #[test]
+    fn findings_waiting_here_are_marked_for_other_processes() {
+        let (dir, mut engine, project) = engine("cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        one_finding(&mut engine, task);
+        let delivery = engine.new_delivery();
+        let findings = PendingFindings { round: 1, items: vec![1], delivery, state: FindingsDelivery::Queued };
+        engine.live.pending_findings.insert(key, vec![findings]);
+        engine.live.pending.insert(key, vec![Outgoing { delivery: Some(delivery), ..Outgoing::from("fix") }]);
+        engine.poll_events();
+        let other = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        assert!(other.is_finding_queued(task, 1, 1), "seen as waiting from another process");
+        assert!(other.findings_to_send(task, 1, None).is_err(), "not handed back again from there");
+        drop(other);
+        engine.clear_queued(key).unwrap();
+        engine.poll_events();
+        let other = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        assert!(!other.is_finding_queued(task, 1, 1), "no longer waiting");
+        drop(other);
+        // A mark an earlier run left (its queues are gone) is cleared by the next one.
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().review.as_mut().unwrap().findings[0].queued = true;
+                Ok(())
+            })
+            .unwrap();
+        engine.shutdown();
+        let mut next = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        next.poll_events();
+        assert!(!next.is_finding_queued(task, 1, 1));
+    }
+
+    /// A terminal agent that reports its state, for the tests of which Enter a working report answers: `z` makes it
+    /// report working.
+    #[cfg(unix)]
+    fn reporting_agent() -> (tempfile::TempDir, Engine, TaskId, AgentKey) {
+        let script = r#"stty raw -echo; printf '\033[?2004h\033]7501;state=idle\033\\> ';
+            while c=$(dd bs=1 count=1 2>/dev/null) && [ -n "$c" ]; do
+              if [ "$c" = "z" ]; then
+                printf '\033]7501;state=working\033\\'
+              fi
+            done"#;
+        let (dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        (dir, engine, task, key)
+    }
+
+    #[cfg(unix)]
+    fn report_working(engine: &mut Engine, key: AgentKey) {
+        let before = engine.session(key).unwrap().working_reports();
+        engine.session_mut(key).unwrap().write(b"z").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session(key).unwrap().working_reports() == before {
+            assert!(Instant::now() < deadline, "working report did not arrive");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Duolo's message left in the box before its Enter (a dialog showed): a turn starting soon after, with nothing
+    /// typed, is not it going (the user answered the dialog). It stays held and its findings unsent.
+    #[cfg(unix)]
+    #[test]
+    fn a_turn_is_not_duolos_message_going_when_its_enter_was_never_pressed() {
+        let (_dir, mut engine, task, key) = reporting_agent();
+        one_finding(&mut engine, task);
+        let delivery = engine.new_delivery();
+        let findings = PendingFindings { round: 1, items: vec![1], delivery, state: FindingsDelivery::AwaitingEnter };
+        engine.live.pending_findings.insert(key, vec![findings]);
+        let message = Outgoing { delivery: Some(delivery), ..Outgoing::from("fixme") };
+        let mut submit = Submitting::new(message, None, Duration::from_secs(30), engine.session_id(key), 0);
+        submit.written = Some(Instant::now());
+        engine.live.submitting.insert(key, submit);
+        engine.hold_mine(key);
+        report_working(&mut engine, key);
+        engine.poll_events();
+        assert!(engine.input_held(key), "still in the box");
+        assert!(sent_at(&engine, task).is_none());
+        assert!(engine.is_finding_queued(task, 1, 1));
+        engine.shutdown();
+    }
+
+    /// Messages waiting out the time after an Enter keep whoever polls looking, so they go when it is up even with
+    /// nothing else happening.
+    #[cfg(unix)]
+    #[test]
+    fn messages_waiting_after_an_enter_keep_the_poller_looking() {
+        let (_dir, mut engine, _task, key) = reporting_agent();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while engine.busy() {
+            assert!(Instant::now() < deadline, "still settling");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        engine.note_terminal_submit(key);
+        engine.live.pending.insert(key, vec![Outgoing::from("next")]);
+        assert!(engine.busy(), "looked at again when the wait is up");
+        engine.live.enters.get_mut(&key).unwrap().waiting.back_mut().unwrap().1 =
+            Instant::now() - AWAITING_WORKING_WINDOW;
+        assert!(!engine.busy());
+        engine.shutdown();
+    }
+
+    /// An Enter that waited too long for its report gets none: a later Enter's report is not taken for it.
+    #[cfg(unix)]
+    #[test]
+    fn an_expired_enter_is_not_answered_by_a_later_ones_report() {
+        let (_dir, mut engine, _task, key) = reporting_agent();
+        let old = engine.note_terminal_submit(key);
+        engine.live.enters.get_mut(&key).unwrap().waiting.back_mut().unwrap().1 = Instant::now() - TURN_CLAIM_EXPIRY;
+        let new = engine.note_terminal_submit(key);
+        report_working(&mut engine, key);
+        assert!(engine.turn_claimed(key, new), "the later Enter got its report");
+        assert!(!engine.turn_claimed(key, old), "the expired one got none");
+        engine.shutdown();
+    }
+
+    #[cfg(unix)]
+    fn quitter() -> (tempfile::TempDir, Engine, TaskId, AgentKey) {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/quitter");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let agent = dir.path().join("quitter.pl");
+        let script = r#"$|=1; system("stty raw -echo"); print "\e[?2004h> ";
+            while (sysread(STDIN, my $chunk, 4096)) { exit 0 if $chunk =~ /fixme/; print $chunk; }"#;
+        std::fs::write(&agent, script).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"quitter\"\nname = \"Quitter\"\ncommand = \"perl\"\n\
+             [start]\nargs = [{agent:?}]\nprompt = \"paste\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\n\
+             [keys]\nsubmit_delay_ms = 400\n",
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let opts = crate::TaskOptions { writer: Some(duolo_core::AgentKind("quitter".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !engine.live.settled.contains(&key) {
+            assert!(Instant::now() < deadline, "never ready");
+            engine.poll_events();
+            thread::sleep(Duration::from_millis(50));
+        }
+        (dir, engine, task, key)
+    }
+
+    /// An agent that exits after the paste and before its delayed Enter: no Enter goes and the findings are unsent.
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_that_exits_before_its_enter_did_not_get_the_findings() {
+        let (_dir, mut engine, task, key) = quitter();
+        one_finding(&mut engine, task);
+        engine.send_findings_message(task, 1, &[1], "fixme", "fixme").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session_mut(key).unwrap().poll_exit().is_none() {
+            assert!(Instant::now() < deadline, "did not exit");
+            thread::sleep(Duration::from_millis(20));
+        }
+        settle_sends(&mut engine);
+        assert!(sent_at(&engine, task).is_none(), "no Enter reached it");
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        engine.shutdown();
+    }
+
+    /// Duolo's message left in the box (its Enter held back) of an agent that exits: it did not go, the queue is no
+    /// longer held for it, and its findings can be handed back again.
+    #[cfg(unix)]
+    #[test]
+    fn a_held_message_of_an_agent_that_exits_did_not_go() {
+        let (_dir, mut engine, task, key) = quitter();
+        one_finding(&mut engine, task);
+        engine.send_findings_message(task, 1, &[1], "fixme", "fixme").unwrap();
+        engine.hold_mine(key);
+        assert!(engine.input_held(key));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session_mut(key).unwrap().poll_exit().is_none() {
+            assert!(Instant::now() < deadline, "did not exit");
+            thread::sleep(Duration::from_millis(20));
+        }
+        engine.poll_events();
+        assert!(!engine.input_held(key));
+        assert!(sent_at(&engine, task).is_none());
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        engine.shutdown();
     }
 
     /// Two tasks run in one folder (here through a link to it): a session the other one has is not claimed, also

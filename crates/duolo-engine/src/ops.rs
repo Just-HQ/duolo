@@ -79,21 +79,48 @@ pub fn send_findings(
         let (text, sent) = engine.findings_to_send(task, round, items)?;
         (text, sent, key, engine.turn(key), takes_over)
     };
-    match takes_over {
-        Some(kind) => {
-            switch_writer(engine, task, kind, &text)?;
-        }
-        // The hooks run without the lock: what to send is worked out again before it goes, and a round, item or
-        // writer that changed meanwhile stops it (rule 5).
-        None => send_checked(engine, origin, key, &text, &[], vec![], |engine| {
-            match engine.findings_message(task, round, items) {
-                Ok(now) if now == text && engine.turn(key) == seen_turn => Ok(()),
-                Ok(_) => Err(UserError::ReviewChanged.into()),
+    if let Some(kind) = takes_over {
+        let switched = switch_writer_if(engine, task, kind, &text);
+        let mut engine = lock(engine);
+        let fixer = engine.writer_key(task)?;
+        // Switched (a start that failed after the switch is an error too): the findings are the new writer's
+        // request whether or not it starts now. One that failed to start gets it when it is started again, so they
+        // are handed back either way and the error is reported.
+        let took_over = match &switched {
+            Ok(to) => to.is_some(),
+            Err(_) => fixer != key,
+        };
+        if took_over {
+            let started = match switched {
+                Ok(_) if !engine.agent_status(fixer).is_live() => engine.start_agent(fixer),
+                Ok(_) => Ok(()),
                 Err(err) => Err(err),
-            }
-        })?,
+            };
+            // The start's error first: it is what the user can act on.
+            let tracked = engine.track_or_mark_findings(fixer, task, round, &sent, &text, started.is_ok());
+            started?;
+            return tracked;
+        }
+        // Not switched: an error says why. Otherwise the writer already is that agent: they go the usual way, to
+        // the writer the user saw (one switched meanwhile refuses them below, rule 5).
+        switched?;
     }
-    lock(engine).mark_findings_sent(task, round, &sent)
+    // The hooks run without the lock: what to send is worked out again before it goes, and a round, item or writer
+    // that changed meanwhile stops it (rule 5). Findings are marked sent only once actually delivered (immediately
+    // when accepted, or later when flushed from the pending queue).
+    send_checked_with(
+        engine,
+        origin,
+        key,
+        &text,
+        &[],
+        |engine| match engine.findings_message(task, round, items) {
+            Ok(now) if now == text && engine.turn(key) == seen_turn => Ok(()),
+            Ok(_) => Err(UserError::ReviewChanged.into()),
+            Err(err) => Err(err),
+        },
+        |engine, original, effective| engine.send_findings_message(task, round, &sent, original, effective),
+    )
 }
 
 /// Reviews the task with `reviewer` when given (remembered, like `duolo handoff --review`) or its own reviewer.
@@ -275,7 +302,7 @@ fn handoff(
             let mut engine = lock(engine);
             // The lock was let go for git: the writer may have moved on meanwhile.
             unchanged(&engine, task, seen)?;
-            let key = engine.switch_writer_at(task, kind, snapshot, request)?;
+            let Some(key) = engine.switch_writer_at(task, kind, snapshot, request)? else { return Ok(None) };
             // Like a task made from a phone: nobody at the computer opens it, so it starts now.
             if !engine.agent_status(key).is_live() {
                 engine.start_agent(key)?;
@@ -343,7 +370,15 @@ pub fn remove_project(engine: &Mutex<Engine>, id: &ProjectId) -> Result<Vec<Clos
 
 /// 换写代码的 Agent，见 [`Engine::switch_writer_with`]。记下代码样子的 git 不拿着锁做。
 pub fn switch_writer(engine: &Mutex<Engine>, id: TaskId, kind: AgentKind, request: &str) -> Result<AgentKey> {
-    let Some(worktree) = lock(engine).prepare_switch(id, &kind)? else { return lock(engine).writer_key(id) };
+    match switch_writer_if(engine, id, kind, request)? {
+        Some(key) => Ok(key),
+        None => lock(engine).writer_key(id),
+    }
+}
+
+/// [`switch_writer`], None when the writer already is `kind` (maybe switched meanwhile): `request` was not given.
+fn switch_writer_if(engine: &Mutex<Engine>, id: TaskId, kind: AgentKind, request: &str) -> Result<Option<AgentKey>> {
+    let Some(worktree) = lock(engine).prepare_switch(id, &kind)? else { return Ok(None) };
     let snapshot = duolo_git::snapshot_commit(&worktree, crate::switch::SNAPSHOT_MESSAGE).ok();
     lock(engine).switch_writer_at(id, kind, snapshot, request)
 }
@@ -470,6 +505,22 @@ fn send_checked(
     references: Vec<duolo_chat::ContextReference>,
     still: impl Fn(&mut Engine) -> Result<()>,
 ) -> Result<()> {
+    let task = key.task;
+    send_checked_with(engine, origin, key, text, images, still, move |engine, original, sent| {
+        engine.send_message_with(task, original, sent, images, references)
+    })
+}
+
+/// Runs prompt hooks outside the engine lock, re-checks `still` under the lock, then delivers via `deliver`.
+fn send_checked_with(
+    engine: &Mutex<Engine>,
+    origin: Option<&str>,
+    key: AgentKey,
+    text: &str,
+    images: &[Image],
+    still: impl Fn(&mut Engine) -> Result<()>,
+    deliver: impl FnOnce(&mut Engine, &str, &str) -> Result<()>,
+) -> Result<()> {
     let text = text.trim();
     if text.is_empty() && images.is_empty() {
         return Ok(());
@@ -484,9 +535,7 @@ fn send_checked(
         return Err(UserError::AgentNotRunning.into());
     }
     still(&mut engine)?;
-    engine.send_transformed(key, text, transform, |engine, sent| {
-        engine.send_message_with(task, text, sent, images, references)
-    })
+    engine.send_transformed(key, text, transform, |engine, sent| deliver(engine, text, sent))
 }
 
 /// Runs a task-creating command a remote host got through the desktop, once per id: the desktop sends it again when

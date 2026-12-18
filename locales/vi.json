@@ -1550,6 +1550,7 @@
   "review.insist": "Vẫn Sửa",
   "review.accepted": "Bạn đã đồng ý giữ nguyên",
   "review.sentBack": "Đã gửi lại để sửa",
+  "review.queued": "Đang chờ gửi",
   "review.sendItems": "Gửi {n} mục cho {agent}",
   "review.recheck": "Xem Xét Lại",
   "review.noReviewers": "Chưa có agent nào có thể xem xét. Hãy cài một agent, hoặc bật plugin của nó trong Cài đặt → Plugin.",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "Theo giờ",
   "tokens.byDay": "Theo ngày",
   "tokens.byAgent": "Theo agent",
-  "tokens.byModel": "Theo mô hình"
+  "tokens.byModel": "Theo mô hình",
+  "queued.held": "{n} tin nhắn đang chờ — hãy gửi hoặc xóa ô nhập liệu, hoặc gửi ngay",
+  "queued.waiting": "{n} tin nhắn đang chờ — sẽ gửi khi agent sẵn sàng",
+  "queued.sendNow": "Gửi ngay",
+  "queued.cancel": "Hủy tin nhắn đang chờ",
+  "queued.confirmHeld": "Mọi nội dung còn lại trong ô nhập liệu của terminal sẽ được gửi cùng với tin nhắn đang chờ.",
+  "queued.sendAnyway": "Vẫn gửi"
 }

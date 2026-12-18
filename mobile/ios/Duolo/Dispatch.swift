@@ -664,6 +664,7 @@ struct FindingRow: View {
             }
             if f.decision == "accepted" { Text(t("review.accepted")).font(.app(13)).foregroundStyle(Palette.muted) }
             if f.decision == "must_fix" || f.sent, f.fixed == nil { Text(t("review.sentBack")).font(.app(13)).foregroundStyle(Palette.muted) }
+            else if f.queued, f.fixed == nil { Text(t("review.queued")).font(.app(13)).foregroundStyle(Palette.muted) }
             if f.awaitsYou, let decide, model.overview?.reviewsDisabled != true {
                 HStack(spacing: 10) {
                     Button(t("review.accept")) { decide("accepted") }.buttonStyle(SecondaryButtonStyle())

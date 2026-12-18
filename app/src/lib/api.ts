@@ -62,6 +62,10 @@ export interface Agent {
   logins?: AgentLogin[];
   /** Chat mode stopped because it could not pick its earlier session up (`chatNewSession` starts another). */
   sessionLost?: boolean;
+  /** How many messages are queued in Duolo waiting to be delivered to this agent. */
+  queuedMessages?: number;
+  /** Queued messages are held back because the terminal input box may hold an unsent draft. */
+  inputHeld?: boolean;
 }
 
 /** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */
@@ -386,6 +390,8 @@ export interface Finding {
   open: boolean;
   /** Handed to an agent to fix. */
   sent: boolean;
+  /** Queued in Duolo waiting to be delivered to the agent. */
+  queued?: boolean;
   /** Goes back to be fixed by default: P0, or an unverified possible blocker. */
   blocking: boolean;
   /** Looked at as it is now, the review closed on a phone: it no longer waits in Duolo Bot's list. */
@@ -1488,8 +1494,11 @@ export const api = {
   /** 对审阅里一条"不改"的决定：同意不改，或者还是要改。 */
   decideFinding: (task: number, item: number, decision: "accepted" | "must_fix") =>
     invoke<void>("decide_finding", { task, item, decision }),
-  write: (r: AgentRef, data: string) => invoke<void>("write", { ...r, data }),
+  write: (r: AgentRef, data: string, scroll?: boolean) =>
+    invoke<void>("write", scroll ? { ...r, data, scroll } : { ...r, data }),
   newline: (r: AgentRef) => invoke<void>("newline", { ...r }),
+  flushQueued: (r: AgentRef) => invoke<void>("flush_queued", { ...r }),
+  clearQueued: (r: AgentRef) => invoke<void>("clear_queued", { ...r }),
   sendChatContext: (r: AgentRef, text: string, refs: import("../ui/context").Reference[], images: Image[]) =>
     invokeLocal<void>("send_chat_context", { ...r, text, refs, images }),
   insertContext: (r: AgentRef, session: number, refs: import("../ui/context").Reference[]) =>

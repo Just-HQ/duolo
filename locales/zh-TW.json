@@ -1550,6 +1550,7 @@
   "review.insist": "還是要改",
   "review.accepted": "你同意不改",
   "review.sentBack": "已交回修改",
+  "review.queued": "等待傳送",
   "review.sendItems": "把 {n} 條交給 {agent}",
   "review.recheck": "複審",
   "review.noReviewers": "還沒有能審閱的 Agent。裝一個，或者在設定 → 外掛裡開啟它的外掛。",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "每小時",
   "tokens.byDay": "每天",
   "tokens.byAgent": "依 Agent",
-  "tokens.byModel": "依模型"
+  "tokens.byModel": "依模型",
+  "queued.held": "有 {n} 則訊息等待傳送 — 請先送出或清空輸入框，或立即傳送",
+  "queued.waiting": "有 {n} 則訊息排隊中 — Agent 準備好後會自動傳送",
+  "queued.sendNow": "立即傳送",
+  "queued.cancel": "取消排隊的訊息",
+  "queued.confirmHeld": "如果終端機輸入框裡還有未清空的草稿，會和排隊訊息一起送出。",
+  "queued.sendAnyway": "仍然傳送"
 }

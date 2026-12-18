@@ -691,13 +691,27 @@ host_commands! {
         host.engine().decide_finding(TaskId(task), item, decision)
     }
 
-    fn write(host, task: u64, agent: u32, data: String) -> () {
-        host.engine().write(key(task, agent), data.as_bytes())
+    fn write(host, task: u64, agent: u32, data: String, scroll: Option<bool>) -> () {
+        if scroll.unwrap_or(false) {
+            host.engine().write_scroll(key(task, agent), data.as_bytes())
+        } else {
+            host.engine().write(key(task, agent), data.as_bytes())
+        }
     }
 
     /// A new line in the agent's input (⇧↵).
     fn newline(host, task: u64, agent: u32) -> () {
         host.engine().newline(key(task, agent))
+    }
+
+    /// Releases an input-box hold and delivers queued messages now when the agent can take them.
+    fn flush_queued(host, task: u64, agent: u32) -> () {
+        host.engine().flush_queued(key(task, agent))
+    }
+
+    /// Discards queued messages waiting to be delivered to this agent.
+    fn clear_queued(host, task: u64, agent: u32) -> () {
+        host.engine().clear_queued(key(task, agent))
     }
 
     fn send_chat_context(host, task:u64, agent:u32, text:String, refs:Vec<serde_json::Value>,images:Vec<duolo_core::Image>) -> () {

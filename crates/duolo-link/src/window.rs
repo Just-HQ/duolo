@@ -832,6 +832,7 @@ mod tests {
             decision: None,
             open: true,
             sent: false,
+            queued: false,
             blocking: None,
             looked,
         };

@@ -338,3 +338,29 @@ it("reflows the prompt line when the terminal gets narrower but leaves it when i
     host.remove();
   }
 });
+
+it("marks alternate-screen wheel arrows as scroll input while keyboard Up stays plain input", async () => {
+  const ref = { task: 24, agent: 0 };
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 600px; height: 200px";
+  const spy = vi.spyOn(api, "write").mockResolvedValue();
+  const unmount = mount(ref, host);
+  const { term, el } = terminalFor(ref)!;
+  try {
+    await new Promise<void>((resolve) => term.write("\x1b[?1049hhello", resolve));
+    const target = el.querySelector<HTMLElement>(".xterm-screen") ?? el;
+    target.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
+    expect(spy).toHaveBeenCalledWith(ref, expect.stringMatching(/^(?:\x1b(?:\[|O)A)+$/), true);
+    spy.mockClear();
+    // Once the wheel event is over (after a task, not only a microtask), a keyboard Up arrow is plain input.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    term.focus();
+    term.textarea!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", code: "ArrowUp", keyCode: 38, bubbles: true, cancelable: true }));
+    expect(spy).toHaveBeenCalledWith(ref, "\x1b[A");
+  } finally {
+    spy.mockRestore();
+    unmount();
+    disposeTask(ref.task);
+    host.remove();
+  }
+});

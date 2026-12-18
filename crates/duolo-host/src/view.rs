@@ -390,6 +390,9 @@ pub struct FindingView {
     pub open: bool,
     /// Handed to an agent to fix.
     pub sent: bool,
+    /// Queued in Duolo waiting to be delivered to the agent. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
     /// Goes back to be fixed by default: P0, or an unverified possible blocker (`Finding::blocking`).
     pub blocking: bool,
     /// Looked at as it is now, the review closed: it no longer waits in Duolo Bot's list (`Finding::looked`).
@@ -453,6 +456,16 @@ pub struct AgentView {
     pub setup_pending: bool,
     /// Its exit code when it quit right after starting (`Engine::early_exit`): it most likely could not start.
     pub early_exit: Option<u32>,
+    /// How many messages are queued in Duolo waiting to be delivered to this agent. Left out when zero.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub queued_messages: usize,
+    /// Queued messages are held back because the terminal input box may hold an unsent draft. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub input_held: bool,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// 聊天模式下 Agent 正在做的事，还没记成事件。
@@ -1203,6 +1216,8 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             setup: agent.setup,
             setup_pending: agent.setup && !agent.launched,
             early_exit: engine.early_exit(task.key(agent.id)),
+            queued_messages: engine.queued_messages(task.key(agent.id)),
+            input_held: engine.input_held(task.key(agent.id)),
         })
         .collect();
     let state = {
@@ -1263,7 +1278,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         reviewing_since: engine.review_started_at(task.id),
         reviewing_base: engine.review_base(task.id),
         review_progress: engine.review_progress(task.id),
-        review_preview: engine.review_preview(task.id).iter().map(finding_view).collect(),
+        review_preview: engine.review_preview(task.id).iter().map(|f| finding_view(f, false)).collect(),
         state,
         resumable: engine.resumable_writers(task.id).into_iter().map(|kind| kind.0).collect(),
         forked_from: task.forked_from.map(|id| id.0),
@@ -1292,8 +1307,13 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             Some(ModelNoteView { seq: *seq, agent: agent.kind.0.clone(), model: model.clone() })
         }),
         grants: engine.grant_counts(task.id),
-        review: task.review.as_ref().map(|r| review_view(engine, r, &task.base)),
-        earlier_reviews: task.earlier_reviews.iter().rev().map(|r| review_view(engine, r, &task.base)).collect(),
+        review: task.review.as_ref().map(|r| review_view(engine, task.id, r, &task.base)),
+        earlier_reviews: task
+            .earlier_reviews
+            .iter()
+            .rev()
+            .map(|r| review_view(engine, task.id, r, &task.base))
+            .collect(),
     }
 }
 
@@ -1337,7 +1357,8 @@ fn account_note(
 }
 
 /// `base` is the task's base now: a round that compared with another names it in `stale_base`.
-pub(crate) fn review_view(engine: &Engine, r: &Review, base: &str) -> ReviewView {
+pub(crate) fn review_view(engine: &Engine, task: duolo_core::TaskId, r: &Review, base: &str) -> ReviewView {
+    let round = r.round.max(1);
     ReviewView {
         stale_base: r.other_base(base).map(String::from),
         self_review: r.self_review,
@@ -1347,19 +1368,19 @@ pub(crate) fn review_view(engine: &Engine, r: &Review, base: &str) -> ReviewView
         issues: r.verdict().issues(),
         summary: r.summary().to_string(),
         output: r.output.clone(),
-        round: r.round.max(1),
+        round,
         reviewer: r
             .reviewer
             .as_ref()
             .map(|kind| ReviewerView { name: engine.agents().name(kind), kind: kind.0.clone() }),
         reason: r.reason.clone(),
         focus: r.focus.clone(),
-        findings: r.findings.iter().map(finding_view).collect(),
+        findings: r.findings.iter().map(|f| finding_view(f, engine.is_finding_queued(task, round, f.id))).collect(),
         overstepped: r.overstepped.clone(),
     }
 }
 
-fn finding_view(f: &Finding) -> FindingView {
+fn finding_view(f: &Finding, queued: bool) -> FindingView {
     FindingView {
         revision: f.revision,
         id: f.id,
@@ -1377,6 +1398,7 @@ fn finding_view(f: &Finding) -> FindingView {
         }),
         open: f.open(),
         sent: f.sent_at.is_some(),
+        queued,
         blocking: f.blocking(),
         looked: f.looked_at(),
     }

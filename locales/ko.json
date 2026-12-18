@@ -1550,6 +1550,7 @@
   "review.insist": "그래도 수정",
   "review.accepted": "그대로 두기로 함",
   "review.sentBack": "수정하도록 돌려보냄",
+  "review.queued": "전송 대기 중",
   "review.sendItems": "{n}개 항목을 {agent}에게 보내기",
   "review.recheck": "재리뷰",
   "review.noReviewers": "아직 리뷰할 수 있는 에이전트가 없습니다. 하나를 설치하거나 설정 → 플러그인에서 해당 플러그인을 켜세요.",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "시간별",
   "tokens.byDay": "일별",
   "tokens.byAgent": "에이전트별",
-  "tokens.byModel": "모델별"
+  "tokens.byModel": "모델별",
+  "queued.held": "{n}건 전송 대기 중 — 입력창을 전송하거나 비우거나 지금 바로 보내세요",
+  "queued.waiting": "{n}건 전송 대기 중 — 에이전트가 준비되면 자동으로 전송됩니다",
+  "queued.sendNow": "지금 보내기",
+  "queued.cancel": "대기 중인 메시지 취소",
+  "queued.confirmHeld": "터미널 입력창에 남아 있는 내용이 있으면 대기 중인 메시지와 함께 전송됩니다.",
+  "queued.sendAnyway": "그대로 보내기"
 }

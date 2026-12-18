@@ -338,6 +338,22 @@ function create(ref: AgentRef): Entry {
   el.className = "xterm-host";
   // 指针离开终端时暂时拿走它的焦点，见 lib/focus.ts。
   el.dataset.focusHome = "";
+  // Track wheel events so Up/Down arrows synthesized by xterm's alternateScroll are told apart from keyboard arrows.
+  // xterm turns the wheel into arrows in its own listener, later in the same dispatch; browsers run microtasks
+  // between the listeners of a real event, so the flag is cleared by a task that runs once the dispatch is over.
+  let wheelScroll = false;
+  let wheelReset: ReturnType<typeof setTimeout> | undefined;
+  el.addEventListener(
+    "wheel",
+    () => {
+      wheelScroll = true;
+      clearTimeout(wheelReset);
+      wheelReset = setTimeout(() => {
+        wheelScroll = false;
+      });
+    },
+    { capture: true, passive: true },
+  );
   // A drag or forced selection is never a link click, even if the modifier is released first.
   let down = { x: 0, y: 0, selecting: false, intercepted: false };
   el.addEventListener(
@@ -420,7 +436,8 @@ function create(ref: AgentRef): Entry {
     // that move, focus and mouse reports) put no text in the line.
     if (!data.startsWith("\x1b")) hideHint(entry);
     inputListener?.(ref, data);
-    void api.write(ref, data).catch(() => {});
+    const fromWheel = wheelScroll && /^(?:\x1b(?:\[|O)[AB])+$/.test(data);
+    void (fromWheel ? api.write(ref, data, true) : api.write(ref, data)).catch(() => {});
   });
   term.onWriteParsed(() => schedulePaint(entry));
   term.onResize(() => schedulePaint(entry));

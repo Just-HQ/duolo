@@ -160,6 +160,9 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
     public var open: Bool
     /// Handed to an agent to fix already.
     public var sent: Bool
+    /// Handed back and waiting on the computer to reach the agent: not handed back again meanwhile. Older computers
+    /// leave it out.
+    public var queued = false
     /// Goes back to be fixed by default: P0, or an unverified possible blocker. Older computers leave it out.
     public var blocking: Bool?
     /// Looked at as it is now, the review closed (`Command.findingsLooked`): it no longer waits in Duolo Bot's list.
@@ -167,8 +170,9 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
 
     /// 等你决定：它说不改，你还没表态。
     public var awaitsYou: Bool { open && fixed == false }
-    /// Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own).
-    public var toSend: Bool { open && fixed == nil && decision != "must_fix" && !sent }
+    /// Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own) nor waiting
+    /// to be.
+    public var toSend: Bool { open && fixed == nil && decision != "must_fix" && !sent && !queued }
     /// Goes back to be fixed by default; on an older computer that doesn't say, only P0 does.
     public var goesBack: Bool { blocking ?? (severity == "critical") }
 
@@ -184,6 +188,7 @@ public struct FindingOverview: Codable, Hashable, Sendable, Identifiable {
         decision = try c.decodeIfPresent(String.self, forKey: .decision)
         open = try c.value(.open, or: false)
         sent = try c.value(.sent, or: false)
+        queued = try c.value(.queued, or: false)
         blocking = try c.decodeIfPresent(Bool.self, forKey: .blocking)
         looked = try c.value(.looked, or: false)
     }

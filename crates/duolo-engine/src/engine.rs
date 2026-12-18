@@ -21,7 +21,7 @@ use duolo_git::DiffStat;
 use duolo_pty::{OutputHook, OutputSink, Rules, Session, SessionSpec, Size};
 
 use crate::diffs::{Diffs, Need};
-use crate::live::LiveState;
+use crate::live::{FindingsDelivery, LiveState, StartPrompt};
 use crate::review::{ReviewJob, Reviewer};
 use crate::reviewer::Interactive;
 use crate::status::{AgentStatus, Summary};
@@ -34,6 +34,16 @@ const RESUME_GRACE: Duration = Duration::from_secs(5);
 /// go, and agents that tell a paste by how much arrives at once take that Enter as a new line in the input box: the
 /// message would sit there unsent. So the Enter waits at least this long there (see `[keys].submit_delay_ms`).
 const WINDOWS_SUBMIT_DELAY_MS: u64 = 300;
+
+/// How long after a paste its Enter is pressed, for an agent that declares `declared` (ms): never less than
+/// [`WINDOWS_SUBMIT_DELAY_MS`] on Windows.
+pub(crate) fn submit_delay_ms(declared: u64) -> u64 {
+    if cfg!(windows) {
+        declared.max(WINDOWS_SUBMIT_DELAY_MS)
+    } else {
+        declared
+    }
+}
 
 /// 新建任务时的选择，没设置的按配置默认。
 #[derive(Debug, Clone, Default)]
@@ -689,10 +699,14 @@ impl Engine {
             self.tools.forget(id);
             self.forget_task(id);
         }
-        let gone: Vec<AgentKey> = self
+        // Also one replaced without a process (it failed to start): what waits for it goes too.
+        let gone: HashSet<AgentKey> = self
             .sessions
             .keys()
             .chain(self.chats.keys())
+            .chain(self.live.pending.keys())
+            .chain(self.live.pending_findings.keys())
+            .chain(self.live.start_prompt.keys())
             .filter(|key| self.state.task(key.task).is_some_and(|t| t.agent(key.agent).is_none()))
             .copied()
             .collect();
@@ -1399,7 +1413,8 @@ impl Engine {
         let task = self.state.task(id).ok_or(UserError::TaskNotFound)?;
         let fork = self.fork_of(task);
         let mut prompt = self.config.review_prompt_for(&task.base, &fork, &self.reply_language, CHANGES_IN_FILE);
-        if let Some(follow_up) = follow_up(task) {
+        let queued = self.queued_findings(task.id);
+        if let Some(follow_up) = follow_up(task, &queued) {
             prompt = format!("{prompt}\n\n{follow_up}");
         }
         // What the previous round reviewed, to tell this one what changed since.
@@ -1644,6 +1659,7 @@ impl Engine {
             .findings
             .iter()
             .filter(|f| f.open() && f.reply.is_none() && f.decision != Some(Decision::MustFix))
+            .filter(|f| !self.is_finding_queued(id, round, f.id))
             .filter(|f| match items {
                 Some(items) => items.contains(&f.id),
                 None => f.blocking() && f.sent_at.is_none(),
@@ -1660,12 +1676,26 @@ impl Engine {
     /// Notes that review round `round`'s findings `items` were handed to an agent to fix: one never handed back is
     /// left as it is, and later rounds are told not to raise it again.
     pub fn mark_findings_sent(&mut self, id: TaskId, round: u32, items: &[u32]) -> Result<()> {
+        self.mark_findings_in(id, round, items, false)
+    }
+
+    /// [`Engine::mark_findings_sent`] for findings handed back earlier and delivered only now: a newer round may have
+    /// been reviewed meanwhile, so theirs is looked for among the earlier reviews too. Only then: a round a client
+    /// shows out of date must not change an earlier review.
+    pub(crate) fn mark_findings_delivered(&mut self, id: TaskId, round: u32, items: &[u32]) -> Result<()> {
+        self.mark_findings_in(id, round, items, true)
+    }
+
+    fn mark_findings_in(&mut self, id: TaskId, round: u32, items: &[u32], earlier: bool) -> Result<()> {
         if items.is_empty() {
             return Ok(());
         }
         let at = now_secs();
         self.update(|state| {
-            let review = state.task_mut(id).and_then(|t| t.review.as_mut()).filter(|r| r.round.max(1) == round.max(1));
+            let review = state.task_mut(id).and_then(|t| {
+                let earlier = t.earlier_reviews.iter_mut().filter(|_| earlier);
+                t.review.iter_mut().chain(earlier).find(|r| r.round.max(1) == round.max(1))
+            });
             for f in review.into_iter().flat_map(|r| &mut r.findings).filter(|f| items.contains(&f.id)) {
                 f.sent_at = Some(at);
             }
@@ -1896,6 +1926,7 @@ impl Engine {
                 }
             }
         }
+        self.carry_chat_queue(key);
         if self.runs_in_chat(key) {
             return self.spawn_chat(key, fresh);
         }
@@ -1931,8 +1962,28 @@ impl Engine {
             self.drop_queued(key, &prompt);
             self.took_request(key, paste_later.is_some());
         }
-        if let Some(text) = paste_later {
-            self.queue_first(key, text);
+        let resume_note =
+            self.state.task(key.task).and_then(|t| t.agent(key.agent)).and_then(|a| a.resume_note.clone());
+        // Followed by its number: findings handed over with it wait until it is pasted and entered.
+        match paste_later {
+            Some(text) => {
+                let delivery = self.start_prompt_goes(key, StartPrompt::Later(FindingsDelivery::Queued));
+                self.queue_first(key, duolo_chat::Outgoing { delivery, ..text.into() });
+            }
+            None if !resumed && self.gives_prompt(key) => {
+                self.start_prompt_goes(key, StartPrompt::Given);
+            }
+            // An agent switched back to resumed its earlier session: once it is ready, tell it what happened meanwhile
+            // (a fresh start already has all of it in the handover prompt).
+            // The note is this start's prompt: findings handed over with it wait until it is pasted and entered.
+            None if resumed && resume_note.is_some() => {
+                let delivery = self.start_prompt_goes(key, StartPrompt::Later(FindingsDelivery::Queued));
+                let note = resume_note.unwrap_or_default();
+                self.queue_first(key, duolo_chat::Outgoing { delivery, ..note.into() });
+            }
+            None => {
+                self.start_prompt_goes(key, StartPrompt::None);
+            }
         }
         self.unsettle(key);
         self.session_ids.insert(key, self.next_session_id);
@@ -1953,11 +2004,6 @@ impl Engine {
             self.trying.remove(&key);
         } else {
             self.trying.insert(key, trying);
-        }
-        // 换回来的 Agent 接回了原来的会话：准备好之后先告诉它这期间发生了什么。重新开始的话交接说明里都有了。
-        let spec = self.state.task(key.task).and_then(|t| t.agent(key.agent));
-        if let Some(note) = spec.and_then(|a| a.resume_note.clone()).filter(|_| resumed) {
-            self.queue_first(key, note);
         }
         // 重新开始的不再是以前那次会话：记下定好的编号，定不了的等读到新的会话记录再记。
         let stale = self
@@ -1991,6 +2037,7 @@ impl Engine {
 
     pub fn stop_agent(&mut self, key: AgentKey) {
         self.sessions.remove(&key);
+        self.release_chat(key);
         self.chats.remove(&key);
     }
 
@@ -2018,10 +2065,18 @@ impl Engine {
         self.attach(key, sink)
     }
 
-    /// 把按键或文字原样写给 Agent。
-    /// Typing there takes over from Duolo (see `Engine::user_typed`).
+    /// Writes raw bytes to the agent's terminal. Typing there takes over from Duolo (see `Engine::user_typed`).
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
-        self.user_typed(key, bytes);
+        self.write_with(key, bytes, false)
+    }
+
+    /// Writes bytes generated by wheel scrolling (only then are Up/Down arrows non-editing in an alternate screen).
+    pub fn write_scroll(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
+        self.write_with(key, bytes, true)
+    }
+
+    fn write_with(&mut self, key: AgentKey, bytes: &[u8], from_scroll: bool) -> Result<()> {
+        self.user_typed_with(key, bytes, from_scroll);
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)?;
         if !bytes.is_empty() {
             self.note_turn(key);
@@ -2046,20 +2101,22 @@ impl Engine {
         }
         let (retry, delay) =
             self.plugin_of(key).map(|p| (p.keys().submit_retry, p.keys().submit_delay_ms)).unwrap_or_default();
-        let delay = if cfg!(windows) { delay.max(WINDOWS_SUBMIT_DELAY_MS) } else { delay };
+        let delay = submit_delay_ms(delay);
         let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
         let working = session.working_reports();
         session.paste(text)?;
         if let Some(message) = submit {
             // A delayed Enter is pressed by `poll_submits`.
+            let mut claim = None;
             if delay == 0 {
                 session.write(b"\r")?;
+                claim = self.note_terminal_submit(key);
             }
             if retry.is_some() || delay > 0 {
                 let (delay, process) = (Duration::from_millis(delay), self.session_id(key));
-                self.live
-                    .submitting
-                    .insert(key, crate::live::Submitting::new(message.clone(), retry, delay, process, working));
+                let mut submit = crate::live::Submitting::new(message.clone(), retry, delay, process, working);
+                submit.claim = claim;
+                self.live.submitting.insert(key, submit);
                 // Pressed by the clock: whoever polls looks often from now on (see `Engine::busy`), though the
                 // terminal may echo nothing to raise it.
                 self.changes.raise();
@@ -2334,6 +2391,13 @@ impl Engine {
     }
 
     /// Whether the task's writer starts with a request: words, or images alone.
+    /// A new session of `key` is given a first prompt: its own (a handoff), or the task's request for the writer.
+    pub(crate) fn gives_prompt(&self, key: AgentKey) -> bool {
+        let Some(task) = self.state.task(key.task) else { return false };
+        task.agent(key.agent)
+            .is_some_and(|a| a.prompt.is_some() || (a.role == AgentRole::Writer && Self::has_request(task)))
+    }
+
     pub(crate) fn has_request(task: &duolo_core::Task) -> bool {
         !task.prompt.is_empty() || !task.images.is_empty()
     }
@@ -2467,19 +2531,24 @@ fn finding_line(f: &Finding) -> String {
     format!("{}. [{}] {place}{}", f.id, f.severity.priority(), f.text)
 }
 
-/// Whether a finding went to an agent to fix: sent, answered, or insisted on. Older data has no `sent_at`; a reply
-/// says it was sent.
-fn handed_back(f: &Finding) -> bool {
-    f.sent_at.is_some() || f.reply.is_some() || f.decision == Some(Decision::MustFix)
+/// Whether a finding went to an agent to fix: sent, queued for delivery, answered, or insisted on. Older data has
+/// no `sent_at`; a reply says it was sent.
+fn handed_back(f: &Finding, queued: &HashSet<u32>) -> bool {
+    f.sent_at.is_some() || queued.contains(&f.id) || f.reply.is_some() || f.decision == Some(Decision::MustFix)
+}
+
+/// The findings of review round `round` waiting to be delivered, from what [`Engine::queued_findings`] gives.
+fn queued_in<'a>(queued: &'a HashMap<u32, HashSet<u32>>, round: u32, none: &'a HashSet<u32>) -> &'a HashSet<u32> {
+    queued.get(&round.max(1)).unwrap_or(none)
 }
 
 /// Decided not to change: declined (unless the owner wants it fixed after all), or never handed back.
-fn settled(f: &Finding) -> Option<&'static str> {
+fn settled(f: &Finding, queued: &HashSet<u32>) -> Option<&'static str> {
     match (&f.reply, f.decision) {
         (_, Some(Decision::MustFix)) | (Some(FindingReply { fixed: true, .. }), _) => None,
         (Some(FindingReply { fixed: false, .. }), Some(Decision::Accepted)) => Some("declined, and the owner agreed"),
         (Some(FindingReply { fixed: false, .. }), _) => Some("declined"),
-        (None, _) if !handed_back(f) => Some("left as it is"),
+        (None, _) if !handed_back(f, queued) => Some("left as it is"),
         (None, _) => None,
     }
 }
@@ -2492,7 +2561,7 @@ fn same_base(task: &Task, review: &Review) -> bool {
     review.other_base(&task.base).is_none()
 }
 
-fn follow_up(task: &Task) -> Option<String> {
+fn follow_up(task: &Task, queued: &HashMap<u32, HashSet<u32>>) -> Option<String> {
     let rounds: Vec<&Review> = task.earlier_reviews.iter().chain(&task.review).filter(|r| r.ok).collect();
     if rounds.last().is_some_and(|r| !same_base(task, r)) {
         return None;
@@ -2500,10 +2569,13 @@ fn follow_up(task: &Task) -> Option<String> {
     if rounds.iter().all(|r| r.findings.is_empty()) {
         return None;
     }
+    let none = HashSet::new();
+    let queued_for = |r: &Review| queued_in(queued, r.round, &none);
+    let latest = rounds.last().map(|r| queued_for(r)).unwrap_or(&none);
     let previous = rounds.last().map(|r| r.findings.as_slice()).unwrap_or_default();
     let handed: Vec<String> = previous
         .iter()
-        .filter(|f| handed_back(f) && settled(f).is_none())
+        .filter(|f| handed_back(f, latest) && settled(f, latest).is_none())
         .map(|f| {
             let reply = match &f.reply {
                 Some(FindingReply { fixed: true, note, .. }) => format!("fixed: {note}"),
@@ -2518,8 +2590,11 @@ fn follow_up(task: &Task) -> Option<String> {
     let items: Vec<String> = rounds
         .iter()
         .rev()
-        .flat_map(|r| &r.findings)
-        .filter_map(|f| settled(f).map(|why| (f, why)))
+        .flat_map(|r| {
+            let q = queued_for(r);
+            r.findings.iter().map(move |f| (f, q))
+        })
+        .filter_map(|(f, q)| settled(f, q).map(|why| (f, why)))
         .filter(|(f, _)| seen.insert(f.text.trim().to_lowercase()))
         .map(|(f, why)| {
             let place = f.location.as_deref().map(|l| format!("{l} — ")).unwrap_or_default();
@@ -3204,7 +3279,7 @@ fi"#;
         engine.mark_findings_sent(id, first.round, &items).unwrap();
         std::fs::write(&file, "repaired").unwrap();
         engine.reply_finding(id, 1, true, "Checked input").unwrap();
-        let context = follow_up(engine.state.task(id).unwrap()).unwrap();
+        let context = follow_up(engine.state.task(id).unwrap(), &HashMap::new()).unwrap();
         assert!(context.contains("full task independently") && context.contains("fixed: Checked input"));
         drop(engine);
         let mut engine = Engine::open(Paths::at(&home)).unwrap();
@@ -3516,7 +3591,7 @@ fi"#;
             let engine = engine.lock().unwrap();
             let task = engine.state().task(id).unwrap();
             assert_eq!(task.review.as_ref().unwrap().other_base(&task.base), Some("dev"));
-            assert!(follow_up(task).is_none());
+            assert!(follow_up(task, &HashMap::new()).is_none());
         }
         crate::ops::set_base(&engine, id, "dev").unwrap();
 
@@ -3555,9 +3630,23 @@ fi"#;
         let mut review = Review::new(0, true, "1. [P1] src/a.rs:3 — reads the wrong file".into());
         review.base = Some("main".into());
         task.push_review(review);
-        assert!(follow_up(&task).is_some());
+        assert!(follow_up(&task, &HashMap::new()).is_some());
 
         task.base = "dev".into();
-        assert!(follow_up(&task).is_none(), "the change now covers code no round has seen");
+        assert!(follow_up(&task, &HashMap::new()).is_none(), "the change now covers code no round has seen");
+    }
+
+    #[test]
+    fn follow_up_treats_queued_findings_as_handed_back() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let mut task = engine.state().task(id).unwrap().clone();
+        let output = "[ISSUES 1] one\n1. [P0] src/a.rs:3 — charges twice\n2. [P1] src/b.rs:5 — naming";
+        task.push_review(Review::new(1, true, output.into()));
+        let queued = HashMap::from([(1, HashSet::from([1]))]);
+        let prompt = follow_up(&task, &queued).unwrap();
+        assert!(prompt.contains("1. [P0] src/a.rs:3 — charges twice → no reply"), "{prompt}");
+        assert!(!prompt.contains("charges twice (left as it is)"), "{prompt}");
+        assert!(prompt.contains("naming (left as it is)"), "{prompt}");
     }
 }

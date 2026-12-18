@@ -147,6 +147,7 @@ pub fn suspend_if_disabled(engine: &Mutex<Engine>) {
         }
         let Some(writer) = engine.state().bot.and_then(|id| engine.writer_key(id).ok()) else { return };
         engine.live.pending.remove(&writer);
+        engine.release_chat(writer);
         (engine.sessions.remove(&writer), engine.chats.remove(&writer))
     };
     drop(session);

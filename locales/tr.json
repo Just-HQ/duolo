@@ -1550,6 +1550,7 @@
   "review.insist": "Yine de Düzelt",
   "review.accepted": "Böyle kalmasını kabul ettin",
   "review.sentBack": "Düzeltmeye geri gönderildi",
+  "review.queued": "Gönderilmek üzere sırada",
   "review.sendItems": "{n} maddeyi {agent} ajanına gönder",
   "review.recheck": "Yeniden İncele",
   "review.noReviewers": "Henüz inceleme yapabilecek bir ajan yok. Bir tane kurun ya da Ayarlar → Eklentiler'den eklentisini açın.",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "Saatlik",
   "tokens.byDay": "Günlük",
   "tokens.byAgent": "Ajana göre",
-  "tokens.byModel": "Modele göre"
+  "tokens.byModel": "Modele göre",
+  "queued.held": "{n} mesaj sırada — giriş kutusunu gönderin veya temizleyin ya da şimdi gönderin",
+  "queued.waiting": "{n} mesaj sırada — ajan hazır olduğunda gönderilecek",
+  "queued.sendNow": "Şimdi gönder",
+  "queued.cancel": "Sıradaki mesajları iptal et",
+  "queued.confirmHeld": "Terminal giriş kutusunda kalan her şey sıradaki mesajla birlikte gönderilecektir.",
+  "queued.sendAnyway": "Yine de gönder"
 }

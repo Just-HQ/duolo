@@ -167,6 +167,9 @@ data class FindingOverview(
     val open: Boolean = false,
     /** Handed to an agent to fix already. */
     val sent: Boolean = false,
+    /** Handed back and waiting on the computer to reach the agent: not handed back again meanwhile. Older computers
+     *  leave it out. */
+    val queued: Boolean = false,
     /** Goes back to be fixed by default: P0, or an unverified possible blocker. Older computers leave it out. */
     val blocking: Boolean? = null,
     /** Looked at as it is now, the review closed ([Command.FindingsLooked]): it no longer waits in Duolo Bot's list. */
@@ -175,8 +178,9 @@ data class FindingOverview(
     /** 等你决定：它说不改，你还没表态。 */
     val awaitsYou: Boolean get() = open && fixed == false
 
-    /** Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own). */
-    val toSend: Boolean get() = open && fixed == null && decision != "must_fix" && !sent
+    /** Still for the writer to handle, and not sent back already (a "fix it anyway" went back on its own) nor waiting
+     *  to be. */
+    val toSend: Boolean get() = open && fixed == null && decision != "must_fix" && !sent && !queued
 
     /** Goes back to be fixed by default; on an older computer that doesn't say, only P0 does. */
     val goesBack: Boolean get() = blocking ?: (severity == "critical")

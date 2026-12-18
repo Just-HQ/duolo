@@ -130,16 +130,16 @@ impl Engine {
     pub(crate) fn relaunch(&mut self, key: AgentKey) -> Result<()> {
         // 丢掉就会在后台结束；还没发出去的话交给新的进程。
         self.available_agent(&self.plugin_of(key)?.kind())?;
+        // Queued again before the start (kept also when it fails: they go when it is started again), so the start
+        // sees what still waits: a prompt it gives again replaces its copy, findings on one that waits stay with it.
         let queued = self.take_unsent(key);
+        if !queued.is_empty() {
+            self.live.pending.entry(key).or_default().splice(0..0, queued);
+        }
         self.sessions.remove(&key);
         self.chats.remove(&key);
         self.forget_runtime(key);
-        // Kept also when it fails to start: they go when it is started again.
-        let started = self.start_agent(key);
-        for message in queued {
-            self.queue_message(key, message);
-        }
-        started
+        self.start_agent(key)
     }
 
     /// 记下用户选的运行方式，新任务照着用。
@@ -224,6 +224,7 @@ impl Engine {
             session_meta,
             prompt: if resumed { prompt.clone() } else { Self::with_bot_brief(brief, prompt.clone()) },
             images: if resumed || prompt.is_none() { Vec::new() } else { self.request_images(key)? },
+            prompt_delivery: None,
             permission: prefs.permission,
             changes: Some(self.changes()),
             authenticate: self.authenticate.remove(&key),
@@ -241,13 +242,40 @@ impl Engine {
         spec.env.extend(session_env);
         self.launch_env.insert(key, spec.env.clone());
         self.trust_folder(key);
+        // The first message is followed from the start: its findings wait for the chat to say it went. Under the
+        // number an earlier start gave it, if any: findings handed over already ride on it.
+        let first = !resumed && prompt.is_some();
+        spec.prompt_delivery = match self.live.start_prompt.get(&key).copied() {
+            Some(id) if first => Some(id),
+            _ if first => Some(self.new_delivery()),
+            _ => None,
+        };
+        let delivery = spec.prompt_delivery;
+        // A session picked up again is given the handover note instead (see `chat_ready`), followed the same way.
+        let note = resumed && agent.resume_note.is_some();
         let chat = Chat::spawn_with_context(spec, self.context_delivery(key))?;
+        match delivery {
+            Some(id) => {
+                self.live.start_prompt.insert(key, id);
+                self.start_prompt_goes(key, crate::live::StartPrompt::Later(crate::live::FindingsDelivery::InChat));
+            }
+            None if note => {
+                self.start_prompt_goes(key, crate::live::StartPrompt::Later(crate::live::FindingsDelivery::InChat));
+            }
+            None => {
+                self.start_prompt_goes(key, crate::live::StartPrompt::None);
+            }
+        }
         self.sessions.remove(&key);
         self.live.watchers.remove(&key);
         self.forget_runtime(key);
         if let Some(prompt) = prompt.filter(|_| !resumed) {
             // The chat says what it sent, with the images (`Update::Sent`).
             self.drop_queued(key, &prompt);
+        }
+        // An earlier process's copy of the first message, still waiting here: the chat sends it again itself.
+        if let Some(id) = delivery {
+            self.drop_delivery(key, id);
         }
         self.chats.insert(key, chat);
         self.changes.raise();
@@ -296,12 +324,31 @@ impl Engine {
                 return false;
             }
         }
+        if !self.chats.contains_key(&key) {
+            return false;
+        }
         let queued = self.live.pending.remove(&key).unwrap_or_default();
-        let Some(chat) = self.chats.get(&key) else { return false };
-        for message in note.into_iter().map(duolo_chat::Outgoing::from).chain(queued) {
-            chat.send(message);
+        let deliveries: Vec<Option<u64>> = queued.iter().map(|m| m.delivery).collect();
+        // The note is the start's prompt of a session picked up again (see `spawn_chat`): the chat says it went.
+        let delivery = self.live.start_prompt.get(&key).copied();
+        let note = note.map(|text| duolo_chat::Outgoing { delivery, ..duolo_chat::Outgoing::from(text) });
+        if let Some(chat) = self.chats.get(&key) {
+            for message in note.into_iter().chain(queued) {
+                chat.send(message);
+            }
+        }
+        for delivery in deliveries {
+            self.mark_findings_in_flight(key, delivery, crate::live::FindingsDelivery::InChat);
         }
         true
+    }
+
+    /// The chat sent message `delivery`: the findings riding on it are sent, and a start prompt is no longer waiting.
+    fn chat_delivered(&mut self, key: AgentKey, delivery: Option<u64>) {
+        if delivery.is_some() && self.live.start_prompt.get(&key).copied() == delivery {
+            self.live.start_prompt.remove(&key);
+        }
+        self.confirm_findings(key, delivery);
     }
 
     /// The session the chat made or picked up: from now on the agent has one to resume, both saved at once (an
@@ -338,30 +385,45 @@ impl Engine {
         let found: Vec<(AgentKey, Vec<Update>)> =
             self.chats.iter().map(|(key, chat)| (*key, chat.take_updates())).filter(|(_, u)| !u.is_empty()).collect();
         for (key, updates) in found {
-            for update in updates {
-                match update {
-                    Update::Session(id) => self.chat_session(key, id),
-                    Update::Sent { text, .. } if self.take_notice(key.task, &text) => {
-                        self.record(key.task, EventKind::Notice { agent: key.agent, text });
-                    }
-                    Update::Sent { text, images } => {
-                        let kind = EventKind::Message {
-                            transform: None,
-                            images,
-                            speaker: Speaker::User,
-                            agent: key.agent,
-                            text,
-                        };
-                        self.record(key.task, kind);
-                    }
-                    Update::History(entries) => self.record_history(key, entries),
-                    Update::Entry(entry) => {
-                        self.record(key.task, event_of(key, entry));
-                    }
-                    Update::Failed(error) => self.agent_failed(key, &error),
-                    Update::Models(models) => self.chat_models(key, models),
-                    Update::ModelRefused(model) => self.model_unavailable(key, model),
+            self.chat_updates(key, updates);
+        }
+    }
+
+    /// What `key`'s chat said and sent that was not read yet, read now: before the chat is dropped or replaced, so a
+    /// message it already sent is known as sent. Only that: a failure (a usage limit restarting the agent) or its
+    /// models mean nothing for a chat being torn down, and acting on them midway would start another.
+    pub(crate) fn drain_chat(&mut self, key: AgentKey) {
+        let updates = self.chats.get(&key).map(Chat::take_updates).unwrap_or_default();
+        let said: Vec<Update> = updates
+            .into_iter()
+            .filter(|u| matches!(u, Update::Session(_) | Update::Sent { .. } | Update::History(_) | Update::Entry(_)))
+            .collect();
+        if !said.is_empty() {
+            self.chat_updates(key, said);
+        }
+    }
+
+    fn chat_updates(&mut self, key: AgentKey, updates: Vec<Update>) {
+        for update in updates {
+            match update {
+                Update::Session(id) => self.chat_session(key, id),
+                Update::Sent { text, delivery, .. } if self.take_notice(key.task, &text) => {
+                    self.chat_delivered(key, delivery);
+                    self.record(key.task, EventKind::Notice { agent: key.agent, text });
                 }
+                Update::Sent { text, images, delivery } => {
+                    self.chat_delivered(key, delivery);
+                    let kind =
+                        EventKind::Message { transform: None, images, speaker: Speaker::User, agent: key.agent, text };
+                    self.record(key.task, kind);
+                }
+                Update::History(entries) => self.record_history(key, entries),
+                Update::Entry(entry) => {
+                    self.record(key.task, event_of(key, entry));
+                }
+                Update::Failed(error) => self.agent_failed(key, &error),
+                Update::Models(models) => self.chat_models(key, models),
+                Update::ModelRefused(model) => self.model_unavailable(key, model),
             }
         }
     }
@@ -1144,6 +1206,72 @@ submit_delay_ms = 400
         engine.shutdown();
     }
 
+    /// Switched back to a chat agent whose session is picked up again, with findings to fix as its request: they ride
+    /// on the handover note, so a chat that cannot pick the session up has not sent them (they can go again).
+    #[test]
+    fn findings_on_a_resumed_chats_note_wait_for_the_chat() {
+        let (_dir, mut engine, project) = engine_with_protocol("load-fails-no-resume.txt", "acp", "only = true\n");
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        let note = format!("You are back on this task.{}fix charges twice", crate::handoff::REQUEST_INTRO);
+        engine
+            .update(|state| {
+                let t = state.task_mut(task).unwrap();
+                t.push_review(duolo_core::Review::new(1, true, output.into()));
+                let agent = t.agent_mut(key.agent).unwrap();
+                (agent.launched, agent.session, agent.resume_note) = (true, Some("s-1".into()), Some(note));
+                Ok(())
+            })
+            .unwrap();
+        engine.start_agent(key).unwrap();
+        engine.track_or_mark_findings(key, task, 1, &[1], "fix charges twice", true).unwrap();
+        let sent = |engine: &Engine| engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at;
+        assert!(sent(&engine).is_none(), "not sent before the chat says so");
+        assert!(engine.is_finding_queued(task, 1, 1));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !engine.chat_session_lost(key) {
+            assert!(Instant::now() < deadline, "the chat did not stop");
+            engine.poll_events();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        engine.poll_events();
+        assert!(sent(&engine).is_none(), "the session was not picked up: the note did not go");
+        assert!(!engine.is_finding_queued(task, 1, 1), "can be handed back again");
+        engine.shutdown();
+    }
+
+    /// Findings sent to a blank task whose writer was never started become its first message: they ride on it, so a
+    /// chat that fails its handshake has not sent them.
+    #[test]
+    fn findings_that_start_a_blank_task_wait_for_its_chat() {
+        let (_dir, mut engine, project) = engine_with_protocol("handshake-only.txt", "acp", "only = true\n");
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.send_findings_message(task, 1, &[1], "fix charges twice", "fix charges twice").unwrap();
+        let sent = |engine: &Engine| engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at;
+        assert!(engine.chats.contains_key(&key), "started in chat");
+        assert!(sent(&engine).is_none(), "not sent before the chat says so");
+        assert!(engine.is_finding_queued(task, 1, 1));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.is_finding_queued(task, 1, 1) {
+            assert!(Instant::now() < deadline, "still waiting");
+            engine.poll_events();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(sent(&engine).is_none(), "the handshake failed: the first message did not go");
+        engine.shutdown();
+    }
+
     /// Duolo Bot whose session can't be picked up: a new conversation starts its own way (its notes, the end of
     /// this conversation in a file), not with a handoff of everything it was ever told.
     #[test]
@@ -1182,7 +1310,7 @@ submit_delay_ms = 400
     /// user signs in it starts a new one with the task, instead of failing to resume one that never was.
     #[test]
     fn a_first_chat_that_fails_is_not_taken_as_started() {
-        let (_dir, mut engine, project) = engine("handshake-only.txt");
+        let (_dir, mut engine, project) = engine_with_protocol("handshake-only.txt", "acp", "only = true\n");
         engine.set_default_surface(Surface::Chat);
         let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
         let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
@@ -1514,6 +1642,264 @@ submit_delay_ms = 400
         assert_eq!(queued.len(), 2, "{queued:#?}");
         assert!(queued[0].contains("Run the tests"), "handoff goes first: {queued:#?}");
         assert_eq!(queued[1], "And the import", "queued follow-up goes after the handoff: {queued:#?}");
+        engine.shutdown();
+    }
+
+    /// Findings handed to a chat fixer ride on its first message from the start: one whose handshake fails never
+    /// sent it, so they are not marked sent and can be handed back again.
+    #[test]
+    fn findings_handed_to_a_chat_fixer_that_never_opens_are_not_sent() {
+        let (dir, engine, project) = engine("permission.txt");
+        let exe = std::env::current_exe().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../duolo-chat/tests/fixtures/handshake-only.txt");
+        let plugin = dir.path().join("home/agents/fake2");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"fake2\"\nname = \"Fake2\"\ncommand = {:?}\n\
+             [chat]\nprotocol = \"acp\"\nargs = [\"chat::tests::fake_agent\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
+             env = {{ {} = {:?} }}\n",
+            exe.display().to_string(),
+            duolo_chat::testing::FIXTURE_ENV,
+            fixture.display().to_string(),
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        drop(engine);
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        let engine = Mutex::new(engine);
+        crate::ops::send_findings(&engine, None, task, 1, None, Some(&AgentKind("fake2".into()))).unwrap();
+        let sent = |engine: &Engine| engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at;
+        {
+            let engine = engine.lock().unwrap();
+            let fixer = engine.writer_key(task).unwrap();
+            assert!(engine.chats.contains_key(&fixer), "the fixer runs in chat");
+            assert!(sent(&engine).is_none(), "not sent before the chat sends its first message");
+            assert!(engine.is_finding_queued(task, 1, 1));
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let mut e = engine.lock().unwrap();
+            e.poll_events();
+            let fixer = e.writer_key(task).unwrap();
+            if e.chats.get_mut(&fixer).is_some_and(|c| matches!(c.status(), duolo_chat::Status::Exited { .. })) {
+                break;
+            }
+            drop(e);
+            assert!(Instant::now() < deadline, "the fixer's chat to fail its handshake");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut engine = engine.into_inner().unwrap();
+        engine.poll_events();
+        assert!(sent(&engine).is_none(), "its first message never went");
+        assert!(!engine.is_finding_queued(task, 1, 1), "an exited chat sends nothing more: not left waiting");
+        assert!(engine.findings_to_send(task, 1, None).is_ok(), "can be handed back again");
+        engine.shutdown();
+    }
+
+    /// A chat fixer replaced while still opening (relaunched, restarted): its findings stay with the first message,
+    /// which the new process sends under the same number.
+    #[test]
+    fn findings_on_a_chat_fixers_first_message_survive_its_replacement() {
+        let (dir, engine, project) = engine("permission.txt");
+        let exe = std::env::current_exe().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../duolo-chat/tests/fixtures/handshake-only.txt");
+        let plugin = dir.path().join("home/agents/fake2");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"fake2\"\nname = \"Fake2\"\ncommand = {:?}\n\
+             [chat]\nprotocol = \"acp\"\nargs = [\"chat::tests::fake_agent\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
+             env = {{ {} = {:?} }}\n",
+            exe.display().to_string(),
+            duolo_chat::testing::FIXTURE_ENV,
+            fixture.display().to_string(),
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        drop(engine);
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        let engine = Mutex::new(engine);
+        crate::ops::send_findings(&engine, None, task, 1, None, Some(&AgentKind("fake2".into()))).unwrap();
+        let mut engine = engine.into_inner().unwrap();
+        let fixer = engine.writer_key(task).unwrap();
+        let first = engine.live.start_prompt.get(&fixer).copied();
+        assert!(first.is_some());
+        engine.spawn(fixer, false).unwrap();
+        assert!(engine.is_finding_queued(task, 1, 1), "still riding on the first message");
+        assert_eq!(engine.live.start_prompt.get(&fixer).copied(), first, "sent again under the same number");
+        let riding = &engine.live.pending_findings[&fixer];
+        assert!(riding
+            .iter()
+            .all(|pf| Some(pf.delivery) == first && pf.state == crate::live::FindingsDelivery::InChat));
+        engine.shutdown();
+    }
+
+    /// Stopping a chat: what it said it sent (read before it goes) counts as sent; a findings message it never said
+    /// it sent (taken to run, then failing before it went) did not go, and can be handed back again.
+    #[test]
+    fn stopping_a_chat_sends_only_what_it_said_it_sent() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.start_agent(key).unwrap();
+        let delivery = engine.new_delivery();
+        let running = crate::live::PendingFindings {
+            round: 1,
+            items: vec![1],
+            delivery,
+            state: crate::live::FindingsDelivery::InChat,
+        };
+        engine.live.pending_findings.insert(key, vec![running]);
+        engine.stop_agent(key);
+        assert!(!engine.is_finding_queued(task, 1, 1));
+        let sent = engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at;
+        assert!(sent.is_none(), "never said to be sent");
+        engine.shutdown();
+    }
+
+    /// A chat replaced while still starting: findings whose message waits in Duolo's queue keep waiting with it.
+    #[test]
+    fn findings_queued_for_a_starting_chat_survive_its_replacement() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let delivery = engine.new_delivery();
+        let queued = crate::live::PendingFindings {
+            round: 1,
+            items: vec![1],
+            delivery,
+            state: crate::live::FindingsDelivery::Queued,
+        };
+        engine.live.pending_findings.insert(key, vec![queued]);
+        let message = duolo_chat::Outgoing { delivery: Some(delivery), ..duolo_chat::Outgoing::from("fix") };
+        engine.live.pending.entry(key).or_default().push(message);
+        engine.carry_chat_queue(key);
+        assert!(engine.is_finding_queued(task, 1, 1), "still riding on the queued message");
+        engine.shutdown();
+    }
+
+    /// Findings handed back to a busy chat wait until `Update::Sent` before being marked sent; interrupting the chat
+    /// drops the queued message and returns the findings to unsent.
+    #[test]
+    fn busy_chat_finding_cancelled_on_interrupt_returns_to_unsent() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.start_agent(key).unwrap();
+
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the chat to be busy on its turn", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+        });
+
+        crate::ops::send_findings(&engine, None, task, 1, None, None).unwrap();
+        {
+            let engine = engine.lock().unwrap();
+            assert!(engine.is_finding_queued(task, 1, 1), "queued inside busy chat");
+            assert!(
+                engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_none(),
+                "not marked sent until Update::Sent"
+            );
+        }
+
+        engine.lock().unwrap().interrupt(task).unwrap();
+        {
+            let mut engine = engine.lock().unwrap();
+            assert!(!engine.is_finding_queued(task, 1, 1));
+            assert!(engine.state().task(task).unwrap().review.as_ref().unwrap().findings[0].sent_at.is_none());
+            assert!(engine.findings_to_send(task, 1, None).is_ok(), "can be sent again after interrupt");
+            engine.shutdown();
+        }
+    }
+
+    /// A chat replaced by a new process while findings wait in its queue: they go to the new one, still waiting to be
+    /// delivered, not stranded on the old queue.
+    #[test]
+    fn findings_waiting_in_a_replaced_chat_go_to_the_new_one() {
+        let (_dir, mut engine, project) = engine("permission.txt");
+        let opts = crate::TaskOptions {
+            writer: Some(AgentKind("fake".into())),
+            surface: Some(Surface::Chat),
+            ..Default::default()
+        };
+        let task = engine.create_task_with(&project, "Run the tests", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let output = "[ISSUES 1] one\n1. [P0] a.rs:1 — charges twice";
+        engine
+            .update(|state| {
+                state.task_mut(task).unwrap().push_review(duolo_core::Review::new(1, true, output.into()));
+                Ok(())
+            })
+            .unwrap();
+        engine.start_agent(key).unwrap();
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the chat to be busy on its turn", |events| {
+            events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. }))
+        });
+        crate::ops::send_findings(&engine, None, task, 1, None, None).unwrap();
+        let mut engine = engine.into_inner().unwrap();
+        assert!(engine.is_finding_queued(task, 1, 1));
+        engine.spawn(key, false).unwrap();
+        engine.poll_events();
+        assert!(engine.is_finding_queued(task, 1, 1), "still waiting for the new process");
+        let carried = engine.live.pending.get(&key).is_some_and(|q| q.iter().any(|m| m.text.contains("charges twice")))
+            || engine.chats.get(&key).is_some_and(|c| c.take_queued().iter().any(|m| m.text.contains("charges twice")));
+        assert!(carried, "the message went to the new process");
         engine.shutdown();
     }
 }

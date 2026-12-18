@@ -1279,6 +1279,10 @@ pub struct FindingOverview {
     /// Handed to an agent to fix already.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sent: bool,
+    /// Handed back, and waiting on the computer to reach the agent (its input box holds a draft, it is starting): not
+    /// to be handed back again meanwhile. Older computers leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
     /// Goes back to be fixed by default: P0, or an unverified possible blocker. Older computers leave it out: then
     /// only P0 (`critical`) does.
     #[serde(default, skip_serializing_if = "Option::is_none")]

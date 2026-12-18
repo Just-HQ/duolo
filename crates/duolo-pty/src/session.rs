@@ -293,6 +293,11 @@ impl Session {
         self.working_reports.load(Ordering::Relaxed)
     }
 
+    /// Whether wheel scrolls are translated into Up/Down arrow keys (alternate screen without mouse tracking).
+    pub fn scrolls_with_arrows(&self) -> bool {
+        self.with_screen(|s| s.alternate_screen() && s.mouse_protocol_mode() == vt100::MouseProtocolMode::None)
+    }
+
     /// 粘贴一段文字。Agent 开启了括号粘贴模式时会加上标记，避免换行被当成回车。
     pub fn paste(&mut self, text: &str) -> Result<()> {
         let bracketed = self.screen().bracketed_paste();

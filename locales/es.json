@@ -1550,6 +1550,7 @@
   "review.insist": "Corregir igualmente",
   "review.accepted": "Aceptaste dejarlo así",
   "review.sentBack": "Devuelto para corregir",
+  "review.queued": "En cola para enviar",
   "review.sendItems": "Enviar {n} a {agent}",
   "review.recheck": "Revisar de nuevo",
   "review.noReviewers": "Todavía no hay ningún agente que pueda revisar. Instala uno o activa su plugin en Ajustes → Plugins.",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "Por hora",
   "tokens.byDay": "Por día",
   "tokens.byAgent": "Por agente",
-  "tokens.byModel": "Por modelo"
+  "tokens.byModel": "Por modelo",
+  "queued.held": "{n} en cola — envía o borra el cuadro de entrada, o envíalo ahora",
+  "queued.waiting": "{n} en cola — se enviará cuando el agente esté listo",
+  "queued.sendNow": "Enviar ahora",
+  "queued.cancel": "Cancelar mensajes en cola",
+  "queued.confirmHeld": "Todo lo que quede en el cuadro de entrada de la terminal se enviará junto con el mensaje en cola.",
+  "queued.sendAnyway": "Enviar de todos modos"
 }

@@ -983,13 +983,23 @@ pub fn attach(
 }
 
 #[tauri::command]
-pub fn write(state: State<'_, AppState>, task: u64, agent: u32, data: String) -> Res<()> {
-    Ok(host::write(&state.host, task, agent, data)?)
+pub fn write(state: State<'_, AppState>, task: u64, agent: u32, data: String, scroll: Option<bool>) -> Res<()> {
+    Ok(host::write(&state.host, task, agent, data, scroll)?)
 }
 
 #[tauri::command]
 pub fn newline(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
     Ok(host::newline(&state.host, task, agent)?)
+}
+
+#[tauri::command]
+pub fn flush_queued(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
+    Ok(host::flush_queued(&state.host, task, agent)?)
+}
+
+#[tauri::command]
+pub fn clear_queued(state: State<'_, AppState>, task: u64, agent: u32) -> Res<()> {
+    Ok(host::clear_queued(&state.host, task, agent)?)
 }
 
 #[tauri::command]

@@ -1550,6 +1550,7 @@
   "review.insist": "Corriger quand même",
   "review.accepted": "Vous avez accepté de le laisser",
   "review.sentBack": "Renvoyé pour correction",
+  "review.queued": "En attente d'envoi",
   "review.sendItems": "Envoyer {n} à {agent}",
   "review.recheck": "Relire à nouveau",
   "review.noReviewers": "Aucun agent ne peut encore relire. Installez-en un, ou activez son plugin dans Réglages → Plugins.",
@@ -2511,5 +2512,11 @@
   "tokens.byHour": "Par heure",
   "tokens.byDay": "Par jour",
   "tokens.byAgent": "Par agent",
-  "tokens.byModel": "Par modèle"
+  "tokens.byModel": "Par modèle",
+  "queued.held": "{n} en attente — envoyez ou videz le champ de saisie, ou envoyez maintenant",
+  "queued.waiting": "{n} en attente — sera envoyé dès que l'agent sera prêt",
+  "queued.sendNow": "Envoyer maintenant",
+  "queued.cancel": "Annuler les messages en attente",
+  "queued.confirmHeld": "Tout texte restant dans le champ de saisie du terminal sera envoyé avec le message en attente.",
+  "queued.sendAnyway": "Envoyer quand même"
 }

@@ -815,6 +815,7 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
             Some(Capability::AgentSend)
         }
         Command::Answer { .. }
+        | Command::AnswerForm { .. }
         | Command::PressKeys { .. }
         | Command::ApprovePlan { .. }
         | Command::DiscardPlan { .. }

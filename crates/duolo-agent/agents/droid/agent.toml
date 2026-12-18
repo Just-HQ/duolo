@@ -1,7 +1,7 @@
 # Factory's Droid (`droid`).
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
-# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
-# title when it shows one, else from how recently it wrote anything.
+# No screen words or transcript of its own: its status comes from OSC 7501 or a spinner in its terminal title when it
+# shows one, else from how recently it wrote anything. Its hooks give the session id (see [hooks]).
 # Checked against 1.28.0 (`droid --help`, signed out).
 schema = 1
 id = "droid"
@@ -41,3 +41,14 @@ separator = "--"
 protocol = "acp"
 args = ["exec", "--output-format", "acp"]
 registry = "factory-droid"
+
+# Hooks: handed over at each start in a runtime settings file (`--settings`, merged for that process only, so the
+# user's own hooks in ~/.factory run as well), with Claude Code's layout and fields. Checked on 1.28.0 with
+# `droid exec` (signed out; its terminal UI did not come up in the test terminal): SessionStart ran with
+# `session_id`, next to a SessionStart hook of the user's settings. An event it doesn't know is skipped with a
+# warning. No approvals: it has no PermissionRequest event (Orca reads them from the words of its notifications);
+# its AskUser form is answered from the screen (not seen live: no account here).
+[hooks]
+format = "claude"
+args = ["--settings", "{settings}"]
+events = { SessionStart = "1.28.0" }

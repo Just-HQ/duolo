@@ -66,6 +66,9 @@ pub struct Manifest {
     pub trust: Option<TrustSpec>,
     #[serde(default)]
     pub hooks: Option<HooksSpec>,
+    /// Its questions to the user as a form, answered by keys in its terminal (see the `ask` module).
+    #[serde(default)]
+    pub ask: Option<AskSpec>,
     #[serde(default)]
     pub session_list: Option<SessionListSpec>,
     #[serde(default)]
@@ -576,16 +579,73 @@ pub enum SessionDatabaseFormat {
     OpenCode,
 }
 
-/// 钩子：它在会话开始、请求授权这些时候运行 Duolo 给的命令（见 `hooks` 模块）。
+/// Hooks: commands it runs when a session starts, it asks for approval and the like (see the `hooks` module).
+/// They reach it one of two ways: a settings file handed over at each start (`args`), or, for an agent that only
+/// reads its own config, Duolo's entries merged into that file (`file`), as Orca does; those do nothing outside
+/// Duolo.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HooksSpec {
-    /// 用哪段代码拼设置、读事件，见 `hooks` 模块。
+    /// Which code writes the settings and reads the events, see the `hooks` module.
     pub format: String,
-    /// 把设置文件交给它的参数，`{settings}` 换成文件路径。
+    /// The arguments handing it the settings file, `{settings}` replaced by its path.
+    #[serde(default)]
     pub args: Vec<String>,
-    /// 要的事件和最早支持它的版本。装的版本更旧、或者读不出版本时，不装这个事件。
+    /// Its own hooks file Duolo's entries are merged into, relative to the user's home (as `[trust].file`).
+    #[serde(default)]
+    pub file: Option<String>,
+    /// When this variable is set (another account's config folder), the file is `env_file` in that folder.
+    #[serde(default)]
+    pub env: Option<String>,
+    #[serde(default)]
+    pub env_file: Option<String>,
+    /// Hooks in `file` run only once approved: which code records Duolo's as approved (see the `hooks` module).
+    #[serde(default)]
+    pub approve: Option<String>,
+    /// The events and the first version that knows each. Not installed for an older version, or one not known.
     pub events: std::collections::BTreeMap<String, String>,
+    /// Only for these tools (its matcher, by event): a hook on every tool call would run a process for each.
+    #[serde(default)]
+    pub matchers: std::collections::BTreeMap<String, String>,
+}
+
+/// Its questions to the user (a tool whose input is a form): the questions come from the tool's `PreToolUse`
+/// hook, and the answers are pressed in its terminal, a step at a time (see the `ask` module). Each step is
+/// pressed as written, with `{n}` the picked option's number (from 1), `{other}` the number of the row for the
+/// user's own words (after the options), `{text}` the words (pasted), and `{rows:<keys>}` the keys pressed once
+/// for each option (to move from the first row to the one for own words).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskSpec {
+    /// The tools that ask.
+    pub tools: Vec<String>,
+    /// Text on its screen once the form takes keys (pressed earlier, they would go into its input box).
+    pub ready: Vec<String>,
+    /// Time between two steps, for its screen to take each.
+    #[serde(default = "default_step_ms")]
+    pub step_ms: u64,
+    /// A single choice: picking an option.
+    #[serde(default)]
+    pub pick: Vec<String>,
+    /// A single choice answered in own words (also a question with no options). None: no own words.
+    #[serde(default)]
+    pub words: Vec<String>,
+    /// A multi-select: ticking each picked option. None: multi-selects are not answered by keys.
+    #[serde(default)]
+    pub toggle: Vec<String>,
+    /// A multi-select: own words with the ticks.
+    #[serde(default)]
+    pub multi_words: Vec<String>,
+    /// A multi-select: after its ticks, moving on.
+    #[serde(default)]
+    pub multi_done: Vec<String>,
+    /// After the last question, unless the form is one single choice (which picking sends).
+    #[serde(default)]
+    pub submit: Vec<String>,
+}
+
+fn default_step_ms() -> u64 {
+    1000
 }
 
 /// 它把"信任这个文件夹"记在哪里，Duolo 启动它之前替用户记下（见 `trust` 模块）。
@@ -620,15 +680,18 @@ pub enum TrustScope {
     Repo,
 }
 
-/// 聊天模式认识的协议。
-pub const CHAT_PROTOCOLS: &[&str] = &["acp", "claude", "codex"];
+/// Protocols supported in chat mode.
+pub const CHAT_PROTOCOLS: &[&str] = &["acp", "claude", "codex", "pi"];
 
 /// 聊天模式怎么启动。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatSpec {
-    /// 协议：`acp`（Agent Client Protocol）、`claude`（Claude Code 的 stream-json）、`codex`（Codex 的 app-server）。
+    /// One of the protocols in [`CHAT_PROTOCOLS`].
     pub protocol: String,
+    /// Minimum CLI version for chat mode only. Older releases can still run in the terminal.
+    #[serde(default)]
+    pub minimum_version: Option<String>,
     /// The program for chat mode when it is not the terminal's `command` (Mistral Vibe's `vibe-acp`).
     #[serde(default)]
     pub command: Option<String>,
@@ -730,6 +793,7 @@ impl Manifest {
             history: None,
             trust: None,
             hooks: None,
+            ask: None,
             session_list: None,
             env: EnvSpec::default(),
             chat: None,
@@ -846,13 +910,36 @@ impl Manifest {
         }
         if let Some(hooks) = &self.hooks {
             ensure!(crate::hooks::format(&hooks.format).is_some(), "unknown hooks format {:?}", hooks.format);
-            ensure!(hooks.args.iter().any(|a| a.contains(SETTINGS)), "hooks.args must contain {SETTINGS}");
+            match &hooks.file {
+                Some(file) => {
+                    ensure!(hooks.args.is_empty(), "hooks takes args or file, not both");
+                    ensure!(!Path::new(file).is_absolute(), "hooks.file is relative to the user's home");
+                    ensure!(
+                        hooks.env.is_some() == hooks.env_file.is_some(),
+                        "hooks.env and hooks.env_file go together"
+                    );
+                }
+                None => ensure!(hooks.args.iter().any(|a| a.contains(SETTINGS)), "hooks.args must contain {SETTINGS}"),
+            }
+            if let Some(approve) = &hooks.approve {
+                ensure!(crate::hooks::approval(approve).is_some(), "unknown hooks.approve {approve:?}");
+                ensure!(hooks.file.is_some(), "hooks.approve needs hooks.file");
+            }
+            for event in hooks.matchers.keys() {
+                ensure!(hooks.events.contains_key(event), "hooks.matchers.{event} is not in hooks.events");
+            }
             for (event, since) in &hooks.events {
                 ensure!(
                     duolo_core::text::parse_version(since).is_some(),
                     "hooks.events.{event} must be a version like 1.2.3"
                 );
             }
+        }
+        if let Some(ask) = &self.ask {
+            ensure!(!ask.tools.is_empty() && !ask.ready.is_empty(), "ask needs tools and ready");
+            ensure!(!ask.pick.is_empty(), "ask needs pick");
+            let hooked = self.hooks.as_ref().is_some_and(|h| h.events.contains_key("PreToolUse"));
+            ensure!(hooked, "ask needs the PreToolUse hook");
         }
         if let Some(trust) = &self.trust {
             ensure!(
@@ -879,6 +966,12 @@ impl Manifest {
             ensure!(models.args.iter().any(|a| a.contains(MODEL)), "models.args must contain {MODEL}");
         }
         if let Some(chat) = &self.chat {
+            if let Some(minimum) = &chat.minimum_version {
+                ensure!(
+                    duolo_core::text::parse_version(minimum).is_some(),
+                    "chat.minimum_version must look like 1.2.3"
+                );
+            }
             ensure!(CHAT_PROTOCOLS.contains(&chat.protocol.as_str()), "unknown chat protocol {:?}", chat.protocol);
         }
         if let Some(color) = &self.icon_color {

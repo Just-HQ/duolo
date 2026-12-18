@@ -84,6 +84,18 @@ env = "GEMINI_HOME"
 env_file = "antigravity-cli/settings.json"
 scope = "worktree"
 
+# Hooks under Duolo's own name in ~/.gemini/config/hooks.json, as Orca does (src/main/antigravity/); see the
+# antigravity format. Checked live on 1.6.0 (HOME pointed elsewhere): it loads them from there and not from under
+# GEMINI_HOME, and SessionStart comes with `conversationId` and `rootConversationId`. SessionStart gives the
+# conversation id (not a subagent's), from 1.6.0, the first version seen with it (Orca doesn't use it). PreToolUse
+# only for `ask_permission`, its tool asking the user's leave (as Orca reads it; not yet seen live). No Stop: its
+# errors have no kind to act on, and it has one account. Its questions (ask_question) are answered from the screen.
+[hooks]
+format = "antigravity"
+file = ".gemini/config/hooks.json"
+events = { SessionStart = "1.6.0", PreToolUse = "1.5.16" }
+matchers = { PreToolUse = "^ask_permission$" }
+
 [screen]
 # 状态靠它自己报告：启动时用 OSC 7501 问终端支不支持（1.5.16 实测），Duolo 回答后它报告 idle / working / blocked。
 # 画面上的字只是兜底。

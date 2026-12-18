@@ -119,6 +119,32 @@ pub(crate) struct LiveState {
     pub(crate) submitting: HashMap<AgentKey, Submitting>,
     /// Agents whose input box Duolo leaves alone until the user sends what is there (see [`Held`]).
     pub(crate) held: HashMap<AgentKey, Held>,
+    /// The form each terminal agent asks, from its hooks (see [`HookForm`]).
+    pub(crate) forms: HashMap<AgentKey, HookForm>,
+    /// A form's answers Duolo is pressing in an agent's terminal (see [`Typing`]).
+    pub(crate) typing: HashMap<AgentKey, Typing>,
+}
+
+/// A form an agent asks in its terminal, told by its `PreToolUse` hook (see `duolo_agent::ask`), until the tool's
+/// `PostToolUse`. It is answered from the form (all at once, pressed a step at a time) once its screen takes keys.
+#[derive(Debug)]
+pub(crate) struct HookForm {
+    /// The tool call.
+    id: String,
+    tool: String,
+    questions: Vec<duolo_core::Question>,
+    // Once the selection has changed, replaying the form from its first row could submit the wrong option.
+    manual: bool,
+}
+
+/// A form's answers being pressed in an agent's terminal, a step at a time (its `ask.step_ms` apart), as its own
+/// selector takes them. Dropped when its process changes.
+#[derive(Debug)]
+pub(crate) struct Typing {
+    steps: VecDeque<duolo_agent::ask::Step>,
+    gap: Duration,
+    next: Instant,
+    process: Option<u64>,
 }
 
 /// A message pasted into an agent whose Enter Duolo still presses: a moment after the paste
@@ -335,6 +361,16 @@ fn folder(path: &std::path::Path) -> std::path::PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// The prompt a task still waits on ([`EventKind::Prompt`]): its number and what it asks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DigestPrompt {
+    pub seq: u64,
+    pub question: String,
+    pub detail: String,
+    pub options: Vec<String>,
+    pub questions: Vec<duolo_core::Question>,
+}
+
 /// 任务事件的摘要：手机的列表要用的最后一句话、最后一条的编号和时间、在等你选的提示、改动统计。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Digest {
@@ -348,7 +384,7 @@ pub struct Digest {
     pub last_at: u64,
     pub last_from_user: bool,
     /// 还在等回答的提示：提示的编号和内容。回答了（状态变了）就清掉。
-    pub prompt: Option<(u64, String, String, Vec<String>)>,
+    pub prompt: Option<DigestPrompt>,
     /// 改动统计：文件数、增加的行、删掉的行。
     pub diff: Option<(u32, u32, u32)>,
     /// 你最后一次给 Agent 发消息的时间（Unix 毫秒），没发过时为 0。
@@ -413,8 +449,14 @@ impl Digest {
                     self.user_at = self.user_at.max(event.at);
                 }
             }
-            EventKind::Prompt { question, detail, options, .. } => {
-                self.prompt = Some((event.seq, question.clone(), detail.clone(), options.clone()));
+            EventKind::Prompt { question, detail, options, questions, .. } => {
+                self.prompt = Some(DigestPrompt {
+                    seq: event.seq,
+                    question: question.clone(),
+                    detail: detail.clone(),
+                    options: options.clone(),
+                    questions: questions.clone(),
+                });
             }
             EventKind::Status { agent, status } => {
                 if status != "needs_input" {
@@ -508,6 +550,8 @@ impl LiveState {
             run_stops: Vec::new(),
             submitting: HashMap::new(),
             held: HashMap::new(),
+            forms: HashMap::new(),
+            typing: HashMap::new(),
         }
     }
 }
@@ -525,6 +569,7 @@ impl Engine {
         self.sweep_findings();
         self.retry_unsaved_findings();
         self.sync_queued_marks();
+        self.poll_typing();
         self.follow_up_dispatched();
         self.follow_up_automations();
         self.poll_diffs();
@@ -544,6 +589,7 @@ impl Engine {
                 self.live.pending.contains_key(key)
                     && turns.waiting.back().is_some_and(|(_, at)| at.elapsed() < AWAITING_WORKING_WINDOW)
             })
+            || !self.live.typing.is_empty()
             || self.reviews_running()
             || self.diffs.waiting()
     }
@@ -764,6 +810,7 @@ impl Engine {
             }
             let Ok(plugin) = self.plugin_of(key) else { continue };
             let found: Vec<HookEvent> = events.iter().filter_map(|e| plugin.hook_event(e)).collect();
+            let plugin = plugin.clone();
             for event in found {
                 match event {
                     HookEvent::Session(id) => self.set_session(key, id),
@@ -771,6 +818,26 @@ impl Engine {
                         self.record(key.task, EventKind::Approval { agent: key.agent, tool, target });
                     }
                     HookEvent::Failed(error) => self.agent_failed(key, &error),
+                    HookEvent::ToolStarted { id, tool, input } => {
+                        if plugin.ask().is_some_and(|ask| ask.tools.contains(&tool)) {
+                            // Some agents omit call ids. Even then a new call needs its own prompt sequence.
+                            self.live.typing.remove(&key);
+                            self.live.forms.remove(&key);
+                            self.live.prompt.remove(&key);
+                            if let Some(questions) = plugin.form(&tool, &input) {
+                                self.live.forms.insert(key, HookForm { id, tool, questions, manual: false });
+                            }
+                        }
+                    }
+                    HookEvent::ToolEnded { id, tool } => {
+                        // The id when the agent gives one; otherwise the tool.
+                        let done =
+                            self.live.forms.get(&key).is_some_and(|f| f.tool == tool && (id.is_empty() || f.id == id));
+                        if done {
+                            self.live.forms.remove(&key);
+                            self.live.typing.remove(&key);
+                        }
+                    }
                 }
             }
         }
@@ -904,13 +971,18 @@ impl Engine {
                             question: prompt.question,
                             detail: prompt.detail,
                             options: prompt.options,
+                            questions: prompt.questions,
                         };
                         let seq = self.record(key.task, kind);
                         self.live.prompt.insert(key, OpenPrompt { id, seq, keys, options });
                     }
                 }
             } else {
-                self.live.prompt.remove(&key);
+                // A form offered and gone from its screen, not by Duolo's keys: answered or stopped there.
+                let offered = self.live.prompt.remove(&key).is_some_and(|p| p.id.starts_with("form:"));
+                if offered || self.live.forms.get(&key).is_some_and(|form| form.manual) {
+                    self.live.forms.remove(&key);
+                }
             }
             if status == AgentStatus::Idle && self.can_take_message(key) {
                 self.live.settled.insert(key);
@@ -1335,6 +1407,9 @@ impl Engine {
         let newline = self.plugin_of(key).map(|p| p.keys().newline.clone()).unwrap_or_default();
         let arrows_scroll = from_scroll && self.sessions.get(&key).is_some_and(Session::scrolls_with_arrows);
         let keys = keystrokes(bytes, newline.as_bytes(), arrows_scroll);
+        if keys != Keystrokes::Other || matches!(bytes, b"\x1b" | b"\x1b[C" | b"\x1b[D" | b"\x1bOC" | b"\x1bOD") {
+            self.leave_form_to_user(key);
+        }
         // Typed into its terminal: the user took it over, it no longer goes on by itself after a usage limit.
         if keys != Keystrokes::Other {
             self.user_took_over(key);
@@ -1671,10 +1746,84 @@ impl Engine {
     fn open_prompt(&self, key: AgentKey) -> Option<(String, Prompt)> {
         if let Some(chat) = self.chats.get(&key) {
             let ask = chat.ask()?;
-            let prompt = Prompt { question: ask.tool, detail: ask.target, options: ask.options, keys: Vec::new() };
+            // A form is named by its first question: what a client that knows no forms shows.
+            let (question, detail) = match ask.questions.first() {
+                Some(first) => (first.question.clone(), String::new()),
+                None => (ask.tool, ask.target),
+            };
+            let prompt = Prompt { question, detail, options: ask.options, keys: Vec::new(), questions: ask.questions };
             return Some((format!("ask:{}", ask.id), prompt));
         }
+        if let Some(form) = self.live.forms.get(&key) {
+            // Asked by its hook: offered once its screen takes keys; until then, nothing (its screen shows the form
+            // coming, which is no prompt of its own).
+            if form.manual || self.live.typing.contains_key(&key) {
+                return None;
+            }
+            return self.form_on_screen(key).then(|| {
+                let first = form.questions.first().map(|q| q.question.clone()).unwrap_or_default();
+                let prompt = Prompt {
+                    question: first,
+                    detail: String::new(),
+                    options: Vec::new(),
+                    keys: Vec::new(),
+                    questions: form.questions.clone(),
+                };
+                (format!("form:{}", form.id), prompt)
+            });
+        }
         self.prompt_on_screen(key)
+    }
+
+    /// The form its hook told of is on the agent's screen, taking keys.
+    pub(crate) fn form_on_screen(&self, key: AgentKey) -> bool {
+        if !self.live.forms.contains_key(&key) {
+            return false;
+        }
+        let Ok(plugin) = self.plugin_of(key) else { return false };
+        self.sessions.get(&key).is_some_and(|s| s.with_screen(|screen| plugin.form_ready(&screen.contents())))
+    }
+
+    /// Stop sending keys and let the phone use the current screen if the tool still needs input.
+    fn leave_form_to_user(&mut self, key: AgentKey) {
+        if let Some(form) = self.live.forms.get_mut(&key) {
+            form.manual = true;
+            self.live.typing.remove(&key);
+            self.live.prompt.remove(&key);
+        }
+    }
+
+    /// Presses the next step of a form's answers when its time comes (see [`Typing`]).
+    fn poll_typing(&mut self) {
+        let keys: Vec<AgentKey> = self.live.typing.keys().copied().collect();
+        for key in keys {
+            let process = self.session_id(key);
+            let Some(typing) = self.live.typing.get_mut(&key) else { continue };
+            if process.is_none() || typing.process != process {
+                self.live.typing.remove(&key);
+                continue;
+            }
+            if Instant::now() < typing.next {
+                continue;
+            }
+            // Give the final key one interval to close the selector before falling back to manual input.
+            let Some(step) = typing.steps.pop_front() else {
+                self.leave_form_to_user(key);
+                continue;
+            };
+            typing.next = Instant::now() + typing.gap;
+            let bytes = match step {
+                duolo_agent::ask::Step::Keys(keys) => keys,
+                // Pasted, so a selector's keys in it don't act; one line, as the selector takes it.
+                duolo_agent::ask::Step::Text(text) => {
+                    let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                    format!("\u{1b}[200~{line}\u{1b}[201~")
+                }
+            };
+            if self.sessions.get_mut(&key).is_none_or(|session| session.write(bytes.as_bytes()).is_err()) {
+                self.leave_form_to_user(key);
+            }
+        }
     }
 
     /// 画面上现在等着用户选的提示，和区分它的标识。
@@ -1720,7 +1869,11 @@ impl Engine {
     fn accepts_message(&mut self, key: AgentKey) -> bool {
         // The last message is not known to be sent yet (its Enter is still due, or may need pressing again):
         // this one would join it in the input box, or take the Enter meant for it. Likewise the user's draft.
-        if self.live.submitting.contains_key(&key) || self.live.held.contains_key(&key) {
+        if self.live.submitting.contains_key(&key)
+            || self.live.held.contains_key(&key)
+            || self.live.typing.contains_key(&key)
+            || self.form_on_screen(key)
+        {
             return false;
         }
         // An Enter just went in and the agent has not said it works on it: a message typed now would have that
@@ -1744,6 +1897,9 @@ impl Engine {
     /// ones also mark the user's own past messages in some agents, which a numbered request would look like.
     /// Also a dialog in its own `choosing` words (Gemini asking how to sign in again), which it does not report.
     pub(crate) fn waits_for_user(&mut self, key: AgentKey) -> bool {
+        if self.live.typing.contains_key(&key) || self.form_on_screen(key) {
+            return true;
+        }
         let screen = self.plugin_of(key).map(|p| p.screen().clone()).unwrap_or_default();
         let Some(session) = self.sessions.get_mut(&key) else { return false };
         session_waits_for_user(session, &screen)
@@ -2123,6 +2279,47 @@ impl Engine {
         }
     }
 
+    /// Answers the form its agent asks in chat mode ([`EventKind::Prompt`] `prompt`, with questions), one answer
+    /// for each question. `promptChanged` when it no longer asks that, or the answers don't fit its questions.
+    pub fn answer_form(&mut self, task: TaskId, answers: &[duolo_core::FormAnswer], prompt: u64) -> Result<()> {
+        let key = self.writer_key(task)?;
+        if !self.chats.contains_key(&key) {
+            return self.answer_hook_form(key, answers, prompt);
+        }
+        let chat = self.chats.get(&key).ok_or(UserError::PromptChanged)?;
+        let open = self.live.prompt.get(&key).filter(|p| p.seq == Some(prompt));
+        let asked = chat.ask().filter(|ask| open.is_some_and(|p| p.id == format!("ask:{}", ask.id)));
+        match asked {
+            Some(ask) if chat.answer_form(ask.id, answers) => {
+                self.note_turn(key);
+                Ok(())
+            }
+            _ => Err(UserError::PromptChanged.into()),
+        }
+    }
+
+    /// A form asked in the terminal (told by its hook): its answers are pressed a step at a time from now (see
+    /// [`Typing`]). `promptChanged` when it no longer asks it, it is being answered, or the answers don't fit.
+    fn answer_hook_form(&mut self, key: AgentKey, answers: &[duolo_core::FormAnswer], prompt: u64) -> Result<()> {
+        let open = self.live.prompt.get(&key).filter(|p| p.seq == Some(prompt));
+        let form = self.live.forms.get(&key).filter(|f| open.is_some_and(|p| p.id == format!("form:{}", f.id)));
+        let (Some(form), false) = (form, self.live.typing.contains_key(&key)) else {
+            return Err(UserError::PromptChanged.into());
+        };
+        let plugin = self.plugin_of(key)?;
+        let spec = plugin.ask().ok_or(UserError::PromptChanged)?;
+        let steps = duolo_agent::ask::steps(spec, &form.questions, answers).ok_or(UserError::PromptChanged)?;
+        if !self.form_on_screen(key) {
+            return Err(UserError::PromptChanged.into());
+        }
+        let gap = Duration::from_millis(spec.step_ms);
+        let process = self.session_id(key);
+        self.hold_mine(key);
+        self.live.typing.insert(key, Typing { steps: steps.into(), gap, next: Instant::now(), process });
+        self.note_turn(key);
+        Ok(())
+    }
+
     /// 回答 Agent 正在等的选择（`option` 从 0 开始），等于在终端里按这个选项的编号（画面上写的，不一定连续）。
     /// `prompt` 有值时只回答那一条提示，Agent 已经不在等它时报 `promptChanged`。
     pub fn answer(&mut self, task: TaskId, option: usize, prompt: Option<u64>) -> Result<()> {
@@ -2139,6 +2336,9 @@ impl Engine {
                 }
                 _ => Err(UserError::PromptChanged.into()),
             };
+        }
+        if self.live.typing.contains_key(&key) || self.form_on_screen(key) {
+            return Err(UserError::PromptChanged.into());
         }
         if let Some(seq) = prompt {
             // 画面可能刚变，上次轮询记下的还没更新：和现在画面上的比。
@@ -2159,6 +2359,7 @@ impl Engine {
     /// Keys that answer the agent or stop it, not a draft of the user's: a pending Enter is dropped, queued
     /// messages are not held back.
     fn press(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
+        self.leave_form_to_user(key);
         self.hold_mine(key);
         self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?.write(bytes)
     }
@@ -2167,13 +2368,28 @@ impl Engine {
     /// 认出了提示、聊天模式、没在等用户时为 None。
     pub fn waiting_screen(&mut self, task: TaskId) -> Option<String> {
         let key = self.writer_key(task).ok()?;
-        if self.chats.contains_key(&key) || self.live.prompt.contains_key(&key) {
+        if self.chats.contains_key(&key) || self.prompt_still_open(key) {
             return None;
         }
         if self.agent_status(key) != AgentStatus::NeedsInput {
             return None;
         }
         self.sessions.get(&key).map(|s| s.tail(SCREEN_LINES)).filter(|text| !text.trim().is_empty())
+    }
+
+    /// The prompt last recorded for `task` is what its agent still asks, so it can be answered by its options.
+    /// False once the screen shows something else, such as the next question of a form or one that a number
+    /// cannot answer (see [`parse_prompt`]): the phone then answers from the screen ([`Engine::waiting_screen`]).
+    pub fn prompt_open(&self, task: TaskId) -> bool {
+        self.writer_key(task).is_ok_and(|key| self.prompt_still_open(key))
+    }
+
+    fn prompt_still_open(&self, key: AgentKey) -> bool {
+        let Some(open) = self.live.prompt.get(&key) else { return false };
+        if let Some(form) = self.live.forms.get(&key) {
+            return open.id == format!("form:{}", form.id);
+        }
+        self.chats.contains_key(&key) || self.prompt_on_screen(key).is_some_and(|(id, _)| id == open.id)
     }
 
     /// 照着画面按键（手机上认不出要选什么时）。只在还在等用户、画面还是 `screen` 时按：画面变了说明问的已经不是这个，
@@ -2228,6 +2444,8 @@ impl Engine {
         self.live.status_since.remove(&key);
         self.live.settling.remove(&key);
         self.live.prompt.remove(&key);
+        self.live.forms.remove(&key);
+        self.live.typing.remove(&key);
         self.live.settled.remove(&key);
         if let (Some(rewrites), Some(successor)) = (self.live.rewrites.remove(&key), successor) {
             self.live.rewrites.entry(successor).or_default().extend(rewrites);
@@ -2257,6 +2475,8 @@ impl Engine {
         self.live.status_since.retain(|k, _| k.task != task);
         self.live.settling.retain(|k, _| k.task != task);
         self.live.prompt.retain(|k, _| k.task != task);
+        self.live.forms.retain(|k, _| k.task != task);
+        self.live.typing.retain(|k, _| k.task != task);
         self.live.pending.retain(|k, _| k.task != task);
         self.live.pending_findings.retain(|k, _| k.task != task);
         self.live.unsaved_findings.retain(|(t, _, _)| *t != task);
@@ -2816,6 +3036,168 @@ mod tests {
         engine.press_keys(task, &["down".into(), "enter".into()], &screen).unwrap();
         // ↓ 是 ESC [ B，回车是 \r。
         wait_screen(&mut engine, key, "got:27 got:91 got:66 got:13");
+        engine.shutdown();
+    }
+    /// An agent that reads hooks only from its own file (Codex): Duolo's are merged into the file in the agent's
+    /// home and recorded as approved there, the user's own hooks kept as they were.
+    #[cfg(unix)]
+    #[test]
+    fn hooks_go_into_the_agents_own_file() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        // The probe cache uses canonical paths. Launch through env to keep the mock version separate from sh.
+        let config =
+            "writer = \"codex\"\n[agents.codex]\ncommand = \"env\"\nargs = [\"sh\", \"-c\", \"cat\", \"agent\"]\n";
+        std::fs::write(dir.path().join("home/config.toml"), config).unwrap();
+        let home = dir.path().join("user-home");
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let user = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine.sh"}]}]}}"#;
+        std::fs::write(home.join(".codex/hooks.json"), user).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(home.clone());
+        duolo_core::process::remember("env", &["--version".to_string()], "codex-cli 0.177.3");
+        engine.set_hook_program(dir.path().join("duolo"));
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let hooks: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(home.join(".codex/hooks.json")).unwrap()).unwrap();
+        assert_eq!(hooks["hooks"]["Stop"][0]["hooks"][0]["command"], "mine.sh", "the user's hooks are kept");
+        let pre = &hooks["hooks"]["PreToolUse"][0];
+        assert_eq!(pre["matcher"], "^request_user_input$");
+        assert!(pre["hooks"][0]["command"].as_str().unwrap().starts_with(": duolo-hook;"));
+        let approved = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+        assert!(approved.contains("hooks.json:pre_tool_use:0:0") && approved.contains("trusted_hash"), "{approved}");
+        engine.shutdown();
+    }
+
+    /// A form told by the agent's `PreToolUse` hook (Claude Code's AskUserQuestion, see `duolo_agent::ask`): offered
+    /// once its screen takes keys, answered all at once, the answers pressed a step at a time as the agent's own
+    /// selector takes them; its `PostToolUse` ends it.
+    #[cfg(unix)]
+    #[test]
+    fn a_form_told_by_a_hook_is_answered_by_keys() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let hook = dir.path().join("hook.sh");
+        std::fs::write(
+            &hook,
+            "f=\"$DUOLO_HOOK_DIR/$(date +%s)$$-$1.json\"; cat > \"$f.tmp\" && mv \"$f.tmp\" \"$f\"\n",
+        )
+        .unwrap();
+        let ask = r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_use_id":"t1","tool_input":{"questions":[{"question":"Pick a size","header":"Size","options":[{"label":"Small"},{"label":"Large"}]},{"question":"Pick colors","multiSelect":true,"options":[{"label":"Red"},{"label":"Blue"}]}]}}"#;
+        let done = r#"{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","tool_use_id":"t1"}"#;
+        let script = format!(
+            "stty raw -echo; printf '%s' '{ask}' | sh {hook} 1; sleep 0.3; \
+             printf 'Pick a size\\r\\n  1. Small\\r\\n  2. Large\\r\\nenter to select'; \
+             bytes=$(head -c 7 | od -An -tu1 | tr -s ' '); printf '\\033[2J\\033[Hgot:%s\\r\\n' \"$bytes\"; \
+             printf '%s' '{done}' | sh {hook} 2; cat",
+            hook = hook.display()
+        );
+        let config = format!(
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", {script:?}, \"agent\"]\nsession_id_args = []\n"
+        );
+        std::fs::write(dir.path().join("home/config.toml"), config).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        engine.set_agent_home(dir.path().join("user-home"));
+        duolo_core::process::remember("sh", &["--version".to_string()], "2.1.300 (Claude Code)");
+        engine.set_hook_program(hook.clone());
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !engine.prompt_open(task) {
+            engine.poll_events();
+            assert!(Instant::now() < deadline, "no form");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let digest = engine.digest(task).prompt.unwrap();
+        assert!(digest.options.is_empty() && digest.questions.len() == 2 && digest.questions[1].multi);
+        assert_eq!((digest.question.as_str(), digest.questions[0].other), ("Pick a size", true));
+        assert_eq!(engine.waiting_screen(task), None, "answered by the form, not the screen");
+        assert!(engine.answer(task, 0, Some(digest.seq)).is_err(), "a form is not answered by one option");
+        let pick = |picked: Vec<usize>| duolo_core::FormAnswer { picked, text: String::new() };
+        assert!(engine.answer_form(task, &[pick(vec![1])], digest.seq).is_err(), "an answer for each question");
+        assert!(engine.answer_form(task, &[pick(vec![1]), pick(vec![0, 1])], digest.seq + 1).is_err(), "stale");
+        engine.answer_form(task, &[pick(vec![1]), pick(vec![0, 1])], digest.seq).unwrap();
+        assert!(engine.answer_form(task, &[pick(vec![0]), pick(vec![0])], digest.seq).is_err(), "being answered");
+        // 2 (Large), 1 and 2 (Red, Blue), → (on to Submit), Enter.
+        wait_screen(&mut engine, key, "got: 50 49 50 27 91 67 13");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.prompt_open(task) || !engine.live.forms.is_empty() {
+            engine.poll_events();
+            assert!(Instant::now() < deadline, "the form is still open");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(engine.live.typing.is_empty());
+        engine.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn taking_over_a_form_stops_the_remaining_keys() {
+        let (_dir, mut engine, project) = engine("stty raw -echo; printf 'Pick a size\\r\\nenter to select'; cat");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        wait_screen(&mut engine, key, "enter to select");
+        let tool = "AskUserQuestion";
+        let input = serde_json::json!({"questions":[{"question":"Pick a size","options":[{"label":"Small"}]}]});
+        let questions = engine.plugin_of(key).unwrap().form(tool, &input).unwrap();
+        engine.live.forms.insert(key, HookForm { id: "t1".into(), tool: tool.into(), questions, manual: false });
+        engine.poll_events();
+        let prompt = engine.digest(task).prompt.unwrap().seq;
+        let answers = [duolo_core::FormAnswer { picked: vec![], text: "Large".into() }];
+        engine.answer_form(task, &answers, prompt).unwrap();
+        engine.poll_typing();
+        engine.submit(key, "later").unwrap();
+        assert_eq!(engine.queued_texts(key).unwrap(), ["later"]);
+        engine.user_typed(key, b"\x1b[12;4R");
+        assert!(engine.live.typing.contains_key(&key), "terminal replies are not user input");
+        engine.write(key, b"\x1b").unwrap();
+        engine.poll_events();
+        assert!(!engine.live.typing.contains_key(&key));
+        assert!(engine.answer_form(task, &answers, prompt).is_err());
+        assert!(engine.waiting_screen(task).unwrap().contains("Pick a size"));
+        engine.shutdown();
+    }
+
+    /// A question answered with a number, then a checkbox form on the same wait: the first stops being offered by
+    /// its options (the phone would answer a question no longer asked), the form is answered from the screen.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkbox_form_after_a_question_is_answered_from_the_screen() {
+        // Report the state directly so the first byte read is the user's choice, never part of an OSC reply.
+        let script = "stty raw -echo; \
+                      printf '\\033]7501;state=blocked:kind=question\\033\\\\Pick a size\\r\\n❯ 1. Small\\r\\n  2. Large\\r\\n'; \
+                      test \"$(head -c 1)\" = 1 || exit 1; \
+                      printf '\\033[2J\\033[HFeatures\\r\\n❯ 1. [ ] Auth\\r\\n  2. [ ] Billing\\r\\n'; \
+                      exec perl -e '$|=1; while (sysread(STDIN,$c,1)) { printf(\"got:%d \", ord($c)) }'";
+        let (_dir, mut engine, project) = engine(script);
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !engine.prompt_open(task) {
+            engine.poll_events();
+            assert!(Instant::now() < deadline, "no prompt");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(engine.waiting_screen(task), None, "answered by its options");
+        let seq = engine.live.prompt[&key].seq;
+        engine.answer(task, 0, seq).unwrap();
+        let screen = loop {
+            engine.poll_events();
+            if let Some(screen) = engine.waiting_screen(task).filter(|s| s.contains("Billing")) {
+                break screen;
+            }
+            assert!(Instant::now() < deadline, "no screen for the form");
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert!(!engine.prompt_open(task), "the size question is no longer asked");
+        assert!(screen.contains("[ ] Auth"), "{screen}");
+        engine.press_keys(task, &["space".into(), "tab".into()], &screen).unwrap();
+        wait_screen(&mut engine, key, "got:32 got:9");
         engine.shutdown();
     }
 

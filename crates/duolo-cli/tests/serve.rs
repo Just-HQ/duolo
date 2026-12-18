@@ -1,5 +1,7 @@
 //! `duolo serve --stdio` as the desktop drives it: the real program on its standard input and output.
 
+mod support;
+
 use std::io::BufReader;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -9,9 +11,11 @@ use duolo_host::client::Remote;
 use serde_json::{json, Value};
 
 fn serve(home: &std::path::Path) -> (Child, std::sync::Arc<Remote>, mpsc::Receiver<(String, Value)>) {
+    support::isolate_agents(home);
     let mut child = Command::new(env!("CARGO_BIN_EXE_duolo"))
         .args(["serve", "--stdio"])
         .env("DUOLO_HOME", home)
+        .env("HOME", home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -79,7 +83,11 @@ mod hosts {
     use super::*;
 
     fn entry(id: &str, program: &str, home: &std::path::Path) -> HostEntry {
-        let env = BTreeMap::from([("DUOLO_HOME".to_string(), home.display().to_string())]);
+        support::isolate_agents(home);
+        let env = BTreeMap::from([
+            ("DUOLO_HOME".to_string(), home.display().to_string()),
+            ("HOME".to_string(), home.display().to_string()),
+        ]);
         let args = vec!["serve".to_string(), "--stdio".to_string()];
         HostEntry { id: id.into(), name: id.into(), launch: Launch::Command { program: program.into(), args, env } }
     }

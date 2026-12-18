@@ -1,7 +1,7 @@
 # Cursor's CLI (`cursor-agent`, also installed as `agent`).
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
-# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
-# title when it shows one, else from how recently it wrote anything.
+# No screen words or transcript of its own: its status comes from OSC 7501 or a spinner in its terminal title when it
+# shows one, else from how recently it wrote anything. Its hooks give the session id (see [hooks]).
 # Checked against 2026.12.04 (`cursor-agent --help`, signed out).
 #
 # No resume_args: where it keeps chats (and so whether --continue is per folder) has not been seen yet.
@@ -62,3 +62,14 @@ registry = "cursor"
 [models]
 args = ["--model", "{model}"]
 acp_list = "cursor/list_available_models"
+
+# Hooks, as Orca installs them: merged into its own ~/.cursor/hooks.json, the only user file it reads (no option or
+# variable moves it; its desktop app reads the same file, where Duolo's hook does nothing). sessionStart runs only
+# for a new chat and gives its conversation_id, the id `--resume` takes: read from its bundle (2026.12.04), not yet
+# seen live (the CLI here was signed out). It refuses a whole hooks.json with an event it doesn't know, the user's
+# hooks too, so only from the version checked. No approvals: it has no permission-request event
+# (beforeShellExecution runs before every command), and no form: its question tool is answered from the screen.
+[hooks]
+format = "cursor"
+file = ".cursor/hooks.json"
+events = { sessionStart = "2026.12.04" }

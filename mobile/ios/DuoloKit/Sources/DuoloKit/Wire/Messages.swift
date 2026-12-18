@@ -11,6 +11,8 @@ public enum Command: Codable, Hashable, Sendable {
     /// The text may be empty when images go with it; those need `Feature.images`.
     case sendMessage(task: Int64, text: String, images: [MessageImage] = [])
     case answer(task: Int64, option: Int, prompt: Int64)
+    /// Answers a form (`PromptOverview.questions`): one answer for each question, in their order.
+    case answerForm(task: Int64, prompt: Int64, answers: [FormAnswer])
     /// 照着电脑终端的画面按键（`keys` 见 `ScreenKey`）；`screen` 是按的时候看到的画面，电脑上的已经变了就不按。
     case pressKeys(task: Int64, keys: [String], screen: String)
     case interrupt(task: Int64)
@@ -88,7 +90,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .createTask, .openBot, .newBotConversation, .approvePlan, .discardPlan, .cancelWake, .setAutomationEnabled, .runAutomation,
             .chooseAccount, .changeAccount, .setAutoSwitchAccount, .resetUsageLimit:
             nil
-        case .sendMessage(let task, _, _), .answer(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
+        case .sendMessage(let task, _, _), .answer(let task, _, _), .answerForm(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
             .findingsLooked(let task, _, _), .setTaskAccount(let task, _, _), .restartAgent(let task),
             .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _, _), .handoff(let task, _, _, _, _):
@@ -126,7 +128,7 @@ public enum Command: Codable, Hashable, Sendable {
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
         case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected, fixer
-        case images, restart
+        case images, restart, answers
     }
 
     public init(from decoder: Decoder) throws {
@@ -146,6 +148,9 @@ public enum Command: Codable, Hashable, Sendable {
                 images: try c.decodeIfPresent([MessageImage].self, forKey: .images) ?? [])
         case "answer":
             self = .answer(task: try task(), option: try c.decode(Int.self, forKey: .option), prompt: try c.decode(Int64.self, forKey: .prompt))
+        case "answer_form":
+            self = .answerForm(
+                task: try task(), prompt: try c.decode(Int64.self, forKey: .prompt), answers: try c.decode([FormAnswer].self, forKey: .answers))
         case "press_keys":
             self = .pressKeys(task: try task(), keys: try c.decode([String].self, forKey: .keys), screen: try c.decode(String.self, forKey: .screen))
         case "interrupt": self = .interrupt(task: try task())
@@ -224,6 +229,11 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode(task, forKey: .task)
             try c.encode(option, forKey: .option)
             try c.encode(prompt, forKey: .prompt)
+        case .answerForm(let task, let prompt, let answers):
+            try c.encode("answer_form", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(prompt, forKey: .prompt)
+            try c.encode(answers, forKey: .answers)
         case .pressKeys(let task, let keys, let screen):
             try c.encode("press_keys", forKey: .type)
             try c.encode(task, forKey: .task)

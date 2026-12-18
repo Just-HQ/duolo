@@ -1178,6 +1178,9 @@ pub struct PromptOverview {
     #[serde(default)]
     pub detail: String,
     pub options: Vec<String>,
+    /// A form instead of options: answered with [`crate::Command::AnswerForm`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<crate::Question>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

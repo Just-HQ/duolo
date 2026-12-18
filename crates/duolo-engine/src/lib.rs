@@ -57,7 +57,7 @@ pub use duolo_pty::{OutputSink, Session, Size};
 pub use engine::{repos_in, Closed, Closing, Engine, NewTask, OutsideStamp, TaskOptions};
 pub use env::{check_environment, Check, CheckKind};
 pub use handoff::{LOG_LIMIT, LOG_MESSAGE_CHARS};
-pub use live::{Digest, FreshSession, Switched};
+pub use live::{Digest, DigestPrompt, FreshSession, Switched};
 pub use permissions::chat_permissions;
 pub use quota_wait::QuotaWait;
 pub use restart::RestartMarks;

@@ -1986,6 +1986,9 @@ impl Engine {
             }
         }
         self.unsettle(key);
+        self.live.forms.remove(&key);
+        self.live.typing.remove(&key);
+        self.live.prompt.remove(&key);
         self.session_ids.insert(key, self.next_session_id);
         self.next_session_id += 1;
         if resumed {
@@ -2137,10 +2140,20 @@ impl Engine {
         if let Some(chat) = self.chats.get_mut(&key) {
             return chat.status().into();
         }
-        match self.sessions.get_mut(&key) {
-            Some(session) => session.state().into(),
-            None => AgentStatus::NotStarted,
+        let Some(session) = self.sessions.get_mut(&key) else { return AgentStatus::NotStarted };
+        if !self.live.forms.contains_key(&key) {
+            return session.state().into();
         }
+        // A selector can remain visible after its process has exited.
+        let status = session.state().into();
+        if matches!(status, AgentStatus::Exited(_)) {
+            self.live.forms.remove(&key);
+            self.live.typing.remove(&key);
+        } else if self.live.typing.contains_key(&key) || self.form_on_screen(key) {
+            // Between steps a selector may redraw or temporarily show a text editor.
+            return AgentStatus::NeedsInput;
+        }
+        status
     }
 
     pub fn summary(&mut self) -> Summary {
@@ -2276,17 +2289,34 @@ impl Engine {
         self.paths.hooks().join(format!("{}-{}", key.task, key.agent))
     }
 
-    /// 准备好钩子：清掉上次留下的事件，写好设置文件，返回它的路径。不装钩子时为 None。
+    /// Gets its hooks ready: clears the events left from last time, and writes the settings file handed over at its
+    /// start (its path), or merges Duolo's hooks into the agent's own file (the events' folder then). None without
+    /// hooks.
     fn prepare_hooks(&self, key: AgentKey, plugin: &Plugin) -> Option<String> {
         let program = self.hook_program.as_ref()?;
         let command = format!("\"{}\" {}", program.display(), duolo_core::hook::HOOK_ARG);
-        let settings = plugin.hook_settings(&command, plugin.version().as_deref())?;
+        let version = plugin.version();
         let dir = self.hook_dir(key);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).ok()?;
-        let file = dir.with_extension("settings.json");
-        std::fs::write(&file, settings).ok()?;
-        Some(file.display().to_string())
+        if let Some(settings) = plugin.hook_settings(&command, version.as_deref()) {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).ok()?;
+            let file = dir.with_extension("settings.json");
+            std::fs::write(&file, settings).ok()?;
+            return Some(file.display().to_string());
+        }
+        let worktree = self.state.task(key.task).map(|t| t.worktree.clone()).unwrap_or_default();
+        match plugin.install_hooks(program, version.as_deref(), &self.home_of(key), &worktree) {
+            Ok(true) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).ok()?;
+                Some(dir.display().to_string())
+            }
+            Ok(false) => None,
+            Err(err) => {
+                eprintln!("cannot install the hooks of {}: {err:#}", plugin.id());
+                None
+            }
+        }
     }
 
     /// `assigned` 是新开会话时 Duolo 给它定的会话编号。

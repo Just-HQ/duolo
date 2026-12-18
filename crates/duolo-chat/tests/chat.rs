@@ -1059,3 +1059,186 @@ fn real_models_codex() {
 fn real_models_grok() {
     real_models("grok");
 }
+
+fn isolated_pi(dir: &Path, fixture: &str) -> Spec {
+    let (registry, _) = Registry::load(&Config::default(), &dir.join("no-plugins"));
+    let mut launch = registry.get(&AgentKind("pi".into())).unwrap().chat().unwrap();
+    let extension = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(fixture);
+    launch.args.extend(["--no-extensions", "--no-skills", "--no-mcp", "-e"].map(String::from));
+    launch.args.push(extension.display().to_string());
+    launch.env.push(("PI_CODING_AGENT_DIR".into(), dir.join("agent").display().to_string()));
+    launch.env.push(("HOME".into(), dir.display().to_string()));
+    Spec {
+        protocol: Protocol::from_name(&launch.protocol).unwrap(),
+        program: launch.program,
+        args: launch.args,
+        env: launch.env,
+        env_remove: registry.env_remove(),
+        cwd: dir.to_path_buf(),
+        resume_session_args: launch.resume_session_args,
+        ..Spec::default()
+    }
+}
+
+/// Exercises the actual CLI, including simultaneous dialogs and the command's handled disposition.
+#[test]
+#[ignore = "requires Pi with native RPC, no model required"]
+fn real_pi_extension_dialogs() {
+    use duolo_core::FormAnswer;
+    let dir = std::env::temp_dir().join(format!("duolo-pi-dialogs-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let mut c = Chat::spawn(Spec {
+        permission: Permission::Full,
+        prompt: Some("/duolotest".into()),
+        ..isolated_pi(&dir, "pi-dialogs.mjs")
+    })
+    .unwrap();
+    for title in ["Proceed?", "Color?", "Name?", "Edit", "First?", "Second?"] {
+        until(&mut c, title, |c, _| {
+            c.status() == Status::Asking || c.status() == Status::Idle || matches!(c.status(), Status::Exited { .. })
+        });
+        let ask = c.ask().unwrap_or_else(|| panic!("missing {title}: {:?}", c.error()));
+        assert_eq!(ask.tool, title);
+        if title == "Proceed?" {
+            assert_eq!(ask.target, "A local test.");
+            assert!(c.answer(ask.id, 1));
+            continue;
+        }
+        let q = &ask.questions[0];
+        let mut answer = FormAnswer::default();
+        match title {
+            "Color?" => {
+                assert_eq!(q.options[1].label, "Blue");
+                answer.picked.push(1);
+            }
+            "Name?" => assert_eq!(q.text_input.as_ref().unwrap().placeholder, "Type here"),
+            "Edit" => {
+                let text = q.text_input.as_ref().unwrap();
+                assert!(text.multiline);
+                assert_eq!(text.prefill, "  one\n  two");
+                answer.text = "  new\n  text\n".into();
+            }
+            _ => answer.text = title.into(),
+        }
+        assert!(c.answer_form(ask.id, &[answer]));
+    }
+    until(&mut c, "handled", |c, _| c.status() == Status::Idle);
+    assert_eq!(c.error(), None);
+    for (command, outcome) in [("/duolocancel", "cancelled.json"), ("/duolotimeout", "expired.json")] {
+        c.send(command);
+        until(&mut c, command, |c, _| c.status() == Status::Asking);
+        let ask = c.ask().unwrap();
+        if command == "/duolocancel" {
+            c.cancel();
+        }
+        until(&mut c, "idle", |c, _| c.status() == Status::Idle);
+        assert_eq!(c.error(), None);
+        assert!(c.ask().is_none());
+        assert!(!c.answer_form(ask.id, &[FormAnswer::default()]));
+        assert_eq!(std::fs::read_to_string(dir.join(outcome)).unwrap(), "true");
+    }
+    c.stop();
+    let answers: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("answers.json")).unwrap()).unwrap();
+    assert_eq!(answers, serde_json::json!([false, "Blue", "", "  new\n  text\n", "First?", "Second?"]));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn pi_resumes_with_history_and_waits_through_retries() {
+    let mut c = chat(
+        "pi-rpc.txt",
+        Spec {
+            protocol: Protocol::Pi,
+            session: Some("session-1".into()),
+            require_session: true,
+            prompt: Some("Do not resend".into()),
+            model: Some("provider/missing".into()),
+            ..Spec::default()
+        },
+    );
+    let history = until(&mut c, "the session", |c, _| c.status() == Status::Idle);
+    assert_eq!(
+        history,
+        [
+            Update::History(vec![
+                Entry::User("Previous".into()),
+                Entry::Agent("Saved answer".into()),
+                Entry::Tool { tool: "read".into(), target: "README.md".into() }
+            ]),
+            Update::Session("session-1".into()),
+            Update::ModelRefused("provider/missing".into())
+        ]
+    );
+    c.send(Outgoing { delivery: Some(41), ..Outgoing::from("Choose") });
+    let mut turn = until(&mut c, "the dialog", |c, _| c.status() == Status::Asking);
+    let ask = c.ask().unwrap();
+    // The hand-back queued behind this form must keep its own delivery number through the retry.
+    c.send(Outgoing { delivery: Some(42), ..Outgoing::from("Again") });
+    assert!(!c.answer(ask.id, 0));
+    assert!(c.answer_form(ask.id, &[duolo_core::FormAnswer { picked: vec![1], ..Default::default() }]));
+    turn.extend(until(&mut c, "settled", |c, events| {
+        c.status() == Status::Idle && events.iter().any(|u| matches!(u, Update::Sent { delivery: Some(42), .. }))
+    }));
+    assert_eq!(
+        turn,
+        [
+            Update::Sent { text: "Choose".into(), images: vec![], delivery: Some(41) },
+            Update::Entry(Entry::Agent("Checking.".into())),
+            Update::Entry(Entry::Tool { tool: "bash".into(), target: "pwd".into() }),
+            Update::Entry(Entry::Agent("Picked Blue.".into())),
+            Update::Sent { text: "Again".into(), images: vec![], delivery: Some(42) }
+        ]
+    );
+    assert_eq!(c.error().as_deref(), Some("Offline"));
+    c.send("/local");
+    until(&mut c, "legacy command", |c, _| c.status() == Status::Idle);
+    assert_eq!(c.error(), None);
+}
+
+#[test]
+fn pi_refuses_an_unrelated_session() {
+    let mut c = chat(
+        "pi-rpc.txt",
+        Spec {
+            protocol: Protocol::Pi,
+            session: Some("different".into()),
+            require_session: true,
+            prompt: Some("Never replay".into()),
+            ..Spec::default()
+        },
+    );
+    let updates = until(&mut c, "exit", |c, _| matches!(c.status(), Status::Exited { .. }));
+    assert!(c.session_lost() && updates.is_empty());
+}
+
+#[test]
+#[ignore = "requires Pi with native RPC, uses a loopback model"]
+fn real_pi_chat_and_resume() {
+    let dir = std::env::temp_dir().join(format!("duolo-pi-chat-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let mut spec = Spec {
+        prompt: Some("Local test".into()),
+        model: Some("duolo-local/example".into()),
+        ..isolated_pi(&dir, "pi-model.mjs")
+    };
+    spec.args.extend(["--model", "duolo-local/example"].map(String::from));
+    let mut c = Chat::spawn(spec.clone()).unwrap();
+    let updates = until(&mut c, "the local reply", |c, _| matches!(c.status(), Status::Idle | Status::Exited { .. }));
+    assert_eq!(c.error(), None);
+    assert_eq!(updates.iter().filter(|u| matches!(u, Update::Entry(Entry::Agent(_)))).count(), 1, "{updates:?}");
+    assert!(updates.contains(&Update::Entry(Entry::Agent("Local reply.".into()))));
+    let Update::Session(id) = &updates[0] else { panic!("{updates:?}") };
+    c.stop();
+    let mut c = Chat::spawn(Spec { session: Some(id.clone()), require_session: true, ..spec }).unwrap();
+    let resumed = until(&mut c, "resume", |c, _| matches!(c.status(), Status::Idle | Status::Exited { .. }));
+    assert_eq!(c.error(), None);
+    assert_eq!(
+        resumed,
+        [
+            Update::History(vec![Entry::User("Local test".into()), Entry::Agent("Local reply.".into())]),
+            Update::Session(id.clone())
+        ]
+    );
+    c.stop();
+    std::fs::remove_dir_all(dir).unwrap();
+}

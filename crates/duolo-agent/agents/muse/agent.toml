@@ -1,7 +1,7 @@
 # Meta's Muse Code (`muse`). macOS and Linux only.
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
-# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
-# title when it shows one, else from how recently it wrote anything.
+# No screen words of its own: its status comes from OSC 7501 or a spinner in its terminal title when it shows one,
+# else from how recently it wrote anything. Hooks: see [hooks].
 # From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
 # install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
 schema = 1
@@ -37,3 +37,14 @@ separator = "--"
 format = "muse"
 home = ".local/share"
 home_env = "XDG_DATA_HOME"
+
+# Hooks as Orca installs them (src/main/muse/): its settings.json points at Duolo's own hooks file beside it
+# (`managed_hooks_path`) and lets Duolo's variable through to them (`managed_hooks_env_vars`); see the muse format.
+# Claude Code's events and payloads, the shape Muse has since 1.3 (Orca). A subagent's events are left out. Its
+# questions (request_user_input) have no hook, so no [ask]. From Orca's code; not yet run against a real install here.
+[hooks]
+format = "muse"
+file = ".config/muse/settings.json"
+env = "XDG_CONFIG_HOME"
+env_file = "muse/settings.json"
+events = { SessionStart = "1.3.0", PermissionRequest = "1.3.0" }

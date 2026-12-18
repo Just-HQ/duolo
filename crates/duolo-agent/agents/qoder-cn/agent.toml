@@ -1,6 +1,6 @@
 # Qoder CLI CN (`qoderclicn`), the build for mainland China, declared the way Qoder CLI is.
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
-# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# No screen words or transcript of its own: its status comes from OSC 7501 or a spinner in its terminal
 # title when it shows one, else from how recently it wrote anything.
 # From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
 # install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
@@ -32,6 +32,13 @@ edits = ["--permission-mode", "accept_edits"]
 auto = ["--permission-mode", "auto"]
 full = ["--dangerously-skip-permissions"]
 flags = ["--permission-mode"]
+
+# Hooks, as Qoder CLI's (the same program, and Orca installs both alike); not run here, and its version numbers are
+# taken to follow Qoder CLI's.
+[hooks]
+format = "claude"
+args = ["--settings", "{settings}"]
+events = { SessionStart = "1.1.106", PermissionRequest = "1.1.106", StopFailure = "1.1.106" }
 
 # Background review, as Qoder CLI's: only the tools that read, nothing else asked about, no MCP servers or hooks,
 # nothing saved as a session. Not yet run here.

@@ -61,6 +61,19 @@ tools: Read, Grep, Glob
 You review code changes and report problems. You only read files; you never change anything.
 '''
 
+# Hooks merged into its config.toml as [[hooks]] tables (it takes no settings file at launch), as Orca does. Checked
+# live on 2.9.0: SessionStart (the session id, at the first message), PermissionRequest (tool and command) and
+# StopFailure (error_type); 2.0.0 has the same events and fields.
+# Its AskUserQuestion form (checked live on 2.9.0) is not answered from Duolo yet: one tab per question, then a
+# review page that needs "1" (Submit) even after a single question, which [ask] can't say. Keys there: a digit
+# picks and moves on, "{other}" then the words and Enter, digits toggle a multi-select (`multi_select`), → moves on.
+[hooks]
+format = "kimi"
+file = ".kimi-code/config.toml"
+env = "KIMI_CODE_HOME"
+env_file = "config.toml"
+events = { SessionStart = "2.0.0", PermissionRequest = "2.0.0", StopFailure = "2.0.0" }
+
 # "Trust this project?": one record per folder in ~/.kimi-code/workspace-trust (KIMI_CODE_HOME when set).
 # Kimi asks about the main repository even when run in one of its git worktrees (checked on 2.9.0: a record for
 # the worktree still asks), so the record is for the main repository and is kept.

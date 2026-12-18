@@ -1,0 +1,26 @@
+>> {"type":"get_state","id":"state"}
+<< {"type":"response","command":"get_state","id":"state","success":true,"data":{"sessionId":"session-1"}}
+>> {"type":"get_messages","id":"history"}
+<< {"type":"response","command":"get_messages","id":"history","success":true,"data":{"messages":[{"role":"user","content":"Previous"},{"role":"assistant","content":[{"type":"text","text":"Saved answer"},{"type":"toolCall","id":"t1","name":"read","arguments":{"path":"README.md"}}]}]}}
+>> {"type":"set_model","id":"model"}
+<< {"type":"response","command":"set_model","id":"model","success":false,"error":"Unknown model"}
+>> {"type":"prompt","id":"turn"}
+<< {"type":"response","command":"prompt","id":"turn","success":true,"data":{"disposition":"started"}}
+<< {"type":"agent_start"}
+<< {"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Checking"}}
+<< {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Checking."}]}}
+<< {"type":"tool_execution_start","toolCallId":"t2","toolName":"bash","args":{"command":"pwd"}}
+<< {"type":"extension_ui_request","id":"dialog","method":"select","title":"Pick a color","options":["Red","Blue"]}
+>> {"type":"extension_ui_response","id":"dialog","value":"Blue"}
+<< {"type":"tool_execution_end","toolCallId":"t2","toolName":"bash","isError":false}
+<< {"type":"agent_end","willRetry":true}
+<< {"type":"auto_retry_start","attempt":1}
+<< {"type":"agent_start"}
+<< {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Picked {answer}."}]}}
+<< {"type":"agent_end","willRetry":false}
+<< {"type":"agent_settled","aborted":false}
+>> {"type":"prompt","id":"second"}
+<< {"type":"response","command":"prompt","id":"second","success":false,"error":"Offline"}
+>> {"type":"prompt","id":"local"}
+<< {"type":"extension_ui_request","id":"n","method":"notify","message":"Done"}
+<< {"type":"response","command":"prompt","id":"local","success":true,"data":{"agentInvoked":false}}

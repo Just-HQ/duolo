@@ -67,6 +67,10 @@ public struct PromptOverview: Codable, Hashable, Sendable {
     public var question: String
     public var detail: String
     public var options: [String]
+    /// A form instead of options: filled in and sent all at once (`Command.answerForm`).
+    public var questions: [FormQuestion]
+
+    private enum CodingKeys: String, CodingKey { case seq, question, detail, options, questions }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -74,6 +78,138 @@ public struct PromptOverview: Codable, Hashable, Sendable {
         question = try c.decode(String.self, forKey: .question)
         detail = try c.value(.detail, or: "")
         options = try c.decode([String].self, forKey: .options)
+        questions = try c.value(.questions, or: [])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(seq, forKey: .seq)
+        try c.encode(question, forKey: .question)
+        try c.encode(detail, forKey: .detail)
+        try c.encode(options, forKey: .options)
+        if !questions.isEmpty { try c.encode(questions, forKey: .questions) }
+    }
+}
+
+/// One question of a form an agent asks in chat mode (`Question` in crates/duolo-core/src/event.rs).
+public struct FormQuestion: Codable, Hashable, Sendable {
+    /// A short name for it, may be empty.
+    public var header: String
+    public var question: String
+    /// May be empty: then only the user's own words answer it.
+    public var options: [FormOption]
+    /// Any number of options may be picked; otherwise one.
+    public var multi: Bool
+    /// The user may answer in their own words.
+    public var other: Bool
+    /// What the user writes is a secret: not shown as it is typed.
+    public var secret: Bool
+    public var textInput: FormTextInput?
+
+    public init(
+        header: String = "", question: String, options: [FormOption] = [], multi: Bool = false, other: Bool = false,
+        secret: Bool = false, textInput: FormTextInput? = nil
+    ) {
+        self.header = header
+        self.question = question
+        self.options = options
+        self.multi = multi
+        self.other = other
+        self.secret = secret
+        self.textInput = textInput
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        header = try c.value(.header, or: "")
+        question = try c.decode(String.self, forKey: .question)
+        options = try c.value(.options, or: [])
+        multi = try c.value(.multi, or: false)
+        other = try c.value(.other, or: false)
+        secret = try c.value(.secret, or: false)
+        textInput = try c.decodeIfPresent(FormTextInput.self, forKey: .textInput)
+    }
+
+    /// Words may be written for it.
+    public var takesWords: Bool { other || options.isEmpty }
+}
+
+public struct FormTextInput: Codable, Hashable, Sendable {
+    public var multiline: Bool
+    public var prefill: String
+    public var placeholder: String
+}
+
+public struct FormOption: Codable, Hashable, Sendable {
+    public var label: String
+    public var description: String
+
+    public init(label: String, description: String = "") {
+        self.label = label
+        self.description = description
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decode(String.self, forKey: .label)
+        description = try c.value(.description, or: "")
+    }
+}
+
+/// The answer to one `FormQuestion`: the options picked (from 0) and the user's own words, either may be empty.
+/// The rules are the contract's (`forms` in mobile/contract/behavior.json).
+public struct FormAnswer: Codable, Hashable, Sendable {
+    public var picked: [Int]
+    public var text: String
+
+    private enum CodingKeys: String, CodingKey { case picked, text }
+
+    public init(picked: [Int] = [], text: String = "") {
+        self.picked = picked
+        self.text = text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        picked = try c.value(.picked, or: [])
+        text = try c.value(.text, or: "")
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if !picked.isEmpty { try c.encode(picked, forKey: .picked) }
+        if !text.isEmpty { try c.encode(text, forKey: .text) }
+    }
+
+    /// It answers `question`: the options exist, no repeats, at most one unless multi-select, words only where they
+    /// are taken, and something is answered.
+    public func fits(_ question: FormQuestion) -> Bool {
+        let words = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let optionsFit = Set(picked).count == picked.count && picked.allSatisfy { question.options.indices.contains($0) }
+            && (question.multi || picked.count <= 1)
+        return optionsFit && (!words || question.takesWords) && (words || !picked.isEmpty || question.textInput != nil)
+    }
+
+    /// Tapping option `i`: ticks or unticks it in a multi-select; in a single choice picks it (again: unpicks it) and
+    /// drops the words written.
+    public func toggled(_ i: Int, in question: FormQuestion) -> FormAnswer {
+        if question.multi {
+            let next = picked.contains(i) ? picked.filter { $0 != i } : (picked + [i]).sorted()
+            return FormAnswer(picked: next, text: text)
+        }
+        return FormAnswer(picked: picked.first == i ? [] : [i])
+    }
+
+    /// Words written: in a single choice they stand instead of the picked option; in a multi-select they go with the
+    /// ticked ones.
+    public func written(_ words: String, in question: FormQuestion) -> FormAnswer {
+        if question.multi { return FormAnswer(picked: picked, text: words) }
+        let blank = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return FormAnswer(picked: blank ? picked : [], text: words)
+    }
+
+    public func sent(for question: FormQuestion) -> FormAnswer {
+        question.textInput == nil ? FormAnswer(picked: picked, text: text.trimmingCharacters(in: .whitespacesAndNewlines)) : self
     }
 }
 

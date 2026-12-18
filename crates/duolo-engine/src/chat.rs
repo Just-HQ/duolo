@@ -823,6 +823,74 @@ submit_delay_ms = 400
     }
 
     #[test]
+    fn pi_dialog_is_answered_from_a_phone_once() {
+        let (_dir, mut engine, project) = engine_with_protocol("pi-rpc.txt", "pi", "");
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "Choose", &opts).unwrap();
+        engine.set_surface(task, Surface::Chat).unwrap();
+        let engine = Mutex::new(engine);
+        wait_for(&engine, "the dialog", |events| events.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. })));
+        let prompt = engine.lock().unwrap().digest(task).prompt.unwrap();
+        assert_eq!(prompt.questions[0].question, "Pick a color");
+        let send = |seq| {
+            crate::ops::execute(
+                &engine,
+                Command::AnswerForm {
+                    task,
+                    prompt: seq,
+                    answers: vec![duolo_core::FormAnswer { picked: vec![1], ..Default::default() }],
+                },
+            )
+        };
+        assert!(!send(prompt.seq + 1).ok);
+        assert!(send(prompt.seq).ok);
+        assert!(!send(prompt.seq).ok);
+        wait_for(&engine, "the reply", |events| message(events, Speaker::Agent, "Picked Blue."));
+        engine.into_inner().unwrap().shutdown();
+    }
+
+    /// Claude's AskUserQuestion in chat mode: asked as a form, answered all at once; an answer by an option (from
+    /// a client that knows no forms) or one that doesn't fit is refused.
+    #[test]
+    fn a_form_is_answered_all_at_once() {
+        let (_dir, mut engine, project) = engine_with_protocol("claude-ask.txt", "claude", "");
+        let opts = crate::TaskOptions { writer: Some(AgentKind("fake".into())), ..Default::default() };
+        let task = engine.create_task_with(&project, "Pick colors", &opts).unwrap();
+        engine.set_surface(task, Surface::Chat).unwrap();
+        let engine = Mutex::new(engine);
+        let events = wait_for(&engine, "the form", |e| e.iter().any(|e| matches!(e.kind, EventKind::Prompt { .. })));
+        let (seq, question, options, questions) = events
+            .iter()
+            .find_map(|e| match &e.kind {
+                EventKind::Prompt { question, options, questions, .. } => {
+                    Some((e.seq, question.clone(), options.clone(), questions.clone()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(question, "Which colors do you like?");
+        assert!(options.is_empty(), "no options: a client that knows no forms can't answer it");
+        assert_eq!(questions.len(), 1);
+        assert!(questions[0].multi);
+        assert_eq!(questions[0].options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(), ["Red", "Green", "Blue"]);
+
+        let by_option = crate::ops::execute(&engine, Command::Answer { task, option: 0, prompt: Some(seq) });
+        assert_eq!(by_option.error.as_deref(), Some("promptChanged"));
+        let answer = |picked: Vec<usize>| duolo_core::FormAnswer { picked, text: String::new() };
+        for answers in [vec![answer(vec![5])], vec![answer(Vec::new())], vec![answer(vec![0]), answer(vec![1])]] {
+            let wrong = crate::ops::execute(&engine, Command::AnswerForm { task, prompt: seq, answers });
+            assert_eq!(wrong.error.as_deref(), Some("promptChanged"), "doesn't fit");
+        }
+        let stale = Command::AnswerForm { task, prompt: seq + 100, answers: vec![answer(vec![0])] };
+        assert_eq!(crate::ops::execute(&engine, stale).error.as_deref(), Some("promptChanged"));
+        let answered = Command::AnswerForm { task, prompt: seq, answers: vec![answer(vec![0, 2])] };
+        let answered = crate::ops::execute(&engine, answered);
+        assert!(answered.ok, "{answered:?}");
+        wait_for(&engine, "the reply", |e| message(e, Speaker::Agent, "You like Red, Blue."));
+        engine.into_inner().unwrap().shutdown();
+    }
+
+    #[test]
     fn chat_mode_end_to_end() {
         let (_dir, mut engine, project) = engine("permission.txt");
         let fake = AgentKind("fake".into());
@@ -1336,12 +1404,13 @@ submit_delay_ms = 400
     #[test]
     fn only_agents_with_chat_can_switch() {
         let (_dir, mut engine, project) = engine("permission.txt");
-        let opts = crate::TaskOptions { writer: Some(AgentKind("pi".into())), ..Default::default() };
+        let opts = crate::TaskOptions { writer: Some(AgentKind("aider".into())), ..Default::default() };
         let task = engine.create_task_with(&project, "x", &opts).unwrap();
         let err = engine.set_surface(task, Surface::Chat).unwrap_err();
         assert_eq!(err.downcast_ref(), Some(&UserError::ChatUnsupported));
         assert!(engine.supports_chat(&AgentKind("fake".into())));
-        assert!(!engine.supports_chat(&AgentKind("pi".into())));
+        assert!(!engine.supports_chat(&AgentKind("aider".into())));
+        assert!(engine.supports_chat(&AgentKind("pi".into())));
     }
 
     #[test]
@@ -1503,9 +1572,9 @@ submit_delay_ms = 400
         let again = crate::TaskOptions { writer: fake, ..Default::default() };
         let second = engine.create_task_with(&project, "y", &again).unwrap();
         assert_eq!(engine.surface_of(engine.writer_key(second).unwrap()), Surface::Chat);
-        // 不支持聊天的照旧在终端里运行。
-        let pi = crate::TaskOptions { writer: Some(AgentKind("pi".into())), ..Default::default() };
-        let third = engine.create_task_with(&project, "z", &pi).unwrap();
+        // Terminal-only agents still start in the terminal.
+        let terminal = crate::TaskOptions { writer: Some(AgentKind("aider".into())), ..Default::default() };
+        let third = engine.create_task_with(&project, "z", &terminal).unwrap();
         assert_eq!(engine.surface_of(engine.writer_key(third).unwrap()), Surface::Terminal);
     }
 

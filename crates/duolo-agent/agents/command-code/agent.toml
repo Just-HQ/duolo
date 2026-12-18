@@ -4,6 +4,8 @@
 # title when it shows one, else from how recently it wrote anything.
 # From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
 # install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
+# No [hooks]: Orca installs PreToolUse, PostToolUse (every tool) and Stop into ~/.commandcode/settings.json, the only
+# events it has there; none gives what Duolo takes from hooks (a session id, an approval, a form, an error's kind).
 schema = 1
 id = "command-code"
 name = "Command Code"

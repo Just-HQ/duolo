@@ -141,6 +141,30 @@ choosing = ["enter to confirm", "enter continue", "enter to continue"]
 interrupt = "\u001B"
 newline = "\u001B\r"
 
+# Hooks, as Orca installs them: Codex reads them only from hooks.json in its config folder (not from `-c`), and runs
+# each only once approved, recorded in its config.toml by the hook's place and hash; Duolo records its own as
+# approved, as approving them in Codex would. The command does nothing outside Duolo. Events and their payload have
+# Claude Code's shape (checked live on 0.177.3); hooks became stable in 0.133.
+[hooks]
+format = "codex"
+file = ".codex/hooks.json"
+env = "CODEX_HOME"
+env_file = "hooks.json"
+approve = "codex"
+events = { SessionStart = "0.133.0", PermissionRequest = "0.133.0", PreToolUse = "0.133.0", PostToolUse = "0.133.0" }
+matchers = { PreToolUse = "^request_user_input$", PostToolUse = "^request_user_input$" }
+
+# Its questions in Plan mode (request_user_input), answered from the form a step at a time, as Orca does; checked
+# live on 0.177.3. A number picks an option and moves on (the last one sends all); own words are notes on the
+# "None of the above" row after the options: down to it, Tab, the words, Enter. It has no multi-select. Its
+# non-blocking questions (request_user_input_async, in Default mode) are answered in its terminal.
+[ask]
+tools = ["request_user_input"]
+ready = ["tab to add notes", "enter to submit"]
+step_ms = 1000
+pick = ["{n}"]
+words = ["{rows:\u001B[B}", "\t", "{text}", "\r"]
+
 [transcript]
 format = "codex"
 home = ".codex"

@@ -4,6 +4,8 @@
 
 #![cfg(unix)]
 
+mod support;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -38,10 +40,12 @@ impl Setup {
     /// answer to `hello` and its own `DUOLO_HOME`.
     fn connect(&self, id: &str, script: &str) {
         let home = self.dir.path().join(format!("remote-{id}"));
+        support::isolate_agents(&home);
         let hello = serde_json::to_string(&Hello::current()).unwrap();
         let env = BTreeMap::from([
             ("DUOLO".to_string(), env!("CARGO_BIN_EXE_duolo").to_string()),
             ("DUOLO_HOME".to_string(), home.display().to_string()),
+            ("HOME".to_string(), home.display().to_string()),
             ("PIDS".to_string(), self.pids().display().to_string()),
             ("HELLO".to_string(), hello),
         ]);
@@ -497,8 +501,7 @@ exec cat
     state["tasks"][0]["agents"] = json!([{ "id": 1, "kind": kind.0, "role": "writer" }]);
     std::fs::write(state_file, serde_json::to_vec(&state).unwrap()).unwrap();
 
-    // Isolate the agent's own trust and account files as well as Duolo's state.
-    s.connect("dev", r#"export HOME="$DUOLO_HOME"; exec "$DUOLO" serve --stdio"#);
+    s.connect("dev", SERVE);
     s.connected("dev");
     s.hosts.call("dev", "start_agent", json!({"task": 1, "agent": 1})).unwrap();
     let hook_dir = home.join("hooks/1-1");

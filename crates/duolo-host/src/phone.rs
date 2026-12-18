@@ -254,8 +254,15 @@ impl PhoneView {
                     prompt: digest
                         .prompt
                         .clone()
-                        .filter(|_| task.state == TaskState::NeedsYou)
-                        .map(|(seq, question, detail, options)| PromptOverview { seq, question, detail, options }),
+                        // Not once the screen shows something else: the phone then answers from the screen.
+                        .filter(|_| task.state == TaskState::NeedsYou && engine.prompt_open(id))
+                        .map(|p| PromptOverview {
+                            seq: p.seq,
+                            question: p.question,
+                            detail: p.detail,
+                            options: p.options,
+                            questions: p.questions,
+                        }),
                     reviewing_since: task.reviewing_since.map(|s| s * 1000),
                     review: task.review.as_ref().map(|r| ReviewOverview {
                         earlier: {
@@ -708,7 +715,7 @@ pub fn notices(engine: &mut Engine, snapshot: &Snapshot, due: &[crate::reminders
             let reviewed =
                 matches!(state, TaskState::Issues | TaskState::ReviewFailed | TaskState::Passed | TaskState::Reviewed);
             let text = match state {
-                TaskState::NeedsYou => digest.prompt.as_ref().map(|(_, question, ..)| question.clone()),
+                TaskState::NeedsYou => digest.prompt.as_ref().map(|p| p.question.clone()),
                 _ if reviewed => review.map(|r| r.summary.clone()).filter(|s| !s.is_empty()),
                 _ => None,
             }

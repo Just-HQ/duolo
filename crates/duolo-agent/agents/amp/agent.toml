@@ -1,7 +1,7 @@
 # Amp (`amp`).
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
-# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
-# title when it shows one, else from how recently it wrote anything.
+# No screen words or transcript of its own: its status comes from OSC 7501 or a spinner in its terminal title when it
+# shows one, else from how recently it wrote anything. Hooks: see [hooks].
 # From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
 # install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
 schema = 1
@@ -26,3 +26,13 @@ full = ["--dangerously-allow-all"]
 may_write = true
 prompt_flag = "--execute="
 env = { AMP_SKIP_UPDATE_CHECK = "1" }
+
+# Hooks through a plugin of Duolo's in its plugins folder, as Orca does (src/main/amp/); see the amp format.
+# session.start gives the thread id. It has no event for an approval. Orca installs it on every version, so no first
+# version is known. From Orca's code; not yet run against a real install here.
+[hooks]
+format = "amp"
+file = ".config/amp/plugins/duolo-hooks.ts"
+env = "XDG_CONFIG_HOME"
+env_file = "amp/plugins/duolo-hooks.ts"
+events = { "session.start" = "0.0.0" }

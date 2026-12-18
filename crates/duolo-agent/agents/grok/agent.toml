@@ -75,6 +75,28 @@ protocol = "acp"
 registry = "grok-build"
 args = ["agent", "stdio"]
 
+# Hooks: a file of Duolo's own among its global hook files ($GROK_HOME/hooks/*.json, Claude Code's layout and
+# fields; it skips events it doesn't know), as Orca does. Checked live on 1.0.104 with a DeepSeek model: SessionStart
+# (session_id) and StopFailure (`error`, e.g. authentication_failed). Its approvals are only a Notification without
+# the tool, and its status is reported anyway (OSC 7501), so none for them.
+# With any global hook (Duolo's too) it asks "Do you trust the contents of this directory?" in each new folder
+# (checked on 1.0.104): Duolo records the task's folder beforehand (see [trust]).
+[hooks]
+format = "grok"
+file = ".grok/hooks/duolo.json"
+env = "GROK_HOME"
+env_file = "hooks/duolo.json"
+events = { SessionStart = "1.0.92", StopFailure = "1.0.92" }
+
+# "Do you trust the contents of this directory?" (asked once a global hook is installed): one table per folder in
+# $GROK_HOME/trusted_folders.toml, `[folders."<path>"] trusted = true` and `decided_at`, removed when the task is closed.
+[trust]
+format = "grok"
+file = ".grok/trusted_folders.toml"
+env = "GROK_HOME"
+env_file = "trusted_folders.toml"
+scope = "worktree"
+
 # 会话记录：~/.grok/sessions/<URL 编码的工作目录>/<会话编号>/chat_history.jsonl（可以用 GROK_HOME 换目录）。
 [transcript]
 format = "grok"

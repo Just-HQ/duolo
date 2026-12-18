@@ -82,9 +82,69 @@ data class ProjectOverview(
     val label: String get() = host?.let { "$name · $it" } ?: name
 }
 
-/** `seq` 是这条提示的事件编号，回答时带回去。 */
+/** Return the prompt event number `seq` with the answer. Submit all `questions` together via [Command.AnswerForm]. */
 @Serializable
-data class PromptOverview(val seq: Long, val question: String, val detail: String = "", val options: List<String>)
+data class PromptOverview(
+    val seq: Long,
+    val question: String,
+    val detail: String = "",
+    val options: List<String>,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val questions: List<FormQuestion> = emptyList(),
+)
+
+/** One question of a form an agent asks in chat mode (`Question` in crates/duolo-core/src/event.rs). */
+@Serializable
+data class FormQuestion(
+    /** A short name for it, may be empty. */
+    val header: String = "",
+    val question: String,
+    /** May be empty: then only the user's own words answer it. */
+    val options: List<FormOption> = emptyList(),
+    /** Any number of options may be picked; otherwise one. */
+    val multi: Boolean = false,
+    /** The user may answer in their own words. */
+    val other: Boolean = false,
+    /** What the user writes is a secret: not shown as it is typed. */
+    val secret: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val textInput: FormTextInput? = null,
+) {
+    /** Words may be written for it. */
+    val takesWords: Boolean get() = other || options.isEmpty()
+}
+
+@Serializable
+data class FormTextInput(val multiline: Boolean, val prefill: String, val placeholder: String)
+
+@Serializable
+data class FormOption(val label: String, val description: String = "")
+
+/**
+ * The answer to one [FormQuestion]: the options picked (from 0) and the user's own words, either may be empty. The
+ * rules are the contract's (`forms` in mobile/contract/behavior.json); same as iOS (`FormAnswer` in DuoloKit).
+ */
+@Serializable
+data class FormAnswer(
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val picked: List<Int> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val text: String = "",
+) {
+    /** It answers [question]: the options exist, no repeats, at most one unless multi-select, words only where taken, and something is answered. */
+    fun fits(question: FormQuestion): Boolean {
+        val words = text.isNotBlank()
+        val optionsFit = picked.toSet().size == picked.size && picked.all { it in question.options.indices } && (question.multi || picked.size <= 1)
+        return optionsFit && (!words || question.takesWords) && (words || picked.isNotEmpty() || question.textInput != null)
+    }
+
+    /** Tapping option [i]: ticks or unticks it in a multi-select; in a single choice picks it (again: unpicks it) and drops the words written. */
+    fun toggled(i: Int, question: FormQuestion): FormAnswer =
+        if (question.multi) copy(picked = if (i in picked) picked - i else (picked + i).sorted())
+        else FormAnswer(picked = if (picked.firstOrNull() == i) emptyList() else listOf(i))
+
+    /** Words written: in a single choice they stand instead of the picked option; in a multi-select they go with the ticked ones. */
+    fun written(words: String, question: FormQuestion): FormAnswer =
+        if (question.multi) copy(text = words) else FormAnswer(picked = if (words.isBlank()) picked else emptyList(), text = words)
+
+    fun sent(question: FormQuestion): FormAnswer = if (question.textInput != null) this else copy(text = text.trim())
+}
 
 @Serializable
 data class ReviewOverview(
@@ -776,6 +836,11 @@ sealed interface Command {
     @Serializable
     @SerialName("answer")
     data class Answer(override val task: Long, val option: Int, val prompt: Long) : Command
+
+    /** Answers a form ([PromptOverview.questions]): one answer for each question, in their order. */
+    @Serializable
+    @SerialName("answer_form")
+    data class AnswerForm(override val task: Long, val prompt: Long, val answers: List<FormAnswer>) : Command
 
     /** 照着电脑终端的画面按键；`screen` 是按的时候看到的画面，电脑上的已经变了就不按。 */
     @Serializable

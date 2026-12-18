@@ -262,6 +262,7 @@ mod tests {
                 question: "Run tests?".into(),
                 detail: String::new(),
                 options: vec!["Yes".into(), "No".into()],
+                questions: Vec::new(),
             }),
         ];
         let h = hints(&HintSource {

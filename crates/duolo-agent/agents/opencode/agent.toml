@@ -60,7 +60,8 @@ OPENCODE_CONFIG_CONTENT = '{"agent":{"duolo-quick":{"mode":"primary","descriptio
 # 按回车就是"允许一次"，所以一定要认出来，这时不发消息。
 approval = ["permission required", "allow once"]
 busy = ["esc interrupt"]
-choosing = ["enter confirm"]
+# The question tool's form says "enter submit" / "enter toggle" (seen on 1.19.6).
+choosing = ["enter confirm", "enter submit", "enter toggle"]
 
 [keys]
 interrupt = "\u001B"
@@ -96,6 +97,33 @@ env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
 args = ["--model", "{model}"]
 flags = ["-m"]
 list = ["models"]
+
+# Hooks, as Orca reports them: OpenCode has no hook commands, so a plugin of Duolo's (duolo-hooks.js, see the
+# `script` hooks module) in its own plugins folder reports the same events, as files in Duolo's hook folder; it does
+# nothing outside Duolo, and the user's plugins are left alone. session.created (not a subagent's) → SessionStart,
+# permission.asked → PermissionRequest, session.error → StopFailure (the error's name), and the question tool's
+# tool.execute.before / after. Checked live on 1.19.6; on a version without one of its events, that one never comes.
+[hooks]
+format = "opencode"
+file = ".config/opencode/plugins/duolo-hooks.js"
+env = "XDG_CONFIG_HOME"
+env_file = "opencode/plugins/duolo-hooks.js"
+events = { SessionStart = "1.0.0", PermissionRequest = "1.0.0", StopFailure = "1.0.0", PreToolUse = "1.0.0", PostToolUse = "1.0.0" }
+matchers = { PreToolUse = "^question$", PostToolUse = "^question$" }
+
+# Its question tool's form, answered a step at a time (checked live on 1.19.6). A number picks an option (the only
+# question's sends it, otherwise it moves to the next tab) or ticks one in a multi-select; the row after the options
+# takes own words (pasted, Enter); Tab moves on from a multi-select, and Enter on the last tab (Review) sends all.
+[ask]
+tools = ["question"]
+ready = ["↑↓ select"]
+step_ms = 1000
+pick = ["{n}"]
+words = ["{other}", "{text}", "\r"]
+toggle = ["{n}"]
+multi_words = ["{other}", "{text}", "\r"]
+multi_done = ["\t"]
+submit = ["\r"]
 
 [transcript]
 format = "opencode"

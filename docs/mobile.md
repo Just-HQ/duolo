@@ -114,9 +114,20 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
    任务登记了、但 Agent 没启动起来的，结果里照样带上任务编号（`ok: false`、`task`），手机打开它，不再建一个。
 3. **太晚的不执行**：`Command::is_expired`，回 `commandExpired`。
 4. **回答要核对提示**：`Answer.prompt` 不是现在这条、或者没有这个选项，回 `promptChanged`（`Engine::answer` 已经这样做）。手机发来的 `Answer` 没带 `prompt` 一律拒绝。
-   认不出要选什么时（没有 `prompt`），总览里的任务带着终端底部的画面 `screen`，手机显示它和一排按键（画面上的数字编号、↑ ↓ 回车 Esc），
+   认不出要选什么时（没有 `prompt`），总览里的任务带着终端底部的画面 `screen`，手机显示它和自动换行的按键（画面上的数字编号、↑ ↓ ← → 空格 Tab 回车 Esc），
+   勾选框组成的多选表单（`1. [ ] …`、`☐`）也算认不出：数字只能勾一项，交表单要换到别的行或标签页，按一个键答不完。
+   等的还是同一次、但画面上已经换成别的（表单的下一题）时，总览里不再带上一条 `prompt`（`Engine::prompt_open`），改带 `screen`。
    发 `press_keys { task, keys, screen }`：只认 `duolo_core::screen_key` 里的键，`screen` 和电脑上现在的不一样、或者已经不在等用户，
    回 `promptChanged`（`Engine::press_keys`）。和 `Answer` 一样不排队。
+   对话模式里 Agent 问的表单（Claude 的 AskUserQuestion、Codex 的 requestUserInput、Pi 扩展的 select / input / editor）带在 `prompt.questions` 里，这时 `options` 是空的：
+   手机按题显示单选 / 多选 / 自己填（`secret` 的不显示输入的字），每题都答得合规（`behavior.json` 的 `forms`，`FormAnswer::fits`）
+   才能发，一次发 `answer_form { task, prompt, answers }`，每题一个 `{ picked, text }`；不是现在这张表单、答案对不上，回 `promptChanged`
+   （`Engine::answer_form`）。和 `Answer` 一样不排队。
+   Pi 的 `confirm` 用普通确认按钮。单选 `select` 的下标由电脑转为选项原文。独立文本题带 `textInput`，
+   用 `prefill` 初始化、`placeholder` 提示输入，`multiline` 区分编辑器和单行输入。允许提交空字符串，保留空格和换行，取消单独处理。
+   同时发来的多个对话框按顺序显示，过期的题目跳过。每次提交只回答当前请求。
+   终端模式下，支持提问钩子的 Agent 也用同一条消息。引擎按插件的 `[ask]` 声明分步按键，期间暂停发送排队的消息。
+   用户在电脑上接管、按键写入失败或按完后仍需操作时，手机改为显示当前画面，避免重新从第一题开始按键。
 5. 一条消息加密后不超过服务器的上限（默认 256 KB）：`events` 分页，一次最多 200 条，超长的正文截断。
 6. 收到解不开的消息：确认掉，不处理。
 7. **带图片的消息**（电脑有 `images` 功能时，见 docs/design/attachments.md）：`send_message`、`create_task` 带 `images`，

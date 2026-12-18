@@ -1,0 +1,9 @@
+>> {"type":"control_request","request_id":"duolo-1","request":{"subtype":"initialize"}}
+<< {"type":"control_response","response":{"subtype":"success","request_id":"duolo-1","response":{}}}
+>> {"type":"user","message":{"role":"user","content":[{"type":"text","text":"Pick colors"}]}}
+<< {"type":"system","subtype":"init","session_id":"ask"}
+<< {"type":"assistant","session_id":"ask","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"AskUserQuestion","input":{"questions":[{"question":"Which colors do you like?","header":"Colors","options":[{"label":"Red","description":"Red"},{"label":"Green","description":"Green"},{"label":"Blue","description":"Blue"}],"multiSelect":true}]}}]}}
+<< {"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","display_name":"AskUserQuestion","input":{"questions":[{"question":"Which colors do you like?","header":"Colors","options":[{"label":"Red","description":"Red"},{"label":"Green","description":"Green"},{"label":"Blue","description":"Blue"}],"multiSelect":true}]},"tool_use_id":"toolu_1","requires_user_interaction":true}}
+>> {"type":"control_response","response":{"subtype":"success","request_id":"ask-1","response":{"behavior":"allow","updatedInput":{"questions":[],"answers":{"Which colors do you like?":"Red, Blue"}}}}}
+<< {"type":"assistant","session_id":"ask","message":{"id":"m2","content":[{"type":"text","text":"You like {answer}."}]}}
+<< {"type":"result","subtype":"success","is_error":false,"session_id":"ask","result":"done"}

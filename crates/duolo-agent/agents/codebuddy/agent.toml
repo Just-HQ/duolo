@@ -67,6 +67,16 @@ env = "CODEBUDDY_CONFIG_DIR"
 env_file = "settings.json"
 scope = "worktree"
 
+# Hooks, handed over at its start like Claude Code's (--settings takes a file; they add to the user's own, which
+# still run), with Claude Code's layout and payloads. Checked live on 2.189.0: SessionStart, and PermissionRequest
+# for a shell command (tool_name Bash). Hooks came in 2.23.0 and SessionStart is known in 2.55.1; PermissionRequest
+# in 2.97.0. Not StopFailure (2.97.0): a failed turn (401) did not send it. No tool hooks or [ask]: its
+# AskUserQuestion sends no PreToolUse while it asks, and its form takes arrows, not numbers.
+[hooks]
+format = "claude"
+args = ["--settings", "{settings}"]
+events = { SessionStart = "2.55.1", PermissionRequest = "2.97.0" }
+
 [screen]
 # It does not report its status (OSC 7501), so the screen decides. Approvals are numbered ("1. Yes") and Enter picks
 # the highlighted one: Duolo must see them and not send. Its spinner line has no "esc" hint, only the phase.

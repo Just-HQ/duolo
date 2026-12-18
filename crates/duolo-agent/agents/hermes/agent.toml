@@ -62,6 +62,17 @@ interrupt = "\u0003"
 # ctrl+j
 newline = "\n"
 
+# Shell hooks in its config.yaml (`hooks:`), recorded as approved in its shell-hooks-allowlist.json (it runs a hook
+# only once approved). Checked live on 0.23.6 in `hermes chat --tui`: on_session_start (the session id `--resume`
+# takes) and pre_approval_request (the command; not counted when its own "smart" approver allowed it).
+[hooks]
+format = "hermes"
+file = ".hermes/config.yaml"
+env = "HERMES_HOME"
+env_file = "config.yaml"
+approve = "hermes"
+events = { on_session_start = "0.23.0", pre_approval_request = "0.23.0" }
+
 # Chat mode: `hermes acp`. Sessions are shared with the terminal by id (session/load), but the terminal's are
 # known to Duolo only by the name it gave them (its session list has no machine-readable form to find the id),
 # which chat mode does not take: a conversation started in the terminal stays there.

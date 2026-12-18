@@ -50,7 +50,7 @@ Codex 的钩子写进用户的 `~/.codex/hooks.json`，而 Codex 的钩子要用
 | 来源 | 在哪里 | 说明 |
 |---|---|---|
 | OSC 7501 | `duolo-pty/src/status.rs` | 回答 Agent 的询问 `ESC ] 7501 ; ?`，之后它报告 idle / working / done / blocked / error。收到过报告就只看报告，只有一个例外（见下） |
-| 钩子 | `duolo-core/src/hook.rs`、`duolo-agent/src/hooks.rs` | 请求授权时的工具和命令、准确的会话编号（见下面第 5 节） |
+| 钩子 | `duolo-core/src/hook.rs`、`duolo-agent/src/hooks/` | 请求授权时的工具和命令、准确的会话编号、终端里的表单（见下面第 5 节） |
 | 终端标题 | `duolo-pty/src/title.rs` | 不报告 OSC 7501、但在标题里转圈（盲文点 U+2800–28FF、四分之一圆 U+25D0–25D3，和 Orca 认的一样）的程序：标题在转就是在工作，停了就是空闲，代替"最近 1.5 秒有没有输出"（停在输入框上还在重绘的 TUI 以前会一直算在工作）。转圈 3 秒没变算停了（程序退出后留下的旧标题）。没转过圈的（普通 shell）照旧按输出判断 |
 | 画面上的字 | 插件的 `[screen]` | 只在它不报告、或者还没开始报告时用（启动时的对话框期间两个 Agent 都还不报告）；确认框的字比标题优先 |
 
@@ -145,19 +145,68 @@ Codex 回复里的会话编号要和要接的一致，Claude Code 的接回参�
   代价：Codex 改了运行命令要用的功能名时，审阅会读不了文件（坏得明显，不会悄悄变得不安全），把新名字补进 `allow` 就好。
 - 审阅在独立的副本里（`git clone --shared`，没有远程），改动由 Duolo 写进 `DUOLO_REVIEW.md`，审阅者不用运行 git。
 
-### 5. 钩子（简化版）
+### 5. 钩子（照 Orca）
 
-和 Orca 比，省掉了 HTTP 服务、令牌、curl、各系统的脚本、单独的配置目录和 Codex 的批准记录：
+和 Orca 一样给主流 Agent 装钩子；省掉了 HTTP 服务、令牌和 curl（事件写成文件）：
 
-- **只装 Claude 的**。Codex 已经报告 OSC 7501，对话记录也读得到；它的钩子要用户批准，暂时不碰。
-- **不改用户的配置**：每次启动生成一份设置文件 `~/.duolo/hooks/<任务>-<Agent>.settings.json`，用 `--settings` 交给它。
+- **三种装法**（插件声明的 `[hooks]`，每种写法一个文件，在 `duolo-agent/src/hooks/`）：
+  - 能在启动时交设置文件的（Claude Code、Droid、Qoder、CodeBuddy 的 `--settings`）：每次启动生成
+    `~/.duolo/hooks/<任务>-<Agent>.settings.json`，不改用户的配置。
+  - 读一个目录下所有钩子文件的（Copilot、Grok、Kiro）：在那个目录放一个 Duolo 自己的文件，用户的文件不碰。
+    没有钩子命令、只有插件或扩展的（OpenCode、Pi、Amp），照 Orca 在它的插件目录放一个 Duolo 的脚本，
+    脚本把它自己的事件换成同样的名字和字段写进 `DUOLO_HOOK_DIR`；同名但不是 Duolo 写的文件不动。
+  - 只认自己配置的（Codex 只读配置目录里的 `hooks.json`，`-c` 传的不认）：照 Orca，把 Duolo 的钩子并进它自己的文件。
+    用户自己的钩子原样保留、位置不变（Codex 按位置记批准）；Duolo 的那条已有就原地改写，没有就加在最后；
+    第一次改之前把原文件存成 `hooks.json.duolo-backup`；读不懂的文件不动。
+    这条钩子在 Duolo 外面也会运行，所以命令先检查 `DUOLO_HOOK_DIR`、Duolo 的程序还在不在，不在 Duolo 里只读掉输入就结束。
+    JSON 以外的配置（Kimi、jcode 的 TOML，Hermes 的 YAML）按文本改：只动 Duolo 自己那几行，别的一个字不改；
+    改完读不回来、写法看不懂（单行写的 `hooks:`、tab 缩进……）就不装。
+- **Hermes 的批准**：它启动没批准过的钩子前会问用户，Duolo 把自己那几条命令记进 `shell-hooks-allowlist.json`。
+- **装了全局钩子后 Grok 每进一个新目录都问"信任吗"**：Duolo 启动前替用户在 `$GROK_HOME/trusted_folders.toml` 记下任务目录，关任务时删掉。
+- **Codex 的批准**：它的钩子要用户批准才运行，批准记在 `config.toml` 的 `[hooks.state."<文件>:<事件>:<组>:<序号>"]`，
+  带着钩子内容的哈希（和 Codex 的 `discovery.rs`、Orca 算法一样，测试里用 Codex 自己写下的哈希核对）。Duolo 替用户记下自己那几条。
+- **工具事件只对提问的工具**（`matchers`）：每次调用工具都起一个进程太费。
 - **钩子命令就是 Duolo 自己的程序**：`"<Duolo 程序>" __hook`。它把标准输入里的事件写成
   `~/.duolo/hooks/<任务>-<Agent>/<纳秒>-<进程号>.json`（先写临时文件再改名），引擎读了就删。
   桌面应用和 `duolo` 命令行都认这个参数（`main` 的第一件事），Windows 上不用 shell 脚本。
-- **只要两个事件**，每个写明最早的版本，读不出版本时不装：
+- **每个事件写明最早的版本**，读不出版本时不装（Claude 的版本取自 Orca 整理的事件表）：
   - `SessionStart`（1.0.62）：会话编号，清空对话（`/clear`）后的新会话也跟得上；比从会话记录里认的准。
   - `PermissionRequest`（2.0.45）：用什么工具、运行什么命令，记成 `Approval` 事件（手机上显示）。
+- `PreToolUse` / `PostToolUse`（只对 `[ask].tools`）：Agent 在终端里问用户的表单（Claude Code 的 AskUserQuestion、
+  Codex Plan 模式的 request_user_input）。题目从钩子来，画面上的选择框能收键时（`[ask].ready`）作为表单给手机和桌面；
+  用户一次答完，Duolo 照 Orca 的按键分步按进终端（`[ask]` 写明每种题按什么键，两步之间等 `step_ms`）；
+  `PostToolUse` 或选择框不见了就结束。声明的按键答不了的（没有 `toggle` 的多选、带预览的选项）照旧按画面答。
+  Claude Code 2.1.345、Codex 0.177.3、OpenCode 1.19.6（question）、Qwen Code 0.30.6（ask_user_question）都实测过。
+  这些工具的请求授权（Qwen 提问前会先要一次）就是表单本身，不另记成授权。
+  没接表单的：Copilot（默认已选一项，只认 ↑↓ 和回车）、CodeBuddy（提问时不发 PreToolUse）、
+  Kimi（答完一题后还要再按一次提交，按键写法还表达不了）、Gemini、Cursor、Droid（没实测它们的表单）。
+- **各家装了什么**（2026-12-18；只有声明里写了、版本够新的事件才装）：
+  - Gemini CLI：并进 `~/.gemini/settings.json`（`GEMINI_CLI_HOME`），自己的写法（超时按毫秒）：SessionStart，
+    Notification（ToolPermission）当请求授权；0.74.1 实测。
+  - Qwen Code：并进 `~/.qwen/settings.json`（`QWEN_HOME`）：SessionStart、PermissionRequest、StopFailure，
+    ask_user_question 的工具事件（0.30.6 起）接表单；0.29.5、0.30.6 实测。
+  - Qoder CLI（含国内版）：`--settings`：SessionStart、PermissionRequest、StopFailure；没登录，未实测。
+  - CodeBuddy：`--settings`（和用户自己的钩子并存）：SessionStart、PermissionRequest；2.189.0 实测。
+  - Cursor CLI：并进 `~/.cursor/hooks.json`（桌面版也读这个文件；有它不认识的事件时整份不读，所以按版本装）：
+    sessionStart；没有授权事件；没登录，未实测。
+  - GitHub Copilot：`$COPILOT_HOME/hooks/duolo.json`：SessionStart，`permission_prompt` 通知当请求授权
+    （只有一句"Run command: …"，按第一个": "拆成工具和对象）；1.0.121 实测。
+  - Droid：`--settings`：SessionStart；没有授权事件；1.28.0 实测（没登录）。
+  - Command Code：不装（只有 PreToolUse、PostToolUse、Stop，没有 Duolo 要用的）。
+  - Kimi：并进 `~/.kimi-code/config.toml` 的 `[[hooks]]`：SessionStart、PermissionRequest、StopFailure；2.9.0 实测。
+  - Kiro：`~/.kiro/hooks/duolo.json`：SessionStart；没登录，照 Orca，未实测。
+  - Grok：`~/.grok/hooks/duolo.json`（Claude Code 的写法）：SessionStart、StopFailure；1.0.104 实测。
+  - Hermes：并进 `~/.hermes/config.yaml` 的 `hooks:` 并记下批准：on_session_start、pre_approval_request
+    （它自带的 smart 审批放行的不算）；0.23.6 实测。
+  - DeepSeek dsh：不装（要往它的 profile 里装钩子包再加补丁，也没有授权、出错事件）。
+  - Antigravity：`~/.gemini/config/hooks.json` 里 Duolo 自己的一组：SessionStart（1.6.0 实测）、
+    PreToolUse 只接 ask_permission 当请求授权（未实测）。agy 1.6.0 不认 `GEMINI_HOME`，钩子只从 `$HOME/.gemini` 读。
+  - Devin（并进 `~/.config/devin/config.json`，Windows 用 `%APPDATA%/devin/config.json`）、Muse（`managed_hooks_path` 指向 Duolo 自己的文件）、
+    jcode（并进 `~/.jcode/config.toml`）、Amp（插件）：照 Orca 的代码和样例，没装，未实测。
+  - OpenCode：插件目录放 `duolo-hooks.js`：会话开始、请求授权、出错、question 工具（接表单）；1.19.6 实测。
+  - Pi：扩展目录放 `duolo-hooks.js`：会话编号（启动、/new、/resume、/fork）；Pi 本身不请求授权、没有内置提问工具。聊天模式下扩展的提问直接走 RPC，和这个钩子无关。1.6.0 实测。
 - 还没做：在手机上直接批准或拒绝（要钩子等 Duolo 的回答，得有同步的通道）。现在回答还是往终端里按数字键。
+  Codex 默认模式下不阻塞的提问（request_user_input_async）还在终端里答。
 
 ### 6. 工作目录
 
@@ -177,7 +226,11 @@ OpenCode 按 `PWD` 找项目：只改工作目录的话，它会去看 Duolo 被
 ## 现在每种 Agent 用了什么
 
 最后验证：2026-11-25，macOS。Claude Code 2.1.311、Codex 0.169.1、OpenCode 1.19.6、Grok 1.0.92 都跑过真实的对话；
-pi 1.6.0 没登录模型服务，只验证了启动、参数、状态报告，对话记录的格式按它的文档 docs/session-format.md 写的，还没对过真的文件。
+Pi 1.6.0 在隔离目录里用真实 CLI、测试扩展和本地模拟模型验证过聊天、流式回复、接回会话和扩展对话框。
+用 `cargo test -p duolo-chat --test chat real_pi_ -- --ignored` 复测，无需模型账号。
+聊天模式用 `get_state` 校验会话编号，接回时再用 `get_messages` 读取历史，防止 `--session-id` 找不到会话时悄悄新建。
+Pi 0.80.4 之前的版本只用终端模式。普通请求等 `agent_settled` 才结束，避免自动重试时提前发下一条。扩展命令返回 `handled` 时直接结束。
+Pi 的 `ctx.ui.custom()` 不通过 RPC 发送界面，这类扩展要在终端模式下运行。
 
 | | Claude Code | Codex | OpenCode | pi | Grok | Antigravity |
 |---|---|---|---|---|---|---|
@@ -185,13 +238,13 @@ pi 1.6.0 没登录模型服务，只验证了启动、参数、状态报告，�
 | 会话编号 | Duolo 定（`--session-id`）+ 钩子 | 从会话记录里认（`payload.id`） | 用它的命令列出会话认（`session list --format json`） | Duolo 定（`--session-id`） | Duolo 定（`--session-id`） | 从聊天协议里拿（ACP 的 `sessionId`）；终端里不知道编号 |
 | 恢复会话 | `--resume <id>`，不知道编号时 `--continue` | `resume <id>`，不知道时 `resume --last` | 只按编号（`--session <id>`）：它的 `--continue` 会接到同一个仓库里别的任务的会话 | `--session-id <id>`，不知道时 `--continue` | `--resume <id>`，不知道时 `--continue` | `--conversation <id>`，不知道时 `--continue`（按工作目录分开） |
 | 对话记录 | 读会话记录 | 读会话记录 | 没有（存在它的数据库里） | 读会话记录 | 读会话记录（`chat_history.jsonl`，每行没有时间，按读到的位置分新旧） | 没读（存在 `~/.gemini/antigravity-cli/conversations`，格式还没对过） |
-| 信任文件夹 | `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），每个任务目录 | `~/.codex/config.toml`（或 `$CODEX_HOME`），主仓库 | 不问 | 只有仓库里有 `.pi/` 的设置、扩展时问，认画面 | 不问 | `~/.gemini/antigravity-cli/settings.json` 的 `trustedWorkspaces`（或 `$GEMINI_HOME` 下），每个任务目录 |
+| 信任文件夹 | `~/.claude.json`（或 `$CLAUDE_CONFIG_DIR/.claude.json`），每个任务目录 | `~/.codex/config.toml`（或 `$CODEX_HOME`），主仓库 | 不问 | 只有仓库里有 `.pi/` 的设置、扩展时问，认画面 | 装了全局钩子后问：`~/.grok/trusted_folders.toml`（或 `$GROK_HOME` 下），每个任务目录 | `~/.gemini/antigravity-cli/settings.json` 的 `trustedWorkspaces`（或 `$GEMINI_HOME` 下），每个任务目录 |
 | 升级提示 | `DISABLE_AUTOUPDATER=1` | `-c check_for_update_on_startup=false` | `OPENCODE_DISABLE_AUTOUPDATE=true` | `PI_SKIP_VERSION_CHECK=1` | 没见过启动时的升级提示 | `AGY_CLI_DISABLE_AUTO_UPDATE=1`（关掉后台自动更新） |
-| 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"：认出来，不发消息；手机上回答不了 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 | 还没实测（账号没通过资格检查），先靠它报告的 `blocked` 状态 |
+| 确认框 | 带编号，手机上能回答 | 带编号 | **不带编号**，按回车就是"允许一次"，手机可照画面按键 | 不要求确认 | 单选框写法 `3 (●) Yes, proceed`，编号不连续：按画面上的编号回答，手机上能答 | 还没实测（账号没通过资格检查），先靠它报告的 `blocked` 状态 |
 | 只读审阅 | `--restricted`、`--strict-mcp-config`、只给读文件的工具 | 只读沙箱、关掉 MCP 和联网搜索、功能白名单 | 临时定义的 agent：工具先全关（`"*": false`），只开读文件、搜索的；写、运行命令、联网、项目外的目录一律拒绝 | `--tools read,grep,find,ls`，不连 MCP、不加载扩展和技能 | `--tools read_file,grep,list_dir`（只给这些）、`dontAsk`、关掉 MCP、子代理、联网搜索和记忆（实测写不了文件） | `--print` 加 plan 模式、`--sandbox`、不读斜杠命令，`--settings` 里拒绝写文件、命令、MCP、联网，不出副本（只在用户选它当审阅者时跑）；终端里当审阅者用 `--mode plan` |
-| 钩子 | `SessionStart`、`PermissionRequest` | 不用 | 不用 | 不用 | 不用 | 不用（它的钩子写在全局的 `~/.gemini/config/hooks.json`） |
+| 钩子 | `SessionStart`、`PermissionRequest`、`StopFailure`；`PreToolUse` / `PostToolUse`（只对 AskUserQuestion，终端里的表单） | 并进 `~/.codex/hooks.json` 并记下批准：`SessionStart`、`PermissionRequest`、`PreToolUse` / `PostToolUse`（只对 request_user_input） | 插件 `duolo-hooks.js`：会话、授权、出错、question 工具（终端里的表单） | 扩展 `duolo-hooks.js`：会话编号 | `~/.grok/hooks/duolo.json`：`SessionStart`、`StopFailure` | `~/.gemini/config/hooks.json` 里 Duolo 的一组：`SessionStart`、ask_permission 当授权 |
 | 最低版本 | 不设（各功能有退路） | 0.136.0 | 不设 | 不设 | 1.0.92 | 1.5.16 |
-| 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 没有 | ACP（`grok agent stdio`） | ACP（`agy acp`，握手和新建会话实测通过） |
+| 聊天模式 | stream-json | app-server | ACP（`opencode acp`） | 原生 RPC（`pi --mode rpc`） | ACP（`grok agent stdio`） | ACP（`agy acp`，握手和新建会话实测通过） |
 
 Antigravity 1.5.16 要注意的（实测，2026-11-29）：
 - 命令是 `agy`，装 Antigravity 桌面应用不会带上它；`gemini` 是另一个 Agent。

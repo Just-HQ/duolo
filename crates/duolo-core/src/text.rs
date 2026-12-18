@@ -83,8 +83,9 @@ pub fn clean_branch_name(raw: &str) -> Option<String> {
 
 const BRANCH_MAX_CHARS: usize = 50;
 
-/// 从 `--version` 的输出里取出版本号，例如 `codex-cli 0.169.1` → `0.169.1`、`2.1.311 (Claude Code)` → `2.1.311`,
-/// `Hermes Agent v0.23.6 (2026.9.24)` → `0.23.6`.
+/// The version in a `--version` output, e.g. `codex-cli 0.169.1` → `0.169.1`, `2.1.311 (Claude Code)` → `2.1.311`,
+/// `Hermes Agent v0.23.6 (2026.9.24)` → `0.23.6`, `GitHub Copilot CLI 1.0.121.` → `1.0.121` (the sentence's full
+/// stop is not part of it).
 pub fn version_in(output: &str) -> Option<String> {
     output
         .lines()
@@ -92,7 +93,7 @@ pub fn version_in(output: &str) -> Option<String> {
         .split_whitespace()
         .map(|w| w.strip_prefix('v').filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(w))
         .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
-        .map(Into::into)
+        .map(|w| w.trim_end_matches(|c: char| !c.is_ascii_alphanumeric()).into())
 }
 
 /// `2.1.311`、`v0.169.1`、`1.2.3-beta.1` 的数字部分；不像版本号时为 None。
@@ -281,6 +282,16 @@ fn ansi_code_page(_bytes: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_in_version_outputs() {
+        assert_eq!(version_in("codex-cli 0.169.1").as_deref(), Some("0.169.1"));
+        assert_eq!(version_in("2.1.311 (Claude Code)").as_deref(), Some("2.1.311"));
+        assert_eq!(version_in("Hermes Agent v0.23.6 (2026.9.24)").as_deref(), Some("0.23.6"));
+        assert_eq!(version_in("GitHub Copilot CLI 1.0.121.\nRun 'copilot update'").as_deref(), Some("1.0.121"));
+        assert_eq!(version_in("tool 1.2.3-beta.1,").as_deref(), Some("1.2.3-beta.1"));
+        assert!(is_older(&version_in("GitHub Copilot CLI 1.0.21.").unwrap(), "1.0.22"));
+    }
 
     #[test]
     fn bytes() {

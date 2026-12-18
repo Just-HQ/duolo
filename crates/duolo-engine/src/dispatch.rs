@@ -554,7 +554,8 @@ impl Engine {
     /// ([`Engine::deliver_inbox`]). `promptChanged` when the agent waits on nothing or has fewer options.
     pub fn queue_answer(&mut self, task: TaskId, option: usize) -> Result<()> {
         self.state().task(task).ok_or(UserError::TaskNotFound)?;
-        let (prompt, _, _, options) = self.digest(task).prompt.ok_or(UserError::PromptChanged)?;
+        let crate::DigestPrompt { seq: prompt, options, .. } =
+            self.digest(task).prompt.ok_or(UserError::PromptChanged)?;
         if option >= options.len() {
             return Err(UserError::PromptChanged.into());
         }
@@ -843,7 +844,7 @@ fn previous_conversation(events: &[TaskEvent]) -> String {
 
 /// 任务在等你选什么：问题、说明（要运行的命令、要改的内容）和选项都带上，bot 才说得清要你选什么。
 pub(crate) fn prompt_text(digest: &crate::live::Digest) -> String {
-    let (_, question, detail, options) = digest.prompt.clone().unwrap_or_default();
+    let crate::DigestPrompt { question, detail, options, questions, .. } = digest.prompt.clone().unwrap_or_default();
     let mut text = question;
     if !detail.trim().is_empty() {
         text.push('\n');
@@ -853,6 +854,18 @@ pub(crate) fn prompt_text(digest: &crate::live::Digest) -> String {
         text.push('\n');
         let numbered: Vec<String> = options.iter().enumerate().map(|(n, o)| format!("{}. {o}", n + 1)).collect();
         text.push_str(&numbered.join(" / "));
+    }
+    // A form: each question with its options (the first is already the headline when there is one).
+    for (n, q) in questions.iter().enumerate() {
+        if n > 0 || q.question != text {
+            text.push('\n');
+            text.push_str(&q.question);
+        }
+        if !q.options.is_empty() {
+            text.push('\n');
+            let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
+            text.push_str(&labels.join(" / "));
+        }
     }
     text
 }
@@ -1833,7 +1846,13 @@ mod tests {
         let options = vec!["Yes".to_string(), "No".to_string()];
         engine.record(
             tasks[1],
-            EventKind::Prompt { agent: 0, question: "Run it?".into(), detail: "npm test".into(), options },
+            EventKind::Prompt {
+                agent: 0,
+                question: "Run it?".into(),
+                detail: "npm test".into(),
+                options,
+                questions: Vec::new(),
+            },
         );
         engine.live.stopped.push((second, "needs_input"));
         engine.follow_up_dispatched();

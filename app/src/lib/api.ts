@@ -193,6 +193,28 @@ export interface Waiting {
   question: string;
   detail: string;
   options: string[];
+  /** A form instead of options: answered with `answer_form`. */
+  questions: Question[];
+}
+
+/** One question of a form an agent asks in chat mode (`Question` in crates/duolo-core/src/event.rs). */
+export interface Question {
+  header: string;
+  question: string;
+  options: { label: string; description: string }[];
+  /** Any number of options may be picked; otherwise one. */
+  multi: boolean;
+  /** The user may answer in their own words. */
+  other: boolean;
+  /** What the user writes is a secret: not shown as it is typed. */
+  secret: boolean;
+  textInput?: { multiline: boolean; prefill: string; placeholder: string };
+}
+
+/** The answer to one `Question`: the options picked (from 0) and the user's own words. */
+export interface FormAnswer {
+  picked?: number[];
+  text?: string;
 }
 
 /** 任务来源的 GitHub issue。 */
@@ -1217,7 +1239,7 @@ export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "message"; speaker: "user" | "agent"; agent: number; text: string; transform?: { sent: string; plugins: string[] }; images?: Image[] }
   | { type: "tool"; agent: number; tool: string; target: string }
   | { type: "status"; agent: number; status: Status }
-  | { type: "prompt"; agent: number; question: string; detail: string; options: string[] }
+  | { type: "prompt"; agent: number; question: string; detail: string; options: string[]; questions?: Question[] }
   | { type: "approval"; agent: number; tool: string; target: string }
   | { type: "writer_changed"; from: number; to: number; kind: string }
   | { type: "reviewer_changed"; reviewer: string }
@@ -1232,6 +1254,7 @@ export type RemoteCommand =
   | ({ type: "create_task"; project: string; prompt: string } & NewTaskOptions)
   | { type: "send_message"; task: number; text: string; images?: Image[] }
   | { type: "answer"; task: number; option: number; prompt?: number }
+  | { type: "answer_form"; task: number; prompt: number; answers: FormAnswer[] }
   | { type: "interrupt" | "start_review" | "close_task"; task: number }
   | { type: "switch_writer" | "set_reviewer"; task: number; agent: string };
 

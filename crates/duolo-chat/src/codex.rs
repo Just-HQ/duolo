@@ -2,9 +2,12 @@
 //! `codex resume` 用的一样；一轮（turn）用 `turn/start` 开始、`turn/completed` 通知结束；
 //! 运行命令、改文件前的授权是它发来的请求。权限（什么时候问、沙箱）开会话和每一轮开始时都带上，中途换了下一轮生效。
 //! 只认用得到的字段，不认识的通知忽略。
+//!
+//! Its questions to the user (`item/tool/requestUserInput`, from its request_user_input tool) are asked as a
+//! form; the answers go back by question id.
 
 use duolo_core::models::ModelInfo;
-use duolo_core::{t, Permission};
+use duolo_core::{t, FormAnswer, Permission, Question, QuestionOption};
 use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
@@ -43,6 +46,18 @@ impl Driver for Codex {
                     }
                     _ => link.conversation(|c| notified(c, &method, &params)),
                 }
+            }
+            Incoming::Request { id, method, params } if method == "item/tool/requestUserInput" => {
+                let Some((ids, questions)) = user_input(&params) else {
+                    return link.rpc.respond_error(id, -32602, "no questions");
+                };
+                let what = (questions[0].header.clone(), String::new());
+                let reply = {
+                    let questions = questions.clone();
+                    move |answers: &[FormAnswer]| json!({"answers": user_input_answers(&ids, &questions, answers)})
+                };
+                // Interrupted: no answers; the turn is being stopped anyway.
+                link.ask_form(id, what, questions, reply, json!({"answers": {}}));
             }
             Incoming::Request { id, method, params } => {
                 let what = match method.as_str() {
@@ -325,6 +340,49 @@ fn history(thread: &Value) -> Vec<Entry> {
         .collect()
 }
 
+/// request_user_input's questions and their ids. One without options is answered in the user's own words; a
+/// secret one too, not shown as it is typed. None when there are none.
+fn user_input(params: &Value) -> Option<(Vec<String>, Vec<Question>)> {
+    let (ids, questions): (Vec<String>, Vec<Question>) = params["questions"]
+        .as_array()?
+        .iter()
+        .filter_map(|q| {
+            let options = q["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+            let question = Question {
+                header: q["header"].as_str().unwrap_or_default().to_string(),
+                question: q["question"].as_str()?.to_string(),
+                options: options
+                    .iter()
+                    .filter_map(|o| {
+                        let label = o["label"].as_str()?.to_string();
+                        Some(QuestionOption {
+                            label,
+                            description: o["description"].as_str().unwrap_or_default().into(),
+                        })
+                    })
+                    .collect(),
+                multi: false,
+                other: q["isOther"] == true,
+                text_input: None,
+                secret: q["isSecret"] == true,
+            };
+            Some((q["id"].as_str()?.to_string(), question))
+        })
+        .unzip();
+    (!questions.is_empty()).then_some((ids, questions))
+}
+
+/// The answers as request_user_input takes them: by question id, the picked option's label and the user's words.
+fn user_input_answers(ids: &[String], questions: &[Question], answers: &[FormAnswer]) -> Value {
+    let by_id = ids.iter().zip(questions).zip(answers).map(|((id, q), a)| {
+        let picked = a.picked.iter().filter_map(|&i| q.options.get(i)).map(|o| o.label.clone());
+        let text = Some(a.text.trim().to_string()).filter(|t| !t.is_empty());
+        let said: Vec<String> = picked.chain(text).collect();
+        (id.clone(), json!({"answers": said}))
+    });
+    Value::Object(by_id.collect())
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -335,6 +393,29 @@ mod tests {
 
     fn messages() -> Vec<Value> {
         CODEX.lines().filter_map(|l| l.strip_prefix("<< ")).map(|l| serde_json::from_str(l).unwrap()).collect()
+    }
+
+    /// As in its app-server schema (codex-cli 0.177.3, `generate-json-schema`): answers by question id.
+    #[test]
+    fn request_user_input_is_a_form() {
+        let params = json!({"threadId": "t", "turnId": "u", "itemId": "i", "isBlocking": true, "questions": [
+            {"id": "db", "header": "Database", "question": "Which database?", "isOther": true,
+             "options": [{"label": "Postgres", "description": "Relational"}, {"label": "SQLite", "description": ""}]},
+            {"id": "key", "header": "Key", "question": "API key?", "isSecret": true, "options": null},
+        ]});
+        let (ids, questions) = user_input(&params).unwrap();
+        assert_eq!(ids, ["db", "key"]);
+        assert!(questions[0].other && !questions[0].multi && questions[1].secret && questions[1].options.is_empty());
+        let answers = [
+            FormAnswer { picked: vec![1], text: String::new() },
+            FormAnswer { picked: Vec::new(), text: "sk-1".into() },
+        ];
+        assert!(answers.iter().zip(&questions).all(|(a, q)| a.fits(q)));
+        assert_eq!(
+            user_input_answers(&ids, &questions, &answers),
+            json!({"db": {"answers": ["SQLite"]}, "key": {"answers": ["sk-1"]}})
+        );
+        assert_eq!(user_input(&json!({"questions": []})), None);
     }
 
     #[test]

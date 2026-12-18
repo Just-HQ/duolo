@@ -21,7 +21,7 @@ export type BotToolRunParams = { params?: unknown; tool: string };
 
 export type BotWakeOverview = { id: number; message: string; when: string };
 
-export type Command = ({ account?: string | null; base?: string | null; branch?: string | null; images?: Array<Image>; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { images?: Array<Image>; task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { task: number; type: "resume_session" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { type: "new_bot_conversation" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { type: "cancel_wake"; wake: number } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; revision: number; round: number; task: number; type: "decide_finding_seen" } | { decision: string; item: number; task: number; type: "decide_finding" } | { items: Array<FindingRevision>; round: number; task: number; type: "findings_looked" } | { focus?: string | null; reason?: string | null; reviewer?: string | null; task: number; type: "review_with" } | { run: number; task: number; type: "cancel_review" } | { fixer?: string | null; items?: Array<number> | null; round: number; task: number; type: "send_findings" } | { mode: HandoffMode; request?: string; seen?: (HandoffSeen | null); task: number; to: string; type: "handoff" } | { account: string; agent: string; expected?: string | null; previous: string; type: "change_account"; version: string } | { account: string; agent: string; type: "choose_account" } | { on: boolean; type: "set_auto_switch_account" } | { account?: string | null; restart?: boolean; task: number; type: "set_task_account" } | { task: number; type: "restart_agent" } | { account: string; agent: string; type: "reset_usage_limit" });
+export type Command = ({ account?: string | null; base?: string | null; branch?: string | null; images?: Array<Image>; project: string; prompt: string; repo?: string | null; reviewer?: string | null; type: "create_task"; writer?: string | null } | { images?: Array<Image>; task: number; text: string; type: "send_message" } | { option: number; prompt?: number | null; task: number; type: "answer" } | { answers: Array<FormAnswer>; prompt: number; task: number; type: "answer_form" } | { keys: Array<string>; screen: string; task: number; type: "press_keys" } | { task: number; type: "interrupt" } | { task: number; type: "start_review" } | { agent: string; task: number; type: "switch_writer" } | { task: number; type: "resume_session" } | { agent: string; task: number; type: "set_reviewer" } | { task: number; type: "close_task" } | { type: "open_bot" } | { type: "new_bot_conversation" } | { items?: Array<number> | null; plan: number; type: "approve_plan" } | { plan: number; type: "discard_plan" } | { type: "cancel_wake"; wake: number } | { automation: number; enabled: boolean; type: "set_automation_enabled" } | { automation: number; type: "run_automation" } | { decision: string; item: number; revision: number; round: number; task: number; type: "decide_finding_seen" } | { decision: string; item: number; task: number; type: "decide_finding" } | { items: Array<FindingRevision>; round: number; task: number; type: "findings_looked" } | { focus?: string | null; reason?: string | null; reviewer?: string | null; task: number; type: "review_with" } | { run: number; task: number; type: "cancel_review" } | { fixer?: string | null; items?: Array<number> | null; round: number; task: number; type: "send_findings" } | { mode: HandoffMode; request?: string; seen?: (HandoffSeen | null); task: number; to: string; type: "handoff" } | { account: string; agent: string; expected?: string | null; previous: string; type: "change_account"; version: string } | { account: string; agent: string; type: "choose_account" } | { on: boolean; type: "set_auto_switch_account" } | { account?: string | null; restart?: boolean; task: number; type: "set_task_account" } | { task: number; type: "restart_agent" } | { account: string; agent: string; type: "reset_usage_limit" });
 
 export type CommandResult = { error?: string | null; ok: boolean; task?: number | null };
 
@@ -40,6 +40,8 @@ export type ExecuteParams = { command: Command; id: string };
 export type FindingOverview = { blocking?: boolean | null; decision?: string | null; fixed?: boolean | null; id: number; location?: string | null; looked?: boolean; note?: string; open?: boolean; queued?: boolean; revision?: number; sent?: boolean; severity: string; text: string };
 
 export type FindingRevision = { item: number; revision: number };
+
+export type FormAnswer = { picked?: Array<number>; text?: string };
 
 export type GrantInheritParams = { resource: string; task: number };
 
@@ -87,9 +89,13 @@ export type ProjectGrants = { defaults: Record<string, string>; tasks: Array<Tas
 
 export type ProjectOverview = { agents?: Array<AgentOption> | null; branch?: string; branches?: Array<string>; host?: string | null; id: string; missing?: Array<string>; name: string };
 
-export type PromptOverview = { detail?: string; options: Array<string>; question: string; seq: number };
+export type PromptOverview = { detail?: string; options: Array<string>; question: string; questions?: Array<Question>; seq: number };
 
 export type PromptTransform = { plugins: Array<string>; sent: string };
+
+export type Question = { header?: string; multi?: boolean; options?: Array<QuestionOption>; other?: boolean; question: string; secret?: boolean; textInput?: (TextInput | null) };
+
+export type QuestionOption = { description?: string; label: string };
 
 export type QuotaEvent = { account: number; agent: string; at: number; minutes?: number | null; percent?: number | null; resetsAt?: number | null; type: QuotaKind };
 
@@ -117,7 +123,7 @@ export type StorageValue = { value: unknown };
 
 export type TaskCreateBefore = { branch?: string | null; project: string; prompt: string; title?: string | null };
 
-export type TaskEvent = { at: number; seq: number; task: number } & ({ branch: string; title: string; type: "task_created" } | { branch: string; title: string; type: "task_renamed" } | { type: "task_closed" } | { agent: number; images?: Array<Image>; speaker: Speaker; text: string; transform?: (PromptTransform | null); type: "message" } | { agent: number; target: string; tool: string; type: "tool" } | { agent: number; status: string; type: "status" } | { agent: number; detail: string; options: Array<string>; question: string; type: "prompt" } | { agent: number; target: string; tool: string; type: "approval" } | { from: number; kind: string; to: number; type: "writer_changed" } | { from: number; to: number; tokens: number; type: "fresh_session"; window: number } | { agent: number; fresh?: boolean; from: string; resumed?: boolean; to: string; type: "account_switched" } | { agent: number; resets_at?: number | null; type: "no_account_left" } | { agent: number; model: string; type: "model_unavailable" } | { reviewer: string; type: "reviewer_changed" } | { reviewer: string; type: "review_started" } | { issues: number; ok: boolean; summary: string; type: "review_finished"; verdict: string } | { deletions: number; files: number; insertions: number; type: "diff" } | { type: "conversation_started" } | { agent: number; text: string; type: "notice" });
+export type TaskEvent = { at: number; seq: number; task: number } & ({ branch: string; title: string; type: "task_created" } | { branch: string; title: string; type: "task_renamed" } | { type: "task_closed" } | { agent: number; images?: Array<Image>; speaker: Speaker; text: string; transform?: (PromptTransform | null); type: "message" } | { agent: number; target: string; tool: string; type: "tool" } | { agent: number; status: string; type: "status" } | { agent: number; detail: string; options: Array<string>; question: string; questions?: Array<Question>; type: "prompt" } | { agent: number; target: string; tool: string; type: "approval" } | { from: number; kind: string; to: number; type: "writer_changed" } | { from: number; to: number; tokens: number; type: "fresh_session"; window: number } | { agent: number; fresh?: boolean; from: string; resumed?: boolean; to: string; type: "account_switched" } | { agent: number; resets_at?: number | null; type: "no_account_left" } | { agent: number; model: string; type: "model_unavailable" } | { reviewer: string; type: "reviewer_changed" } | { reviewer: string; type: "review_started" } | { issues: number; ok: boolean; summary: string; type: "review_finished"; verdict: string } | { deletions: number; files: number; insertions: number; type: "diff" } | { type: "conversation_started" } | { agent: number; text: string; type: "notice" });
 
 export type TaskGrants = { grants: Record<string, string | null>; task: number };
 
@@ -134,6 +140,8 @@ export type TaskStatesKind = "task_states";
 export type TerminalOpenParams = { task: number };
 
 export type TerminalWriteParams = { task: number; terminal: number; text: string };
+
+export type TextInput = { multiline?: boolean; placeholder?: string; prefill?: string };
 
 export type ToolCallParams = { arguments?: unknown; grants?: Record<string, string>; task: number; tool: string };
 

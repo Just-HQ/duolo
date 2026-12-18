@@ -60,6 +60,35 @@ prompt_flag = "--prompt="
 env = { QWEN_CODE_SYSTEM_SETTINGS_PATH = "{files}/settings.json" }
 files = { "settings.json" = '{"disableAllHooks": true}' }
 
+# Hooks, as Orca installs them: it takes no settings file at its start (its system settings file would replace the
+# user's), so Duolo's go into its own settings.json (QWEN_HOME moves it), doing nothing outside Duolo. Claude Code's
+# layout and payloads (timeouts in seconds), checked live on 0.29.5 and 0.30.6. Hooks are on by default since 0.14.0
+# and StopFailure (with the error's kind, e.g. authentication_failed) came in 0.14.4. The tool hooks only for its
+# questions, from 0.30.6: older ones go to Submit after own words, skipping the questions left.
+[hooks]
+format = "claude"
+file = ".qwen/settings.json"
+env = "QWEN_HOME"
+env_file = "settings.json"
+events = { SessionStart = "0.14.0", PermissionRequest = "0.14.0", StopFailure = "0.14.4", PreToolUse = "0.30.6", PostToolUse = "0.30.6", PostToolUseFailure = "0.30.6" }
+matchers = { PreToolUse = "^ask_user_question$", PostToolUse = "^ask_user_question$", PostToolUseFailure = "^ask_user_question$" }
+
+# Its questions (ask_user_question), answered from the form a step at a time; checked live on 0.30.6. One tab per
+# question, then Submit (none for a single question, which a number sends). A single choice's number picks it and
+# moves on; own words go in the "Type something" row after the options, Enter moves on. In a multi-select a number
+# only moves the cursor and Space ticks; words typed in its "Type something" row tick it, ↑ leaves the row (→ there
+# would move the text cursor), → goes to the next tab. Enter on Submit's first row sends.
+[ask]
+tools = ["ask_user_question"]
+ready = ["enter: select", "space: toggle"]
+step_ms = 1000
+pick = ["{n}"]
+words = ["{other}", "{text}", "\r"]
+toggle = ["{n}", " "]
+multi_words = ["{other}", "{text}", "\u001B[A"]
+multi_done = ["\u001B[C"]
+submit = ["\r"]
+
 [screen]
 # It reports its own status (OSC 7501: working, blocked, done; seen in 0.29.5), so the words are a fallback.
 # Approvals are numbered ("› 1. Yes, allow once" ... "4. No, suggest changes (esc)").

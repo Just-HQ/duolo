@@ -61,6 +61,27 @@ interrupt = "\u001B"
 # ctrl+j
 newline = "\n"
 
+# Hooks, as Orca reports them: Pi has no hook commands, so an extension of Duolo's (duolo-hooks.js, see the `script`
+# hooks module) in its own extensions folder reports its session (session_start, also after /new, /resume and
+# /fork) as files in Duolo's hook folder; it does nothing outside Duolo, and the user's extensions are left alone.
+# Pi asks no approvals and has no question tool of its own. Checked live on 1.6.0.
+[hooks]
+format = "pi"
+file = ".pi/agent/extensions/duolo-hooks.js"
+env = "PI_CODING_AGENT_DIR"
+env_file = "extensions/duolo-hooks.js"
+events = { SessionStart = "1.0.0" }
+
+# Native JSONL RPC. The driver verifies the session id and history before continuing a conversation.
+[chat]
+protocol = "pi"
+# Earlier releases do not emit agent_settled after a turn.
+minimum_version = "0.80.4"
+args = ["--mode", "rpc"]
+resume_session_args = ["--session-id", "{session}"]
+resume_args = ["--continue"]
+env = { PI_SKIP_VERSION_CHECK = "1" }
+
 [transcript]
 format = "pi"
 home = ".pi/agent"

@@ -11,8 +11,8 @@ use duolo_core::text::{is_older, version_in};
 use crate::accounts::{self, Account};
 use crate::hooks::{self, HookEvent};
 use crate::manifest::{
-    HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, INSTRUCTIONS, INSTRUCTIONS_JSON, SESSION,
-    SETTINGS,
+    AskSpec, HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, INSTRUCTIONS, INSTRUCTIONS_JSON,
+    SESSION, SETTINGS,
 };
 use crate::transcript::{self, Home, Sessions, Watch};
 use crate::trust;
@@ -139,7 +139,7 @@ impl Plugin {
 
     /// Prime the version cache before a headless host starts sessions without an environment check.
     pub fn probe_hook_version(&self) {
-        if self.manifest.hooks.is_some() {
+        if self.manifest.hooks.is_some() || self.manifest.chat.as_ref().is_some_and(|c| c.minimum_version.is_some()) {
             process::probe(self.command(), &["--version".into()], std::time::Duration::from_secs(10));
         }
     }
@@ -149,19 +149,76 @@ impl Plugin {
         process::probed(self.command(), &["--version".to_string()]).and_then(|out| version_in(&out))
     }
 
-    /// 启动时交给它的钩子设置：它要的事件里，`version` 已经支持的那些发生时运行 `command`。
-    /// 不支持钩子、读不出版本（旧版遇到不认识的事件会拒绝整个设置）、一个事件都用不了时为 None。
-    pub fn hook_settings(&self, command: &str, version: Option<&str>) -> Option<String> {
+    /// The hook events `version` knows, each with the tools it is for. None without hooks, when the version can't
+    /// be read (an older one refuses a whole settings file with an event it doesn't know) or it knows none.
+    fn hook_targets(&self, version: Option<&str>) -> Option<Vec<hooks::HookTarget<'_>>> {
         let spec = self.manifest.hooks.as_ref()?;
         let version = version?;
-        let events: Vec<&str> =
-            spec.events.iter().filter(|(_, since)| !is_older(version, since)).map(|(e, _)| e.as_str()).collect();
-        (!events.is_empty()).then(|| hooks::format(&spec.format)).flatten().map(|f| f.settings(command, &events))
+        let events: Vec<_> = spec
+            .events
+            .iter()
+            .filter(|(_, since)| !is_older(version, since))
+            .map(|(e, _)| (e.as_str(), spec.matchers.get(e).map(String::as_str)))
+            .collect();
+        (!events.is_empty()).then_some(events)
     }
 
-    /// 一个钩子事件里 Duolo 用得上的。
+    /// The hook settings handed over at its start (`hooks.args`): running `command` on the events `version` knows.
+    /// None when its hooks go into its own file instead (see [`Self::install_hooks`]), or as for `hook_targets`.
+    pub fn hook_settings(&self, command: &str, version: Option<&str>) -> Option<String> {
+        let spec = self.manifest.hooks.as_ref().filter(|s| s.file.is_none())?;
+        let events = self.hook_targets(version)?;
+        hooks::format(&spec.format).map(|f| f.settings(command, &events))
+    }
+
+    /// Its hooks go into its own hooks file (`hooks.file`): merges Duolo's in, running `program` (and records them
+    /// as approved, `hooks.approve`). `home` is the agent's, with the variables it starts with (another account's
+    /// config folder). False when it takes them otherwise, or as for `hook_targets`.
+    pub fn install_hooks(
+        &self,
+        program: &Path,
+        version: Option<&str>,
+        home: &Home,
+        worktree: &Path,
+    ) -> anyhow::Result<bool> {
+        let Some(spec) = self.manifest.hooks.as_ref() else { return Ok(false) };
+        let Some(file) = &spec.file else { return Ok(false) };
+        let Some(events) = self.hook_targets(version) else { return Ok(false) };
+        let Some(format) = hooks::format(&spec.format) else { return Ok(false) };
+        let path = home.config_file(file, spec.env.as_deref(), spec.env_file.as_deref(), worktree);
+        let placed = format.install(&path, &hooks::shared_command(program), &events)?;
+        if let Some(approval) = spec.approve.as_deref().and_then(hooks::approval) {
+            let folder = path.parent().unwrap_or(Path::new("."));
+            approval.approve(folder, &path, &placed)?;
+        }
+        Ok(true)
+    }
+
+    /// What Duolo uses from a hook event. An approval asked for a tool of `[ask]` (Qwen Code asks one before its
+    /// question tool) is that form itself, shown as such: not an approval.
     pub fn hook_event(&self, event: &serde_json::Value) -> Option<HookEvent> {
-        hooks::format(&self.manifest.hooks.as_ref()?.format)?.parse(event)
+        let found = hooks::format(&self.manifest.hooks.as_ref()?.format)?.parse(event)?;
+        let asks = |tool: &str| self.ask().is_some_and(|a| a.tools.iter().any(|t| t == tool));
+        match &found {
+            HookEvent::Approval { tool, .. } if asks(tool) => None,
+            _ => Some(found),
+        }
+    }
+
+    /// Its questions to the user in its terminal (`[ask]`), answered by keys.
+    pub fn ask(&self) -> Option<&AskSpec> {
+        self.manifest.ask.as_ref()
+    }
+
+    /// The form a tool call asks (its input, from its `PreToolUse` hook), when it is one the keys can answer.
+    pub fn form(&self, tool: &str, input: &serde_json::Value) -> Option<Vec<duolo_core::Question>> {
+        let spec = self.ask().filter(|a| a.tools.iter().any(|t| t == tool))?;
+        crate::ask::questions(spec, input)
+    }
+
+    /// Its screen shows a form that takes keys.
+    pub fn form_ready(&self, screen: &str) -> bool {
+        self.ask().is_some_and(|a| crate::ask::ready(a, screen))
     }
 
     /// 最低能用的版本，见 [`Manifest::minimum_version`]。
@@ -696,6 +753,9 @@ impl Plugin {
     /// 在聊天模式下启动它的命令；只能在终端里用时为 None。
     pub fn chat(&self) -> Option<ChatLaunch> {
         let spec = self.manifest.chat.as_ref()?;
+        if spec.minimum_version.as_ref().is_some_and(|min| self.version().is_some_and(|v| is_older(&v, min))) {
+            return None;
+        }
         Some(ChatLaunch {
             protocol: spec.protocol.clone(),
             program: spec.command.clone().unwrap_or_else(|| self.command().to_string()),
@@ -1345,6 +1405,18 @@ mod tests {
     }
 
     #[test]
+    fn an_approval_for_the_question_tool_is_not_one() {
+        let registry = crate::Registry::builtin();
+        let qwen = registry.get(&AgentKind("qwen".into())).unwrap();
+        let ask = |tool: &str| serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": {"command": "ls"}});
+        assert_eq!(qwen.hook_event(&ask("ask_user_question")), None);
+        assert_eq!(
+            qwen.hook_event(&ask("run_shell_command")),
+            Some(HookEvent::Approval { tool: "run_shell_command".into(), target: "ls".into() })
+        );
+    }
+
+    #[test]
     fn a_missing_session_requires_a_known_path_and_a_missing_file() {
         let dir = tempfile::tempdir().unwrap();
         let registry = crate::Registry::builtin();
@@ -1880,6 +1952,25 @@ mod tests {
         assert_eq!(p.launch_as(start, false).args, ["--append", "use duolo", "--", "go"]);
         assert!(!p.launch_as(start, true).args.contains(&"use duolo".to_string()), "批处理文件不带");
         assert!(plugin("").instructions_args("x").is_empty());
+    }
+
+    #[test]
+    fn an_old_cli_can_still_run_in_the_terminal() {
+        let text = r#"schema = 1
+id = "x"
+name = "X"
+command = "duolo-test-chat-version"
+[chat]
+protocol = "pi"
+minimum_version = "0.80.4"
+"#;
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let args = ["--version".to_owned()];
+        process::remember(p.command(), &args, "0.80.3");
+        assert!(p.chat().is_none());
+        assert!(p.minimum_version().is_none());
+        process::remember(p.command(), &args, "0.80.4");
+        assert!(p.chat().is_some());
     }
 
     #[test]

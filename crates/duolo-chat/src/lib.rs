@@ -11,6 +11,7 @@ mod acp;
 mod claude;
 mod codex;
 mod conversation;
+mod pi;
 mod rpc;
 pub mod testing;
 
@@ -28,7 +29,7 @@ use base64::Engine as _;
 use duolo_core::models::ModelInfo;
 use duolo_core::process;
 use duolo_core::proctree::ProcessTree;
-use duolo_core::{Image, Permission};
+use duolo_core::{FormAnswer, Image, Permission, Question};
 use serde_json::Value;
 
 use conversation::Conversation;
@@ -55,6 +56,8 @@ pub enum Protocol {
     Claude,
     /// Codex 的 app-server。
     Codex,
+    /// Pi native RPC over JSON lines.
+    Pi,
 }
 
 impl Protocol {
@@ -64,6 +67,7 @@ impl Protocol {
             "acp" => Some(Self::Acp),
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
+            "pi" => Some(Self::Pi),
             _ => None,
         }
     }
@@ -73,6 +77,7 @@ impl Protocol {
         match self {
             Self::Claude | Self::Codex => &Permission::ALL,
             Self::Acp => &[Permission::Own, Permission::Full],
+            Self::Pi => &[Permission::Own],
         }
     }
 
@@ -81,12 +86,14 @@ impl Protocol {
             Self::Acp => Arc::new(acp::Acp::default()),
             Self::Claude => Arc::<claude::Claude>::default(),
             Self::Codex => Arc::new(codex::Codex),
+            Self::Pi => Arc::<pi::Pi>::default(),
         }
     }
 
     fn framing(self) -> Framing {
         match self {
             Self::Claude => Framing::Control,
+            Self::Pi => Framing::Pi,
             Self::Acp | Self::Codex => Framing::JsonRpc,
         }
     }
@@ -327,6 +334,8 @@ pub struct Ask {
     pub target: String,
     /// 选项（Agent 给的名字）。
     pub options: Vec<String>,
+    /// A form instead of options: answered with [`Chat::answer_form`].
+    pub questions: Vec<Question>,
 }
 
 /// 正在写的话、在想、在用的工具。
@@ -368,7 +377,7 @@ struct Inner {
     /// 接回会话时重放的对话，重放完一起交出去。
     history: Option<Vec<Entry>>,
     queue: VecDeque<Outgoing>,
-    ask: Option<PendingAsk>,
+    asks: VecDeque<PendingAsk>,
     next_ask: u64,
     session: Option<String>,
     ready: bool,
@@ -398,6 +407,8 @@ struct Inner {
 
 #[derive(Debug)]
 struct PendingAsk {
+    /// A timed dialog expires on the agent even if no response was sent.
+    expires: Option<Instant>,
     ask: Ask,
     /// 要回复的请求。
     request: Value,
@@ -407,6 +418,20 @@ struct PendingAsk {
     cancel: Value,
     /// 哪个选项是"允许（这一次）"：都不问时直接选它；没有这样的选项时为 None。
     allow: Option<usize>,
+    /// For a form: what to reply to the agent for the answers (they fit the questions).
+    form: Option<FormReply>,
+}
+
+/// Turns the answers to a form's questions into the agent's reply.
+struct FormReply(Box<dyn ReplyFn>);
+
+trait ReplyFn: Fn(&[FormAnswer]) -> Value + Send {}
+impl<F: Fn(&[FormAnswer]) -> Value + Send> ReplyFn for F {}
+
+impl std::fmt::Debug for FormReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FormReply")
+    }
 }
 
 impl Chat {
@@ -543,7 +568,7 @@ impl Chat {
     pub fn cancel(&self) {
         let mut inner = self.link.inner();
         inner.queue.clear();
-        if let Some(pending) = inner.ask.take() {
+        for pending in inner.asks.drain(..) {
             self.link.rpc.respond(pending.request, pending.cancel);
         }
         let working = inner.working;
@@ -553,14 +578,33 @@ impl Chat {
         }
     }
 
-    /// 回答问题 `ask`（选第 `option` 个，从 0 开始）。已经不在问这个了返回 false。
-    pub fn answer(&self, ask: u64, option: usize) -> bool {
+    /// Answers the form `ask`, one answer for each of its questions. False when it no longer asks that, or the
+    /// answers don't fit its questions ([`FormAnswer::fits`]).
+    pub fn answer_form(&self, ask: u64, answers: &[FormAnswer]) -> bool {
         let mut inner = self.link.inner();
-        let fits = inner.ask.as_ref().is_some_and(|p| p.ask.id == ask && option < p.answers.len());
+        let fits = inner.asks.front().is_some_and(|p| {
+            p.ask.id == ask
+                && p.form.is_some()
+                && answers.len() == p.ask.questions.len()
+                && answers.iter().zip(&p.ask.questions).all(|(a, q)| a.fits(q))
+        });
         if !fits {
             return false;
         }
-        let mut pending = inner.ask.take().expect("checked above");
+        let pending = inner.asks.pop_front().expect("checked above");
+        let reply = (pending.form.expect("checked above").0)(answers);
+        self.link.rpc.respond(pending.request, reply);
+        true
+    }
+
+    /// 回答问题 `ask`（选第 `option` 个，从 0 开始）。已经不在问这个了返回 false。
+    pub fn answer(&self, ask: u64, option: usize) -> bool {
+        let mut inner = self.link.inner();
+        let fits = inner.asks.front().is_some_and(|p| p.ask.id == ask && option < p.answers.len());
+        if !fits {
+            return false;
+        }
+        let mut pending = inner.asks.pop_front().expect("checked above");
         self.link.rpc.respond(pending.request, pending.answers.swap_remove(option));
         true
     }
@@ -569,11 +613,9 @@ impl Chat {
     pub fn set_permission(&self, permission: Permission) {
         let mut inner = self.link.inner();
         inner.permission = permission;
-        if permission == Permission::Full {
-            if let Some(pending) = inner.ask.take_if(|p| p.allow.is_some()) {
-                let allow = pending.allow.expect("checked above");
-                self.link.rpc.respond(pending.request, pending.answers[allow].clone());
-            }
+        if let Some(allow) = inner.asks.front().and_then(|p| p.allow).filter(|_| permission == Permission::Full) {
+            let pending = inner.asks.pop_front().expect("checked above");
+            self.link.rpc.respond(pending.request, pending.answers[allow].clone());
         }
         drop(inner);
         self.driver.set_permission(&self.link, permission);
@@ -581,7 +623,7 @@ impl Chat {
 
     /// 在等用户回答的问题。
     pub fn ask(&self) -> Option<Ask> {
-        self.link.inner().ask.as_ref().map(|p| p.ask.clone())
+        self.link.inner().asks.front().map(|p| p.ask.clone())
     }
 
     /// 上次取过之后发生的事，取一次就清空。
@@ -675,7 +717,7 @@ impl Chat {
             self.stop_in_background();
             return Status::Exited { code: 1, success: false };
         }
-        if inner.ask.is_some() {
+        if !inner.asks.is_empty() {
             Status::Asking
         } else if !inner.ready {
             Status::Starting
@@ -767,7 +809,7 @@ fn read(stdout: impl std::io::Read, link: &Link, driver: &dyn Driver, record: Op
     }
     let mut inner = link.inner();
     inner.closed = true;
-    inner.ask = None;
+    inner.asks.clear();
     drop(inner);
     link.rpc.close();
     link.shared.wake.notify_all();
@@ -882,7 +924,11 @@ type ContextDelivery = dyn Fn(&[ContextReference]) + Send + Sync;
 
 impl Link {
     fn inner(&self) -> MutexGuard<'_, Inner> {
-        lock(&self.shared.inner)
+        let mut inner = lock(&self.shared.inner);
+        while inner.asks.front().is_some_and(|p| p.expires.is_some_and(|until| Instant::now() >= until)) {
+            inner.asks.pop_front();
+        }
+        inner
     }
 
     /// The reader or the driver changed what the chat tells: whoever shows it looks again.
@@ -1004,10 +1050,39 @@ impl Link {
             return;
         }
         inner.next_ask += 1;
-        let ask = Ask { id: inner.next_ask, tool, target, options: names };
-        if let Some(old) = inner.ask.replace(PendingAsk { ask, request, answers, cancel, allow }) {
+        let ask = Ask { id: inner.next_ask, tool, target, options: names, questions: Vec::new() };
+        for old in inner.asks.drain(..) {
             self.rpc.respond(old.request, old.cancel);
         }
+        inner.asks.push_back(PendingAsk { ask, request, answers, cancel, allow, form: None, expires: None });
+    }
+
+    /// The agent asks the user a form (`questions`, not empty); `reply` makes its reply from the answers. Asked
+    /// whatever the permission: it is a question for the user, not for leave to do something.
+    fn ask_form(
+        &self,
+        request: Value,
+        (tool, target): (String, String),
+        questions: Vec<Question>,
+        reply: impl Fn(&[FormAnswer]) -> Value + Send + 'static,
+        cancel: Value,
+    ) {
+        let mut inner = self.inner();
+        inner.next_ask += 1;
+        let ask = Ask { id: inner.next_ask, tool, target, options: Vec::new(), questions };
+        let pending = PendingAsk {
+            expires: None,
+            ask,
+            request,
+            answers: Vec::new(),
+            cancel,
+            allow: None,
+            form: Some(FormReply(Box::new(reply))),
+        };
+        for old in inner.asks.drain(..) {
+            self.rpc.respond(old.request, old.cancel);
+        }
+        inner.asks.push_back(pending);
     }
 
     /// 协议自己的这一轮的编号（打断时用）。

@@ -254,6 +254,11 @@ class WireContractTest {
                     assertEquals(listOf(3L), p.olderTasks.map { it.id })
                     assertEquals("2", p.set["badge"].toString())
                 }
+                is DesktopMessage.TaskPage if m.request == "p9" -> "taskPage".also {
+                    val form = m.tasks[0].prompt!!
+                    assertTrue(form.options.isEmpty() && form.questions.size == 2 && form.questions[0].multi && form.questions[0].other)
+                    assertTrue(form.questions[0].options[1] == FormOption("Green", "Leaves") && form.questions[1].takesWords)
+                }
                 is DesktopMessage.TaskPage -> "taskPage".also {
                     assertTrue(m.project == "shop" && m.more && m.tasks.size == 1 && m.tasks[0].v == "Kx8b2m0aZq1L" && m.rev == 1795370000000L && m.request == "p7")
                 }
@@ -288,7 +293,7 @@ class WireContractTest {
         assertEquals(
             listOf(
                 "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
-                "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory",
+                "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory",
                 "branches", "agentIcon", "syncAgain",
             ),
             kinds,

@@ -4251,6 +4251,63 @@ body.is-dragging-pane * {
   flex-wrap: wrap;
   gap: 8px;
 }
+.ask-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ask-form-question {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ask-form-header {
+  padding: 0;
+  color: var(--muted);
+  font: 500 11px/1.4 var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.ask-form-text {
+  font-weight: 500;
+  word-break: break-word;
+}
+.ask-form-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ask-form-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.ask-form-option:hover {
+  background: var(--active);
+}
+.ask-form-option input {
+  margin-top: 3px;
+  accent-color: var(--need);
+}
+.ask-form-label {
+  display: block;
+  word-break: break-word;
+}
+.ask-form-description {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  word-break: break-word;
+}
+.ask-form-other {
+  max-width: 480px;
+}
 .chat-error {
   padding: 8px 12px;
   border-radius: 8px;

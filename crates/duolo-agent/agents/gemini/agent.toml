@@ -63,6 +63,19 @@ env = "GEMINI_CLI_HOME"
 env_file = ".gemini/trustedFolders.json"
 scope = "worktree"
 
+# Hooks, as Orca installs them: it takes no settings file at its start, so Duolo's go into its own settings.json
+# (GEMINI_CLI_HOME moves it), doing nothing outside Duolo. Its own layout (the "gemini" format: timeouts in
+# milliseconds) and events: SessionStart, and Notification, which it sends with notification_type ToolPermission when
+# it asks for approval (it has no permission event). No StopFailure. Hooks are on by default since 0.26.0. Checked
+# live on 0.74.1 (a shell command and a file write asked for approval, against a stand-in model server).
+# Not [ask]: its ask_user tool takes another layout and its form's keys were not checked.
+[hooks]
+format = "gemini"
+file = ".gemini/settings.json"
+env = "GEMINI_CLI_HOME"
+env_file = ".gemini/settings.json"
+events = { SessionStart = "0.26.0", Notification = "0.26.0" }
+
 [screen]
 # It does not report its status (OSC 7501), so the screen decides. Approvals are numbered and Enter picks the
 # highlighted one: Duolo must see them and not send.

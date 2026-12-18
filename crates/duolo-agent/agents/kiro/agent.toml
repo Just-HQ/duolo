@@ -1,6 +1,6 @@
 # Kiro's CLI (`kiro-cli chat`, in its terminal UI).
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
-# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
+# No screen words or transcript of its own: its status comes from OSC 7501 or a spinner in its terminal
 # title when it shows one, else from how recently it wrote anything.
 # Checked against 3.8.2 (`kiro-cli chat --help`, `kiro-cli whoami`, signed out).
 schema = 1
@@ -51,6 +51,15 @@ instructions_meta = '{"kiro":{"steering":[{"name":"duolo","inclusion":"always","
 protocol = "acp"
 args = ["acp"]
 registry = "kiro"
+
+# Hooks: a file of Duolo's own among its global hook files ($KIRO_HOME/hooks, read since kiro-cli 2.31), as Orca
+# does; its SessionStart names the session `--resume-id` takes. Not yet run here (no account signed in).
+[hooks]
+format = "kiro"
+file = ".kiro/hooks/duolo.json"
+env = "KIRO_HOME"
+env_file = "hooks/duolo.json"
+events = { SessionStart = "2.31.0" }
 
 [models]
 args = ["--model", "{model}"]

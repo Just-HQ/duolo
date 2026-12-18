@@ -98,6 +98,78 @@ pub struct PromptTransform {
     pub plugins: Vec<String>,
 }
 
+/// One question of a form an agent asks in chat mode (Claude's AskUserQuestion, Codex's request_user_input):
+/// answered all at once, with [`Command::AnswerForm`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    /// A short name for it (a tab's title), may be empty.
+    #[serde(default)]
+    pub header: String,
+    pub question: String,
+    /// May be empty: then only the user's own words answer it.
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    /// Any number of options may be picked; otherwise one.
+    #[serde(default)]
+    pub multi: bool,
+    /// The user may answer in their own words.
+    #[serde(default)]
+    pub other: bool,
+    /// What the user writes is a secret (a password, a key): not shown as it is typed.
+    #[serde(default)]
+    pub secret: bool,
+    /// A standalone text dialog accepts empty input and preserves whitespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_input: Option<TextInput>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TextInput {
+    #[serde(default)]
+    pub multiline: bool,
+    #[serde(default)]
+    pub prefill: String,
+    #[serde(default)]
+    pub placeholder: String,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// The answer to one [`Question`]: the options picked (from 0) and the user's own words, either may be empty.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormAnswer {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picked: Vec<usize>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+impl FormAnswer {
+    /// It fits `question`: the options exist, at most one unless it is multi-select, words only where they may be
+    /// given, and something is answered.
+    pub fn fits(&self, question: &Question) -> bool {
+        let mut picked = self.picked.clone();
+        picked.sort_unstable();
+        picked.dedup();
+        let options_fit = picked.len() == self.picked.len()
+            && self.picked.iter().all(|&i| i < question.options.len())
+            && (question.multi || self.picked.len() <= 1);
+        let words = !self.text.trim().is_empty();
+        let words_fit = !words || question.other || question.options.is_empty();
+        options_fit && words_fit && (words || !self.picked.is_empty() || question.text_input.is_some())
+    }
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -136,11 +208,15 @@ pub enum EventKind {
         status: String,
     },
     /// Agent 在等你选：问题、说明（例如要运行的命令）和选项（例如 允许 / 拒绝）。
+    /// A form (`questions` not empty) has no `options`: it is answered with [`Command::AnswerForm`], so a client
+    /// that knows no forms cannot answer it by an option.
     Prompt {
         agent: u32,
         question: String,
         detail: String,
         options: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<Question>,
     },
     /// Agent 请求授权（来自它的钩子）：用什么工具、对什么（文件路径、命令）。
     Approval {
@@ -273,6 +349,13 @@ pub enum Command {
         option: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<u64>,
+    },
+    /// Answers a form ([`EventKind::Prompt`] with `questions`): one answer for each question, in their order.
+    /// `prompt` is that event's number, as with [`Command::Answer`].
+    AnswerForm {
+        task: TaskId,
+        prompt: u64,
+        answers: Vec<FormAnswer>,
     },
     /// 认不出 Agent 要用户选什么时，照着终端画面按键（见 [`crate::wire::TaskOverview::screen`]）。
     /// `keys` 只能是 [`screen_key`] 认的那几个；`screen` 是按键的人看到的画面，和现在的不一样就不按，
@@ -464,8 +547,9 @@ fn yes() -> bool {
     true
 }
 
-/// 照着画面按键时能按的键（[`Command::PressKeys`]）和发给终端的字节：数字选项、方向键、回车、Esc、Tab。
-/// 只有这几个，不能借它打字、发命令。
+/// The keys a phone may press from the screen ([`Command::PressKeys`]) and the bytes they send: option numbers,
+/// arrows, Enter, Esc, Tab and Space.
+/// Only these: they cannot be used to type text or run a command.
 pub fn screen_key(name: &str) -> Option<&'static str> {
     Some(match name {
         "1" => "1",
@@ -480,6 +564,8 @@ pub fn screen_key(name: &str) -> Option<&'static str> {
         "enter" => "\r",
         "esc" => "\u{1b}",
         "tab" => "\t",
+        // Ticks a box in a multi-select form.
+        "space" => " ",
         "up" => "\u{1b}[A",
         "down" => "\u{1b}[B",
         "right" => "\u{1b}[C",
@@ -504,6 +590,20 @@ pub struct CommandResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which answers fit a form's question: the cases the desktop and the phones read too.
+    #[test]
+    fn form_answers_fit_as_the_contract_says() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mobile/contract/behavior.json");
+        let contract: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = contract["forms"]["fits"].as_array().unwrap();
+        for case in cases {
+            let question: Question = serde_json::from_value(case["question"].clone()).unwrap();
+            let answer: FormAnswer = serde_json::from_value(case["answer"].clone()).unwrap();
+            assert_eq!(answer.fits(&question), case["out"], "{}", case["name"]);
+        }
+        assert!(cases.len() > 5);
+    }
 
     #[test]
     fn wire_format() {

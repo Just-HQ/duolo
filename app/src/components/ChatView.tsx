@@ -20,6 +20,7 @@ import { DraftImages, MessageImages } from "./Images";
 import { TaskActivity } from "./TaskFooter";
 import { referenceBytes, UserMessage, useReferences, useTaskContext } from "./TaskContext";
 import { Markdown } from "./Markdown";
+import { AskForm } from "./AskForm";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { RunningIcon } from "./StatusIcon";
 
@@ -344,23 +345,36 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
           ))}
           {asking && (
             <div className="chat-ask">
-              <div className="chat-ask-title">{t("chat.asks", { agent: agent.name })}</div>
-              <div className="chat-ask-what">
-                <ToolIcon tool={asking.question} />
-                <span className="chat-tool-name">{asking.question}</span>
-                {asking.detail && <code>{asking.detail}</code>}
-              </div>
-              <div className="chat-ask-options">
-                {asking.options.map((option, i) => (
-                  <button
-                    key={i}
-                    className={`btn ${i === 0 ? "primary" : ""}`}
-                    onClick={() => void run({ type: "answer", task: task.id, option: i, prompt: asking.seq })}
-                  >
-                    {option}
-                  </button>
-                ))}
-              </div>
+              {asking.questions?.length ? (
+                <>
+                  <div className="chat-ask-title">{t("chat.form.title", { agent: agent.name })}</div>
+                  <AskForm
+                    key={asking.seq}
+                    questions={asking.questions}
+                    onSend={(answers) => run({ type: "answer_form", task: task.id, prompt: asking.seq, answers })}
+                  />
+                </>
+              ) : (
+                <>
+                  <div className="chat-ask-title">{t("chat.asks", { agent: agent.name })}</div>
+                  <div className="chat-ask-what">
+                    <ToolIcon tool={asking.question} />
+                    <span className="chat-tool-name">{asking.question}</span>
+                    {asking.detail && <code>{asking.detail}</code>}
+                  </div>
+                  <div className="chat-ask-options">
+                    {asking.options.map((option, i) => (
+                      <button
+                        key={i}
+                        className={`btn ${i === 0 ? "primary" : ""}`}
+                        onClick={() => void run({ type: "answer", task: task.id, option: i, prompt: asking.seq })}
+                      >
+                        {option}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
           {draft?.text && (

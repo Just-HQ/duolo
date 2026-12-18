@@ -50,6 +50,8 @@ fn fixture() -> Fixture {
         .filter_map(|p| p.package())
         .collect();
     engine.set_agent_packages(move |id| packages.contains(&id));
+    // Starting an agent records folder trust in its config (Codex's config.toml): keep that out of the real home.
+    engine.set_agent_home(dir.path().join("agent-home"));
     let app = App::new(engine, &repo);
     Fixture { _dir: dir, repo, app }
 }

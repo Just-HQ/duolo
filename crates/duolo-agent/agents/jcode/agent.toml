@@ -1,7 +1,7 @@
 # jcode (`jcode`).
 # A basic adapter (docs/agents.md): how to start it, hand it the first message and pick its permissions.
-# No screen words, transcript or hooks of its own: its status comes from OSC 7501 or a spinner in its terminal
-# title when it shows one, else from how recently it wrote anything.
+# No screen words or transcript of its own: its status comes from OSC 7501 or a spinner in its terminal title when it
+# shows one, else from how recently it wrote anything. Hooks: see [hooks].
 # From its documentation and the agent catalog of Orca (github.com/stablyai/orca); not yet run against a real
 # install here. Check it (docs/agents.md, "Adding a built-in") before declaring more.
 schema = 1
@@ -22,3 +22,15 @@ prompt = "paste"
 may_write = true
 args = ["run"]
 separator = "--"
+
+# Hooks merged into the [hooks] table of its config.toml, as Orca does (src/main/jcode/); see the jcode format.
+# session_start gives the session id; pre_tool runs before every tool (it has no matcher), and the command hands
+# Duolo only `request_permission`, its one tool that waits on the user. Not on Windows (its commands run without a
+# shell). Orca installs them on every version, so no first version is known. From Orca's code; not yet run against a
+# real install here.
+[hooks]
+format = "jcode"
+file = ".jcode/config.toml"
+env = "JCODE_HOME"
+env_file = "config.toml"
+events = { session_start = "0.0.0", pre_tool = "0.0.0" }

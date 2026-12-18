@@ -63,6 +63,20 @@ env = "COPILOT_HOME"
 env_file = "config.json"
 scope = "worktree"
 
+# Hooks: every *.json in $COPILOT_HOME/hooks is a hooks file, so Duolo keeps its own one there, as Orca does, and the
+# user's are not touched. Checked on 1.0.121. SessionStart (Claude Code's name and fields since 1.0.21, once a
+# session since 1.0.22) gives `session_id`, also after /clear. Its PermissionRequest runs before it decides, also for
+# a call `--allow-all` lets through, so the request shown to the user is the permission_prompt notification (only
+# for a prompt actually shown since 1.0.26): "Run command: <command>", "Edit file: <path>". Its ask_user form (an
+# elicitation with a preselected default, ↑/↓ and Enter) is answered from the screen, so no tool hooks.
+[hooks]
+format = "copilot"
+file = ".copilot/hooks/duolo.json"
+env = "COPILOT_HOME"
+env_file = "hooks/duolo.json"
+events = { SessionStart = "1.0.22", Notification = "1.0.26" }
+matchers = { Notification = "permission_prompt" }
+
 [screen]
 # It reports its status (OSC 7501, checked on 1.0.121); the screen is only the fallback.
 # Approvals are numbered and Enter picks the highlighted one: Duolo must see them and not send.

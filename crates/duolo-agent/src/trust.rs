@@ -25,6 +25,7 @@ pub(crate) fn store(name: &str, key: Option<&str>) -> Option<Box<dyn Store>> {
     match (name, key) {
         ("claude", _) => Some(Box::new(ClaudeJson)),
         ("codex", _) => Some(Box::new(CodexToml)),
+        ("grok", _) => Some(Box::new(GrokFolders)),
         ("json-list", Some(key)) if !key.is_empty() => Some(Box::new(TrustedList { key: key.to_string() })),
         // The name Antigravity's declaration used before `json-list` existed.
         ("antigravity", None) => Some(Box::new(TrustedList { key: "trustedWorkspaces".into() })),
@@ -347,6 +348,75 @@ impl Store for CodexToml {
     }
 }
 
+/// Grok: `[folders."<path>"] trusted = true` with `decided_at` (Unix seconds) in a TOML file of its own. A record
+/// is appended at the end and later removed as written; nothing else in the file changes, and a folder the user
+/// already decided on (trusted or not) is left as it is.
+#[derive(Debug)]
+struct GrokFolders;
+
+impl GrokFolders {
+    fn header(dir: &Path) -> String {
+        format!("[folders.{}] # duolo-task", toml::Value::String(dir.display().to_string()))
+    }
+
+    fn read(file: &Path) -> Result<String> {
+        match fs::read_to_string(file) {
+            Ok(text) => Ok(text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            Err(err) => Err(err).with_context(|| format!("cannot read {}", file.display())),
+        }
+    }
+}
+
+impl Store for GrokFolders {
+    fn grant(&self, file: &Path, dir: &Path) -> Result<()> {
+        let text = Self::read(file)?;
+        let Ok(config) = text.parse::<toml::Table>() else { return Ok(()) };
+        let key = dir.display().to_string();
+        if config.get("folders").and_then(toml::Value::as_table).is_some_and(|f| f.contains_key(&key)) {
+            return Ok(());
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut updated = text.trim_end_matches('\n').to_string();
+        if !updated.is_empty() {
+            updated.push_str("\n\n");
+        }
+        updated.push_str(&format!("{}\ntrusted = true\ndecided_at = {now}\n", Self::header(dir)));
+        // Inline tables cannot be extended by adding a section.
+        if updated.parse::<toml::Table>().is_err() {
+            return Ok(());
+        }
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        replace(file, &text, &updated)
+    }
+
+    /// Only remove an unchanged trust entry with Duolo's marker. Keep adjacent comments and user entries.
+    fn forget(&self, file: &Path, dir: &Path) -> Result<()> {
+        let text = Self::read(file)?;
+        let header = Self::header(dir);
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let Some(start) = lines.iter().position(|l| l.trim() == header) else { return Ok(()) };
+        let Some([trusted, decided]) = lines.get(start + 1..start + 3) else { return Ok(()) };
+        if trusted.trim() != "trusted = true"
+            || decided.trim().strip_prefix("decided_at = ").and_then(|v| v.parse::<u64>().ok()).is_none()
+        {
+            return Ok(());
+        }
+        let mut kept = lines[..start].to_vec();
+        if kept.last() == Some(&"\n") {
+            kept.pop();
+        }
+        kept.extend_from_slice(&lines[start + 3..]);
+        let updated = kept.concat();
+        if updated.parse::<toml::Table>().is_err() {
+            return Ok(());
+        }
+        replace(file, &text, &updated)
+    }
+}
+
 /// 读了以后、写回之前，文件被别人改了（Agent 自己也常写这个文件）。重新读一遍再改，不盖掉别人刚写的。
 #[derive(Debug)]
 pub(crate) struct Changed;
@@ -373,7 +443,7 @@ pub(crate) fn retrying<T>(change: impl Fn() -> Result<T>) -> Result<T> {
 /// 先写到旁边的临时文件再换过去，写到一半出错也不会留下半个文件；保留原来的权限（里面可能有登录信息）。
 /// `before` 是读到的原文：换过去之前再读一遍，变了就报 [`Changed`]。
 /// 文件是软链接时（dotfiles 管理的配置）改它指向的文件，不把链接换成普通文件。
-fn replace(file: &Path, before: &str, content: &str) -> Result<()> {
+pub(crate) fn replace(file: &Path, before: &str, content: &str) -> Result<()> {
     let file = &fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     let dir = file.parent().context("config file has no parent")?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
@@ -608,6 +678,37 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         ClaudeJson.grant(&file, Path::new("/w")).unwrap();
         assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn grok_trust_is_added_once_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("trusted_folders.toml");
+        let before = "# mine\n[folders.\"/a\"]\ntrusted = false\ndecided_at = 1\n";
+        fs::write(&file, before).unwrap();
+        let task = Path::new("/w/shop \"q\"");
+        GrokFolders.grant(&file, task).unwrap();
+        GrokFolders.grant(&file, task).unwrap();
+        GrokFolders.grant(&file, Path::new("/a")).unwrap();
+        let after = fs::read_to_string(&file).unwrap();
+        assert!(after.starts_with(before.trim_end()), "the user's lines stay: {after}");
+        let config: toml::Table = after.parse().unwrap();
+        assert_eq!(config["folders"]["/w/shop \"q\""]["trusted"].as_bool(), Some(true));
+        assert!(config["folders"]["/w/shop \"q\""]["decided_at"].as_integer().is_some_and(|t| t > 1));
+        assert_eq!(config["folders"]["/a"]["trusted"].as_bool(), Some(false), "the user's decision stays");
+        assert_eq!(after.matches("[folders.").count(), 2, "added once");
+        GrokFolders.forget(&file, task).unwrap();
+        GrokFolders.forget(&file, Path::new("/a")).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), before, "only Duolo's record goes");
+        let existing = before.replace("false", "true");
+        fs::write(&file, &existing).unwrap();
+        GrokFolders.grant(&file, Path::new("/a")).unwrap();
+        GrokFolders.forget(&file, Path::new("/a")).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), existing);
+        let fresh = dir.path().join("sub/trusted_folders.toml");
+        GrokFolders.grant(&fresh, task).unwrap();
+        GrokFolders.forget(&fresh, task).unwrap();
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), "");
     }
 
     #[test]

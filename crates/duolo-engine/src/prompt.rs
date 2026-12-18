@@ -18,6 +18,10 @@
 //!
 //! 也认单选框写法（Grok）：`1 (○) Always allow`、`3 (●) Yes, proceed`，编号可以不连续，按画面上的编号按键；
 //! 没有编号的选项选不了，不算。
+//!
+//! A list of checkboxes (`1. [ ] Auth`, `2. ☐ Billing`: Claude's multi-select questions, Pi extensions' forms) is
+//! not a prompt: a number only ticks a box there, and the form is sent from another row or tab. The phone shows
+//! such a form as the screen with keys to press instead.
 
 /// 认出的提示。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +32,8 @@ pub struct Prompt {
     pub options: Vec<String>,
     /// 选每个选项要按的键（画面上的编号）。聊天模式下的问题按编号回答，没有键。
     pub keys: Vec<String>,
+    /// A form in chat mode, instead of options ([`duolo_core::Command::AnswerForm`]).
+    pub questions: Vec<duolo_core::Question>,
 }
 
 /// 选项之间最多隔几行不是选项的：选项下面的说明、折行、分隔线（Claude 问用户问题时每个选项下面有一行说明，
@@ -68,6 +74,10 @@ pub fn parse_prompt(screen: &str) -> Option<Prompt> {
     if options.len() < 2 || options[0].n != 1 || !options.iter().any(|o| o.marked || o.radio) {
         return None;
     }
+    // A number only ticks a box: one key cannot answer a multi-select form.
+    if options.iter().any(|o| is_checkbox(&o.text)) {
+        return None;
+    }
     // 按键说明（`←/→ widen scope`、`↑/↓ Navigate`）不是问题。
     let above: Vec<&str> =
         lines[..first].iter().map(String::as_str).map(|l| if is_key_hint(l) { "" } else { l }).collect();
@@ -78,7 +88,8 @@ pub fn parse_prompt(screen: &str) -> Option<Prompt> {
     let start = above[..end].iter().rposition(|l| l.is_empty()).map_or(0, |i| i + 1);
     let detail = above[start..end].join("\n");
     let keys = options.iter().map(|o| o.n.to_string()).collect();
-    Some(Prompt { question, detail, options: options.into_iter().map(|o| o.text).collect(), keys })
+    let options = options.into_iter().map(|o| o.text).collect();
+    Some(Prompt { question, detail, options, keys, questions: Vec::new() })
 }
 
 /// 一个带编号的选项。
@@ -89,6 +100,21 @@ struct Choice {
     radio: bool,
     /// The cursor is on it (`❯ 1. Yes`).
     marked: bool,
+}
+
+/// The option starts with a checkbox, ticked or not: `[ ]`, `[x]`, `[✓]`, `☐`, `☑`, `◻`…
+fn is_checkbox(text: &str) -> bool {
+    let mut chars = text.chars();
+    match chars.next() {
+        // `[]`, or one mark between the brackets.
+        Some('[') => match chars.next() {
+            Some(']') => true,
+            Some(_) => chars.next() == Some(']'),
+            None => false,
+        },
+        Some(c) => "☐☑☒◻◼□■▢▣".contains(c),
+        None => false,
+    }
 }
 
 fn is_key_hint(line: &str) -> bool {
@@ -344,5 +370,37 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
             "no cursor"
         );
         assert!(parse_prompt("nothing here").is_none());
+    }
+
+    /// A multi-select form: a number ticks a box, the form is sent from elsewhere. Seen with a Pi extension.
+    #[test]
+    fn checkbox_form_is_not_a_prompt() {
+        let screen = "\
+ Merge target
+ The branch already has these changes.
+
+ > 1. [ ] Switch branches
+   2. [ ] Rebuild the release
+   3. [ ] Merge the changes
+   4. [✓] Just checking
+   5. [ ] Type something
+";
+        assert!(parse_prompt(screen).is_none());
+        let claude = "\
+ ☐ Features
+Which features do you want?
+❯ 1. [ ] Auth
+     Sign-in and sessions.
+  2. [x] Billing
+     Stripe checkout.
+  3. [ ] Type something
+────────────────────────────────────────
+  4. Submit
+";
+        assert!(parse_prompt(claude).is_none());
+        assert!(parse_prompt("Pick\n❯ 1. ☐ Red\n  2. ☑ Blue\n").is_none());
+        // Brackets that are not a box stay part of the option.
+        let p = parse_prompt("Run it?\n❯ 1. [npm] test\n  2. No\n").unwrap();
+        assert_eq!(p.options, ["[npm] test", "No"]);
     }
 }

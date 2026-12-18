@@ -214,6 +214,11 @@ extension JSONValue {
                 #expect(!p.whole && p.deleted.isEmpty)
                 #expect(p.rev == 21 && p.base == 20 && p.removed == [5] && p.order == [3, 4] && p.tasks.count == 1)
                 #expect(p.set["badge"] == .int(2) && p.set["theme"] == .null)
+            case .taskPage(_, let tasks, _, _, "p9"):
+                kinds.append("taskPage")
+                let form = tasks[0].prompt!
+                #expect(form.options.isEmpty && form.questions.count == 2 && form.questions[0].multi && form.questions[0].other)
+                #expect(form.questions[0].options[1] == FormOption(label: "Green", description: "Leaves") && form.questions[1].takesWords)
             case .taskPage(let project, let tasks, let more, let rev, let request):
                 kinds.append("taskPage")
                 #expect(project == "shop" && more && tasks.count == 1 && tasks[0].v == "Kx8b2m0aZq1L" && rev == 1795370000000 && request == "p7")
@@ -239,7 +244,7 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "planHistory", "branches", "agentIcon", "syncAgain"])
+        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "agentIcon", "syncAgain"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

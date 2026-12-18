@@ -4,11 +4,15 @@
 //! 请求授权是 `can_use_tool` 这个 control 请求。接回会话靠启动参数（`--resume`），以前的对话不重放：
 //! 在终端里时已经从会话记录里记下了。权限用 `set_permission_mode` 这个 control 请求设（开始时和中途换的时候）。
 //! 只认用得到的字段，不认识的消息忽略。
+//!
+//! Its questions to the user (AskUserQuestion) come as `can_use_tool` too, also when nothing needs leave (it
+//! marks them `requires_user_interaction`): they are asked as a form, and the answers go back in the tool's
+//! input (`updatedInput.answers`, by question), which is how the Agent SDK answers them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use duolo_core::models::ModelInfo;
-use duolo_core::{t, Permission};
+use duolo_core::{t, FormAnswer, Permission, Question, QuestionOption};
 use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
@@ -52,6 +56,22 @@ impl Driver for Claude {
             Incoming::Request { id, method, params } if method == "can_use_tool" => {
                 let what = link.conversation(|c| permission(c, &params));
                 let input = params["input"].clone();
+                let deny =
+                    json!({"behavior": "deny", "message": "The user doesn't want to proceed with this tool use."});
+                let mut cancel = deny.clone();
+                cancel["interrupt"] = json!(true);
+                if let Some(questions) = (params["tool_name"] == "AskUserQuestion").then(|| questions(&input)).flatten()
+                {
+                    let reply = {
+                        let questions = questions.clone();
+                        move |answers: &[FormAnswer]| {
+                            let mut input = input.clone();
+                            input["answers"] = form_answers(&questions, answers);
+                            json!({"behavior": "allow", "updatedInput": input})
+                        }
+                    };
+                    return link.ask_form(id, what, questions, reply, cancel);
+                }
                 let allow = json!({"behavior": "allow", "updatedInput": input});
                 let mut options = vec![(t("chat.allow"), allow.clone())];
                 if params["permission_suggestions"].as_array().is_some_and(|s| !s.is_empty()) {
@@ -61,9 +81,7 @@ impl Driver for Claude {
                 }
                 let deny =
                     json!({"behavior": "deny", "message": "The user doesn't want to proceed with this tool use."});
-                options.push((t("chat.deny"), deny.clone()));
-                let mut cancel = deny;
-                cancel["interrupt"] = json!(true);
+                options.push((t("chat.deny"), deny));
                 link.ask(id, what, options, cancel, Some(0));
             }
             Incoming::Request { id, .. } => link.rpc.respond_error(id, 0, "not supported"),
@@ -254,6 +272,48 @@ fn tool_use(c: &mut Conversation, block: &Value) {
     });
 }
 
+/// AskUserQuestion's questions: each with its options, maybe several to pick. The user may always answer in
+/// their own words (its own screen offers that too). None when there are none.
+fn questions(input: &Value) -> Option<Vec<Question>> {
+    let questions: Vec<Question> = input["questions"]
+        .as_array()?
+        .iter()
+        .filter_map(|q| {
+            let options = q["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+            Some(Question {
+                header: q["header"].as_str().unwrap_or_default().to_string(),
+                question: q["question"].as_str()?.to_string(),
+                options: options
+                    .iter()
+                    .filter_map(|o| {
+                        let label = o["label"].as_str()?.to_string();
+                        // It often repeats the label as its description.
+                        let description = o["description"].as_str().filter(|d| *d != label).unwrap_or_default();
+                        Some(QuestionOption { label, description: description.to_string() })
+                    })
+                    .collect(),
+                multi: q["multiSelect"] == true,
+                other: true,
+                text_input: None,
+                secret: false,
+            })
+        })
+        .collect();
+    (!questions.is_empty()).then_some(questions)
+}
+
+/// The answers as AskUserQuestion takes them: by question, the picked options' labels and the user's own words,
+/// separated by commas.
+fn form_answers(questions: &[Question], answers: &[FormAnswer]) -> Value {
+    let by_question = questions.iter().zip(answers).map(|(q, a)| {
+        let picked = a.picked.iter().filter_map(|&i| q.options.get(i)).map(|o| o.label.trim());
+        let text = a.text.trim();
+        let said: Vec<&str> = picked.chain((!text.is_empty()).then_some(text)).collect();
+        (q.question.clone(), Value::String(said.join(", ")))
+    });
+    Value::Object(by_question.collect())
+}
+
 /// 请求授权的那个工具：用什么、对什么。
 fn permission(c: &mut Conversation, request: &Value) -> (String, String) {
     let id = request["tool_use_id"].as_str().unwrap_or("permission");
@@ -311,6 +371,30 @@ mod tests {
         );
         assert!(drafts.iter().any(|d| d.tool == Some(("Bash".into(), "ls".into()))), "在跑命令");
         assert!(drafts.iter().any(|d| !d.text.is_empty() && !d.text.contains("README.md")), "话是一点点写出来的");
+    }
+
+    /// As it asked (Claude Code 2.1.345, stream-json): the answers go back in the tool's input, by question.
+    #[test]
+    fn ask_user_question_is_a_form() {
+        let input = json!({"questions": [
+            {"question": "Which colors do you like?", "header": "Colors", "multiSelect": true,
+             "options": [{"label": "Red", "description": "Red"}, {"label": "Green", "description": "Leaves"}]},
+            {"question": "Deploy now?", "header": "Deploy", "multiSelect": false,
+             "options": [{"label": "Yes", "description": "Ship it"}, {"label": "No", "description": "Wait"}]},
+        ]});
+        let asked = questions(&input).unwrap();
+        assert_eq!(asked[0].options[0], QuestionOption { label: "Red".into(), description: String::new() });
+        assert_eq!(asked[0].options[1].description, "Leaves");
+        assert!(asked[0].multi && !asked[1].multi && asked[1].other);
+        let answers = [
+            FormAnswer { picked: vec![0, 1], text: String::new() },
+            FormAnswer { picked: Vec::new(), text: " After lunch ".into() },
+        ];
+        assert_eq!(
+            form_answers(&asked, &answers),
+            json!({"Which colors do you like?": "Red, Green", "Deploy now?": "After lunch"})
+        );
+        assert_eq!(questions(&json!({"questions": []})), None);
     }
 
     #[test]

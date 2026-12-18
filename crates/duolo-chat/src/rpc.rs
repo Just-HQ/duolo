@@ -1,4 +1,4 @@
-//! 请求、回复、通知：一行一条 JSON，走 Agent 的标准输入输出。两种写法见 [`Framing`]。
+//! Requests, responses and events over agent stdio, one JSON object per line. See [`Framing`].
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,6 +43,8 @@ pub(crate) enum Framing {
     /// Claude 的 stream-json：请求是 `control_request`（`request.subtype` 是方法），回复是 `control_response`；
     /// 别的消息按 `type` 当成通知。
     Control,
+    /// Flat commands and responses with string ids, plus extension dialogs.
+    Pi,
 }
 
 /// 往 Agent 发消息、把回复交给等着的人。可以在多个线程里用。
@@ -79,6 +81,12 @@ impl Rpc {
         lock(&self.inner.waiting).insert(id, tx);
         let message = match self.inner.framing {
             Framing::JsonRpc => json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+            Framing::Pi => {
+                let mut command = params;
+                command["type"] = json!(method);
+                command["id"] = json!(id.to_string());
+                command
+            }
             Framing::Control => {
                 let mut request = if params.is_object() { params } else { json!({}) };
                 request["subtype"] = json!(method);
@@ -103,6 +111,12 @@ impl Rpc {
     pub fn respond(&self, id: Value, result: Value) {
         self.send(match self.inner.framing {
             Framing::JsonRpc => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Framing::Pi => {
+                let mut message = result;
+                message["type"] = json!("extension_ui_response");
+                message["id"] = id;
+                message
+            }
             Framing::Control => json!({
                 "type": "control_response",
                 "response": {"subtype": "success", "request_id": id, "response": result},
@@ -112,6 +126,7 @@ impl Rpc {
 
     pub fn respond_error(&self, id: Value, code: i64, message: &str) {
         self.send(match self.inner.framing {
+            Framing::Pi => json!({"type":"extension_ui_response", "id":id, "cancelled":true}),
             Framing::JsonRpc => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
             Framing::Control => json!({
                 "type": "control_response",
@@ -126,6 +141,28 @@ impl Rpc {
         match self.inner.framing {
             Framing::JsonRpc => self.dispatch_json_rpc(message),
             Framing::Control => self.dispatch_control(message),
+            Framing::Pi => self.dispatch_pi(message),
+        }
+    }
+
+    fn dispatch_pi(&self, mut message: Value) -> Option<Incoming> {
+        match message["type"].as_str()? {
+            "response" => {
+                let id = message["id"].as_str()?.parse().ok()?;
+                let reply = if message["success"] == true {
+                    Ok(message["data"].take())
+                } else {
+                    Err(RpcError { code: 0, message: message["error"].as_str().unwrap_or_default().into() })
+                };
+                self.reply(id, reply);
+                None
+            }
+            "extension_ui_request" => Some(Incoming::Request {
+                id: message.get("id")?.clone(),
+                method: message["method"].as_str()?.to_string(),
+                params: message,
+            }),
+            kind => Some(Incoming::Notification { method: kind.into(), params: message }),
         }
     }
 

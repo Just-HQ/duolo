@@ -82,7 +82,7 @@ struct TaskView: View {
                 if welcome { intro } else { conversation(row) }
                 LinkNotice(answering: row.state == .needsYou)
                 if let prompt = row.task.prompt, row.state == .needsYou {
-                    PromptPanel(task: row.task, prompt: prompt, answering: $answering)
+                    PromptPanel(task: row.task, prompt: prompt, answering: $answering).id(prompt.seq)
                 } else {
                     // 认不出要选什么：有画面时照着画面按键，没有时（旧版电脑）只能去电脑上答。
                     if row.state == .needsYou, let screen = row.task.screen {
@@ -853,7 +853,7 @@ struct AnswerSheet: View {
                     Text(model.title(row.task)).font(.app(17, .semibold)).lineLimit(2)
                         .padding(.horizontal, 20).padding(.top, 24)
                     LinkNotice(answering: true)
-                    PromptPanel(task: row.task, prompt: prompt, answering: $answering)
+                    PromptPanel(task: row.task, prompt: prompt, answering: $answering).id(prompt.seq)
                     Spacer(minLength: 0)
                 }
             } else {
@@ -872,6 +872,8 @@ struct PromptPanel: View {
     @Binding var answering: Bool
     /// The computer took the answer: waiting for the agent to move on.
     @State private var answered = false
+    /// A form's answers as filled in so far, one for each question.
+    @State private var answers: [FormAnswer] = []
 
     /// Still asked this long after the computer took the answer: the agent didn't, so it can be answered again.
     private static let answerWait: Duration = .seconds(20)
@@ -884,25 +886,33 @@ struct PromptPanel: View {
                 Text(t("mobile.prompt.title", ["agent": task.writer.name])).font(.app(14, .medium, relativeTo: .subheadline))
                     .foregroundStyle(Palette.wait)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                if !prompt.detail.isEmpty {
-                    ScrollView {
-                        Text(prompt.detail).font(.code(15)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            if !prompt.questions.isEmpty {
+                FormFields(questions: prompt.questions, answers: $answers)
+                    .disabled(answering || answered)
+                let ready = answers.count == prompt.questions.count && zip(answers, prompt.questions).allSatisfy { $0.fits($1) }
+                Button(t("chat.form.send")) { sendForm() }.buttonStyle(PrimaryButtonStyle())
+                    .disabled(!ready || answering || answered || !model.computerOnline)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !prompt.detail.isEmpty {
+                        ScrollView {
+                            Text(prompt.detail).font(.code(15)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 180).fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxHeight: 180).fixedSize(horizontal: false, vertical: true)
+                    Text(prompt.question).font(.app(prompt.detail.isEmpty ? 16 : 14)).foregroundStyle(prompt.detail.isEmpty ? Palette.text : Palette.muted)
                 }
-                Text(prompt.question).font(.app(prompt.detail.isEmpty ? 16 : 14)).foregroundStyle(prompt.detail.isEmpty ? Palette.text : Palette.muted)
-            }
-            VStack(spacing: 8) {
-                ForEach(Array(prompt.options.enumerated()), id: \.offset) { i, option in
-                    if i == 0 {
-                        Button(option) { answer(i) }.buttonStyle(PrimaryButtonStyle())
-                    } else {
-                        Button(option) { answer(i) }.buttonStyle(SecondaryButtonStyle())
+                VStack(spacing: 8) {
+                    ForEach(Array(prompt.options.enumerated()), id: \.offset) { i, option in
+                        if i == 0 {
+                            Button(option) { answer(i) }.buttonStyle(PrimaryButtonStyle())
+                        } else {
+                            Button(option) { answer(i) }.buttonStyle(SecondaryButtonStyle())
+                        }
                     }
                 }
+                .disabled(answering || answered || !model.computerOnline)
             }
-            .disabled(answering || answered || !model.computerOnline)
             if answering || answered {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
@@ -911,22 +921,100 @@ struct PromptPanel: View {
                 .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
             }
         }
-        .onChange(of: prompt.seq) { answered = false }
+        .onChange(of: prompt.seq, initial: true) {
+            answered = false
+            answers = prompt.questions.map { FormAnswer(text: $0.textInput?.prefill ?? "") }
+        }
         .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
         .background(Palette.raised, in: UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24))
         .background(Palette.raised.ignoresSafeArea(edges: .bottom).padding(.top, 40))
     }
 
     private func answer(_ option: Int) {
+        submit(.answer(task: task.id, option: option, prompt: prompt.seq))
+    }
+
+    private func sendForm() {
+        submit(.answerForm(task: task.id, prompt: prompt.seq, answers: zip(answers, prompt.questions).map { $0.sent(for: $1) }))
+    }
+
+    private func submit(_ command: Command) {
         answering = true
         let seq = prompt.seq
         Task {
-            let sent = await model.submit(.answer(task: task.id, option: option, prompt: seq))
+            let sent = await model.submit(command)
             answering = false
             guard sent else { return }
             answered = true
             try? await Task.sleep(for: Self.answerWait)
             if prompt.seq == seq { answered = false }
+        }
+    }
+}
+
+/// A form the agent asks in chat mode: each question with its options (ticks for a multi-select) and a field for the
+/// user's own words where it takes them. The rules are DuoloKit's `FormAnswer` (the contract's `forms`).
+struct FormFields: View {
+    @Environment(AppModel.self) private var model
+    let questions: [FormQuestion]
+    @Binding var answers: [FormAnswer]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                ForEach(Array(questions.enumerated()), id: \.offset) { n, question in
+                    if n < answers.count { field(n, question) }
+                }
+            }
+        }
+        .frame(maxHeight: 420)
+    }
+
+    private func field(_ n: Int, _ q: FormQuestion) -> some View {
+        let t = model.t
+        return VStack(alignment: .leading, spacing: 8) {
+            if !q.header.isEmpty {
+                Text(q.header).font(.app(12, .medium, relativeTo: .caption)).foregroundStyle(Palette.muted)
+            }
+            Text(q.question).font(.app(16)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+            if q.multi {
+                Text(t("chat.form.pickAny")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+            }
+            ForEach(Array(q.options.enumerated()), id: \.offset) { i, option in
+                let on = answers[n].picked.contains(i)
+                Button {
+                    answers[n] = answers[n].toggled(i, in: q)
+                } label: {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: q.multi ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
+                            .foregroundStyle(on ? Palette.wait : Palette.muted).font(.app(17))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.label).font(.app(15)).foregroundStyle(Palette.text)
+                            if !option.description.isEmpty {
+                                Text(option.description).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 10).padding(.horizontal, 12).frame(minHeight: 44)
+                    .background(Palette.button, in: .rect(cornerRadius: 12)).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            if q.takesWords {
+                let words = Binding(get: { answers[n].text }, set: { answers[n] = answers[n].written($0, in: q) })
+                let placeholder = q.textInput?.placeholder ?? ""
+                let hint = placeholder.isEmpty ? t(q.options.isEmpty ? "chat.form.answer" : "chat.form.other") : placeholder
+                Group {
+                    if q.secret {
+                        SecureField(hint, text: words)
+                    } else {
+                        TextField(hint, text: words, axis: q.textInput?.multiline == false ? .horizontal : .vertical).lineLimit(1...6)
+                    }
+                }
+                .font(.app(15)).padding(12).background(Palette.button, in: .rect(cornerRadius: 12))
+            }
         }
     }
 }
@@ -953,14 +1041,18 @@ struct ScreenPanel: View {
             .defaultScrollAnchor(.bottomLeading)
             .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
             .padding(10).background(Palette.bg, in: .rect(cornerRadius: 12))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(ScreenPanel.numbers(in: screen), id: \.self) { n in key(n, label: n, name: n) }
-                    key("up", label: "↑", name: t("mobile.key.up"))
-                    key("down", label: "↓", name: t("mobile.key.down"))
-                    key("enter", label: "⏎", name: t("mobile.key.enter"))
-                    key("esc", label: "Esc", name: t("mobile.key.esc"))
-                }
+            // Keep Enter and the navigation keys visible even when the screen has numbered options.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 8) {
+                ForEach(ScreenPanel.numbers(in: screen), id: \.self) { n in key(n, label: n, name: n) }
+                key("up", label: "↑", name: t("mobile.key.up"))
+                key("down", label: "↓", name: t("mobile.key.down"))
+                key("left", label: "←", name: t("mobile.key.left"))
+                key("right", label: "→", name: t("mobile.key.right"))
+                // Space ticks a box and Tab moves on in a multi-select form.
+                key("space", label: "␣", name: t("mobile.key.space"))
+                key("tab", label: "⇥", name: t("mobile.key.tab"))
+                key("enter", label: "⏎", name: t("mobile.key.enter"))
+                key("esc", label: "Esc", name: t("mobile.key.esc"))
             }
             .disabled(pressing || !model.computerOnline)
         }
@@ -975,8 +1067,8 @@ struct ScreenPanel: View {
                 pressing = false
             }
         } label: {
-            Text(label).font(.code(16)).foregroundStyle(Palette.text).padding(.horizontal, 12)
-                .frame(minWidth: 44, minHeight: 44).background(Palette.button, in: .rect(cornerRadius: 10))
+            Text(label).font(.code(16)).foregroundStyle(Palette.text)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44).background(Palette.button, in: .rect(cornerRadius: 10))
         }
         .accessibilityLabel(name)
     }

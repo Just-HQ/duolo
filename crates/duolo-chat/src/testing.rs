@@ -37,15 +37,28 @@ fn kind(message: &Value) -> Option<String> {
 }
 
 fn is_answer(message: &Value) -> bool {
-    message["type"] == "control_response" || (message.get("method").is_none() && message.get("id").is_some())
+    matches!(message["type"].as_str(), Some("control_response" | "extension_ui_response"))
+        || (message.get("type").is_none() && message.get("method").is_none() && message.get("id").is_some())
 }
 
-/// 请求的编号（通知、普通消息没有）。
+/// Extract the id of a request that expects a reply.
 fn request_id(message: &Value) -> Option<&Value> {
     if message["type"] == "control_request" {
         return message.get("request_id");
     }
-    message.get("method").and(message.get("id"))
+    match message["type"].as_str() {
+        Some("extension_ui_request") => {
+            matches!(message["method"].as_str(), Some("confirm" | "select" | "input" | "editor"))
+                .then(|| message.get("id"))
+                .flatten()
+        }
+        Some(_) => None,
+        None => message.get("method").and(message.get("id")),
+    }
+}
+
+fn command_id(message: &Value) -> Option<&Value> {
+    request_id(message).or_else(|| message.get("type").and(message.get("id")))
 }
 
 /// 对 `id` 这个请求的回复。
@@ -82,7 +95,7 @@ fn scripts(fixture: &str) -> HashMap<String, VecDeque<Script>> {
             let message: Value = serde_json::from_str(sent).expect("fixture line");
             if let Some(kind) = kind(&message) {
                 close(&mut current);
-                current = Some((kind, (request_id(&message).cloned(), Vec::new())));
+                current = Some((kind, (command_id(&message).cloned(), Vec::new())));
             }
         } else if let Some(said) = line.strip_prefix("<< ") {
             if let Ok(message) = serde_json::from_str::<Value>(said) {
@@ -106,7 +119,7 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
     while let Some(line) = lines.next() {
         let Ok(received) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(kind) = kind(&received) else { continue };
-        let id = request_id(&received).cloned();
+        let id = command_id(&received).cloned();
         let Some((recorded, script)) = scripts.get_mut(&kind).and_then(VecDeque::pop_front) else {
             if let Some(id) = id {
                 send(&not_recorded(&received, id));
@@ -120,7 +133,8 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
                     reply_to(&mut message, id);
                 }
             }
-            let text = message.to_string().replace("{answer}", &answer);
+            let encoded = json!(answer).to_string();
+            let text = message.to_string().replace("{answer}", &encoded[1..encoded.len() - 1]);
             let message: Value = serde_json::from_str(&text).expect("still JSON");
             send(&message);
             // Agent 问了问题：等回答。
@@ -146,8 +160,24 @@ fn not_recorded(request: &Value, id: Value) -> Value {
     }
 }
 
-/// 回答里选的是什么：ACP 的选项编号、Codex 的 decision、Claude 的 behavior。
+/// What a reply chose: ACP's option id, Codex's decision, Claude's behavior; or a form's answers (Claude's in the
+/// tool's input, Codex's by question id), joined by `; `.
 fn chosen(reply: &Value) -> String {
+    if reply["type"] == "extension_ui_response" {
+        return reply["value"].as_str().map(str::to_owned).unwrap_or_else(|| reply["confirmed"].to_string());
+    }
+    let form = reply["response"]["response"]["updatedInput"]["answers"]
+        .as_object()
+        .map(|by_question| by_question.values().filter_map(Value::as_str).collect::<Vec<_>>().join("; "));
+    let form = form.or_else(|| {
+        reply["result"]["answers"].as_object().map(|by_id| {
+            let said = by_id.values().filter_map(|a| a["answers"].as_array()).flatten().filter_map(Value::as_str);
+            said.collect::<Vec<_>>().join("; ")
+        })
+    });
+    if let Some(form) = form {
+        return form;
+    }
     let outcome = &reply["result"]["outcome"];
     [
         &outcome["optionId"],

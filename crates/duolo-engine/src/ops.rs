@@ -624,6 +624,9 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             send_message_from(engine, origin, task, &text, &images).map(|()| None)
         }
         Command::Answer { task, option, prompt } => lock(engine).answer(task, option, prompt).map(|()| None),
+        Command::AnswerForm { task, prompt, answers } => {
+            lock(engine).answer_form(task, &answers, prompt).map(|()| None)
+        }
         Command::PressKeys { task, keys, screen } => lock(engine).press_keys(task, &keys, &screen).map(|()| None),
         Command::Interrupt { task } => lock(engine).interrupt(task).map(|()| None),
         Command::StartReview { task } => lock(engine).start_review(task).map(|()| None),

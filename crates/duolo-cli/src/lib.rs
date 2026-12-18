@@ -998,7 +998,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Answer { task, option }) => {
             let mut engine = open_engine(paths)?;
             let id = TaskId(task);
-            let options = engine.digest(id).prompt.map(|(_, _, _, options)| options).unwrap_or_default();
+            let options = engine.digest(id).prompt.map(|p| p.options).unwrap_or_default();
             let picked = option.checked_sub(1).and_then(|n| options.get(n).cloned()).ok_or(UserError::PromptChanged)?;
             engine.queue_answer(id, option - 1)?;
             println!("{}", tf("cli.answerQueued", &[("id", &id), ("option", &picked)]));

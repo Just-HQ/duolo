@@ -288,6 +288,8 @@ pub struct WaitingView {
     pub question: String,
     pub detail: String,
     pub options: Vec<String>,
+    /// A form instead of options (answered with the `answer_form` command).
+    pub questions: Vec<duolo_core::Question>,
 }
 
 /// 调度 bot 拆出来的方案。
@@ -1324,10 +1326,13 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         plan: task.plan,
         diff: digest.diff.map(|(files, insertions, deletions)| DiffView { files, insertions, deletions }),
         last: digest.last,
-        waiting: digest
-            .prompt
-            .filter(|_| state == TaskState::NeedsYou)
-            .map(|(seq, question, detail, options)| WaitingView { seq, question, detail, options }),
+        waiting: digest.prompt.filter(|_| state == TaskState::NeedsYou).map(|p| WaitingView {
+            seq: p.seq,
+            question: p.question,
+            detail: p.detail,
+            options: p.options,
+            questions: p.questions,
+        }),
         // Said once: gone once the user spoke in the new session.
         fresh_session: digest
             .fresh

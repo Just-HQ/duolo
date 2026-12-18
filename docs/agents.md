@@ -214,11 +214,33 @@ context_window_cap_env = "TOY_NO_1M"   # Agent 的环境里这个变量打开（
 [transcript.context_windows]   # 按模型的窗口：记录里写了模型、没写窗口时，取模型名以它开头的最长一项，先于 context_window
 "toy-large" = 1000000
 
-[hooks]                    # 钩子：每次启动交给它一份设置文件，事件由 Duolo 自己的程序（`__hook`）收
-format = "claude"          # 用哪段代码拼设置、读事件，见 crates/duolo-agent/src/hooks.rs
-args = ["--settings", "{settings}"]   # 怎么把设置文件交给它
-events = { SessionStart = "1.0.62" }  # 要的事件和最早支持它的版本；更旧、读不出版本时不装
-                                      # StopFailure 带着错误类型，额度用完时换账号要用（见 [account].limit_errors）
+[hooks]                    # Duolo receives events via __hook. See docs/agent-compat.md, section 5.
+# Formats in crates/duolo-agent/src/hooks/ include claude, codex, gemini, cursor, copilot, kimi, kiro,
+# hermes, jcode, muse, amp and antigravity. Devin and Grok use claude. For opencode and pi see script.rs.
+format = "claude"
+args = ["--settings", "{settings}"]   # Pass settings at launch, or use file below, never both.
+# file = ".toy/hooks.json"  # Merge into a file under the agent's home. For directories of hooks
+#                           # (Copilot, Grok, Kiro), point this to Duolo's own file in that directory.
+# env = "TOY_HOME"          # When set, use env_file relative to this account's home.
+# env_file = "hooks.json"
+# approve = "codex"         # Record approval of Duolo's own hooks (codex or hermes, see Approval).
+# Minimum versions per event. Skip events on older or unknown versions.
+# StopFailure carries the error type for account switching (see [account].limit_errors).
+events = { SessionStart = "1.0.62", PreToolUse = "1.0.23", PostToolUse = "1.0.23" }
+# Restrict tool events to avoid starting a process on every call.
+matchers = { PreToolUse = "AskUserQuestion", PostToolUse = "AskUserQuestion" }
+
+[ask]                      # Read questions from PreToolUse and send terminal keys in steps (see ask.rs).
+tools = ["AskUserQuestion"]           # A permission request for one of these tools is the form itself.
+ready = ["enter to select"]           # Wait for the selector to accept keys before typing.
+step_ms = 1000                        # Delay between steps.
+pick = ["{n}"]                        # Single choice. Option numbers start at 1.
+words = ["{other}", "{text}", "\r"]   # Select the free-text row and paste. Omit to disable free text.
+toggle = ["{n}"]                      # One step per selected option. Omit to disable multi-select forms.
+multi_words = ["{other}", "{text}", "\r"]
+multi_done = ["\u001B[C"]             # Move past a multi-select question.
+submit = ["\r"]                       # After the last question, unless the only question is single-choice.
+                                      # {rows:<key>} repeats a key once per option to reach the free-text row.
 
 [trust]                    # 它把"信任这个文件夹"记在哪里，Duolo 启动它之前替用户记下
 format = "claude"          # 用哪段代码写，见 crates/duolo-agent/src/trust.rs（claude、codex、antigravity、copilot ……）
@@ -240,7 +262,8 @@ strict = false             # Only a complete list can rule out a model.
 chat_ids = false           # 聊天协议给的编号不能用在 args 里（Qwen 的 `$runtime|…`）：那份列表只在聊天模式下用；默认 true
 
 [chat]                     # 聊天模式：不开终端，Duolo 通过协议和它对话、自己画界面；没有就只能在终端里用
-protocol = "acp"           # acp（Agent Client Protocol）、claude（Claude Code 的 stream-json）、codex（Codex 的 app-server）
+protocol = "acp"           # acp (Agent Client Protocol), claude (stream-json), codex (app-server), pi (native JSONL RPC)
+# minimum_version = "0.80.4" # Optional. Older versions can still run in the terminal.
 # command = "toy-acp"      # 聊天模式的程序不是上面的 command 时写（Mistral Vibe 的 vibe-acp）
 # only = true              # 只有聊天模式、没有终端界面：任务总在聊天模式里，不能切到终端（这时 command 就是聊天的程序）
 # registry = "toy"         # 它在 ACP Registry 里的 id，设置里不再重复提供
@@ -451,9 +474,9 @@ id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plu
 
 ## 现在还做不到的
 
-- 聊天模式下 Claude 问用户的选择题（AskUserQuestion）答不了，已经关掉，它会直接在回复里问；Codex 的
-  `item/tool/requestUserInput`、MCP 的表单请求也还不支持。
+- 聊天模式下 ACP 的表单请求（elicitation）和 MCP 的表单请求还不支持；Claude 的 AskUserQuestion、Codex 的
+  `item/tool/requestUserInput` 已经当表单问（多选、自己填都行，一次交上去，见 docs/mobile.md）。
 - 聊天模式下的审阅者：在终端里打开的审阅者照旧在终端里。
-- 没有编号的确认框不能在手机上回答。
+- 终端里没有编号的确认框、勾选框组成的多选表单，手机上只能照着画面按键回答（数字、方向键、空格、Tab、回车）。
 - 模型只能在新建任务时选（桌面、`duolo new --model`）：已有任务改模型、设置里每种 Agent 的默认模型、定时任务、
   手机新建任务、推理强度、远程主机上的列表都还没做（docs/design/task-models.md 的第二阶段）。

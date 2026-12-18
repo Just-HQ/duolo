@@ -6,6 +6,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import io.duolo.app.core.BotAsk
 import io.duolo.app.core.Command
 import io.duolo.app.core.Feature
+import io.duolo.app.core.FormAnswer
+import io.duolo.app.core.FormQuestion
 import io.duolo.app.core.Localizer
 import io.duolo.app.core.MarkdownBlock
 import io.duolo.app.core.MarkdownBlocks
@@ -26,7 +28,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -103,6 +107,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Text
@@ -831,6 +839,15 @@ private fun PromptPanel(task: TaskOverview, prompt: PromptOverview) {
     var answering by remember(prompt.seq) { mutableStateOf(false) }
     // The computer took the answer: waiting for the agent to move on; answerable again if it's still asked a while later.
     var answered by remember(prompt.seq) { mutableStateOf(false) }
+    // A form's answers as filled in so far, one for each question.
+    var answers by remember(prompt.seq) { mutableStateOf(prompt.questions.map { FormAnswer(text = it.textInput?.prefill.orEmpty()) }) }
+    fun submit(command: Command) {
+        answering = true
+        model.submit(command) { ok ->
+            answering = false
+            answered = ok
+        }
+    }
     LaunchedEffect(answered) {
         if (answered) {
             delay(ANSWER_WAIT_MS)
@@ -846,22 +863,26 @@ private fun PromptPanel(task: TaskOverview, prompt: PromptOverview) {
             StatusBadge(statusStyle(TaskRow.State.NeedsYou, t), 18.dp)
             Label(t("mobile.prompt.title", "agent" to task.writer.name), size = 14.sp, weight = FontWeight.Medium, color = palette.wait)
         }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (prompt.detail.isNotEmpty()) {
-                SelectionContainer(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
-                    Text(prompt.detail, color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp)
-                }
+        if (prompt.questions.isNotEmpty()) {
+            FormFields(prompt.questions, answers, enabled = !answering && !answered) { answers = it }
+            val ready = answers.size == prompt.questions.size && answers.zip(prompt.questions).all { (a, q) -> a.fits(q) }
+            BigButton(t("chat.form.send"), primary = true, enabled = ready && !answering && !answered && model.computerOnline) {
+                submit(Command.AnswerForm(task.id, prompt.seq, answers.zip(prompt.questions) { a, q -> a.sent(q) }))
             }
-            val plain = prompt.detail.isEmpty()
-            Label(prompt.question, size = if (plain) 16.sp else 14.sp, color = if (plain) palette.text else palette.muted)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            prompt.options.forEachIndexed { i, option ->
-                BigButton(option, primary = i == 0, enabled = !answering && !answered && model.computerOnline) {
-                    answering = true
-                    model.submit(Command.Answer(task.id, i, prompt.seq)) { ok ->
-                        answering = false
-                        answered = ok
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (prompt.detail.isNotEmpty()) {
+                    SelectionContainer(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                        Text(prompt.detail, color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp)
+                    }
+                }
+                val plain = prompt.detail.isEmpty()
+                Label(prompt.question, size = if (plain) 16.sp else 14.sp, color = if (plain) palette.text else palette.muted)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                prompt.options.forEachIndexed { i, option ->
+                    BigButton(option, primary = i == 0, enabled = !answering && !answered && model.computerOnline) {
+                        submit(Command.Answer(task.id, i, prompt.seq))
                     }
                 }
             }
@@ -882,9 +903,62 @@ private fun PromptPanel(task: TaskOverview, prompt: PromptOverview) {
 private const val ANSWER_WAIT_MS = 20_000L
 
 /**
+ * A form the agent asks in chat mode: each question with its options (ticks for a multi-select) and a field for the
+ * user's own words where it takes them. The rules are the core's [FormAnswer] (the contract's `forms`); same as iOS.
+ */
+@Composable
+private fun ColumnScope.FormFields(questions: List<FormQuestion>, answers: List<FormAnswer>, enabled: Boolean, change: (List<FormAnswer>) -> Unit) {
+    val t = LocalModel.current.t
+    fun set(n: Int, answer: FormAnswer) = change(answers.toMutableList().also { it[n] = answer })
+    Column(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(20.dp)) {
+        questions.forEachIndexed { n, q ->
+            val answer = answers.getOrNull(n) ?: return@forEachIndexed
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (q.header.isNotEmpty()) Label(q.header, size = 12.sp, weight = FontWeight.Medium, color = palette.muted)
+                Label(q.question, size = 16.sp, color = palette.text)
+                if (q.multi) Label(t("chat.form.pickAny"), size = 13.sp, color = palette.muted)
+                q.options.forEachIndexed { i, option ->
+                    val on = i in answer.picked
+                    val pick = { set(n, answer.toggled(i, q)) }
+                    val row = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).clip(RoundedCornerShape(12.dp)).background(palette.button)
+                    Row(
+                        (
+                            if (q.multi) row.toggleable(value = on, enabled = enabled, role = Role.Checkbox, onValueChange = { pick() })
+                            else row.selectable(selected = on, enabled = enabled, role = Role.RadioButton, onClick = pick)
+                        )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        Arrangement.spacedBy(10.dp),
+                    ) {
+                        Label(if (q.multi) (if (on) "☑" else "☐") else (if (on) "◉" else "○"), size = 17.sp, color = if (on) palette.wait else palette.muted)
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                            Label(option.label, size = 15.sp, color = palette.text)
+                            if (option.description.isNotEmpty()) Label(option.description, size = 13.sp, color = palette.muted)
+                        }
+                    }
+                }
+                if (q.takesWords) {
+                    val hint = q.textInput?.placeholder?.takeIf { it.isNotEmpty() } ?: t(if (q.options.isEmpty()) "chat.form.answer" else "chat.form.other")
+                    BasicTextField(
+                        answer.text, { set(n, answer.written(it, q)) },
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(palette.button).padding(12.dp),
+                        enabled = enabled, singleLine = q.secret || q.textInput?.multiline == false, maxLines = if (q.secret || q.textInput?.multiline == false) 1 else 6,
+                        textStyle = LocalTextStyle.current.copy(color = palette.text, fontSize = 15.sp), cursorBrush = SolidColor(palette.green),
+                        visualTransformation = if (q.secret) PasswordVisualTransformation() else VisualTransformation.None,
+                    ) { field ->
+                        if (answer.text.isEmpty()) Label(hint, size = 15.sp, color = palette.muted, maxLines = 1)
+                        field()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * 电脑认不出 Agent 要用户选什么：显示终端底部的画面，照着按键回答（数字是画面上出现的选项编号）。
  * 按的时候带上看到的画面，电脑上的已经变了就不按。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScreenPanel(task: TaskOverview, screen: String) {
     val model = LocalModel.current
@@ -902,10 +976,16 @@ private fun ScreenPanel(task: TaskOverview, screen: String) {
         ) {
             Text(screen, color = palette.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp, softWrap = false)
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        // Keep Enter and the navigation keys visible even when the screen has numbered options.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val keys = screenNumbers(screen).map { Triple(it, it, it) } + listOf(
                 Triple("up", "↑", t("mobile.key.up")),
                 Triple("down", "↓", t("mobile.key.down")),
+                Triple("left", "←", t("mobile.key.left")),
+                Triple("right", "→", t("mobile.key.right")),
+                // Space ticks a box and Tab moves on in a multi-select form.
+                Triple("space", "␣", t("mobile.key.space")),
+                Triple("tab", "⇥", t("mobile.key.tab")),
                 Triple("enter", "⏎", t("mobile.key.enter")),
                 Triple("esc", "Esc", t("mobile.key.esc")),
             )
@@ -917,7 +997,7 @@ private fun ScreenPanel(task: TaskOverview, screen: String) {
                             pressing = true
                             model.submit(Command.PressKeys(task.id, listOf(key), screen)) { pressing = false }
                         }
-                        .semantics { contentDescription = name }.padding(horizontal = 12.dp),
+                        .semantics { contentDescription = name }.padding(horizontal = 4.dp),
                     Alignment.Center,
                 ) {
                     Text(label, color = if (enabled) palette.text else palette.dim, fontFamily = FontFamily.Monospace, fontSize = 16.sp)

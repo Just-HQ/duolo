@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,10 +31,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,11 +69,18 @@ fun TokensScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     // Kept across launches, as on iOS.
-    var days by remember { mutableIntStateOf(prefs.getInt("tokenPeriod", 7).takeIf { it in PERIODS } ?: 7) }
+    val initialDays = remember { prefs.getInt("tokenPeriod", 7).takeIf { it in PERIODS } ?: 7 }
+    val pager = rememberPagerState(initialPage = PERIODS.indexOf(initialDays).coerceAtLeast(0)) { PERIODS.size }
+    val scope = rememberCoroutineScope()
+    // Show the target period on the segmented control immediately, but persist and fetch only once paging settles
+    // so jumping across non-adjacent periods does not request intermediate reports.
+    val shownDays = PERIODS[pager.targetPage]
+    val settledDays = PERIODS[pager.settledPage]
+    LaunchedEffect(settledDays) { prefs.edit().putInt("tokenPeriod", settledDays).apply() }
     val online = model.link == SyncEngine.Link.Connected(true)
     // Asked again once the computer is there: shown before it was, the question didn't go.
-    LaunchedEffect(days, online, model.tokenUsageOn) {
-        if (online) model.loadTokenUsage(days)
+    LaunchedEffect(settledDays, online, model.tokenUsageOn) {
+        if (online) model.loadTokenUsage(settledDays)
     }
     // A tab of the home screen: titled as Settings is.
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding()) {
@@ -83,29 +91,32 @@ fun TokensScreen() {
                 size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
             )
         }
-        Periods(days) {
-            days = it
-            prefs.edit().putInt("tokenPeriod", it).apply()
+        Periods(shownDays) { picked ->
+            val target = PERIODS.indexOf(picked)
+            if (target >= 0) scope.launch { pager.animateScrollToPage(target) }
         }
-        PullToRefreshBox(days in model.tokenLoading && model.tokenReports[days] != null, { model.loadTokenUsage(days) }, Modifier.weight(1f).fillMaxWidth()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(18.dp)) {
-                val report = model.tokenReports[days]
-                when {
-                    // Asked once it is back.
-                    report == null && !online -> Problem(t.error("offlineToView"))
-                    report == null && days in model.tokenFailed -> Problem(t.error(model.tokenFailed.getValue(days))) { model.loadTokenUsage(days) }
-                    report == null -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = palette.green, strokeWidth = 2.dp)
-                        Label(t("tokens.reading"), size = 14.sp, color = palette.muted)
-                    }
-                    report.total.total == 0L -> Label(t("tokens.empty"), size = 15.sp, color = palette.muted)
-                    else -> {
-                        Summary(report)
-                        HorizontalDivider(thickness = 0.5.dp, color = palette.line)
-                        Chart(report)
-                        HorizontalDivider(thickness = 0.5.dp, color = palette.line)
-                        Models(report)
-                        Label(t("tokens.note"), size = 12.sp, color = palette.dim)
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { page ->
+            val period = PERIODS[page]
+            PullToRefreshBox(period in model.tokenLoading && model.tokenReports[period] != null, { model.loadTokenUsage(period) }, Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(18.dp)) {
+                    val report = model.tokenReports[period]
+                    when {
+                        // Asked once it is back.
+                        report == null && !online -> Problem(t.error("offlineToView"))
+                        report == null && period in model.tokenFailed -> Problem(t.error(model.tokenFailed.getValue(period))) { model.loadTokenUsage(period) }
+                        report == null -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp), color = palette.green, strokeWidth = 2.dp)
+                            Label(t("tokens.reading"), size = 14.sp, color = palette.muted)
+                        }
+                        report.total.total == 0L -> Label(t("tokens.empty"), size = 15.sp, color = palette.muted)
+                        else -> {
+                            Summary(report)
+                            HorizontalDivider(thickness = 0.5.dp, color = palette.line)
+                            Chart(report)
+                            HorizontalDivider(thickness = 0.5.dp, color = palette.line)
+                            Models(report)
+                            Label(t("tokens.note"), size = 12.sp, color = palette.dim)
+                        }
                     }
                 }
             }

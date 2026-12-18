@@ -23,7 +23,17 @@ final class AppModel {
     private(set) var botRow: TaskRow?
     private(set) var link: SyncEngine.Link = .connecting
     private(set) var outbox: [OutboxItem] = []
-    private(set) var opened: OpenedTask?
+    /// The task pages open, the one on top last. The page under the top one stays here: a swipe back starts showing it
+    /// (its `onAppear` opens it) while the top page is still on screen, and it must keep its conversation until it's gone.
+    private var openStack: [OpenedTask] = []
+    /// The task on top: the one kept up to date and told to the computer.
+    private(set) var opened: OpenedTask? {
+        get { openStack.last }
+        set {
+            if let newValue { if openStack.isEmpty { openStack = [newValue] } else { openStack[openStack.count - 1] = newValue } }
+            else { openStack = [] }
+        }
+    }
     /// 刚送到电脑、对话里还没出现的话（见 `sent(for:)`）。
     private(set) var echoes: [Echo] = []
     /// Queued messages whose images are going up now, and how many are up (`SyncEngine.uploading`).
@@ -687,16 +697,27 @@ final class AppModel {
         return task.untitled ? t("task.untitled") : task.title
     }
 
+    /// The conversation of an open task page, also one that isn't on top any more (see `openStack`).
+    func opened(_ id: Int64) -> OpenedTask? { openStack.last { $0.id == id } }
+
     func open(_ id: Int64) {
-        opened = OpenedTask(id: id, live: LiveTimeline(task: id))
+        openStack.removeAll { $0.id == id }
+        openStack.append(OpenedTask(id: id, live: LiveTimeline(task: id)))
         reloadTask()
         Task { await engine?.open(id) }
     }
 
     func leave(_ id: Int64) {
-        guard opened?.id == id else { return }
-        opened = nil
-        Task { await engine?.open(nil) }
+        guard let at = openStack.lastIndex(where: { $0.id == id }) else { return }
+        openStack.remove(at: at)
+        guard at == openStack.count else { return }
+        // The page on top went (a swipe back given up puts the one under it away again): the one now on top goes on.
+        if let top = openStack.last {
+            reloadTask()
+            Task { await engine?.open(top.id) }
+        } else {
+            Task { await engine?.open(nil) }
+        }
     }
 
     /// Reads only the events stored since the last time, and changes `opened` only when something in it did: a new overview

@@ -104,9 +104,67 @@ private struct FileRow: View {
     }
 }
 
-/// One file's diff: each hunk under the function it's in, lines numbered old and new, added ones on green and taken
-/// away ones on red. Long lines wrap rather than scroll sideways.
+/// Diff viewer for changed files: swipe horizontally between files; each hunk under the function it's in, lines numbered
+/// old and new, added ones on green and taken away ones on red. Long lines wrap rather than scroll sideways.
 struct FileDiffView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let task: Int64
+    let changes: ChangesOverview
+    /// Keyed by file path so refreshing the file list keeps the opened file selected even when files shift before it.
+    @State private var selectedPath: String
+
+    init(task: Int64, changes: ChangesOverview, file: FileChangeOverview) {
+        self.task = task
+        self.changes = changes
+        _selectedPath = State(initialValue: file.path)
+    }
+
+    private var currentIndex: Int {
+        changes.files.firstIndex { $0.path == selectedPath } ?? 0
+    }
+
+    private var current: FileChangeOverview? {
+        changes.files.indices.contains(currentIndex) ? changes.files[currentIndex] : changes.files.first
+    }
+
+    var body: some View {
+        Group {
+            if changes.files.count > 1 {
+                TabView(selection: $selectedPath) {
+                    ForEach(changes.files, id: \.path) { file in
+                        SingleFileDiff(task: task, changes: changes, file: file).tag(file.path)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+            } else if let file = current {
+                SingleFileDiff(task: task, changes: changes, file: file)
+            }
+        }
+        .background(Palette.bg)
+        .navigationTitle(current?.name ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if changes.files.count > 1 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Text("\(currentIndex + 1)/\(changes.files.count)")
+                        .font(.app(13, .medium, relativeTo: .footnote)).foregroundStyle(Palette.muted).monospacedDigit()
+                }
+            }
+        }
+        .onChange(of: changes.files.map(\.path), initial: true) { _, paths in
+            if !paths.contains(selectedPath) { dismiss() }
+        }
+    }
+}
+
+private struct SingleFileDiff: View {
+    private struct DiffKey: Hashable {
+        let task: Int64
+        let to: String
+        let path: String
+    }
+
     @Environment(AppModel.self) private var model
     let task: Int64
     let changes: ChangesOverview
@@ -121,10 +179,9 @@ struct FileDiffView: View {
             default: Loading()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.bg)
-        .navigationTitle(file.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await model.loadDiff(task, changes, file) }
+        .task(id: DiffKey(task: task, to: changes.to, path: file.path)) { await model.loadDiff(task, changes, file) }
     }
 
     @ViewBuilder private func diffBody(_ diff: FileDiffOverview) -> some View {

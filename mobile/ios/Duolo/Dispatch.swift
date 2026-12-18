@@ -139,6 +139,8 @@ struct CrewSheet: View {
     @Environment(\.dismiss) private var dismiss
     let open: (Int64) -> Void
     let all: () -> Void
+    @State private var answering: TaskListView.Answering?
+    @State private var closing: TaskOverview?
 
     var body: some View {
         let t = model.t
@@ -149,7 +151,17 @@ struct CrewSheet: View {
                     let rows = crew.filter { $0.group == group }
                     if !rows.isEmpty {
                         Section(t(group.heading)) {
-                            ForEach(rows) { row in member(row) }
+                            ForEach(rows) { row in
+                                member(row)
+                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                        Button(t("confirm.closeAction")) { closing = row.task }.tint(Palette.bad)
+                                    }
+                                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                        if row.state == .needsYou && row.task.prompt != nil {
+                                            Button(t("mobile.swipe.answer")) { answering = TaskListView.Answering(id: row.id) }.tint(Palette.wait)
+                                        }
+                                    }
+                            }
                         }
                     }
                 }
@@ -171,6 +183,18 @@ struct CrewSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(t("mobile.done")) { dismiss() } } }
             .tint(Palette.text)
+        }
+        .sheet(item: $answering) { AnswerSheet(id: $0.id).showsProblems().environment(model) }
+        .alert(
+            t("confirm.closeTitle", ["title": closing.map { model.title($0) } ?? ""]),
+            isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }), presenting: closing
+        ) { task in
+            Button(t("confirm.closeAction"), role: .destructive) {
+                Task { await model.submit(.closeTask(task: task.id)) }
+            }
+            Button(t("common.cancel"), role: .cancel) {}
+        } message: { task in
+            Text(t("confirm.closeBody", ["branch": task.branch]))
         }
     }
 

@@ -55,7 +55,7 @@ struct TaskView: View {
     private var row: TaskRow? { model.row(id) }
     private var isBot: Bool { id == model.overview?.bot }
     /// This task's conversation; empty until it's opened (the one opened before may still be another task's for a moment).
-    private var timeline: DuoloKit.Timeline { model.opened.flatMap { $0.id == id ? $0.timeline : nil } ?? DuoloKit.Timeline() }
+    private var timeline: DuoloKit.Timeline { model.opened(id)?.timeline ?? DuoloKit.Timeline() }
     /// 对话里出现过的本机地址，新的在前。
     private var localhostLinks: [String] {
         var links: [String] = []
@@ -99,6 +99,8 @@ struct TaskView: View {
         }
         .background(Palette.bg)
         .toolbar(.hidden, for: .navigationBar)
+        .swipeDownHidesKeyboard(active: home == nil ? nil : false)
+        .background { if home == nil { Color.clear.enablesInteractivePop() } }
         .sheet(isPresented: $showChanges) {
             if let task = row?.task { ChangesSheet(task: task).environment(model).presentationDetents([.large]) }
         }
@@ -1052,11 +1054,48 @@ enum ReviewText {
 }
 
 /// Agent 的话：段落、标题、列表、代码块、表格（分块见 [`MarkdownBlocks`]）。只做常见的格式，其余原样显示。
+/// Parsed Markdown by its text. A task at work redraws its conversation about once a second as events arrive, and parsing
+/// every message again each time held the main thread long enough to stutter scrolling and the swipe back to the list.
+private enum ParsedMarkdown {
+    private final class Box<Value>: NSObject {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    // NSCache is thread-safe and lets go of entries under memory pressure.
+    nonisolated(unsafe) private static let parsedBlocks = cache(Box<[MarkdownBlock]>.self)
+    nonisolated(unsafe) private static let inlines = cache(Box<AttributedString>.self)
+    nonisolated(unsafe) private static let codes = cache(Box<AttributedString>.self)
+
+    private static func cache<Value>(_: Value.Type) -> NSCache<NSString, Value> {
+        let cache = NSCache<NSString, Value>()
+        cache.countLimit = 1000
+        return cache
+    }
+
+    static func blocks(_ markdown: String) -> [MarkdownBlock] {
+        if let hit = parsedBlocks.object(forKey: markdown as NSString) { return hit.value }
+        let blocks = MarkdownBlocks.parse(markdown)
+        parsedBlocks.setObject(Box(blocks), forKey: markdown as NSString)
+        return blocks
+    }
+
+    static func inline(_ text: String, make: () -> AttributedString) -> AttributedString { cached(inlines, text, make) }
+    static func code(_ text: String, make: () -> AttributedString) -> AttributedString { cached(codes, text, make) }
+
+    private static func cached(_ cache: NSCache<NSString, Box<AttributedString>>, _ text: String, _ make: () -> AttributedString) -> AttributedString {
+        if let hit = cache.object(forKey: text as NSString) { return hit.value }
+        let made = make()
+        cache.setObject(Box(made), forKey: text as NSString)
+        return made
+    }
+}
+
 struct MarkdownText: View {
     private let blocks: [MarkdownBlock]
 
     init(_ markdown: String) {
-        blocks = MarkdownBlocks.parse(markdown)
+        blocks = ParsedMarkdown.blocks(markdown)
     }
 
     var body: some View {
@@ -1071,7 +1110,9 @@ struct MarkdownText: View {
                         Text(Self.inline(text)).lineSpacing(4)
                     }
                 case .code(let text):
-                    ScrollView(.horizontal, showsIndicators: false) { Text(Self.linked(AttributedString(text))).font(.code(13)).padding(12) }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Text(ParsedMarkdown.code(text) { Self.linked(AttributedString(text)) }).font(.code(13)).padding(12)
+                    }
                         .background(Palette.raised, in: .rect(cornerRadius: 10))
                 case .table(let table): tableView(table)
                 }
@@ -1082,7 +1123,9 @@ struct MarkdownText: View {
     }
 
     private static func inline(_ text: String) -> AttributedString {
-        linked((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
+        ParsedMarkdown.inline(text) {
+            linked((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
+        }
     }
 
     /// 没写成链接的本机地址（`http://localhost:3000`）也能点，点了在应用里打开。

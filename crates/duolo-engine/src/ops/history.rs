@@ -1,16 +1,60 @@
 //! Resume an existing conversation in its own folder. No checkout, setup shell or new-task prompt hooks.
+//!
+//! Like Orca's Agent Session History: every agent's sessions in every folder, newest first. One in a project is
+//! resumed in place in its folder; one elsewhere adds its folder (its repository) as a project first.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use anyhow::{ensure, Result};
-use duolo_agent::{Entry, HistoricalSession};
+use duolo_agent::{Entry, HistoricalSession, Home, Plugin};
 use duolo_core::{
-    paths::same_folder, AgentKind, EventKind, ProjectId, Settings, Speaker, State, Surface, Task, TaskId, UserError,
+    paths::{is_within, same_folder},
+    AgentKind, EventKind, ProjectId, Settings, Speaker, State, Surface, Task, TaskId, UserError,
 };
 
 use super::{lock, Engine, TaskOptions};
 
+/// How many of an agent's newest sessions a listing reads unless all are asked for (Orca's default depth).
+pub const HISTORY_LIMIT: usize = 1000;
+
+fn folder_tasks<'a>(state: &'a State, folder: &'a Path) -> impl Iterator<Item = &'a Task> {
+    state.tasks.iter().filter(move |t| same_folder(&t.worktree, folder))
+}
+
+fn owner(state: &State, folder: &Path, kind: &AgentKind, id: &str) -> Option<TaskId> {
+    folder_tasks(state, folder)
+        .find(|t| t.agents.iter().chain(&t.retired).any(|a| &a.kind == kind && a.session.as_deref() == Some(id)))
+        .map(|t| t.id)
+}
+
+/// The agent `kind` and the home it reads its sessions from (the account chosen for it, the user's variables).
+fn reader(engine: &Engine, kind: &AgentKind) -> Result<(Plugin, Home, Vec<String>)> {
+    let plugin = engine.available_agent(kind)?.clone();
+    ensure!(plugin.supports_history(), UserError::SessionUnavailable);
+    let settings = Settings::load(&engine.paths().settings_file()).unwrap_or_default();
+    let home = engine.live.home.with_vars(plugin.start_env().into_iter().chain(settings.env_for(&kind.0)));
+    let home = plugin.home_for(&home, &engine.chosen_account(kind));
+    Ok((plugin, home, engine.agents().env_remove()))
+}
+
+/// [`reader`] for a session in `folder`, as importing checks it: the folder is there and the agent's version can
+/// resume sessions. The agent is checked without holding the engine (it may run the agent for its version).
+fn usable_reader(engine: &Mutex<Engine>, folder: &Path, kind: &AgentKind) -> Result<(Plugin, Home, Vec<String>)> {
+    let found = reader(&lock(engine), kind)?;
+    ensure!(folder.is_dir() && crate::env::agent_usable(&found.0), UserError::SessionUnavailable);
+    Ok(found)
+}
+
+/// A folder and the same folder with links followed, for telling whether a session's folder is inside it without
+/// resolving each session's folder (that can ask for access to protected folders or hang on a network drive).
+fn both(folder: &Path) -> Vec<PathBuf> {
+    let real = folder.canonicalize().ok().filter(|real| real != folder);
+    std::iter::once(folder.to_path_buf()).chain(real).collect()
+}
+
+/// Installed agents that can list and resume their sessions: id and name.
 pub fn history_agents(engine: &Mutex<Engine>) -> Vec<(String, String)> {
     let agents = lock(engine).available_agents();
     let candidates: Vec<_> = agents.iter().filter(|p| p.supports_history() && p.is_installed()).collect();
@@ -26,83 +70,187 @@ pub fn history_agents(engine: &Mutex<Engine>) -> Vec<(String, String)> {
     })
 }
 
-fn read(
-    engine: &Mutex<Engine>,
-    project: &ProjectId,
-    repo: Option<PathBuf>,
-    kind: &AgentKind,
-    wanted: Option<&str>,
-) -> Result<(PathBuf, Vec<HistoricalSession>)> {
-    let (root, plugin, home, remove) = {
-        let engine = lock(engine);
-        let root = engine.state().project(project).ok_or(UserError::ProjectNotFound)?.root.clone();
-        let plugin = engine.available_agent(kind)?.clone();
-        let settings = Settings::load(&engine.paths().settings_file()).unwrap_or_default();
-        let home = engine.live.home.with_vars(plugin.start_env().into_iter().chain(settings.env_for(&kind.0)));
-        let home = plugin.home_for(&home, &engine.chosen_account(kind));
-        (root, plugin, home, engine.agents().env_remove())
-    };
-    let folder = match repo {
-        Some(path) => {
-            crate::engine::check_repo_in(&root, &path)?;
-            path
-        }
-        None => root.clone(),
-    };
-    ensure!(folder.is_dir() && crate::env::agent_usable(&plugin), UserError::SessionUnavailable);
-    let rows = plugin.history(&folder, &home, remove, wanted)?;
-    let engine = lock(engine);
-    ensure!(engine.state().project(project).is_some_and(|p| p.root == root), UserError::ProjectNotFound);
-    Ok((folder, rows))
+/// A session [`session_history`] found.
+#[derive(Debug)]
+pub struct HistoryRow {
+    pub session: HistoricalSession,
+    pub kind: AgentKind,
+    /// The folder it works in.
+    pub folder: PathBuf,
+    /// The project that folder is in; None: none is, resuming adds one.
+    pub project: Option<ProjectId>,
+    /// The folder inside that project's root; empty at the root or in no project.
+    pub inside: PathBuf,
+    /// The nested repository it works in.
+    pub repo: Option<PathBuf>,
+    /// The task already resuming it: opening that one is all resuming does.
+    pub task: Option<TaskId>,
 }
 
-fn folder_tasks<'a>(state: &'a State, folder: &'a Path) -> impl Iterator<Item = &'a Task> {
-    state.tasks.iter().filter(move |t| same_folder(&t.worktree, folder))
+#[derive(Debug, Default)]
+pub struct History {
+    /// Newest first.
+    pub rows: Vec<HistoryRow>,
+    /// Only the newest [`HISTORY_LIMIT`] were read: there are more.
+    pub more: bool,
 }
 
-fn owner(state: &State, folder: &Path, kind: &AgentKind, id: &str) -> Option<TaskId> {
-    folder_tasks(state, folder)
-        .find(|t| t.agents.iter().chain(&t.retired).any(|a| &a.kind == kind && a.session.as_deref() == Some(id)))
-        .map(|t| t.id)
-}
-
+/// The agent `kind`'s sessions in a project (`Some`, in any folder inside it), or in every folder (`None`),
+/// newest first; the newest [`HISTORY_LIMIT`] unless `all`. Duolo's own folders (task worktrees, review copies, its
+/// scratch folders, the bot's project) are left out.
 pub fn session_history(
     engine: &Mutex<Engine>,
-    project: &ProjectId,
-    repo: Option<PathBuf>,
+    project: Option<&ProjectId>,
     kind: &AgentKind,
-) -> Result<Vec<HistoricalSession>> {
-    let (folder, mut rows) = read(engine, project, repo, kind, None)?;
-    let engine = lock(engine);
-    let taken: std::collections::HashSet<_> = folder_tasks(engine.state(), &folder)
-        .flat_map(|t| t.agents.iter().chain(&t.retired))
-        .filter(|a| &a.kind == kind)
-        .filter_map(|a| a.session.as_deref())
+    all: bool,
+) -> Result<History> {
+    let (plugin, home, remove, projects, scope, own, taken) = {
+        let engine = lock(engine);
+        let state = engine.state();
+        let (plugin, home, remove) = reader(&engine, kind)?;
+        let projects: Vec<(ProjectId, PathBuf)> = state
+            .projects
+            .iter()
+            .filter(|p| state.bot_project.as_ref() != Some(&p.id))
+            .map(|p| (p.id.clone(), p.root.clone()))
+            .collect();
+        let scope = match project {
+            Some(id) => Some(state.project(id).ok_or(UserError::ProjectNotFound)?.root.clone()),
+            None => None,
+        };
+        let mut own = vec![engine.paths().worktrees(), engine.paths().reviews()];
+        own.extend(state.bot_project.as_ref().and_then(|id| state.project(id)).map(|p| p.root.clone()));
+        // The sessions tasks already have: id -> the tasks' folders.
+        let mut taken: HashMap<String, Vec<(PathBuf, TaskId)>> = HashMap::new();
+        for task in &state.tasks {
+            for agent in task.agents.iter().chain(&task.retired).filter(|a| &a.kind == kind) {
+                if let Some(id) = &agent.session {
+                    taken.entry(id.clone()).or_default().push((task.worktree.clone(), task.id));
+                }
+            }
+        }
+        (plugin, home, remove, projects, scope, own, taken)
+    };
+    ensure!(crate::env::agent_usable(&plugin), UserError::SessionUnavailable);
+
+    // Folders are told apart by their text, each project folder resolved once (see `both`).
+    let roots: Vec<(ProjectId, PathBuf, Vec<PathBuf>)> =
+        projects.iter().map(|(id, root)| (id.clone(), root.clone(), both(root))).collect();
+    let scope = scope.map(|root| both(&root));
+    let own: Vec<PathBuf> = own.iter().flat_map(|dir| both(dir)).collect();
+    let temp = both(&std::env::temp_dir());
+    let keep = |dir: &Path| {
+        let duolo_scratch = temp.iter().any(|t| {
+            dir.strip_prefix(t)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .is_some_and(|first| first.as_os_str().to_string_lossy().starts_with("duolo"))
+        });
+        match &scope {
+            Some(scope) => scope.iter().any(|root| is_within(dir, root)),
+            None => !duolo_scratch && !own.iter().any(|o| is_within(dir, o)),
+        }
+    };
+    // Where agents that don't record the folder are looked for: the projects and their repositories. Walked only
+    // for those agents: it can ask for access to protected folders or wait on a network drive.
+    let looked: Vec<&(ProjectId, PathBuf, Vec<PathBuf>)> = match &scope {
+        Some(scope) => roots.iter().filter(|(_, root, _)| scope.iter().any(|s| same_folder(s, root))).collect(),
+        None => roots.iter().collect(),
+    };
+    let folders = || {
+        let mut folders = Vec::new();
+        for (_, root, _) in &looked {
+            if std::fs::read_dir(root).is_err() {
+                continue;
+            }
+            folders.push(root.clone());
+            folders.extend(crate::repos_in(root).into_iter().filter(|repo| !same_folder(repo, root)));
+        }
+        folders
+    };
+    let limit = if all { usize::MAX } else { HISTORY_LIMIT };
+    let (found, more) = plugin.history_everywhere(&folders, &keep, limit, &home, remove)?;
+
+    let mut deepest: Vec<&(ProjectId, PathBuf, Vec<PathBuf>)> = roots.iter().collect();
+    deepest.sort_by_key(|(_, root, _)| std::cmp::Reverse(root.components().count()));
+    let mut repo_of: HashMap<PathBuf, bool> = HashMap::new();
+    let rows = found
+        .into_iter()
+        .map(|(folder, session)| {
+            let home_project =
+                deepest.iter().find_map(|(id, _, paths)| paths.iter().find(|p| is_within(&folder, p)).map(|p| (id, p)));
+            let project = home_project.map(|(id, _)| id.clone());
+            // Counted from the path it matched by: the session may name the real one of a linked project folder.
+            let inside: PathBuf = home_project
+                .map(|(_, matched)| folder.components().skip(matched.components().count()).collect())
+                .unwrap_or_default();
+            // Only folders in a project are looked at on disk: they are the user's own and reachable.
+            let repo = (!inside.as_os_str().is_empty()
+                && *repo_of.entry(folder.clone()).or_insert_with(|| duolo_git::is_repo_root(&folder)))
+            .then(|| folder.clone());
+            let tasks = taken.get(&session.id).into_iter().flatten();
+            let task = tasks.into_iter().find(|(dir, _)| same_folder(dir, &folder)).map(|(_, task)| *task);
+            HistoryRow { session, kind: kind.clone(), folder, project, inside, repo, task }
+        })
         .collect();
-    rows.retain(|row| !taken.contains(row.id.as_str()));
-    Ok(rows)
+    Ok(History { rows, more })
 }
 
+/// Resumes session `id` of agent `kind` in place in `folder`, in a new task of its project (`project`, or the one
+/// the folder is in). A folder in no project adds its repository (or the folder) as one first, unless that is the
+/// home folder or a drive's top. A session a task already resumes returns that task.
 pub fn import_session(
     engine: &Mutex<Engine>,
-    project: &ProjectId,
-    repo: Option<PathBuf>,
+    project: Option<&ProjectId>,
+    folder: &Path,
     kind: &AgentKind,
     id: &str,
 ) -> Result<TaskId> {
-    let chosen_repo = repo.is_some();
-    let (folder, mut rows) = read(engine, project, repo, kind, Some(id))?;
-    let row = rows.pop().ok_or(UserError::SessionUnavailable)?;
+    let (plugin, home, remove) = usable_reader(engine, folder, kind)?;
+    // Folders are resolved and git asked before taking the engine: either can take a while.
+    let projects: Vec<(ProjectId, PathBuf)> = {
+        let engine = lock(engine);
+        let state = engine.state();
+        let user = state.projects.iter().filter(|p| state.bot_project.as_ref() != Some(&p.id));
+        user.map(|p| (p.id.clone(), p.root.clone())).collect()
+    };
+    let here = both(folder);
+    let holds = |root: &Path| both(root).iter().any(|r| here.iter().any(|f| is_within(f, r)));
+    let chosen = match project {
+        Some(id) => {
+            let (_, root) = projects.iter().find(|(p, _)| p == id).ok_or(UserError::ProjectNotFound)?;
+            ensure!(holds(root), UserError::SessionUnavailable);
+            Some(id.clone())
+        }
+        // The deepest project the folder is in.
+        None => {
+            let mut holding: Vec<_> = projects.iter().filter(|(_, root)| holds(root)).collect();
+            holding.sort_by_key(|(_, root)| std::cmp::Reverse(root.components().count()));
+            holding.first().map(|(id, _)| id.clone())
+        }
+    };
+    let row = plugin.history(folder, &home, remove, Some(id))?.pop().ok_or(UserError::SessionUnavailable)?;
+    let new_root = duolo_git::repo_root(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let is_repo = duolo_git::is_repo_root(folder);
+
     let mut engine = lock(engine);
-    let project = engine.state().project(project).ok_or(UserError::ProjectNotFound)?.clone();
-    ensure!(engine.available_agent(kind)?.supports_history(), UserError::SessionUnavailable);
-    if let Some(task) = owner(engine.state(), &folder, kind, id) {
+    if let Some(task) = owner(engine.state(), folder, kind, id) {
         return Ok(task);
     }
+    let project = match chosen {
+        Some(project) => project,
+        None => {
+            let home_dir = duolo_core::process::home_dir();
+            let broad = new_root.parent().is_none() || same_folder(&home_dir, &new_root);
+            ensure!(!broad, UserError::ProjectTooBroad { path: new_root.display().to_string() });
+            engine.add_project(&new_root)?
+        }
+    };
+    let project = engine.state().project(&project).ok_or(UserError::ProjectNotFound)?.clone();
     let opts = TaskOptions { title: Some(duolo_core::text::derive_title(&row.title)), ..Default::default() };
-    let mut task = engine.prepare_in_place(folder.clone(), &project, "", kind.clone(), None, &opts)?.task;
-    if chosen_repo {
-        task.repo = Some(folder.clone());
+    let mut task = engine.prepare_in_place(folder.to_path_buf(), &project, "", kind.clone(), None, &opts)?.task;
+    if is_repo && !same_folder(folder, &project.root) {
+        task.repo = Some(folder.to_path_buf());
     }
     let writer = &mut task.agents[0];
     writer.launched = true;
@@ -112,7 +260,7 @@ pub fn import_session(
     let task_id = task.id;
     let added = engine.update(|state| {
         ensure!(state.project(&project.id).is_some_and(|p| p.root == project.root), UserError::ProjectNotFound);
-        if let Some(existing) = owner(state, &folder, kind, id) {
+        if let Some(existing) = owner(state, folder, kind, id) {
             return Ok(existing);
         }
         state.tasks.push(task);
@@ -133,6 +281,83 @@ pub fn import_session(
     Ok(added)
 }
 
+/// The latest turns of session `id` (at most 20) as (said by the user, text), for a look before resuming it. Empty
+/// when the agent's records can't be read.
+pub fn session_preview(
+    engine: &Mutex<Engine>,
+    folder: &Path,
+    kind: &AgentKind,
+    id: &str,
+) -> Result<Vec<(bool, String)>> {
+    let (plugin, home, remove) = usable_reader(engine, folder, kind)?;
+    let row = plugin.history(folder, &home, remove, Some(id))?.pop().ok_or(UserError::SessionUnavailable)?;
+    Ok(row
+        .messages
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::User(text) => Some((true, text)),
+            Entry::Agent(text) => Some((false, text)),
+            Entry::Tool { .. } => None,
+        })
+        .collect())
+}
+
+/// A command line that resumes session `id` in `folder`, for the user's own terminal.
+pub fn resume_command(engine: &Mutex<Engine>, folder: &Path, kind: &AgentKind, id: &str) -> Result<String> {
+    let (plugin, _, _) = usable_reader(engine, folder, kind)?;
+    let argv = plugin.resume_command(id).ok_or(UserError::SessionUnavailable)?;
+    Ok(command_line(&folder.display().to_string(), &argv, cfg!(windows)))
+}
+
+/// `argv` run in `folder`, as a line to paste into a terminal: PowerShell's on Windows (the shell its terminals
+/// open by default; Windows PowerShell 5.1 has no `&&`), a POSIX shell's elsewhere. The agent is not started when
+/// the folder can't be entered.
+fn command_line(folder: &str, argv: &[String], powershell: bool) -> String {
+    let quote = |arg: &str| {
+        let plain = if powershell { "-_./=:\\" } else { "-_./=:@%+," };
+        if !arg.is_empty() && arg.chars().all(|c| c.is_ascii_alphanumeric() || plain.contains(c)) {
+            arg.to_string()
+        } else if powershell {
+            format!("'{}'", arg.replace('\'', "''"))
+        } else {
+            format!("'{}'", arg.replace('\'', r"'\''"))
+        }
+    };
+    let command: Vec<String> = argv.iter().map(|a| quote(a)).collect();
+    if powershell {
+        // A failing `cd` with `Stop` ends the whole pasted line; `&` runs a command whose name may be quoted.
+        format!("cd -LiteralPath {} -ErrorAction Stop; & {}", quote(folder), command.join(" "))
+    } else {
+        format!("cd {} && {}", quote(folder), command.join(" "))
+    }
+}
+
+#[cfg(test)]
+mod command_line_tests {
+    use super::command_line;
+
+    fn argv(args: &[&str]) -> Vec<String> {
+        args.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn a_posix_shell_line_enters_the_folder_first() {
+        let line = command_line("/work/it's here", &argv(&["claude", "--resume", "s-1"]), false);
+        assert_eq!(line, r"cd '/work/it'\''s here' && claude --resume s-1");
+    }
+
+    #[test]
+    fn a_powershell_line_works_without_and_and() {
+        let line = command_line(r"C:\Users\o'neil\shop", &argv(&[r"C:\bin\goose.exe", "session", "--resume"]), true);
+        assert_eq!(
+            line,
+            r"cd -LiteralPath 'C:\Users\o''neil\shop' -ErrorAction Stop; & C:\bin\goose.exe session --resume"
+        );
+        let spaced = command_line(r"D:\my work", &argv(&["codex", "-c", "a b"]), true);
+        assert_eq!(spaced, r"cd -LiteralPath 'D:\my work' -ErrorAction Stop; & codex -c 'a b'");
+    }
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
@@ -143,6 +368,12 @@ mod tests {
 
     use super::*;
     use crate::engine::tests::engine_with_repo;
+
+    /// The `kind` sessions listed for `project` (all projects when None): id and the task resuming it.
+    fn listed(engine: &Mutex<Engine>, project: Option<&ProjectId>, kind: &str) -> Vec<(String, Option<TaskId>)> {
+        let history = session_history(engine, project, &AgentKind(kind.into()), false).unwrap();
+        history.rows.into_iter().map(|row| (row.session.id, row.task)).collect()
+    }
 
     #[test]
     fn import_resumes_exactly_once_in_place_and_keeps_the_original_files() {
@@ -173,14 +404,15 @@ args = ["-c", "echo \"$@\" >> started; exit 2", "agent"]
         fs::write(&file, &log).unwrap();
         let kind = AgentKind("codex".into());
         let engine = Mutex::new(engine);
-        let import = |id| import_session(&engine, &project, None, &kind, id);
+        let import = |id| import_session(&engine, Some(&project), &root, &kind, id);
         assert!(import("--last").is_err());
         assert!(import("not-found").is_err());
-        assert!(session_history(&engine, &project, Some(dir.path().to_owned()), &kind).is_err());
-        assert_eq!(session_history(&engine, &project, None, &kind).unwrap().len(), 1);
+        assert!(import_session(&engine, Some(&project), dir.path(), &kind, "original").is_err());
+        assert_eq!(listed(&engine, Some(&project), "codex"), [("original".to_string(), None)]);
         let id = import("original").unwrap();
         assert_eq!(import("original").unwrap(), id);
-        assert!(session_history(&engine, &project, None, &kind).unwrap().is_empty());
+        // Still listed, with the task that resumes it: picking it opens that task.
+        assert_eq!(listed(&engine, Some(&project), "codex"), [("original".to_string(), Some(id))]);
         let mut engine = lock(&engine);
         let t = engine.state().task(id).unwrap();
         assert!(t.in_place && t.branch.is_empty() && t.prompt.is_empty());
@@ -235,7 +467,7 @@ session_id_args = []
         fs::write(day.join("rollout-2020-imp1.jsonl"), log).unwrap();
 
         let engine = Mutex::new(engine);
-        let id = import_session(&engine, &project, None, &AgentKind("codex".into()), "imp1").unwrap();
+        let id = import_session(&engine, Some(&project), &root, &AgentKind("codex".into()), "imp1").unwrap();
         let mut engine = lock(&engine);
         // Switching while the imported agent is not running leaves the new writer unlaunched (CLI handoff).
         let next = engine.switch_writer(id, AgentKind("claude".into())).unwrap();
@@ -291,7 +523,7 @@ session_id_args = []
         fs::write(&old_file, format!("{old_line}\n")).unwrap();
 
         let engine = Mutex::new(engine);
-        let id = import_session(&engine, &project, None, &AgentKind("claude".into()), "old-1").unwrap();
+        let id = import_session(&engine, Some(&project), &root, &AgentKind("claude".into()), "old-1").unwrap();
         let mut engine = lock(&engine);
         let key = engine.writer_key(id).unwrap();
         engine.start_agent(key).unwrap();
@@ -366,9 +598,49 @@ session_id_args = []
             "{meta}\n{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"text\":\"Fix api\"}}]}}}}\n"
         );
         fs::write(day.join("rollout-2021-sub-1.jsonl"), log).unwrap();
+        // A session in a folder that isn't a project.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":"out-1","cwd":elsewhere,"source":"cli"}});
+        fs::write(day.join("rollout-2021-out-1.jsonl"), format!("{meta}\n")).unwrap();
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":"top-1","cwd":"/","source":"cli"}});
+        fs::write(day.join("rollout-2021-top-1.jsonl"), format!("{meta}\n")).unwrap();
 
         let engine = Mutex::new(engine);
-        let id = import_session(&engine, &project, Some(api.clone()), &AgentKind("codex".into()), "sub-1").unwrap();
+        let codex = AgentKind("codex".into());
+        let history = session_history(&engine, None, &codex, false).unwrap();
+        let rows: Vec<_> =
+            history.rows.iter().map(|r| (r.session.id.as_str(), r.project.as_ref(), r.repo.as_deref())).collect();
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows.contains(&("sub-1", Some(&project), Some(api.as_path()))));
+        // A session in a folder that isn't a project is listed too: resuming it adds the folder as a project.
+        assert!(rows.contains(&("out-1", None, None)));
+        assert!(history.rows.iter().find(|r| r.session.id == "out-1").unwrap().session.empty);
+        assert_eq!(session_history(&engine, Some(&project), &codex, false).unwrap().rows.len(), 1);
+        let only_one = session_history(&engine, None, &codex, false).unwrap();
+        assert!(!only_one.more);
+
+        let out = import_session(&engine, None, &elsewhere, &codex, "out-1").unwrap();
+        {
+            let engine = lock(&engine);
+            let task = engine.state().task(out).unwrap();
+            let added = engine.state().project(&task.project).unwrap();
+            assert!(same_folder(&added.root, &elsewhere) && same_folder(&task.worktree, &elsewhere));
+        }
+        assert_eq!(import_session(&engine, None, &elsewhere, &codex, "out-1").unwrap(), out);
+        let listed = session_history(&engine, None, &codex, false).unwrap();
+        let row = listed.rows.iter().find(|r| r.session.id == "out-1").unwrap();
+        assert!(row.project.is_some() && row.task == Some(out));
+        // The top of the drive is too much to add as a project.
+        let err = import_session(&engine, None, Path::new("/"), &codex, "top-1").unwrap_err();
+        assert!(matches!(err.downcast_ref::<UserError>(), Some(UserError::ProjectTooBroad { .. })), "{err}");
+        // A session's details and resume command need its folder to be there.
+        assert!(session_preview(&engine, &api, &codex, "sub-1").unwrap().contains(&(true, "Fix api".to_string())));
+        assert!(resume_command(&engine, &api, &codex, "sub-1").unwrap().ends_with("resume sub-1"));
+        let gone = dir.path().join("gone");
+        assert!(session_preview(&engine, &gone, &codex, "sub-1").is_err());
+        assert!(resume_command(&engine, &gone, &codex, "sub-1").is_err());
+        let id = import_session(&engine, None, &api, &codex, "sub-1").unwrap();
         let mut engine = lock(&engine);
         let task = engine.state().task(id).unwrap().clone();
         assert!(task.in_place);
@@ -386,6 +658,47 @@ session_id_args = []
         fs::write(api.join("keep.txt"), "keep").unwrap();
         engine.close_task(id).unwrap();
         assert!(api.join("keep.txt").exists());
+    }
+
+    #[test]
+    fn a_linked_project_folder_says_where_in_it_and_review_copies_are_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap().join("shop");
+        let api = real.join("api");
+        // Not a repository itself (a repository is added by its real path); one is nested in it.
+        fs::create_dir_all(&api).unwrap();
+        let status = std::process::Command::new("git").args(["init", "-q"]).current_dir(&api).status().unwrap();
+        assert!(status.success());
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        fs::create_dir_all(dir.path().join("home")).unwrap();
+        fs::write(dir.path().join("home/config.toml"), "[agents.codex]\ncommand = \"sh\"\n").unwrap();
+        let paths = duolo_core::Paths::at(dir.path().join("home"));
+        let review = paths.reviews().join("1-copy");
+        fs::create_dir_all(&review).unwrap();
+        let mut engine = Engine::open(paths).unwrap();
+        engine.set_agent_home(dir.path().to_owned());
+        let project = engine.add_project(&link).unwrap();
+        assert!(same_folder(&engine.state().project(&project).unwrap().root, &link), "kept as linked");
+
+        // Recorded by the real path, as an agent that resolves its folder does.
+        let day = dir.path().join(".codex/sessions/2021/02/03");
+        fs::create_dir_all(&day).unwrap();
+        for (id, cwd) in [("root-1", &real), ("api-1", &api), ("review-1", &review)] {
+            let meta = serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":cwd,"source":"cli"}});
+            fs::write(day.join(format!("rollout-2021-{id}.jsonl")), format!("{meta}\n")).unwrap();
+        }
+
+        let engine = Mutex::new(engine);
+        let history = session_history(&engine, None, &AgentKind("codex".into()), false).unwrap();
+        let mut rows: Vec<_> = history
+            .rows
+            .iter()
+            .map(|r| (r.session.id.as_str(), r.project.as_ref(), r.inside.to_str().unwrap(), r.repo.is_some()))
+            .collect();
+        rows.sort();
+        // Where in the project is counted from the real path; Duolo's review copies aren't listed.
+        assert_eq!(rows, [("api-1", Some(&project), "api", true), ("root-1", Some(&project), "", false)]);
     }
 
     #[test]
@@ -421,12 +734,16 @@ session_id_args = []
 
         let pi = AgentKind("pi".into());
         let engine = Mutex::new(engine);
-        let task_a = import_session(&engine, &proj_a, None, &pi, "billing").unwrap();
+        let task_a = import_session(&engine, Some(&proj_a), &shop_a, &pi, "billing").unwrap();
         // Same session id in another folder must still be listed and import into its own task.
-        let rows_b = session_history(&engine, &proj_b, None, &pi).unwrap();
-        assert_eq!(rows_b.len(), 1);
-        assert_eq!(rows_b[0].id, "billing");
-        let task_b = import_session(&engine, &proj_b, None, &pi, "billing").unwrap();
+        assert_eq!(listed(&engine, Some(&proj_b), "pi"), [("billing".to_string(), None)]);
+        let all = session_history(&engine, None, &pi, false).unwrap();
+        let mut found: Vec<_> = all.rows.iter().map(|r| (r.project.as_ref(), r.task)).collect();
+        found.sort();
+        let mut want = vec![(Some(&proj_a), Some(task_a)), (Some(&proj_b), None)];
+        want.sort();
+        assert_eq!(found, want);
+        let task_b = import_session(&engine, None, &shop_b, &pi, "billing").unwrap();
         assert_ne!(task_a, task_b);
 
         // Removing Pi's record must refuse starting instead of silently creating a fresh session via `--session-id`.
@@ -439,7 +756,7 @@ session_id_args = []
     }
 
     #[test]
-    fn history_agents_and_import_enforce_minimum_version() {
+    fn history_and_import_enforce_minimum_version() {
         use std::os::unix::fs::PermissionsExt;
 
         let (dir, engine, project) = engine_with_repo();
@@ -471,7 +788,15 @@ session_id_args = []
 
         let engine = Mutex::new(engine);
         assert!(!history_agents(&engine).iter().any(|(id, _)| id == "codex"));
-        let err = session_history(&engine, &project, None, &AgentKind("codex".into())).unwrap_err();
+        let codex = AgentKind("codex".into());
+        let err = session_history(&engine, Some(&project), &codex, false).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::SessionUnavailable));
+        let err = import_session(&engine, Some(&project), &root, &codex, "v1").unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::SessionUnavailable));
+        // Its details and resume command are checked the same way.
+        let err = session_preview(&engine, &root, &codex, "v1").unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::SessionUnavailable));
+        let err = resume_command(&engine, &root, &codex, "v1").unwrap_err();
         assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::SessionUnavailable));
     }
 }

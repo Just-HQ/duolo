@@ -22,9 +22,14 @@ struct LocalhostView: View {
                 IconButton(icon: "sync", label: t("mobile.localhost.reload")) { page?.reload() }
             }
             .padding(.horizontal, 8).padding(.vertical, 2)
+            // Swipe down on the address bar to close the web view without blocking text selection or buttons.
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
+                if value.translation.height > 44 && value.translation.height > abs(value.translation.width) { dismiss() }
+            })
             Palette.line.frame(height: 1)
             ZStack {
-                if let page { WebView(view: page.view) }
+                if let page { WebView(view: page.view) { dismiss() } }
                 if page?.loading == true { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false) }
                 if let error = page?.error {
                     VStack(spacing: 16) {
@@ -33,6 +38,11 @@ struct LocalhostView: View {
                         Button(t("mobile.retry")) { page?.reload() }.buttonStyle(PrimaryButtonStyle())
                     }
                     .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
+                    .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+                        if value.startLocation.x < 28 && value.translation.width > 72 && value.translation.width > abs(value.translation.height) * 1.4 {
+                            dismiss()
+                        }
+                    })
                 }
             }
         }
@@ -191,11 +201,60 @@ private final class SchemeHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
+/// Hosts `WKWebView` and attaches a UIKit left-edge pan gesture that closes the viewer when the page cannot go back,
+/// so the gesture is not swallowed by `WKWebView`'s own scroll/back-forward recognizers.
 private struct WebView: UIViewRepresentable {
     let view: WKWebView
+    let onEdgeClose: () -> Void
 
-    func makeUIView(context: Context) -> WKWebView { view }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(onEdgeClose: onEdgeClose) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        context.coordinator.attach(to: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.onEdgeClose = onEdgeClose
+        context.coordinator.attach(to: uiView)
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onEdgeClose: () -> Void
+        private weak var webView: WKWebView?
+        private var edgePan: UIScreenEdgePanGestureRecognizer?
+
+        init(onEdgeClose: @escaping () -> Void) {
+            self.onEdgeClose = onEdgeClose
+        }
+
+        @MainActor func attach(to view: WKWebView) {
+            guard webView !== view else { return }
+            if let old = edgePan { webView?.removeGestureRecognizer(old) }
+            let gesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
+            gesture.edges = .left
+            gesture.delegate = self
+            view.addGestureRecognizer(gesture)
+            webView = view
+            edgePan = gesture
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let webView else { return false }
+            return !webView.canGoBack
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other is UIScreenEdgePanGestureRecognizer
+        }
+
+        @MainActor @objc func handleEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
+            guard gesture.state == .ended, let view = gesture.view else { return }
+            let dx = gesture.translation(in: view).x
+            let vx = gesture.velocity(in: view).x
+            if dx > 72 || vx > 500 { onEdgeClose() }
+        }
+    }
 }
 
 /// 选一个要打开的本机网页：手动输入端口或地址，或者点任务对话里出现过的地址。

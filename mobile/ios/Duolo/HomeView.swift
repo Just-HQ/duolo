@@ -51,12 +51,8 @@ struct HomeView: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            // A little swipe down anywhere puts the keyboard away, also where nothing scrolls: the tab bar is away
-            // while it is up.
-            .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { drag in
-                let down = drag.translation.height
-                if keyboard && down > 24 && down > abs(drag.translation.width) { hideKeyboard() }
-            })
+            .swipeDownHidesKeyboard(active: keyboard)
+            .enablesInteractivePop()
             // The tab bar floats over the pages: what scrolls goes on under its glass.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !keyboard {
@@ -83,7 +79,7 @@ struct HomeView: View {
                 }
             }
         }
-        .fullScreenCover(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
+        .sheet(item: $newTask) { NewTaskView(initial: $0.text).environment(model) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = false }
         // Another tab, or back from a task: the tab bar is there again.
@@ -321,6 +317,126 @@ private extension View {
 /// Puts the keyboard away, whichever field has it.
 @MainActor func hideKeyboard() {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
+/// A little swipe down anywhere puts the keyboard away, also where nothing scrolls.
+/// When `active` is nil it tracks the system keyboard notifications itself.
+struct SwipeDownHidesKeyboard: ViewModifier {
+    var active: Bool?
+    @State private var shown = false
+
+    private var keyboard: Bool { active ?? shown }
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { drag in
+                let down = drag.translation.height
+                if keyboard && down > 24 && down > abs(drag.translation.width) { hideKeyboard() }
+            })
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                if active == nil { shown = true }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                if active == nil { shown = false }
+            }
+    }
+}
+
+/// Locates the enclosing `UINavigationController` via the `UIView` responder chain once attached to a window and
+/// installs `InteractivePopHook` on it.
+private struct InteractivePopInstaller: UIViewRepresentable {
+    func makeUIView(context: Context) -> ProbeView { ProbeView() }
+    func updateUIView(_ view: ProbeView, context: Context) {
+        view.install()
+        // SwiftUI can re-hide the navigation bar asynchronously during a push; re-apply on the next runloop tick.
+        DispatchQueue.main.async { [weak view] in view?.install() }
+    }
+
+    final class ProbeView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                install()
+                DispatchQueue.main.async { [weak self] in self?.install() }
+            }
+        }
+
+        func install() {
+            var responder: UIResponder? = next
+            while let current = responder {
+                let found = (current as? UINavigationController) ?? (current as? UIViewController)?.navigationController
+                if let found {
+                    InteractivePopHook.install(on: found)
+                    return
+                }
+                responder = current.next
+            }
+        }
+    }
+}
+
+/// Persistent `UIGestureRecognizerDelegate` retained on the `UINavigationController` itself via associated object,
+/// so interactive pop works even with `.toolbar(.hidden, for: .navigationBar)` and never leaves a dangling delegate
+/// when child screens pop back to the root.
+@MainActor
+private final class InteractivePopHook: NSObject, UIGestureRecognizerDelegate {
+    private static var assocKey: UInt8 = 0
+    private weak var nav: UINavigationController?
+
+    static func install(on nav: UINavigationController) {
+        let hook: InteractivePopHook
+        if let existing = objc_getAssociatedObject(nav, &assocKey) as? InteractivePopHook {
+            hook = existing
+        } else {
+            hook = InteractivePopHook()
+            hook.nav = nav
+            objc_setAssociatedObject(nav, &assocKey, hook, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        var pops = [nav.interactivePopGestureRecognizer]
+        if #available(iOS 26, *) { pops.append(nav.interactiveContentPopGestureRecognizer) }
+        for case let pop? in pops {
+            pop.isEnabled = true
+            pop.delegate = hook
+        }
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let nav, nav.viewControllers.count > 1, nav.presentedViewController == nil, nav.transitionCoordinator == nil
+        else { return false }
+        // For iOS 26's full-screen content pop gesture, only begin on clear rightward drags so vertical scroll wins cleanly.
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer, !(gestureRecognizer is UIScreenEdgePanGestureRecognizer) {
+            let v = pan.velocity(in: nav.view)
+            return v.x > 0 && abs(v.x) > abs(v.y) * 1.4
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // SwiftUI gestures on the screen (the swipe down that hides the keyboard, taps) would otherwise keep the pop from
+        // starting at all; scroll views still take their own drags. A press held down (the microphone while it listens)
+        // keeps the finger too: moving it right then isn't going back.
+        if let press = other as? UILongPressGestureRecognizer, press.minimumPressDuration > 0 { return false }
+        return !(other.view is UIScrollView)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        // Defer full-screen content pop to horizontally scrollable views (code blocks, tables, terminal panes).
+        guard !(gestureRecognizer is UIScreenEdgePanGestureRecognizer),
+              let scroll = other.view as? UIScrollView,
+              other === scroll.panGestureRecognizer
+        else { return false }
+        return scroll.contentSize.width > scroll.bounds.width + 1
+    }
+}
+
+extension View {
+    func swipeDownHidesKeyboard(active: Bool? = nil) -> some View {
+        modifier(SwipeDownHidesKeyboard(active: active))
+    }
+
+    func enablesInteractivePop() -> some View {
+        background(InteractivePopInstaller().frame(width: 0, height: 0).allowsHitTesting(false))
+    }
 }
 
 /// The home screen before the computer has made Duolo Bot: its introduction and the input. What's said first asks the

@@ -14,12 +14,19 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +38,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +47,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,17 +59,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -72,6 +88,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -254,7 +271,7 @@ fun MessageImages(images: List<MessageImage>, modifier: Modifier = Modifier) {
             }
         }
     }
-    open?.let { ImageViewer(it) { open = null } }
+    open?.let { picked -> ImageViewer(images, images.indexOf(picked).coerceAtLeast(0)) { open = null } }
 }
 
 /** A square of the image; a placeholder for one this phone doesn't have (sent from the computer). */
@@ -271,35 +288,175 @@ fun Thumbnail(image: MessageImage, side: Dp) {
     }
 }
 
-/** One image full screen: pinch to zoom, double tap to zoom in and out, share or save it. */
+/** Max pan offset along each axis so a fitted, scaled image never drifts past the viewport edges. */
+private fun panBounds(imageWidth: Float, imageHeight: Float, viewport: IntSize, scale: Float): Offset {
+    if (imageWidth <= 0f || imageHeight <= 0f || viewport.width <= 0 || viewport.height <= 0) return Offset.Zero
+    val vpW = viewport.width.toFloat()
+    val vpH = viewport.height.toFloat()
+    val fit = min(vpW / imageWidth, vpH / imageHeight)
+    val fittedW = imageWidth * fit
+    val fittedH = imageHeight * fit
+    return Offset(
+        max(0f, (fittedW * scale - vpW) / 2f),
+        max(0f, (fittedH * scale - vpH) / 2f),
+    )
+}
+
+/** Full-screen image viewer: swipe between images, pinch or double-tap to zoom, pan while zoomed, swipe down to close. */
 @Composable
-fun ImageViewer(image: MessageImage, close: () -> Unit) {
+fun ImageViewer(images: List<MessageImage>, initial: Int = 0, close: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val context = LocalContext.current
-    val file = remember(image.id) { model.imageFile(image) }
-    val picture by produceState<ImageBitmap?>(null, image.id) { value = withContext(Dispatchers.IO) { file?.let { decode(it, 4096) } } }
+    val pager = rememberPagerState(initialPage = initial.coerceIn(0, (images.size - 1).coerceAtLeast(0))) { images.size }
     var zoom by remember { mutableFloatStateOf(1f) }
-    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            val shown = picture
-            if (shown != null) {
-                Image(
-                    shown, t("chat.image"),
-                    Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom)
-                        .pointerInput(Unit) { detectTransformGestures { _, _, change, _ -> zoom = (zoom * change).coerceIn(1f, 5f) } }
-                        .pointerInput(Unit) { detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 2.5f }) },
-                    contentScale = ContentScale.Fit,
-                )
-            } else if (file == null) {
-                Label(t("mobile.image.onComputer"), Modifier.align(Alignment.Center).padding(32.dp), size = 15.sp, color = Color.White.copy(alpha = 0.7f))
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    var dismissY by remember { mutableFloatStateOf(0f) }
+    var draggingDismiss by remember { mutableStateOf(false) }
+    val shownDismissY by animateFloatAsState(dismissY, if (draggingDismiss) snap() else tween(220), label = "imageDismissY")
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val dismissThreshold = with(LocalDensity.current) { 110.dp.toPx() }
+    val touchSlop = with(LocalDensity.current) { 10.dp.toPx() }
+    LaunchedEffect(pager.currentPage) {
+        zoom = 1f
+        pan = Offset.Zero
+        draggingDismiss = false
+        dismissY = 0f
+    }
+    val current = images.getOrNull(pager.currentPage)
+    val currentFile = remember(current?.id) { current?.let(model::imageFile) }
+    val backdropAlpha = (1f - abs(shownDismissY) / 900f).coerceIn(0.2f, 1f)
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = backdropAlpha)).onSizeChanged { viewport = it }) {
+            HorizontalPager(
+                pager,
+                Modifier.fillMaxSize(),
+                userScrollEnabled = zoom <= 1f && dismissY == 0f,
+            ) { page ->
+                val image = images[page]
+                val file = remember(image.id) { model.imageFile(image) }
+                val picture by produceState<ImageBitmap?>(null, image.id) { value = withContext(Dispatchers.IO) { file?.let { decode(it, 4096) } } }
+                val active = page == pager.currentPage
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    val shown = picture
+                    if (shown != null) {
+                        val renderBounds = panBounds(shown.width.toFloat(), shown.height.toFloat(), viewport, zoom)
+                        val clampedPan = Offset(
+                            pan.x.coerceIn(-renderBounds.x, renderBounds.x),
+                            pan.y.coerceIn(-renderBounds.y, renderBounds.y),
+                        )
+                        // Keep stored pan aligned with the new viewport bounds after split-screen or orientation resizes.
+                        LaunchedEffect(active, viewport, shown.width, shown.height) {
+                            if (active && pan != clampedPan) pan = clampedPan
+                        }
+                        Image(
+                            shown, t("chat.image"),
+                            // Gestures before the layer that scales and moves the image, so drags are read in screen
+                            // pixels: after it they'd shrink by the zoom and the image would lag behind the finger.
+                            Modifier.fillMaxSize()
+                                .pointerInput(page, shown.width, shown.height) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        var pinched = false
+                                        var draggingDown = false
+                                        var draggingPan = false
+                                        var totalDrag = Offset.Zero
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.count { it.pressed }
+                                            if (pressed == 0) break
+                                            val zoomChange = event.calculateZoom()
+                                            val panChange = event.calculatePan()
+                                            val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                                            if (pressed >= 2 && centroidSize > 0f) {
+                                                pinched = true
+                                                val nextZoom = (zoom * zoomChange).coerceIn(1f, 5f)
+                                                zoom = nextZoom
+                                                val bounds = panBounds(shown.width.toFloat(), shown.height.toFloat(), viewport, nextZoom)
+                                                pan = Offset(
+                                                    (pan.x + panChange.x).coerceIn(-bounds.x, bounds.x),
+                                                    (pan.y + panChange.y).coerceIn(-bounds.y, bounds.y),
+                                                )
+                                                dismissY = 0f
+                                                draggingDown = false
+                                                draggingDismiss = false
+                                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            } else if (zoom > 1f) {
+                                                totalDrag += panChange
+                                                if (!draggingPan && totalDrag.getDistance() > touchSlop) draggingPan = true
+                                                if (draggingPan) {
+                                                    val bounds = panBounds(shown.width.toFloat(), shown.height.toFloat(), viewport, zoom)
+                                                    pan = Offset(
+                                                        (pan.x + panChange.x).coerceIn(-bounds.x, bounds.x),
+                                                        (pan.y + panChange.y).coerceIn(-bounds.y, bounds.y),
+                                                    )
+                                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                                }
+                                            } else {
+                                                // At 1x zoom, only claim downward drags to dismiss; leave horizontal drags to HorizontalPager.
+                                                totalDrag += panChange
+                                                if (!draggingDown && totalDrag.y > touchSlop && abs(totalDrag.y) > abs(totalDrag.x) * 1.3f) {
+                                                    draggingDown = true
+                                                    draggingDismiss = true
+                                                }
+                                                if (draggingDown) {
+                                                    dismissY = (dismissY + panChange.y).coerceAtLeast(0f)
+                                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                                }
+                                            }
+                                        }
+                                        // Snap back to 1x only after fingers lift so small per-frame pinch increments can accumulate.
+                                        if (pinched && zoom <= 1.01f) {
+                                            zoom = 1f
+                                            pan = Offset.Zero
+                                        }
+                                        if (draggingDown) {
+                                            draggingDismiss = false
+                                            if (dismissY > dismissThreshold) close() else dismissY = 0f
+                                        }
+                                    }
+                                }
+                                .pointerInput(page) {
+                                    detectTapGestures(onDoubleTap = {
+                                        if (zoom > 1f) {
+                                            zoom = 1f
+                                            pan = Offset.Zero
+                                        } else {
+                                            zoom = 2.5f
+                                        }
+                                    })
+                                }
+                                // The pull down to close moves the image here too, after the gestures: on the pager it'd
+                                // move them along with the image and the image would follow the finger at half speed.
+                                .graphicsLayer {
+                                    scaleX = if (active) zoom else 1f
+                                    scaleY = if (active) zoom else 1f
+                                    translationX = if (active) clampedPan.x else 0f
+                                    translationY = if (active) clampedPan.y + shownDismissY else 0f
+                                },
+                            contentScale = ContentScale.Fit,
+                        )
+                    } else if (file == null) {
+                        Label(t("mobile.image.onComputer"), Modifier.align(Alignment.Center).padding(32.dp), size = 15.sp, color = Color.White.copy(alpha = 0.7f))
+                    }
+                }
             }
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp), Arrangement.SpaceBetween) {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp),
+                Arrangement.SpaceBetween, Alignment.CenterVertically,
+            ) {
                 IconButton(R.drawable.ic_x, t("mobile.done"), tint = Color.White, onClick = close)
-                if (file != null) IconButton(R.drawable.ic_link, t("mobile.image.share"), tint = Color.White) {
-                    val share = Intent(Intent.ACTION_SEND).setType(image.mime).putExtra(Intent.EXTRA_STREAM, Photos.uri(context, file))
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    context.startActivity(Intent.createChooser(share, null))
+                if (images.size > 1) {
+                    Label("${pager.currentPage + 1} / ${images.size}", size = 15.sp, weight = FontWeight.Medium, color = Color.White)
+                }
+                if (current != null && currentFile != null) {
+                    IconButton(R.drawable.ic_link, t("mobile.image.share"), tint = Color.White) {
+                        val share = Intent(Intent.ACTION_SEND).setType(current.mime).putExtra(Intent.EXTRA_STREAM, Photos.uri(context, currentFile))
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        context.startActivity(Intent.createChooser(share, null))
+                    }
+                } else {
+                    Box(Modifier.size(48.dp))
                 }
             }
         }

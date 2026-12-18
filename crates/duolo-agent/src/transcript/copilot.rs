@@ -26,6 +26,31 @@ impl Format for Copilot {
             .collect()
     }
 
+    fn history_files_all(&self, data: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let sessions = std::fs::read_dir(data.join("session-state")).into_iter().flatten().flatten();
+        let files = sessions.map(|e| e.path().join(FILE));
+        Some(
+            files
+                .filter_map(|path| {
+                    Some((PathBuf::from(super::memo("copilot-cwd", &path, Path::new(""), || start_cwd(&path))?), path))
+                })
+                .collect(),
+        )
+    }
+
+    /// Reads every session's first event once, whatever the number of folders.
+    fn history_files_many(&self, data: &Path, folders: &[&Path]) -> Vec<(usize, PathBuf)> {
+        let sessions = std::fs::read_dir(data.join("session-state")).into_iter().flatten().flatten();
+        sessions
+            .map(|e| e.path().join(FILE))
+            .filter_map(|path| {
+                let cwd = start_cwd(&path)?;
+                let index = folders.iter().position(|folder| folder.to_str() == Some(cwd.as_str()))?;
+                Some((index, path))
+            })
+            .collect()
+    }
+
     /// The session's folder name.
     fn session_id(&self, path: &Path) -> Option<String> {
         path.parent()?.file_name().map(|n| n.to_string_lossy().into_owned())
@@ -169,14 +194,17 @@ fn parse_token_details(details: &Value) -> Tokens {
 
 /// The session's first event (`session.start`) names `worktree` as its folder. Only that line is read.
 fn works_in(events: &Path, worktree: &Path) -> bool {
+    start_cwd(events).is_some_and(|cwd| Some(cwd.as_str()) == worktree.to_str())
+}
+
+/// The folder named by the first event, `session.start`.
+fn start_cwd(events: &Path) -> Option<String> {
     use std::io::BufRead;
-    let Ok(file) = std::fs::File::open(events) else { return false };
+    let file = std::fs::File::open(events).ok()?;
     let mut first = String::new();
-    if std::io::BufReader::new(file).read_line(&mut first).is_err() {
-        return false;
-    }
-    let start: Value = serde_json::from_str(&first).unwrap_or_default();
-    start["type"] == "session.start" && start["data"]["context"]["cwd"].as_str() == worktree.to_str()
+    std::io::BufReader::new(file).read_line(&mut first).ok()?;
+    let start: Value = serde_json::from_str(&first).ok()?;
+    (start["type"] == "session.start").then(|| start["data"]["context"]["cwd"].as_str().map(str::to_owned)).flatten()
 }
 
 #[cfg(test)]

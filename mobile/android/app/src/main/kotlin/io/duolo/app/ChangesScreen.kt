@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -26,6 +28,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,20 +65,50 @@ fun ChangesScreen(task: Long, initialPath: String? = null, close: () -> Unit) {
     var open by rememberSaveable { mutableStateOf(initialPath) }
     val loaded = model.changes[task]
     val changes = (loaded as? Loaded.Ready)?.value
-    val file = changes?.files?.firstOrNull { it.path == open }
+    val fileIndex = changes?.files?.indexOfFirst { it.path == open }?.takeIf { it >= 0 }
+    val file = fileIndex?.let { changes.files[it] }
     LaunchedEffect(task) { model.loadChanges(task) }
-    BackHandler(open != null) { open = null }
+    // The list kept from an earlier visit, shown while the computer answers: a file opened by its path may be new since,
+    // so only a list that came after it can say the open file is gone.
+    val cached = remember(task) { changes }
+    LaunchedEffect(changes, open) {
+        if (changes != null && changes !== cached && open != null && fileIndex == null) open = null
+    }
+    // By what's shown: a file opened by its path that the list hasn't got shows the list, and back then leaves.
+    BackHandler(fileIndex != null) { open = null }
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(R.drawable.ic_chevron_left, t("mobile.back")) { if (open != null) open = null else close() }
+            IconButton(R.drawable.ic_chevron_left, t("mobile.back")) { if (fileIndex != null) open = null else close() }
             Label(
                 file?.name ?: t("changes.title"), Modifier.weight(1f).semantics { heading() }, weight = FontWeight.SemiBold, maxLines = 1,
                 align = TextAlign.Center,
             )
-            Spacer(Modifier.size(48.dp))
+            if (fileIndex != null && changes.files.size > 1) {
+                Box(Modifier.defaultMinSize(minWidth = 48.dp).padding(end = 12.dp), Alignment.CenterEnd) {
+                    Label("${fileIndex + 1}/${changes.files.size}", size = 13.sp, weight = FontWeight.Medium, color = palette.muted, maxLines = 1)
+                }
+            } else {
+                Spacer(Modifier.size(48.dp))
+            }
         }
         when {
-            file != null && changes != null -> FileDiff(task, changes, file)
+            fileIndex != null -> {
+                if (changes.files.size > 1) {
+                    // Re-anchor the pager to the open file's path whenever the file list changes around it.
+                    val paths = changes.files.map { it.path }
+                    key(paths) {
+                        val pager = rememberPagerState(initialPage = fileIndex) { changes.files.size }
+                        LaunchedEffect(pager.settledPage) {
+                            changes.files.getOrNull(pager.settledPage)?.let { open = it.path }
+                        }
+                        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { changes.files[it].path }) { page ->
+                            FileDiff(task, changes, changes.files[page])
+                        }
+                    }
+                } else {
+                    FileDiff(task, changes, changes.files[fileIndex])
+                }
+            }
             changes != null -> {
                 var refreshing by remember { mutableStateOf(false) }
                 LaunchedEffect(loaded) { refreshing = false }

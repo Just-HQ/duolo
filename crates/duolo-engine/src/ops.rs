@@ -14,7 +14,10 @@ use duolo_core::{
 use crate::engine::{Closed, Engine, NewTask, TaskOptions};
 
 mod history;
-pub use history::{history_agents, import_session, session_history};
+pub use history::{
+    history_agents, import_session, resume_command, session_history, session_preview, History, HistoryRow,
+    HISTORY_LIMIT,
+};
 
 // 看改动、合并、提 PR：同样不拿着锁做，见 `changes.rs`。
 pub use crate::changes::{

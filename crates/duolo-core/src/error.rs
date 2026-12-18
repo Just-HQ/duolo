@@ -178,6 +178,9 @@ pub enum UserError {
     CannotOpenFile { path: String },
     #[error("access denied to project folder {path}")]
     ProjectAccessDenied { path: String },
+    /// A session's folder is the home folder or a drive's top: too much to add as a project.
+    #[error("{path} is too broad to add as a project")]
+    ProjectTooBroad { path: String },
     #[error("this project has no git repository yet")]
     NoRepository,
     #[error("this task runs right in the project folder, without git")]
@@ -412,6 +415,7 @@ impl UserError {
             Self::InvalidCloneUrl { .. } => "invalidCloneUrl",
             Self::CannotOpenFile { .. } => "cannotOpenFile",
             Self::ProjectAccessDenied { .. } => "projectAccessDenied",
+            Self::ProjectTooBroad { .. } => "projectTooBroad",
             Self::NotAFolder { .. } => "notAFolder",
             Self::NoRepository => "noRepository",
             Self::NeedsGit => "needsGit",
@@ -576,7 +580,10 @@ impl UserError {
             Self::InvalidCloneUrl { url } => {
                 params.insert("url", url.clone());
             }
-            Self::NotAFolder { path } | Self::CannotOpenFile { path } | Self::ProjectAccessDenied { path } => {
+            Self::NotAFolder { path }
+            | Self::CannotOpenFile { path }
+            | Self::ProjectAccessDenied { path }
+            | Self::ProjectTooBroad { path } => {
                 params.insert("path", path.clone());
             }
             Self::BranchBesideBase { name, base } => {
@@ -763,6 +770,7 @@ mod tests {
             UserError::NotAFolder { path: "/x".into() },
             UserError::CannotOpenFile { path: "/x".into() },
             UserError::ProjectAccessDenied { path: "/x".into() },
+            UserError::ProjectTooBroad { path: "/x".into() },
             UserError::NoRepository,
             UserError::NeedsGit,
             UserError::InvalidBranch { name: "n".into() },

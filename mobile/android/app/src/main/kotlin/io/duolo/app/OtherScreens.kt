@@ -20,8 +20,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -171,12 +176,16 @@ fun PairConfirm(link: PairingLink) {
 
 // ---- 新任务 ----
 
-/** 整页只写需求，其他按电脑上的默认值，要改再展开。 */
+/** New task screen: write the prompt; other fields use desktop defaults and expand on tap. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewTaskScreen(initial: String, close: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val overview = model.overview
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val keyboard = WindowInsets.isImeVisible
     var prompt by rememberSaveable { mutableStateOf(initial) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var project by rememberSaveable { mutableStateOf<String?>(null) }
@@ -204,7 +213,13 @@ fun NewTaskScreen(initial: String, close: () -> Unit) {
     // Words or images alone: a screenshot is a request too.
     val ready = (prompt.isNotBlank() || images.isNotEmpty()) && !sending && chosen != null && writerKind.isNotEmpty() && model.preparingImages == 0
 
-    Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding().navigationBarsPadding()) {
+    Column(
+        Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding().navigationBarsPadding()
+            .swipeDownHidesKeyboard(keyboard) {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            },
+    ) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(R.drawable.ic_x, t("common.cancel"), onClick = close)
             Spacer(Modifier.weight(1f))

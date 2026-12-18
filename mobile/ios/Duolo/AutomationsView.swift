@@ -126,25 +126,47 @@ struct AutomationsView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16).padding(.bottom, 8)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if all.isEmpty {
-                        Text(t("automation.empty")).font(.app(15)).foregroundStyle(Palette.text)
-                    } else if shown.isEmpty {
-                        Text(t("automation.noneShown")).font(.app(15)).foregroundStyle(Palette.muted)
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(shown.enumerated()), id: \.element.id) { i, a in
-                                if i > 0 { Palette.line.frame(height: 1).padding(.leading, 50) }
-                                row(a)
-                            }
+            // List provides native left/right swipe actions (pause/resume and run now) while keeping the grouped card look.
+            List {
+                if all.isEmpty {
+                    Text(t("automation.empty")).font(.app(15)).foregroundStyle(Palette.text)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                } else if shown.isEmpty {
+                    Text(t("automation.noneShown")).font(.app(15)).foregroundStyle(Palette.muted)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                } else {
+                    Section {
+                        ForEach(shown) { a in
+                            row(a)
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Palette.raised)
+                                .listRowSeparatorTint(Palette.line)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(t(a.enabled ? "automation.pause" : "automation.resume")) {
+                                        Task { await model.submit(.setAutomationEnabled(automation: a.id, enabled: !a.enabled)) }
+                                    }
+                                    .tint(a.enabled ? Palette.wait : Palette.green)
+                                }
+                                .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                    Button(t("automation.runNow")) {
+                                        Task { await model.submit(.runAutomation(automation: a.id)) }
+                                    }
+                                    .tint(Palette.write)
+                                }
                         }
-                        .background(Palette.raised, in: .rect(cornerRadius: 16))
+                    } footer: {
+                        Text(t("mobile.automation.askBot")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+                            .padding(.top, 8)
                     }
-                    Text(t("mobile.automation.askBot")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
                 }
-                .padding(16)
+                if all.isEmpty || shown.isEmpty {
+                    Text(t("mobile.automation.askBot")).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.top, 8, for: .scrollContent)
         }
         .background(Palette.bg)
     }
@@ -233,6 +255,7 @@ struct AutomationDetailView: View {
             }
             .background(Palette.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .enablesInteractivePop()
             .sheet(item: $picked) { pick in
                 // As the computer has it now, so a run that finishes while open shows its result.
                 RunSheet(run: a.runs.first { $0.at == pick.run.at } ?? pick.run, name: a.name) { task in

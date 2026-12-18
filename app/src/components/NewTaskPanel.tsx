@@ -85,7 +85,7 @@ interface Props {
   onCreate(project: string, prompt: string, opts: NewTaskOptions): Promise<boolean>;
   /** 打开"添加项目"弹窗。 */
   onAddProject(): void;
-  onHistory?(project: string, kind: string, repo: string | null): void;
+  onHistory?(project: string): void;
   onError(err: unknown): void;
   onClose(): void;
 }
@@ -698,7 +698,7 @@ export function NewTaskPanel(props: Props) {
               className="icon-btn"
               title={t("history.title")}
               disabled={listening}
-              onClick={() => props.onHistory?.(project, choice.writer, repo)}
+              onClick={() => props.onHistory?.(project)}
             >
               <History {...ICON} />
             </button>

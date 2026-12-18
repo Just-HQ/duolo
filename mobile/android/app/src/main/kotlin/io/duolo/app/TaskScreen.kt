@@ -26,15 +26,19 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -108,6 +112,7 @@ import kotlin.math.roundToInt
 /** Duolo Bot's chat as the home screen ([HomeScreen]): opening a task and the task list. */
 class BotHome(val open: (Long) -> Unit, val tasks: () -> Unit)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskScreen(
     id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null,
@@ -116,6 +121,8 @@ fun TaskScreen(
     val model = LocalModel.current
     val t = model.t
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val keyboard = WindowInsets.isImeVisible
     val row = model.row(id)
     val timeline = model.opened?.takeIf { it.id == id }?.timeline ?: Timeline()
     var draft by rememberSaveable { mutableStateOf("") }
@@ -176,7 +183,13 @@ fun TaskScreen(
     val welcome = bot && !showEarlier && row?.task?.last?.isEmpty() == true && timeline.items.none { it is Timeline.Item.User || it is Timeline.Item.Agent } &&
         model.pending(id).isEmpty() && model.sent(id, timeline).isEmpty()
 
-    Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()) {
+    Column(
+        Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().imePadding()
+            .then(if (home == null) Modifier.swipeDownHidesKeyboard(keyboard) {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            } else Modifier),
+    ) {
         if (bot && home != null) {
             val empty = timeline.items.isEmpty() && model.pending(id).isEmpty()
             BotHomeHeader(newConversation = if (empty) null else ({

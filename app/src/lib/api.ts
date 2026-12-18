@@ -1,7 +1,7 @@
 // 后端命令的类型化封装。类型与 crates/duolo-host/src/view.rs 保持一致。
 
 import { Channel, invoke as invokeLocal } from "@tauri-apps/api/core";
-import { attachRemote, hostCall, merge, route, sameHost, taskOn } from "./hosts";
+import { attachRemote, historyOn, hostCall, merge, remoteTask, route, sameHost, taskOn } from "./hosts";
 
 /** A host command on the host `task` runs on: a remote one's, or this computer's without a remote task. */
 function onHostOf<T>(task: number | undefined, cmd: string, args: Record<string, unknown>): Promise<T> {
@@ -398,10 +398,44 @@ export interface Finding {
   looked: boolean;
 }
 
+/** A session to resume (`session_history`). */
 export interface HistoricalSession {
   id: string;
   title: string;
+  /** Unix seconds. */
   updated: number;
+  created: number;
+  /** The user never said anything in it. */
+  empty: boolean;
+  /** The file it is kept in. */
+  log: string | null;
+  /** The agent's kind. */
+  kind: string;
+  /** The folder it works in. */
+  folder: string;
+  /** The project that folder is in; null: resuming adds one. */
+  project: string | null;
+  /** The folder inside that project's root; empty at the root. Absent from an older remote host. */
+  inside?: string;
+  /** The nested repository it works in. */
+  repo: string | null;
+  /** The task already resuming it. */
+  task: number | null;
+  /** The remote host it is on; absent on this computer. */
+  host?: string;
+}
+
+export interface SessionHistory {
+  /** Newest first. */
+  sessions: HistoricalSession[];
+  /** Only the newest were read: there are more. */
+  more: boolean;
+}
+
+/** One turn of a session's conversation (`session_preview`). */
+export interface SessionTurn {
+  user: boolean;
+  text: string;
 }
 
 export interface Project {
@@ -1326,11 +1360,35 @@ export const api = {
   /** The task toolbar as the user arranged it (`Settings.task_toolbar`). */
   taskToolbar: () => invoke<TaskToolbar>("task_toolbar"),
   setTaskToolbar: (toolbar: TaskToolbar) => invoke<void>("set_task_toolbar", { toolbar }),
-  historyAgents: (project: string) => invoke<[string, string][]>("history_agents", { project }),
-  sessionHistory: (project: string, repo: string | null, kind: string) =>
-    invoke<HistoricalSession[]>("session_history", { project, repo, kind }),
-  importSession: (project: string, repo: string | null, kind: string, session: string) =>
-    invoke<number>("import_session", { project, repo, kind, session }),
+  /** Agents on this computer (or `host`) that can list and resume their sessions: id and name. */
+  historyAgents: (host?: string) =>
+    host ? hostCall<[string, string][]>(host, "history_agents") : invoke<[string, string][]>("history_agents"),
+  /**
+   * Agent `kind`'s sessions to resume, newest first: in `project` (on its host), or in every folder of this computer
+   * (or `host`) when null; the newest ones unless `all`.
+   */
+  sessionHistory: (project: string | null, kind: string, all: boolean, host?: string) =>
+    project === null && host
+      ? hostCall<SessionHistory>(host, "session_history", { project: null, kind, all }).then((h) => historyOn(host, h))
+      : invoke<SessionHistory>("session_history", { project, kind, all }),
+  /**
+   * Resumes a session in place in `folder`, in a new task of `project` (the one the folder is in, or one added for
+   * it when null); a session a task already resumes opens that task.
+   */
+  importSession: (project: string | null, folder: string, kind: string, session: string, host?: string) =>
+    project === null && host
+      ? hostCall<number>(host, "import_session", { project: null, folder, kind, session }).then((id) => remoteTask(host, id))
+      : invoke<number>("import_session", { project, folder, kind, session }),
+  /** A session's latest turns. */
+  sessionPreview: (folder: string, kind: string, session: string, host?: string) =>
+    host
+      ? hostCall<SessionTurn[]>(host, "session_preview", { folder, kind, session })
+      : invoke<SessionTurn[]>("session_preview", { folder, kind, session }),
+  /** A command line that resumes a session in its folder, for a terminal of the user's own. */
+  resumeCommand: (folder: string, kind: string, session: string, host?: string) =>
+    host
+      ? hostCall<string>(host, "resume_command", { folder, kind, session })
+      : invoke<string>("resume_command", { folder, kind, session }),
   createTask: (project: string, prompt: string, opts: NewTaskOptions) =>
     invoke<number>("create_task", {
       project,

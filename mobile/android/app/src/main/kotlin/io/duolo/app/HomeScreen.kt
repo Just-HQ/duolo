@@ -91,8 +91,8 @@ enum class HomeTab { Bot, Tasks, Automations, Tokens, Settings }
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
-    tab: HomeTab, choose: (HomeTab) -> Unit, open: (Long) -> Unit, newTask: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit,
-    addComputer: () -> Unit, accounts: () -> Unit,
+    tab: HomeTab, choose: (HomeTab) -> Unit, open: (Long) -> Unit, openAutomation: (Long) -> Unit, newTask: () -> Unit,
+    openLocalhost: (LocalhostTarget) -> Unit, addComputer: () -> Unit, accounts: () -> Unit,
 ) {
     val model = LocalModel.current
     val overview = model.overview
@@ -148,11 +148,7 @@ fun HomeScreen(
                 when {
                     shown == HomeTab.Settings -> SettingsScreen(addComputer, accounts)
                     shown == HomeTab.Tokens -> TokensScreen()
-                    shown == HomeTab.Automations -> AutomationsScreen { id ->
-                        // A run of another project's: back on all projects, so the list shows it.
-                        model.rows.firstOrNull { it.task.id == id }?.let { row -> model.currentProject?.let { if (it.id != row.task.project) model.choose(null) } }
-                        open(id)
-                    }
+                    shown == HomeTab.Automations -> AutomationsScreen(open = openAutomation)
                     overview == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = palette.green) }
                     shown == HomeTab.Tasks -> TaskListScreen(open = open, newTask = newTask)
                     // "All tasks" under the tasks at work means all of them, whatever project the list picked last.
@@ -195,7 +191,7 @@ private class HidesTabBarOnScroll(private val threshold: Float, private val hide
  * A little swipe down anywhere puts the keyboard away, also where nothing scrolls: the tab bar is away while it is up. It
  * only watches, so the swipe still scrolls what is under it.
  */
-private fun Modifier.swipeDownHidesKeyboard(keyboard: Boolean, hide: () -> Unit) = pointerInput(keyboard) {
+internal fun Modifier.swipeDownHidesKeyboard(keyboard: Boolean, hide: () -> Unit) = pointerInput(keyboard) {
     if (!keyboard) return@pointerInput
     val far = 24.dp.toPx()
     awaitEachGesture {

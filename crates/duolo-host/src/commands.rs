@@ -612,23 +612,66 @@ host_commands! {
         Ok(ops::create_task(&host.engine, &ProjectId(project), &prompt, &opts)?.0)
     }
 
-    fn history_agents(host, project: String) -> Vec<(String, String)> {
-        check_project_access(&project_root(host, &project)?)?;
+    /// Installed agents that can list and resume their sessions: id and name.
+    fn history_agents(host) -> Vec<(String, String)> {
         launches();
         Ok(ops::history_agents(&host.engine))
     }
 
-    fn session_history(host, project: String, repo: Option<String>, kind: String) -> Vec<view::SessionView> {
-        check_project_access(&project_root(host, &project)?)?;
+    /// Agent `kind`'s sessions to resume: in the project, or in every folder when None; the newest ones unless `all`.
+    fn session_history(host, project: Option<String>, kind: String, all: Option<bool>) -> view::SessionHistoryView {
+        if let Some(project) = &project {
+            check_project_access(&project_root(host, project)?)?;
+        }
         launches();
-        Ok(ops::session_history(&host.engine, &ProjectId(project), repo.map(PathBuf::from), &AgentKind(kind))?
-            .into_iter().map(|s| view::SessionView { id: s.id, title: s.title, updated: s.updated }).collect())
+        let kind = AgentKind(kind);
+        let history = ops::session_history(&host.engine, project.map(ProjectId).as_ref(), &kind, all.unwrap_or(false))?;
+        let sessions = history
+            .rows
+            .into_iter()
+            .map(|row| view::SessionView {
+                id: row.session.id,
+                title: row.session.title,
+                updated: row.session.updated,
+                created: row.session.created,
+                empty: row.session.empty,
+                log: row.session.log.map(|log| log.display().to_string()),
+                kind: row.kind.0,
+                folder: row.folder.display().to_string(),
+                project: row.project.map(|p| p.0),
+                inside: row.inside.display().to_string(),
+                repo: row.repo.map(|repo| repo.display().to_string()),
+                task: row.task.map(|task| task.0),
+            })
+            .collect();
+        Ok(view::SessionHistoryView { sessions, more: history.more })
     }
 
-    fn import_session(host, project: String, repo: Option<String>, kind: String, session: String) -> u64 {
-        check_project_access(&project_root(host, &project)?)?;
+    /// Resumes a session in place in its folder: in `project`, the one the folder is in, or a project added for it.
+    fn import_session(host, project: Option<String>, folder: String, kind: String, session: String) -> u64 {
+        if let Some(project) = &project {
+            check_project_access(&project_root(host, project)?)?;
+        }
+        check_project_access(Path::new(&folder))?;
         launches();
-        Ok(ops::import_session(&host.engine, &ProjectId(project), repo.map(PathBuf::from), &AgentKind(kind), &session)?.0)
+        let task =
+            ops::import_session(&host.engine, project.map(ProjectId).as_ref(), Path::new(&folder), &AgentKind(kind), &session)?;
+        Ok(task.0)
+    }
+
+    /// A session's latest turns, to look at before resuming it.
+    fn session_preview(host, folder: String, kind: String, session: String) -> Vec<view::TurnView> {
+        check_project_access(Path::new(&folder))?;
+        launches();
+        let turns = ops::session_preview(&host.engine, Path::new(&folder), &AgentKind(kind), &session)?;
+        Ok(turns.into_iter().map(|(user, text)| view::TurnView { user, text }).collect())
+    }
+
+    /// A command line that resumes a session in its folder, to run in a terminal of the user's own.
+    fn resume_command(host, folder: String, kind: String, session: String) -> String {
+        check_project_access(Path::new(&folder))?;
+        launches();
+        ops::resume_command(&host.engine, Path::new(&folder), &AgentKind(kind), &session)
     }
 
     fn fork_task(host, task: u64, kind: String, request: String) -> u64 {

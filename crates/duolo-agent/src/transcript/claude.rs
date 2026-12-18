@@ -19,6 +19,19 @@ impl Format for Claude {
         sessions.into_iter().filter(|p| !is_headless(p)).collect()
     }
 
+    /// The folder is in each record (`cwd`): the folder names under `projects` can't be turned back into it.
+    fn history_files_all(&self, data: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let dirs = std::fs::read_dir(data.join("projects")).into_iter().flatten().flatten().map(|e| e.path());
+        let files = dirs.flat_map(|dir| recent_sessions(&dir, SystemTime::UNIX_EPOCH));
+        Some(
+            files
+                .filter_map(|path| {
+                    Some((super::memo("claude-cwd", &path, Path::new(""), || session_cwd(&path))?, path))
+                })
+                .collect(),
+        )
+    }
+
     /// 文件名就是会话编号。
     fn session_id(&self, path: &Path) -> Option<String> {
         path.file_stem().map(|s| s.to_string_lossy().into_owned())
@@ -164,7 +177,31 @@ pub(super) fn dir_name(dir: &Path) -> String {
     dir.display().to_string().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).collect()
 }
 
-/// `claude -p`（后台审阅）的会话：和终端里的写在同一个目录，`entrypoint` 是 `sdk-cli`。
+/// The folder a session the user started works in; None for background runs (`claude -p`). Reads up to the first
+/// record with a folder (within the head's byte cap): summaries and snapshots can come before it. Once it is
+/// found, a few more records are read for how the session was started (older versions don't record it).
+fn session_cwd(path: &Path) -> Option<PathBuf> {
+    /// Records read past the folder looking for `entrypoint`.
+    const AFTER_FOLDER: usize = 10;
+    let mut cwd = None;
+    let mut after = 0;
+    for record in first_lines(path).filter_map(|line| serde_json::from_str::<Value>(&line).ok()) {
+        if record["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk")) {
+            return None;
+        }
+        if cwd.is_some() {
+            after += 1;
+        }
+        cwd = cwd.or_else(|| record["cwd"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from));
+        if cwd.is_some() && (record["entrypoint"].is_string() || after >= AFTER_FOLDER) {
+            break;
+        }
+    }
+    cwd
+}
+
+/// Background runs (`claude -p`, for reviews) write to the same folder as the terminal's; their `entrypoint` is
+/// `sdk-cli`.
 fn is_headless(path: &Path) -> bool {
     first_lines(path)
         .filter_map(|line| serde_json::from_str::<Value>(&line).ok())

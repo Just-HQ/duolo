@@ -63,6 +63,13 @@ id = "id"
 directory = "directory"
 created = "created"
 
+# Every session, whatever folder: its command lists the current folder's project only.
+[session_list.database]
+format = "opencode"
+home = ".local/share"
+home_env = "XDG_DATA_HOME"
+file = "kilo/kilo.db"
+
 # Chat mode: `kilo acp`, the same sessions as the terminal.
 [chat]
 protocol = "acp"

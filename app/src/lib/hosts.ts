@@ -9,7 +9,7 @@
 import { useEffect, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Automation, CommandResult, Project, Snapshot, Task, TaskEvent } from "./api";
+import type { Automation, CommandResult, Project, SessionHistory, Snapshot, Task, TaskEvent } from "./api";
 
 /** Remote task numbers start here. */
 export const REMOTE_BASE = 2 ** 32;
@@ -260,11 +260,23 @@ export function route(cmd: string, args?: Record<string, unknown>): Promise<unkn
     if (cmd === "run_automation" && Array.isArray(result)) return result.map((task: number) => remoteTask(on, task));
     // A task's earlier events, as the ones pushed later: numbered the desktop's way, or the task's view drops them.
     if (cmd === "task_events" && Array.isArray(result)) return numberEvents(on, result as TaskEvent[]);
+    if (cmd === "session_history") return historyOn(on, result as SessionHistory);
     if (cmd === "execute" && result && typeof (result as CommandResult).task === "number") {
       return { ...(result as CommandResult), task: remoteTask(on, (result as CommandResult).task!) };
     }
     return result;
   });
+}
+
+/** A host's session history with the desktop's project and task numbers, each session naming the host. */
+export function historyOn(host: string, history: SessionHistory): SessionHistory {
+  const sessions = history.sessions.map((row) => ({
+    ...row,
+    host,
+    project: row.project == null ? null : remoteProject(host, row.project),
+    task: row.task == null ? null : remoteTask(host, row.task),
+  }));
+  return { ...history, sessions };
 }
 
 /** A host's task events in the desktop's numbering. */

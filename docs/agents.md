@@ -194,6 +194,13 @@ id = "id"                  # 每一项里会话编号、工作目录、创建时
 directory = "directory"
 created = "created"
 
+[session_list.database]    # Optional: its sessions are kept in an OpenCode-style SQLite database (a `session` table with
+format = "opencode"        # id, title, directory, time_created, time_updated, parent_id, time_archived). Session history
+home = ".local/share"      # reads it to list sessions in every folder; its command only lists the folder it runs in.
+                           # Resuming looks a session up in it by id. Without the file, the command is used.
+home_env = "XDG_DATA_HOME"
+file = "toy/toy.db"        # relative to home
+
 [transcript]               # 对话记录（手机端要用），没有就省略
 format = "claude"          # 用哪段代码读，见 crates/duolo-agent/src/transcript/（只认得出会话编号、读不了内容的格式也算，
                            # 例如 dsh：能接回会话，手机端看不到它说的话，只有 Duolo 替用户记下的发给它的话）

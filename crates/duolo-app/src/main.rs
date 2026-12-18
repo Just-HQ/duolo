@@ -324,6 +324,8 @@ fn main() {
             commands::history_agents,
             commands::session_history,
             commands::import_session,
+            commands::session_preview,
+            commands::resume_command,
             commands::export_csv,
             commands::save_image,
             commands::save_image_file,

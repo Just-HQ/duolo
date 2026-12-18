@@ -155,7 +155,7 @@ export function App() {
   const [reviewOpen, setReviewOpen] = useState<number | null>(null);
   /** 打开了「交给另一个 Agent」的任务。 */
   const [handoff, setHandoff] = useState<number | null>(null);
-  const [history, setHistory] = useState<{ project: string; kind?: string; repo?: string | null } | null>(null);
+  const [history, setHistory] = useState<{ project: string | null } | null>(null);
   // Keep the composer mounted between visits. Only a successful submission consumes its draft.
   const nextPanelKey = useRef(0);
   const [panel, setPanel] = useState<TaskPanelState | null>(null);
@@ -878,10 +878,7 @@ export function App() {
   const run = (id: string) => () => handlers.current[id]?.();
   const searchCommands: SearchCommand[] = [
     { id: "new-task", label: t("menu.newTask"), keys: "⌘N", run: run("new-task") },
-    ...(currentProject() ? [{ id: "session-history", label: t("history.title"), run: () => {
-      const project = currentProject();
-      if (project) setHistory({ project });
-    } }] : []),
+    ...(snap ? [{ id: "session-history", label: t("history.title"), run: () => setHistory({ project: currentProject() }) }] : []),
     { id: "add-project", label: t("menu.addProject"), keys: "⌘O", run: run("add-project") },
     { id: "next-waiting", label: t("command.nextWaiting"), keys: "⌥↓", run: run("next-waiting") },
     { id: "prev-task", label: t("menu.prevTask"), keys: "⌘⌥↑", run: run("prev-task") },
@@ -1197,9 +1194,9 @@ export function App() {
           env={env}
           defaults={agentDefaults}
           onRefreshEnv={refreshEnv}
-          onHistory={(project, kind, repo) => {
+          onHistory={(project) => {
             setPanel({ ...panel, visible: false });
-            setHistory({ project, kind, repo });
+            setHistory({ project });
           }}
           onCreate={async (project, prompt, opts) => {
             const created = await createTask(project, prompt, opts);
@@ -1213,12 +1210,8 @@ export function App() {
       )}
       {history && snap && (
         <SessionHistoryDialog
-          key={history.project}
           project={history.project}
           projects={userProjects(snap)}
-          preferred={history.kind ?? agentDefaults?.writer}
-          repo={history.repo}
-          onProject={(project, kind) => setHistory({ project, kind })}
           onClose={() => setHistory(null)}
           onImported={async (task) => {
             const fresh = await refresh(taskOn(task)?.host);

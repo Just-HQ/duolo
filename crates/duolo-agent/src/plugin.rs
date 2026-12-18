@@ -5,6 +5,7 @@ use duolo_core::{AgentKind, AgentOverride, AgentRole, Permission, Surface};
 
 use std::path::{Path, PathBuf};
 
+use duolo_core::paths::same_folder;
 use duolo_core::text::{is_older, version_in};
 
 use crate::accounts::{self, Account};
@@ -950,9 +951,16 @@ impl Plugin {
             self.supports_history() && wanted.is_none_or(transcript::is_session_id),
             duolo_core::UserError::SessionUnavailable
         );
+        let database = wanted.and_then(|id| Some((id, self.session_database(home)?)));
         let mut rows = if let Some(spec) = &self.manifest.history {
             let data = home.data_dir(&spec.home, &[&spec.home_env], cwd);
             transcript::indexed_history(spec.format, &data, cwd, wanted)?
+        } else if let Some((id, file)) = database {
+            // Looked up by id: its command lists only the newest sessions.
+            let real = cwd.canonicalize().ok();
+            let here = |dir: &Path| [Some(cwd), real.as_deref()].into_iter().flatten().any(|d| same_folder(d, dir));
+            let found = transcript::session_database_one(&file, id)?;
+            found.filter(|(dir, _)| here(dir)).map(|(_, row)| row).into_iter().collect()
         } else if let Some(list) = &self.manifest.session_list {
             let args = list.history_args.as_ref().unwrap_or(&list.args);
             let command = self.list_command(args, home, env_remove);
@@ -968,6 +976,84 @@ impl Plugin {
         let mut seen = std::collections::HashSet::new();
         rows.retain(|row| seen.insert(row.id.clone()));
         Ok(rows)
+    }
+
+    /// The session database it keeps (`[session_list.database]`), when there is one on this computer.
+    fn session_database(&self, home: &Home) -> Option<PathBuf> {
+        let db = self.manifest.session_list.as_ref()?.database.as_ref()?;
+        let file = home.data_dir(&db.home, &[&db.home_env], &home.home()).join(&db.file);
+        file.is_file().then_some(file)
+    }
+
+    /// Every session its records hold, whatever the folder, as `(folder it works in, session)`, newest first, and
+    /// whether more than `limit` were found (only the newest `limit` are read). `keep` picks the folders. Records that
+    /// don't say the folder (and an agent listing them with a command that only knows the folder it runs in, when
+    /// it keeps no database to read) are looked for in `folders` only: it is called only then, since finding them
+    /// walks the projects' folders.
+    pub fn history_everywhere(
+        &self,
+        folders: &dyn Fn() -> Vec<PathBuf>,
+        keep: &dyn Fn(&Path) -> bool,
+        limit: usize,
+        home: &Home,
+        env_remove: Vec<String>,
+    ) -> anyhow::Result<(Vec<(PathBuf, transcript::HistoricalSession)>, bool)> {
+        anyhow::ensure!(self.supports_history(), duolo_core::UserError::SessionUnavailable);
+        let anchor = home.home();
+        let (mut rows, more) = if let Some(spec) = &self.manifest.history {
+            let data = home.data_dir(&spec.home, &[&spec.home_env], &anchor);
+            transcript::indexed_history_all(spec.format, &data, keep, limit)?
+        } else if let Some(list) = &self.manifest.session_list {
+            let listed = match self.session_database(home) {
+                Some(file) => transcript::session_database_all(&file)?,
+                // No database (an older version, or kept elsewhere): its command, in each folder.
+                None => {
+                    let args = list.history_args.as_ref().unwrap_or(&list.args);
+                    let command = self.list_command(args, home, env_remove);
+                    // The home folder only when its sessions are kept (every folder, not one project's).
+                    let mut places: Vec<PathBuf> = keep(&anchor).then(|| anchor.clone()).into_iter().collect();
+                    places.extend(folders().into_iter().filter(|f| !same_folder(f, &anchor)));
+                    list_in_folders(&command, list, &places)?
+                }
+            };
+            let mut listed: Vec<_> = listed.into_iter().filter(|(dir, _)| keep(dir)).collect();
+            listed.sort_by(|a, b| b.1.updated.cmp(&a.1.updated));
+            let more = listed.len() > limit;
+            listed.truncate(limit);
+            (listed, more)
+        } else {
+            let spec = self.manifest.transcript.as_ref().ok_or(duolo_core::UserError::HistoryUnavailable)?;
+            let format = transcript::format(&spec.format).ok_or(duolo_core::UserError::HistoryUnavailable)?;
+            let data = home.data_dir(&spec.home, &transcript_envs(spec), &anchor);
+            match transcript::file_history_all(format, &data, keep, limit) {
+                Some(found) => found,
+                None => {
+                    let folders = folders();
+                    let rows = transcript::file_history_many(format, &data, &folders);
+                    let rows = rows.into_iter().map(|(i, row)| (folders[i].clone(), row));
+                    (rows.filter(|(dir, _)| keep(dir)).collect(), false)
+                }
+            }
+        };
+        rows.retain(|(_, row)| transcript::is_session_id(&row.id));
+        rows.sort_by(|(a_at, a), (b_at, b)| {
+            b.updated.cmp(&a.updated).then_with(|| a_at.cmp(b_at)).then_with(|| a.id.cmp(&b.id))
+        });
+        let mut seen = std::collections::HashSet::new();
+        rows.retain(|(dir, row)| seen.insert((dir.clone(), row.id.clone())));
+        Ok((rows, more))
+    }
+
+    /// The command that resumes session `id`, for the user to run themselves: the program and its arguments, with
+    /// the arguments every start has (`args`, `always_args`, such as goose's `session` or Hermes' `chat --tui`).
+    pub fn resume_command(&self, id: &str) -> Option<Vec<String>> {
+        let spec = &self.manifest.start;
+        (!spec.resume_session_args.is_empty() && transcript::is_session_id(id)).then(|| {
+            std::iter::once(self.command().to_string())
+                .chain(spec.args.iter().chain(&spec.always_args).cloned())
+                .chain(spec.resume_session_args.iter().map(|a| a.replace(SESSION, id)))
+                .collect()
+        })
     }
 
     fn list_command(&self, args: &[String], home: &Home, env_remove: Vec<String>) -> OneShot {
@@ -1110,9 +1196,153 @@ fn headless_args(spec: &HeadlessSpec, version: Option<&str>) -> Vec<String> {
         |arg: &String| spec.args_since.get(arg).is_some_and(|since| version.is_some_and(|v| is_older(v, since)));
     spec.args.iter().filter(|a| !too_old(a)).cloned().collect()
 }
+
+/// What an agent's list command finds in each of `places`, run a few at a time (each can take up to its timeout).
+/// A folder it fails in is skipped; failing in all of them is an error, not an empty list.
+fn list_in_folders(
+    command: &OneShot,
+    list: &crate::manifest::SessionListSpec,
+    places: &[PathBuf],
+) -> anyhow::Result<Vec<(PathBuf, transcript::HistoricalSession)>> {
+    /// Commands run at once.
+    const AT_ONCE: usize = 8;
+    let mut found = Vec::new();
+    let mut ok = false;
+    for chunk in places.chunks(AT_ONCE) {
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let runs: Vec<_> = chunk
+                .iter()
+                .map(|place| scope.spawn(move || transcript::list_history_all(command, list, place)))
+                .collect();
+            runs.into_iter().map(|run| run.join().ok().and_then(Result::ok)).collect()
+        });
+        for rows in results.into_iter().flatten() {
+            ok = true;
+            found.extend(rows);
+        }
+    }
+    anyhow::ensure!(ok || places.is_empty(), duolo_core::UserError::HistoryUnavailable);
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_command_keeps_the_arguments_every_start_has() {
+        let registry = crate::Registry::builtin();
+        let command = |id: &str| registry.get(&AgentKind(id.into())).unwrap().resume_command("s-1").unwrap();
+        assert_eq!(command("goose"), ["goose", "session", "--resume", "--session-id", "s-1"]);
+        assert_eq!(command("hermes"), ["hermes", "chat", "--tui", "--resume", "s-1"]);
+        assert_eq!(command("cline"), ["cline", "--tui", "--id", "s-1"]);
+        assert_eq!(command("codex"), ["codex", "-c", "check_for_update_on_startup=false", "resume", "s-1"]);
+        assert!(registry.get(&AgentKind("codex".into())).unwrap().resume_command("--last").is_none());
+    }
+
+    /// OpenCode with its command replaced by a script printing `listing` (or failing when None).
+    #[cfg(unix)]
+    fn opencode_listing(dir: &Path, listing: Option<&str>) -> Plugin {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join(format!("opencode-{}", listing.map_or(0, str::len)));
+        let body = match listing {
+            Some(listing) => format!("#!/bin/sh\ncat <<'EOF'\n{listing}\nEOF\n"),
+            None => "#!/bin/sh\nexit 3\n".into(),
+        };
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let opencode = crate::Registry::builtin().get(&AgentKind("opencode".into())).unwrap().clone();
+        opencode.with(&AgentOverride { command: Some(script.display().to_string()), ..Default::default() })
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn opencode_sessions_come_from_its_database_by_id_or_from_its_command_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::At(dir.path().into());
+        let every = |_: &Path| true;
+        let unwalked = || -> Vec<PathBuf> { panic!("folders walked") };
+
+        // No database (an older version): its command lists them; failing everywhere is an error, not "none".
+        let listing = r#"[{"id":"ses_cmd","directory":"/shop","created":2000}]"#;
+        let walked = std::cell::Cell::new(false);
+        let folders = || {
+            walked.set(true);
+            vec![dir.path().join("shop")]
+        };
+        let (rows, _) = opencode_listing(dir.path(), Some(listing))
+            .history_everywhere(&folders, &every, 10, &home, vec![])
+            .unwrap();
+        assert!(walked.get());
+        assert_eq!(rows.iter().map(|(_, r)| (r.id.as_str(), r.empty)).collect::<Vec<_>>(), [("ses_cmd", false)]);
+        let broken = opencode_listing(dir.path(), None);
+        let err = broken.history_everywhere(&folders, &every, 10, &home, vec![]).unwrap_err();
+        assert_eq!(err.downcast_ref::<duolo_core::UserError>(), Some(&duolo_core::UserError::HistoryUnavailable));
+
+        // With its database: read directly (the broken command isn't run, the folders aren't walked).
+        let file = dir.path().join(".local/share/opencode/opencode.db");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let db = rusqlite::Connection::open(&file).unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE session(id TEXT, parent_id TEXT, directory TEXT, title TEXT, time_created INTEGER,
+                 time_updated INTEGER);
+               CREATE TABLE message(id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+               CREATE TABLE part(id TEXT, message_id TEXT, session_id TEXT, data TEXT);
+               INSERT INTO session VALUES('ses_old',NULL,'/shop',NULL,1000,5000);
+               INSERT INTO message VALUES('m1','ses_old',1,'{"role":"user"}'),('m2','ses_old',2,'{"role":"assistant"}');
+               INSERT INTO part VALUES('p1','m1','ses_old','{"type":"text","text":"Fix tax"}'),
+                 ('p2','m2','ses_old','{"type":"tool","tool":"bash"}'),
+                 ('p3','m2','ses_old','{"type":"text","text":"Done"}');"#,
+        )
+        .unwrap();
+        let (rows, _) = broken.history_everywhere(&unwalked, &every, 10, &home, vec![]).unwrap();
+        // No title, but not known to be empty: still listed when empty sessions are hidden.
+        assert_eq!(
+            rows.iter().map(|(d, r)| (d.to_str().unwrap(), r.id.as_str(), r.empty)).collect::<Vec<_>>(),
+            [("/shop", "ses_old", false)]
+        );
+        // Resuming and its details look it up by id, past what its command lists.
+        let found = broken.history(Path::new("/shop"), &home, vec![], Some("ses_old")).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].messages,
+            [transcript::Entry::User("Fix tax".into()), transcript::Entry::Agent("Done".into())]
+        );
+        assert!(broken.history(Path::new("/elsewhere"), &home, vec![], Some("ses_old")).unwrap().is_empty());
+        assert!(broken.history(Path::new("/shop"), &home, vec![], Some("ses_none")).unwrap().is_empty());
+    }
+
+    /// A command run in the home folder only when its sessions are kept: in one project's folders, one that
+    /// works only there doesn't hide that it fails in all of them.
+    #[test]
+    #[cfg(unix)]
+    fn a_listing_command_runs_in_the_home_folder_only_when_its_sessions_are_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home_dir = dir.path().canonicalize().unwrap();
+        let shop = home_dir.join("shop");
+        std::fs::create_dir(&shop).unwrap();
+        let script = home_dir.join("opencode-home-only");
+        let body = format!(
+            "#!/bin/sh\nif [ \"$(pwd -P)\" = '{}' ]; then echo '[{{\"id\":\"ses_home\",\"directory\":\"{0}\"}}]'; else exit 3; fi\n",
+            home_dir.display()
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let opencode = crate::Registry::builtin().get(&AgentKind("opencode".into())).unwrap().clone();
+        let opencode =
+            opencode.with(&AgentOverride { command: Some(script.display().to_string()), ..Default::default() });
+        let home = Home::At(home_dir.clone());
+        let folders = || vec![shop.clone()];
+
+        let in_shop = |dir: &Path| dir.starts_with(&shop);
+        let err = opencode.history_everywhere(&folders, &in_shop, 10, &home, vec![]).unwrap_err();
+        assert_eq!(err.downcast_ref::<duolo_core::UserError>(), Some(&duolo_core::UserError::HistoryUnavailable));
+
+        let every = |_: &Path| true;
+        let (rows, _) = opencode.history_everywhere(&folders, &every, 10, &home, vec![]).unwrap();
+        assert_eq!(rows.iter().map(|(_, r)| r.id.as_str()).collect::<Vec<_>>(), ["ses_home"]);
+    }
 
     #[test]
     fn a_missing_session_requires_a_known_path_and_a_missing_file() {

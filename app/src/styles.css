@@ -6811,7 +6811,7 @@ html[data-page-hidden] :is(
 .history-row:hover {
   background: var(--hover);
 }
-.history-row[aria-pressed="true"] {
+.history-row[aria-selected="true"] {
   background: var(--active);
   box-shadow: inset 3px 0 var(--focus);
 }
@@ -6833,4 +6833,129 @@ html[data-page-hidden] :is(
 }
 .history-row time {
   flex: none;
+}
+.history-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--active);
+  color: var(--muted);
+  font-size: 11px;
+}
+.history-row {
+  cursor: default;
+}
+.history-row .history-more {
+  flex: none;
+  opacity: 0;
+}
+.history-row:hover .history-more,
+.history-row[aria-selected="true"] .history-more,
+.history-row .history-more:focus-visible {
+  opacity: 1;
+}
+.history-group {
+  margin: 8px 10px 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.history-view-anchor {
+  position: relative;
+  flex: none;
+}
+.menu.history-view {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 260px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 8px;
+}
+.history-view-head,
+.history-view-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.history-view-row {
+  padding: 3px 2px;
+}
+.history-view-row small {
+  color: var(--muted);
+}
+.history-view-row select {
+  width: auto;
+}
+.dialog.session-history .history-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.history-details {
+  display: grid;
+  gap: 8px;
+  max-height: 30vh;
+  overflow: auto;
+  font-size: 12px;
+}
+.history-details dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 0;
+}
+.history-details dt {
+  color: var(--muted);
+}
+.history-details dd {
+  margin: 0;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.history-turn {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--hover);
+}
+.history-turn.is-user {
+  background: var(--active);
+}
+.history-turn b {
+  color: var(--muted);
+  font-size: 11px;
+}
+.dialog.session-history .history-turn p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.history-note svg {
+  vertical-align: -2px;
+}
+.session-history .dialog-actions {
+  align-items: center;
+}
+.dialog.session-history .history-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--danger-text);
+  font-size: 12px;
+}
+.history-bar .settings-segmented button:disabled {
+  opacity: 0.6;
 }

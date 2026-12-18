@@ -19,8 +19,11 @@ mod pi;
 mod qwen;
 
 pub use history::HistoricalSession;
-pub(crate) use history::{file_history, has_file_session, indexed_history};
-pub(crate) use listing::list_history;
+pub(crate) use history::{
+    file_history, file_history_all, file_history_many, has_file_session, indexed_history, indexed_history_all,
+    session_database_all, session_database_one,
+};
+pub(crate) use listing::{list_history, list_history_all};
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
@@ -95,6 +98,21 @@ pub(crate) trait Format: std::fmt::Debug + Send + Sync {
     /// A one-time scan can include older files that the live watcher deliberately skips.
     fn history_files(&self, data: &Path, worktree: &Path, _wanted: Option<&str>) -> Vec<PathBuf> {
         self.locate(data, worktree, UNIX_EPOCH)
+    }
+
+    /// Every session file with the folder its session works in, whatever the folder; None when the records don't
+    /// say the folder (then only known folders can be looked in).
+    fn history_files_all(&self, _data: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
+        None
+    }
+
+    /// [`Format::history_files`] for several folders at once, as `(index in folders, file)`. Formats that find a
+    /// folder's files by reading all of them override it to read them once.
+    fn history_files_many(&self, data: &Path, folders: &[&Path]) -> Vec<(usize, PathBuf)> {
+        let per_folder = folders.iter().enumerate();
+        per_folder
+            .flat_map(|(i, folder)| self.history_files(data, folder, None).into_iter().map(move |p| (i, p)))
+            .collect()
     }
 
     fn history_titles(&self, _data: &Path) -> HashMap<String, String> {
@@ -849,6 +867,40 @@ pub(crate) fn context_of(
 fn first_lines(path: &Path) -> impl Iterator<Item = String> {
     let file = File::open(path).ok().map(|f| BufReader::new(f.take(HEAD_BYTES)));
     file.into_iter().flat_map(|f| f.lines().map_while(Result::ok))
+}
+
+/// What a file says, worked out by `compute` once and remembered until the file changes (its time or size): listing
+/// thousands of sessions again then reads only the new ones. `slot` and `extra` tell remembered answers apart.
+pub(super) fn memo<T: Clone + Send + Sync + 'static>(
+    slot: &'static str,
+    path: &Path,
+    extra: &Path,
+    compute: impl FnOnce() -> T,
+) -> T {
+    use std::any::Any;
+    use std::sync::LazyLock;
+    type Stamp = (SystemTime, u64);
+    type Memo = HashMap<(&'static str, PathBuf, PathBuf), (Stamp, Arc<dyn Any + Send + Sync>)>;
+    static MEMO: LazyLock<Mutex<Memo>> = LazyLock::new(Default::default);
+    /// Past this many answers they are all dropped, so a huge history can't keep growing it.
+    const MOST: usize = 200_000;
+    let Some(stamp) = fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len()))) else {
+        return compute();
+    };
+    let key = (slot, path.to_path_buf(), extra.to_path_buf());
+    let lock = || MEMO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((seen, value)) = lock().get(&key) {
+        if let Some(value) = value.downcast_ref::<T>().filter(|_| *seen == stamp) {
+            return value.clone();
+        }
+    }
+    let value = compute();
+    let mut memo = lock();
+    if memo.len() >= MOST {
+        memo.clear();
+    }
+    memo.insert(key, (stamp, Arc::new(value.clone())));
+    value
 }
 
 /// `dir` 里 `since` 之后写过的 `.jsonl` 文件。

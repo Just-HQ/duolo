@@ -156,29 +156,44 @@ pub async fn create_task(
 }
 
 #[tauri::command]
-pub async fn history_agents(app: AppHandle, project: String) -> Res<Vec<(String, String)>> {
-    blocking(app, move |state| host::history_agents(state, project)).await
+pub async fn history_agents(app: AppHandle) -> Res<Vec<(String, String)>> {
+    blocking(app, |state| host::history_agents(state)).await
 }
 
 #[tauri::command]
 pub async fn session_history(
     app: AppHandle,
-    project: String,
-    repo: Option<String>,
+    project: Option<String>,
     kind: String,
-) -> Res<Vec<view::SessionView>> {
-    blocking(app, move |state| host::session_history(state, project, repo, kind)).await
+    all: Option<bool>,
+) -> Res<view::SessionHistoryView> {
+    blocking(app, move |state| host::session_history(state, project, kind, all)).await
 }
 
 #[tauri::command]
 pub async fn import_session(
     app: AppHandle,
-    project: String,
-    repo: Option<String>,
+    project: Option<String>,
+    folder: String,
     kind: String,
     session: String,
 ) -> Res<u64> {
-    blocking(app, move |state| host::import_session(state, project, repo, kind, session)).await
+    blocking(app, move |state| host::import_session(state, project, folder, kind, session)).await
+}
+
+#[tauri::command]
+pub async fn session_preview(
+    app: AppHandle,
+    folder: String,
+    kind: String,
+    session: String,
+) -> Res<Vec<view::TurnView>> {
+    blocking(app, move |state| host::session_preview(state, folder, kind, session)).await
+}
+
+#[tauri::command]
+pub async fn resume_command(app: AppHandle, folder: String, kind: String, session: String) -> Res<String> {
+    blocking(app, move |state| host::resume_command(state, folder, kind, session)).await
 }
 
 #[tauri::command]

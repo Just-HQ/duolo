@@ -18,6 +18,21 @@ impl Format for Pi {
         recent_sessions(&data.join("sessions").join(dir_name(worktree)), since)
     }
 
+    /// The folder is in each session's head (`cwd`).
+    fn history_files_all(&self, data: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let dirs = std::fs::read_dir(data.join("sessions")).into_iter().flatten().flatten().map(|e| e.path());
+        let files = dirs.flat_map(|dir| recent_sessions(&dir, SystemTime::UNIX_EPOCH));
+        let cwd = |path: &Path| {
+            let head: Value = serde_json::from_str(&first_lines(path).next()?).ok()?;
+            (head["type"] == "session").then(|| head["cwd"].as_str().filter(|s| !s.is_empty()).map(PathBuf::from))?
+        };
+        Some(
+            files
+                .filter_map(|path| Some((super::memo("pi-cwd", &path, Path::new(""), || cwd(&path))?, path)))
+                .collect(),
+        )
+    }
+
     /// 会话头里的 `id`。
     fn session_id(&self, path: &Path) -> Option<String> {
         let head: Value = serde_json::from_str(&first_lines(path).next()?).ok()?;

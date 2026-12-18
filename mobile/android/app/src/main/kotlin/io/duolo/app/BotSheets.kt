@@ -1,5 +1,6 @@
 package io.duolo.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -20,17 +22,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -108,6 +118,7 @@ fun PendingSheet(start: String?, close: () -> Unit, prefill: (String) -> Unit) {
     val item = pending.firstOrNull { it.key == opened }
     LaunchedEffect(item == null) { if (item == null) opened = null }
     DuoloSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = palette.bg, contentColor = palette.text) {
+        BackHandler(item != null) { opened = null }
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
             if (item == null) {
                 SheetTitle(t("bot.panelPending"))
@@ -439,8 +450,11 @@ fun BotMoreSheet(close: () -> Unit, photos: ImagePicker? = null, pick: (BotEntry
     var records by rememberSaveable { mutableStateOf(false) }
     var openedPlan by rememberSaveable { mutableStateOf<Long?>(null) }
     DuoloSheet(close, containerColor = palette.bg, contentColor = palette.text) {
+        val plan = openedPlan?.let { id -> model.allBotPlans.firstOrNull { it.id == id } }
+        BackHandler(plan != null || records) {
+            if (plan != null) openedPlan = null else records = false
+        }
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
-            val plan = openedPlan?.let { id -> model.allBotPlans.firstOrNull { it.id == id } }
             when {
                 plan != null -> {
                     SheetTitle(if (plan.direct) t("plan.direct") else plan.title, back = { openedPlan = null })
@@ -498,18 +512,43 @@ fun BotMoreSheet(close: () -> Unit, photos: ImagePicker? = null, pick: (BotEntry
                         SectionTitle(t("home.wakes"))
                         Group {
                             wakes.forEachIndexed { i, wake ->
-                                if (i > 0) HorizontalDivider(Modifier.padding(start = 14.dp), color = palette.line)
-                                Row(Modifier.fillMaxWidth().padding(14.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                                    Icon(R.drawable.ic_clock, size = 16.dp, tint = palette.muted)
-                                    Column(Modifier.weight(1f)) {
-                                        Label(wake.message, size = 15.sp)
-                                        Label(wake.`when`, size = 13.sp, color = palette.muted)
+                                key(wake.id) {
+                                    if (i > 0) HorizontalDivider(Modifier.padding(start = 14.dp), color = palette.line)
+                                    val wakeState = rememberSwipeToDismissBoxState()
+                                    val scope = rememberCoroutineScope()
+                                    SwipeToDismissBox(
+                                        wakeState,
+                                        backgroundContent = {
+                                            if (wakeState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                                                Box(Modifier.fillMaxSize().background(palette.bad).padding(horizontal = 20.dp), Alignment.CenterEnd) {
+                                                    Label(t("home.wakeCancel"), weight = FontWeight.Medium, color = palette.onGreen)
+                                                }
+                                            } else {
+                                                Box(Modifier.fillMaxSize())
+                                            }
+                                        },
+                                        enableDismissFromStartToEnd = false,
+                                        onDismiss = { value ->
+                                            if (value == SwipeToDismissBoxValue.EndToStart) model.submit(Command.CancelWake(wake.id))
+                                            scope.launch { wakeState.reset() }
+                                        },
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().background(palette.raised).padding(14.dp),
+                                            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                                        ) {
+                                            Icon(R.drawable.ic_clock, size = 16.dp, tint = palette.muted)
+                                            Column(Modifier.weight(1f)) {
+                                                Label(wake.message, size = 15.sp)
+                                                Label(wake.`when`, size = 13.sp, color = palette.muted)
+                                            }
+                                            Label(
+                                                t("home.wakeCancel"),
+                                                Modifier.clip(CircleShape).clickable(role = Role.Button) { model.submit(Command.CancelWake(wake.id)) }.padding(8.dp),
+                                                size = 15.sp, color = palette.bad,
+                                            )
+                                        }
                                     }
-                                    Label(
-                                        t("home.wakeCancel"),
-                                        Modifier.clip(CircleShape).clickable(role = Role.Button) { model.submit(Command.CancelWake(wake.id)) }.padding(8.dp),
-                                        size = 15.sp, color = palette.bad,
-                                    )
                                 }
                             }
                         }
@@ -603,6 +642,8 @@ fun CrewSheet(close: () -> Unit, open: (Long) -> Unit, all: () -> Unit) {
     val model = LocalModel.current
     val t = model.t
     val crew = model.crew
+    var answering by rememberSaveable { mutableStateOf<Long?>(null) }
+    var closing by remember { mutableStateOf<TaskOverview?>(null) }
     DuoloSheet(close, containerColor = palette.bg, contentColor = palette.text) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp).verticalScroll(rememberScrollState())) {
             SheetTitle(t("mobile.crew.title"))
@@ -612,19 +653,27 @@ fun CrewSheet(close: () -> Unit, open: (Long) -> Unit, all: () -> Unit) {
                 SectionTitle(t(group.key))
                 Group {
                     rows.forEachIndexed { i, row ->
-                        if (i > 0) HorizontalDivider(Modifier.padding(start = 44.dp), color = palette.line)
-                        val style = statusStyle(row.state, t)
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { open(row.id) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-                        ) {
-                            AgentMark(row.task.writer, 18.dp)
-                            Column(Modifier.weight(1f)) {
-                                Label(model.title(row.task), maxLines = 1)
-                                Label(row.detail.ifEmpty { style.label }, size = 13.sp, color = palette.muted, maxLines = 1)
+                        key(row.id) {
+                            if (i > 0) HorizontalDivider(Modifier.padding(start = 44.dp), color = palette.line)
+                            val style = statusStyle(row.state, t)
+                            SwipeRow(
+                                canAnswer = row.state == TaskRow.State.NeedsYou && row.task.prompt != null,
+                                answer = { answering = row.id },
+                                close = { closing = row.task },
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().background(palette.raised).heightIn(min = 56.dp).clickable(role = Role.Button) { open(row.id) }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                                ) {
+                                    AgentMark(row.task.writer, 18.dp)
+                                    Column(Modifier.weight(1f)) {
+                                        Label(model.title(row.task), maxLines = 1)
+                                        Label(row.detail.ifEmpty { style.label }, size = 13.sp, color = palette.muted, maxLines = 1)
+                                    }
+                                    StatusBadge(style, 22.dp)
+                                }
                             }
-                            StatusBadge(style, 22.dp)
                         }
                     }
                 }
@@ -641,5 +690,20 @@ fun CrewSheet(close: () -> Unit, open: (Long) -> Unit, all: () -> Unit) {
                 }
             }
         }
+    }
+    answering?.let { id -> AnswerSheet(id) { answering = null } }
+    closing?.let { task ->
+        AlertDialog(
+            onDismissRequest = { closing = null },
+            title = { Label(t("confirm.closeTitle", "title" to model.title(task)), size = 18.sp, weight = FontWeight.SemiBold) },
+            text = { Label(t("confirm.closeBody", "branch" to task.branch), size = 14.sp, color = palette.muted) },
+            confirmButton = {
+                TextButton({
+                    closing = null
+                    model.submit(Command.CloseTask(task.id))
+                }) { Label(t("confirm.closeAction"), color = palette.bad, weight = FontWeight.Medium) }
+            },
+            dismissButton = { TextButton({ closing = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+        )
     }
 }

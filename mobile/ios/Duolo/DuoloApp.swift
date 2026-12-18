@@ -133,9 +133,10 @@ extension View {
     func showsProblems() -> some View { overlay(alignment: .top) { ProblemBanner().padding(.top, 8) } }
 }
 
-/// 出错时在顶部显示几秒。
+/// Brief error banner shown at the top; tap or swipe up to dismiss early.
 struct ProblemBanner: View {
     @Environment(AppModel.self) private var model
+    @State private var dragY: CGFloat = 0
 
     var body: some View {
         if let problem = model.problem {
@@ -157,9 +158,24 @@ struct ProblemBanner: View {
                 .background(Palette.raised, in: .rect(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Palette.line))
                 .padding(.horizontal, 16)
+                .offset(y: min(0, dragY))
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .onTapGesture { model.problem = nil }
+                .gesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { value in
+                            if value.translation.height < 0 { dragY = value.translation.height }
+                        }
+                        .onEnded { value in
+                            if value.translation.height < -24 || value.predictedEndTranslation.height < -60 {
+                                withAnimation(.snappy(duration: 0.2)) { model.problem = nil }
+                            } else {
+                                withAnimation(.snappy(duration: 0.2)) { dragY = 0 }
+                            }
+                        }
+                )
                 .task(id: problem) {
+                    dragY = 0
                     AccessibilityNotification.Announcement(model.message(problem)).post()
                     try? await Task.sleep(for: .seconds(5))
                     if !Task.isCancelled { model.problem = nil }

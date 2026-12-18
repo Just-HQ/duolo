@@ -140,7 +140,10 @@ struct MessageImages: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 48)
-        .fullScreenCover(item: $open) { ImageViewer(image: $0) }
+        .fullScreenCover(item: $open) { picked in
+            ImageViewer(images: images, initial: picked.id)
+                .presentationBackground(.clear)
+        }
     }
 }
 
@@ -164,37 +167,225 @@ struct Thumbnail: View {
     }
 }
 
-/// One image full screen: pinch to zoom, share or save it.
+/// Full-screen image viewer: swipe between images, pinch or double-tap to zoom, pan while zoomed, swipe down to close.
 struct ImageViewer: View {
+    private enum DragAxis {
+        case horizontal, vertical
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let image: MessageImage
-    @State private var zoom: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
+    let images: [MessageImage]
+    @State private var current: String
+    /// Cached URL for the currently shown image so drag frames never hit disk in `body`.
+    @State private var currentFile: URL?
+    @State private var zoomed = false
+    @State private var dismissOffset: CGFloat = 0
+    @State private var lockedAxis: DragAxis?
+
+    init(images: [MessageImage], initial: String) {
+        self.images = images
+        _current = State(initialValue: initial)
+    }
+
+    private var currentIndex: Int { images.firstIndex { $0.id == current } ?? 0 }
+    private var currentImage: MessageImage? { images.indices.contains(currentIndex) ? images[currentIndex] : images.first }
+    private var backdropOpacity: Double { max(0.2, 1 - Double(abs(dismissOffset)) / 320) }
 
     var body: some View {
-        let file = model.imageFile(image)
         NavigationStack {
-            Group {
-                if let file, let picture = UIImage(contentsOfFile: file.path) {
-                    Image(uiImage: picture).resizable().scaledToFit().scaleEffect(zoom * pinch)
-                        .gesture(MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
-                            .onEnded { zoom = min(max(zoom * $0.magnification, 1), 5) })
-                        .onTapGesture(count: 2) { withAnimation { zoom = zoom > 1 ? 1 : 2.5 } }
-                } else {
-                    Text(model.t("mobile.image.onComputer")).font(.app(15)).foregroundStyle(.white.opacity(0.7)).padding(32)
+            ZStack {
+                Color.black.opacity(backdropOpacity).ignoresSafeArea()
+                TabView(selection: $current) {
+                    ForEach(images) { item in
+                        ZoomableImage(image: item, active: item.id == current, zoomed: $zoomed)
+                            .tag(item.id)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                // A zoomed image takes one-finger drags to pan.
+                .scrollDisabled(zoomed)
+                .offset(y: dismissOffset)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 14)
+                        .onChanged { value in
+                            if zoomed {
+                                if dismissOffset != 0 { dismissOffset = 0 }
+                                lockedAxis = nil
+                                return
+                            }
+                            let dy = value.translation.height
+                            let dx = value.translation.width
+                            if lockedAxis == nil {
+                                if dy > 0 && abs(dy) > abs(dx) * 1.3 {
+                                    lockedAxis = .vertical
+                                } else if abs(dx) > 10 || dy < -10 {
+                                    lockedAxis = .horizontal
+                                }
+                            }
+                            if lockedAxis == .vertical {
+                                dismissOffset = max(0, dy)
+                            }
+                        }
+                        .onEnded { value in
+                            let wasVertical = lockedAxis == .vertical
+                            lockedAxis = nil
+                            guard wasVertical && dismissOffset > 0 else { return }
+                            if dismissOffset > 100 || value.predictedEndTranslation.height > 200 {
+                                dismiss()
+                            } else {
+                                withAnimation(.snappy(duration: 0.25)) { dismissOffset = 0 }
+                            }
+                        }
+                )
+            }
+            .onChange(of: current) {
+                zoomed = false
+                dismissOffset = 0
+                lockedAxis = nil
+            }
+            .onChange(of: zoomed) { _, now in
+                if now {
+                    dismissOffset = 0
+                    lockedAxis = nil
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
+            .task(id: current) { currentFile = currentImage.flatMap { model.imageFile($0) } }
+            .navigationTitle(images.count > 1 ? "\(currentIndex + 1) / \(images.count)" : "")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(model.t("mobile.done")) { dismiss() } }
-                if let file {
+                if let file = currentFile {
                     ToolbarItem(placement: .primaryAction) {
                         ShareLink(item: file) { Icon("link") }.accessibilityLabel(model.t("mobile.image.share"))
                     }
                 }
             }
-            .toolbarBackground(.black, for: .navigationBar).toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarBackground(.black.opacity(backdropOpacity), for: .navigationBar).toolbarColorScheme(.dark, for: .navigationBar)
+        }
+    }
+}
+
+/// One zoomable, pannable image inside `ImageViewer`.
+private struct ZoomableImage: View {
+    private enum LoadedImage {
+        case loading
+        case ready(UIImage)
+        case missing
+    }
+
+    @Environment(AppModel.self) private var model
+    let image: MessageImage
+    let active: Bool
+    @Binding var zoomed: Bool
+    @State private var loaded = LoadedImage.loading
+    @State private var zoom: CGFloat = 1
+    @GestureState private var pinch: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @GestureState private var drag: CGSize = .zero
+
+    /// Max pan offset along each axis so a fitted, scaled image never drifts past the viewport edges.
+    private static func panBounds(imageSize: CGSize, viewport: CGSize, scale: CGFloat) -> CGSize {
+        guard imageSize.width > 0, imageSize.height > 0, viewport.width > 0, viewport.height > 0 else { return .zero }
+        let fit = min(viewport.width / imageSize.width, viewport.height / imageSize.height)
+        let fittedW = imageSize.width * fit
+        let fittedH = imageSize.height * fit
+        return CGSize(
+            width: max(0, (fittedW * scale - viewport.width) / 2),
+            height: max(0, (fittedH * scale - viewport.height) / 2)
+        )
+    }
+
+    private static func clamped(_ offset: CGSize, to bounds: CGSize) -> CGSize {
+        CGSize(
+            width: min(max(offset.width, -bounds.width), bounds.width),
+            height: min(max(offset.height, -bounds.height), bounds.height)
+        )
+    }
+
+    var body: some View {
+        GeometryReader { box in
+            Group {
+                switch loaded {
+                case .ready(let picture):
+                    let scale = min(max(zoom * pinch, 1), 5)
+                    let bounds = Self.panBounds(imageSize: picture.size, viewport: box.size, scale: scale)
+                    let offset = Self.clamped(
+                        CGSize(width: pan.width + drag.width, height: pan.height + drag.height),
+                        to: bounds
+                    )
+                    let magnify = MagnifyGesture()
+                        .updating($pinch) { value, state, _ in state = value.magnification }
+                        .onEnded { value in
+                            let next = min(max(zoom * value.magnification, 1), 5)
+                            zoom = next <= 1.01 ? 1 : next
+                            let nextBounds = Self.panBounds(imageSize: picture.size, viewport: box.size, scale: zoom)
+                            pan = zoom <= 1 ? .zero : Self.clamped(pan, to: nextBounds)
+                            zoomed = zoom > 1
+                        }
+                    let move = DragGesture(minimumDistance: 6)
+                        .updating($drag) { value, state, _ in state = value.translation }
+                        .onEnded { value in
+                            let endBounds = Self.panBounds(imageSize: picture.size, viewport: box.size, scale: zoom)
+                            pan = Self.clamped(
+                                CGSize(width: pan.width + value.translation.width, height: pan.height + value.translation.height),
+                                to: endBounds
+                            )
+                        }
+                    Image(uiImage: picture).resizable().scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .gesture(magnify)
+                        // Pan only while zoomed in (the pager stops turning then); alongside the pinch so two fingers
+                        // still zoom. At 1x a one-finger swipe goes to the pager.
+                        .simultaneousGesture(move, including: zoom > 1 ? .all : .subviews)
+                        .onTapGesture(count: 2) {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                if zoom > 1 {
+                                    zoom = 1
+                                    pan = .zero
+                                } else {
+                                    zoom = 2.5
+                                }
+                                zoomed = zoom > 1
+                            }
+                        }
+                    // Re-clamp stored pan when the viewport size changes (orientation or multitasking resize).
+                    .onChange(of: box.size) { _, newSize in
+                        let nextBounds = Self.panBounds(imageSize: picture.size, viewport: newSize, scale: zoom)
+                        pan = Self.clamped(pan, to: nextBounds)
+                    }
+                case .missing:
+                    Text(model.t("mobile.image.onComputer")).font(.app(15)).foregroundStyle(.white.opacity(0.7)).padding(32)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .loading:
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        // Load once per image ID off the main thread so dragging never hits disk or re-decodes in `body`.
+        .task(id: image.id) {
+            guard let url = model.imageFile(image) else {
+                loaded = .missing
+                return
+            }
+            let picture = await Task.detached(priority: .userInitiated) { UIImage(contentsOfFile: url.path) }.value
+            if !Task.isCancelled {
+                loaded = picture.map(LoadedImage.ready) ?? .missing
+            }
+        }
+        .onChange(of: pinch) { _, currentPinch in
+            if active {
+                zoomed = (zoom * currentPinch) > 1.001 || currentPinch != 1
+            }
+        }
+        .onChange(of: active) { _, now in
+            if !now {
+                zoom = 1
+                pan = .zero
+            }
         }
     }
 }

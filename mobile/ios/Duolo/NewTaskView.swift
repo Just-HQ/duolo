@@ -58,7 +58,7 @@ struct NewTaskView: View {
                     .background(Palette.green, in: .capsule).opacity(empty || sending || writerKind.isEmpty || model.preparingImages > 0 ? 0.45 : 1)
                     .disabled(empty || sending || chosen == nil || writerKind.isEmpty || model.preparingImages > 0)
             }
-            .padding(.leading, 8).padding(.trailing, 16).padding(.top, 4)
+            .padding(.leading, 8).padding(.trailing, 16).padding(.top, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     TextField(t("mobile.new.prompt"), text: $prompt, axis: .vertical)
@@ -84,10 +84,13 @@ struct NewTaskView: View {
                 }
                 .padding(.horizontal, 24).padding(.top, 16)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .background(Palette.bg)
         .foregroundStyle(Palette.text)
         .font(.app(16))
+        .swipeDownHidesKeyboard()
+        .interactiveDismissDisabled(!empty)
         .overlay { VoiceOverlay() }
         .overlay(alignment: .top) { ProblemBanner() }
         .onAppear { focused = prompt.isEmpty }

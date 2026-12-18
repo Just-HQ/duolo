@@ -473,6 +473,11 @@ struct BotMoreSheet: View {
                                 Button(t("home.wakeCancel")) { Task { await model.submit(.cancelWake(wake: wake.id)) } }
                                     .font(.app(15)).foregroundStyle(Palette.bad).buttonStyle(.plain)
                             }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(t("home.wakeCancel"), role: .destructive) {
+                                    Task { await model.submit(.cancelWake(wake: wake.id)) }
+                                }
+                            }
                         }
                     }
                 }

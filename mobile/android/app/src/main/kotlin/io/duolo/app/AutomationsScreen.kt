@@ -1,6 +1,5 @@
 package io.duolo.app
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,16 +21,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,22 +153,15 @@ private fun AutomationOverview.place(t: Localizer) = when {
 private enum class Show { All, Look, Paused }
 
 /**
- * The scheduled tasks tab of the home screen ([HomeScreen]): each one's state only; tapping one opens its page here, with
- * back to the list. New ones and changes go through Duolo Bot (it proposes a plan you approve), so there is no form here.
+ * The scheduled tasks tab of the home screen ([HomeScreen]): each one's state only; tapping one opens its detail screen,
+ * swipe left to pause or resume, swipe right to run now (each asks first). New ones and changes go through Duolo Bot (it proposes a plan
+ * you approve), so there is no form here.
  */
 @Composable
 fun AutomationsScreen(open: (Long) -> Unit) {
     val model = LocalModel.current
     val t = model.t
-    var opened by rememberSaveable { mutableStateOf<Long?>(null) }
-    // Kept above the detail page's return, so the filter is still there on coming back.
     var show by rememberSaveable { mutableStateOf(Show.All) }
-    val automation = opened?.let { id -> model.overview?.automations?.firstOrNull { it.id == id } }
-    BackHandler(automation != null) { opened = null }
-    if (automation != null) {
-        AutomationDetail(automation, back = { opened = null }, open = open)
-        return
-    }
     val all = model.overview?.automations.orEmpty()
     val shown = when (show) {
         Show.All -> all
@@ -195,24 +197,97 @@ fun AutomationsScreen(open: (Long) -> Unit) {
                 shown.isEmpty() -> Label(t("automation.noneShown"), size = 15.sp, color = palette.muted)
                 else -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.raised)) {
                     shown.forEachIndexed { i, a ->
-                        if (i > 0) HorizontalDivider(Modifier.padding(start = 50.dp), color = palette.line)
-                        Row(
-                            Modifier.fillMaxWidth().clickable(role = Role.Button) { opened = a.id }.padding(horizontal = 14.dp, vertical = 12.dp),
-                            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-                        ) {
-                            StatusBadge(a.style(t), 22.dp)
-                            Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                                Label(a.name, size = 16.sp, weight = FontWeight.SemiBold, color = if (a.enabled) palette.text else palette.muted, maxLines = 1)
-                                Label(a.whenText(t), size = 13.sp, color = if (!a.enabled && a.autoPaused) palette.bad else palette.muted, maxLines = 2)
-                                if (a.runs.isNotEmpty()) RunDots(a.runs.take(5), Modifier.padding(top = 2.dp))
+                        key(a.id) {
+                            if (i > 0) HorizontalDivider(Modifier.padding(start = 50.dp), color = palette.line)
+                            AutomationSwipeRow(
+                                name = a.name,
+                                enabled = a.enabled,
+                                toggle = { model.submit(Command.SetAutomationEnabled(a.id, !a.enabled)) },
+                                runNow = { model.submit(Command.RunAutomation(a.id)) },
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().background(palette.raised).clickable(role = Role.Button) { open(a.id) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                                ) {
+                                    StatusBadge(a.style(t), 22.dp)
+                                    Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                                        Label(a.name, size = 16.sp, weight = FontWeight.SemiBold, color = if (a.enabled) palette.text else palette.muted, maxLines = 1)
+                                        Label(a.whenText(t), size = 13.sp, color = if (!a.enabled && a.autoPaused) palette.bad else palette.muted, maxLines = 2)
+                                        if (a.runs.isNotEmpty()) RunDots(a.runs.take(5), Modifier.padding(top = 2.dp))
+                                    }
+                                    Icon(R.drawable.ic_chevron_right, size = 13.dp, tint = palette.dim)
+                                }
                             }
-                            Icon(R.drawable.ic_chevron_right, size = 13.dp, tint = palette.dim)
                         }
                     }
                 }
             }
             Label(t("mobile.automation.askBot"), size = 14.sp, color = palette.muted)
         }
+    }
+}
+
+/**
+ * Swipe left on an automation row to pause or resume it, swipe right to run it now. Either asks before acting, as iOS
+ * reveals a button to tap instead of acting on the swipe, so a stray swipe while scrolling never starts a run.
+ */
+@Composable
+private fun AutomationSwipeRow(name: String, enabled: Boolean, toggle: () -> Unit, runNow: () -> Unit, content: @Composable () -> Unit) {
+    val t = LocalModel.current.t
+    val state = rememberSwipeToDismissBoxState()
+    val scope = rememberCoroutineScope()
+    var asking by remember { mutableStateOf<SwipeToDismissBoxValue?>(null) }
+    SwipeToDismissBox(
+        state,
+        backgroundContent = {
+            when (state.dismissDirection) {
+                SwipeToDismissBoxValue.EndToStart -> Box(
+                    Modifier.fillMaxSize().background(if (enabled) palette.wait else palette.green).padding(horizontal = 20.dp),
+                    Alignment.CenterEnd,
+                ) { Label(t(if (enabled) "automation.pause" else "automation.resume"), weight = FontWeight.Medium, color = palette.onGreen) }
+                SwipeToDismissBoxValue.StartToEnd -> Box(
+                    Modifier.fillMaxSize().background(palette.write).padding(horizontal = 20.dp),
+                    Alignment.CenterStart,
+                ) { Label(t("automation.runNow"), weight = FontWeight.Medium, color = palette.onGreen) }
+                SwipeToDismissBoxValue.Settled -> Box(Modifier.fillMaxSize())
+            }
+        },
+        onDismiss = { value ->
+            if (value != SwipeToDismissBoxValue.Settled) asking = value
+            scope.launch { state.reset() }
+        },
+    ) {
+        content()
+    }
+    asking?.let { value ->
+        val action = if (value == SwipeToDismissBoxValue.StartToEnd) "automation.runNow" else if (enabled) "automation.pause" else "automation.resume"
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Label(name, size = 18.sp, weight = FontWeight.SemiBold) },
+            confirmButton = {
+                TextButton({
+                    asking = null
+                    if (value == SwipeToDismissBoxValue.StartToEnd) runNow() else toggle()
+                }) { Label(t(action), weight = FontWeight.Medium) }
+            },
+            dismissButton = { TextButton({ asking = null }) { Label(t("common.cancel"), weight = FontWeight.Medium) } },
+        )
+    }
+}
+
+/** Route entry for one scheduled task: closes if deleted on the computer while open. */
+@Composable
+fun AutomationDetailScreen(id: Long, back: () -> Unit, open: (Long) -> Unit) {
+    val model = LocalModel.current
+    val automation = model.overview?.automations?.firstOrNull { it.id == id }
+    LaunchedEffect(model.overview != null && automation == null) {
+        if (model.overview != null && automation == null) back()
+    }
+    if (automation != null) {
+        AutomationDetail(automation, back = back, open = open)
+    } else {
+        Box(Modifier.fillMaxSize().background(palette.bg))
     }
 }
 
@@ -233,7 +308,7 @@ private fun AutomationDetail(a: AutomationOverview, back: () -> Unit, open: (Lon
     val model = LocalModel.current
     val t = model.t
     var picked by remember { mutableStateOf<AutomationRunOverview?>(null) }
-    Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(R.drawable.ic_chevron_left, t("mobile.back"), onClick = back)
         }

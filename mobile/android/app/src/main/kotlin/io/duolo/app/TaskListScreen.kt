@@ -200,21 +200,25 @@ fun TaskListScreen(open: (Long) -> Unit, newTask: () -> Unit) {
     }
 }
 
-/** 任务行的左滑、右滑：左滑关闭（先确认），在等你选时右滑回答。滑过去只是触发，行会弹回原位。 */
+/** Swipe a task row left to close (with confirmation) or right to answer when it waits for input; snaps back after triggering. */
 @Composable
-private fun SwipeRow(canAnswer: Boolean, answer: () -> Unit, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun SwipeRow(canAnswer: Boolean, answer: () -> Unit, close: () -> Unit, content: @Composable () -> Unit) {
     val t = LocalModel.current.t
     val state = rememberSwipeToDismissBoxState()
     val scope = rememberCoroutineScope()
     SwipeToDismissBox(
         state,
         backgroundContent = {
-            val end = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
-            Box(
-                Modifier.fillMaxSize().background(if (end) palette.bad else palette.wait).padding(horizontal = 20.dp),
-                if (end) Alignment.CenterEnd else Alignment.CenterStart,
-            ) {
-                Label(t(if (end) "confirm.closeAction" else "mobile.swipe.answer"), weight = FontWeight.Medium, color = palette.onGreen)
+            when (state.dismissDirection) {
+                SwipeToDismissBoxValue.EndToStart -> Box(
+                    Modifier.fillMaxSize().background(palette.bad).padding(horizontal = 20.dp),
+                    Alignment.CenterEnd,
+                ) { Label(t("confirm.closeAction"), weight = FontWeight.Medium, color = palette.onGreen) }
+                SwipeToDismissBoxValue.StartToEnd -> Box(
+                    Modifier.fillMaxSize().background(palette.wait).padding(horizontal = 20.dp),
+                    Alignment.CenterStart,
+                ) { Label(t("mobile.swipe.answer"), weight = FontWeight.Medium, color = palette.onGreen) }
+                SwipeToDismissBoxValue.Settled -> Box(Modifier.fillMaxSize())
             }
         },
         enableDismissFromStartToEnd = canAnswer,

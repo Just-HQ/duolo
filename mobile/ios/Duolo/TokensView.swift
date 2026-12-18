@@ -36,10 +36,16 @@ struct TokensView: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 16).padding(.bottom, 8)
-            ScrollView {
-                content.padding(16)
+            TabView(selection: $days) {
+                ForEach(Self.periods, id: \.self) { period in
+                    ScrollView {
+                        content(for: period).padding(16)
+                    }
+                    .refreshable { await model.loadTokenUsage(days: period) }
+                    .tag(period)
+                }
             }
-            .refreshable { await model.loadTokenUsage(days: days) }
+            .tabViewStyle(.page(indexDisplayMode: .never))
         }
         .background(Palette.bg)
         // Asked each time the tab is opened, and again once the computer is there: shown before it was, the question
@@ -49,9 +55,9 @@ struct TokensView: View {
         }
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(for period: Int) -> some View {
         let t = model.t
-        if let report = model.tokenReports[days] {
+        if let report = model.tokenReports[period] {
             if report.total.total == 0 {
                 Text(t("tokens.empty")).font(.app(15)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -67,8 +73,8 @@ struct TokensView: View {
         } else if !model.computerOnline {
             // Asked once it is back.
             Problem(text: t.error("offlineToView"))
-        } else if let code = model.tokenFailed[days] {
-            Problem(text: t.error(code)) { Task { await model.loadTokenUsage(days: days) } }
+        } else if let code = model.tokenFailed[period] {
+            Problem(text: t.error(code)) { Task { await model.loadTokenUsage(days: period) } }
         } else {
             HStack(spacing: 10) {
                 ProgressView()

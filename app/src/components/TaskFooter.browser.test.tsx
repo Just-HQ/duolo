@@ -298,3 +298,15 @@ it("offers neither another branch nor pushing on a remote host that doesn't know
   await act(async () => dialog().querySelector<HTMLButtonElement>(".btn.primary")!.click());
   expect(calls.find((c) => c.cmd === "merge_task")?.args).toEqual(expect.objectContaining({ into: null, push: false }));
 });
+
+it("merges each repository of a multi-repo task into its own base, and pushes them", async () => {
+  const checkouts = [{ name: "api" }, { name: "web" }];
+  const { calls } = await renderDialog({ ...task, checkouts } as unknown as Task, (cmd, args) =>
+    cmd === "merge_task" ? { base: args.base, commit: "abc", fastForward: true, worktree: null, pushed: "origin" } : null,
+  );
+  const dialog = () => document.querySelector<HTMLElement>(".dialog")!;
+  expect(dialog().querySelector<HTMLButtonElement>(".pr-base")!.disabled, "no other branch").toBe(true);
+  expect(dialog().querySelector<HTMLInputElement>(".merge-push input")!.checked).toBe(true);
+  await act(async () => dialog().querySelector<HTMLButtonElement>(".btn.primary")!.click());
+  expect(calls.find((c) => c.cmd === "merge_task")?.args).toEqual(expect.objectContaining({ into: null, push: true }));
+});

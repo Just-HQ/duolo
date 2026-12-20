@@ -295,6 +295,20 @@ pub fn push_merged(worktree: &Path, target: &str, remote: &str) -> Result<()> {
     })
 }
 
+/// The task's branch is merged into the local `target` but the remote's copy of `target` (as last fetched) doesn't
+/// have it yet: a merge whose push still has to go. Local git only. A repository without a remote has nothing to
+/// push (a merge meant to be pushed checks for one first, see [`push_check`]).
+pub fn merge_unpushed(worktree: &Path, target: &str) -> Result<bool> {
+    let Ok(remote) = push_remote(worktree, target) else { return Ok(false) };
+    let is_ancestor = |a: &str, b: &str| git(worktree, &["merge-base", "--is-ancestor", a, b]).is_ok();
+    if !is_ancestor("HEAD", &format!("refs/heads/{target}")) {
+        return Ok(false);
+    }
+    let tracking = format!("refs/remotes/{remote}/{}", upstream_name(worktree, target, &remote));
+    let on_remote = git(worktree, &["rev-parse", "--verify", "--quiet", &tracking]).is_ok();
+    Ok(!(on_remote && is_ancestor("HEAD", &tracking)))
+}
+
 /// PR 能合并到哪些分支、默认哪个（见 [`PrTarget`]）。问一次远程；连不上时用本地记着的远程分支。
 pub fn pr_target(worktree: &Path, base: &str) -> Result<PrTarget> {
     let head = git(worktree, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map_err(|_| UserError::NotOnBranch)?;

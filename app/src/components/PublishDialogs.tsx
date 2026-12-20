@@ -85,10 +85,10 @@ export function MergeDialog({
   /** A branch the user picked; until then the task's base, as it is now (another window may change it). */
   const [picked, setPicked] = useState<string | null>(null);
   const target = picked ?? task.base;
-  /** Each repository of a multi-repo task merges into its own base, without pushing: neither option is offered. */
+  /** Each repository of a multi-repo task merges into its own base: no other branch is offered (pushing is). */
   const multi = (task.checkouts?.length ?? 0) > 1;
   /** The task's host knows the branch to merge into and pushing (an older remote host ignores both). */
-  const [options, setOptions] = useState(!task.host && !multi);
+  const [options, setOptions] = useState(!task.host);
   const [branches, setBranches] = useState<string[] | null>(null);
   const [picking, setPicking] = useState(false);
   const [push, setPush] = useState(true);
@@ -120,7 +120,7 @@ export function MergeDialog({
     api.mergeCheck(task.id).then(
       (check) => {
         if (!alive) return;
-        setOptions(!multi);
+        setOptions(true);
         setRemote(check?.hasRemote ?? true);
       },
       () => alive && setRemote(true),
@@ -146,7 +146,7 @@ export function MergeDialog({
     setError(null);
     try {
       // Only a branch other than the base goes as `into`: the base is checked against the one confirmed here.
-      const other = options && into !== task.base ? into : undefined;
+      const other = options && !multi && into !== task.base ? into : undefined;
       const result = await api.mergeTask(task.id, message.trim() || defaultMessage(task), mergeCommit, task.base, other, pushing);
       setMerged({ base: result.base, branch: task.branch, folder: result.worktree, pushed: result.pushed ?? null, pushError: null });
     } catch (err) {
@@ -234,7 +234,7 @@ export function MergeDialog({
           <button
             type="button"
             className="text-input mono pr-base"
-            disabled={!branches || !options}
+            disabled={!branches || !options || multi}
             onClick={() => setPicking((p) => !p)}
           >
             <GitBranch size={13} strokeWidth={1.75} className="dim" />

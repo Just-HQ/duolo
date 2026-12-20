@@ -181,9 +181,30 @@ impl std::fmt::Debug for Session {
     }
 }
 
+/// Opens a pseudo terminal, trying again a few times. On macOS, opening one while others open and close in the same
+/// process (tasks starting and stopping at once) now and then fails with "Unknown error: -6": the kernel's internal
+/// EREDRIVEOPEN, which asks for the open to be done again and should never reach `openpty`'s caller.
+fn open_pty(size: PtySize) -> Result<portable_pty::PtyPair> {
+    retried(|| native_pty_system().openpty(size), thread::sleep).context("cannot open a pseudo terminal")
+}
+
+/// `attempt` until it works, at most `TRIES` times, `pause`ing 10, 20, 40… ms in between: a real failure (no
+/// terminals left) fails every try and is given up after about 0.15 s.
+fn retried<T>(mut attempt: impl FnMut() -> Result<T>, mut pause: impl FnMut(Duration)) -> Result<T> {
+    const TRIES: u32 = 5;
+    let mut tries = 1;
+    loop {
+        match attempt() {
+            Err(_) if tries < TRIES => pause(Duration::from_millis(5 << tries)),
+            done => return done,
+        }
+        tries += 1;
+    }
+}
+
 impl Session {
     pub fn spawn(spec: SessionSpec) -> Result<Self> {
-        let pair = native_pty_system().openpty(spec.size.to_pty()).context("cannot open a pseudo terminal")?;
+        let pair = open_pty(spec.size.to_pty())?;
 
         let program = duolo_core::process::resolve(&spec.program);
         let mut cmd = if let Some((node, script)) = duolo_core::process::npm_shim(&program) {
@@ -699,6 +720,38 @@ mod tests {
             rules: Rules::default(),
             on_output: None,
         }
+    }
+
+    #[test]
+    fn opening_a_terminal_is_tried_again_after_a_passing_failure() {
+        let mut pauses = Vec::new();
+        let mut calls = 0;
+        let opened = retried(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    anyhow::bail!("failed to openpty: Unknown error: -6")
+                } else {
+                    Ok(calls)
+                }
+            },
+            |pause| pauses.push(pause.as_millis()),
+        );
+        assert_eq!(opened.unwrap(), 3);
+        assert_eq!(pauses, [10, 20]);
+
+        let mut calls = 0;
+        let mut pauses = Vec::new();
+        let failed = retried::<()>(
+            || {
+                calls += 1;
+                anyhow::bail!("out of terminals")
+            },
+            |pause| pauses.push(pause.as_millis()),
+        );
+        assert_eq!(failed.unwrap_err().to_string(), "out of terminals");
+        assert_eq!(calls, 5);
+        assert_eq!(pauses, [10, 20, 40, 80]);
     }
 
     fn wait_until(mut f: impl FnMut() -> bool) {

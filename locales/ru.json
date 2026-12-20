@@ -1294,6 +1294,7 @@
   "mobile.nextStep.hide": "Скрыть",
   "mobile.terminal.copy": "Скопировать текст терминала",
   "mobile.terminal.paste": "Вставить",
+  "mobile.terminal.enter": "Ввод",
   "mobile.terminal.moreKeys": "Другие клавиши",
   "mobile.terminal.hideKeyboard": "Скрыть клавиатуру",
   "mobile.terminal.desktopWidth": "Показать по ширине компьютера",

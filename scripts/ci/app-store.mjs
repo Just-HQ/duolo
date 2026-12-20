@@ -85,13 +85,29 @@ async function waitForBuild(app, version) {
   }
 }
 
-/** The App Store version `version`, made if there is none. */
+/** States of a version not out yet that can still be changed: only one such version can be there at a time. */
+const EDITABLE = ["PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"];
+
+/** The App Store version `version`: the one there, else one not out yet renamed to it (one withdrawn from review), else
+ * a new one. */
 async function storeVersion(app, version) {
   const found = await api(
     "GET",
     `/v1/apps/${app}/appStoreVersions?filter[versionString]=${encodeURIComponent(version)}&filter[platform]=IOS`,
   );
   if (found.data.length) return found.data[0];
+  const editable = await api(
+    "GET",
+    `/v1/apps/${app}/appStoreVersions?filter[appStoreState]=${EDITABLE.join(",")}&filter[platform]=IOS&limit=1`,
+  );
+  if (editable.data.length) {
+    const old = editable.data[0];
+    console.log(`Renaming App Store version ${old.attributes.versionString} to ${version}`);
+    const renamed = await api("PATCH", `/v1/appStoreVersions/${old.id}`, {
+      data: { type: "appStoreVersions", id: old.id, attributes: { versionString: version } },
+    });
+    return renamed.data;
+  }
   console.log(`Making App Store version ${version}`);
   const made = await api("POST", "/v1/appStoreVersions", {
     data: {

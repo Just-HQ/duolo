@@ -1294,6 +1294,7 @@
   "mobile.nextStep.hide": "Gizle",
   "mobile.terminal.copy": "Terminalin metnini kopyala",
   "mobile.terminal.paste": "Yapıştır",
+  "mobile.terminal.enter": "Enter",
   "mobile.terminal.moreKeys": "Diğer tuşlar",
   "mobile.terminal.hideKeyboard": "Klavyeyi gizle",
   "mobile.terminal.desktopWidth": "Bilgisayarın genişliğinde göster",

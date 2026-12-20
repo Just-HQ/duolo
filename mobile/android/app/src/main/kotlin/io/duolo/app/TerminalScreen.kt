@@ -22,7 +22,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,11 +32,11 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -187,42 +186,58 @@ private fun Overlay(screen: TerminalPage, task: Long) {
     }
 }
 
-/** The keys a phone keyboard lacks, above it (Orca's terminal key bar). */
+/**
+ * The keys a phone keyboard lacks, above it: two rows that fit the width, so every key is in sight (none scrolled
+ * off). Enter, which sends what was typed, is green at the end of the first row; the rest of the keys are under ⋯.
+ */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun KeyBar(screen: TerminalPage, more: () -> Unit) {
     val t = LocalModel.current.t
-    Row(Modifier.fillMaxWidth().height(52.dp).background(palette.raised), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-            Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
-        ) {
-            KeyCap("Esc") { screen.key("escape") }
-            KeyCap("Tab") { screen.key("tab") }
-            KeyCap("Ctrl", held = screen.modifiers.ctrl) { screen.modifiers = screen.modifiers.copy(ctrl = !screen.modifiers.ctrl) }
-            KeyCap("Alt", held = screen.modifiers.alt) { screen.modifiers = screen.modifiers.copy(alt = !screen.modifiers.alt) }
-            KeyCap("←", repeats = true) { screen.key("arrowLeft") }
-            KeyCap("↑", repeats = true) { screen.key("arrowUp") }
-            KeyCap("↓", repeats = true) { screen.key("arrowDown") }
-            KeyCap("→", repeats = true) { screen.key("arrowRight") }
-            KeyCap("^C") { screen.key("ctrlC") }
-            KeyCap("⇧Tab") { screen.key("shiftTab") }
-            KeyCap("⏎") { screen.key("enter") }
-            KeyCap("^D") { screen.key("ctrlD") }
-            KeyCap("^Z") { screen.key("ctrlZ") }
-            KeyCap("^L") { screen.key("ctrlL") }
-            KeyCap("^R") { screen.key("ctrlR") }
-            KeyCap("Home") { screen.key("home") }
-            KeyCap("End") { screen.key("end") }
+    Column(Modifier.fillMaxWidth().background(palette.raised).padding(6.dp), Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+            val key = Modifier.weight(1f)
+            KeyCap("Esc", key) { screen.key("escape") }
+            KeyCap("Tab", key) { screen.key("tab") }
+            KeyCap("⇧Tab", key) { screen.key("shiftTab") }
+            KeyCap("←", key, repeats = true) { screen.key("arrowLeft") }
+            KeyCap("↑", key, repeats = true) { screen.key("arrowUp") }
+            KeyCap("↓", key, repeats = true) { screen.key("arrowDown") }
+            KeyCap("→", key, repeats = true) { screen.key("arrowRight") }
+            KeyCap("⏎", key, primary = true, spoken = t("mobile.terminal.enter")) { screen.key("enter") }
         }
-        IconButton(R.drawable.ic_paste, t("mobile.terminal.paste")) { screen.paste() }
-        IconButton(R.drawable.ic_kebab_horizontal, t("mobile.terminal.moreKeys"), onClick = more)
-        if (WindowInsets.isImeVisible) {
-            IconButton(R.drawable.ic_chevron_down, t("mobile.terminal.hideKeyboard")) { screen.hideKeyboard() }
-        } else {
-            IconButton(R.drawable.ic_keyboard, t("mobile.terminal.showKeyboard")) { screen.showKeyboard() }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+            val key = Modifier.weight(1f)
+            KeyCap("Ctrl", key, held = screen.modifiers.ctrl) { screen.modifiers = screen.modifiers.copy(ctrl = !screen.modifiers.ctrl) }
+            KeyCap("Alt", key, held = screen.modifiers.alt) { screen.modifiers = screen.modifiers.copy(alt = !screen.modifiers.alt) }
+            KeyCap("^C", key) { screen.key("ctrlC") }
+            KeyCap("^D", key) { screen.key("ctrlD") }
+            KeyCap("^Z", key) { screen.key("ctrlZ") }
+            KeyCap("^R", key) { screen.key("ctrlR") }
+            IconKey(R.drawable.ic_paste, t("mobile.terminal.paste"), key) { screen.paste() }
+            IconKey(R.drawable.ic_kebab_horizontal, t("mobile.terminal.moreKeys"), key, more)
+            if (WindowInsets.isImeVisible) {
+                IconKey(R.drawable.ic_chevron_down, t("mobile.terminal.hideKeyboard"), key) { screen.hideKeyboard() }
+            } else {
+                IconKey(R.drawable.ic_keyboard, t("mobile.terminal.showKeyboard"), key) { screen.showKeyboard() }
+            }
         }
     }
+}
+
+/** A key of the key bar drawn as an icon (paste, more keys, the keyboard). */
+@Composable
+private fun IconKey(id: Int, label: String, modifier: Modifier, action: () -> Unit) {
+    val view = LocalView.current
+    Box(
+        modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(6.dp)).background(palette.button)
+            .clickable(role = Role.Button) {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                action()
+            }
+            .semantics { contentDescription = label },
+        Alignment.Center,
+    ) { Icon(id, tint = palette.text) }
 }
 
 /** The rest of the keys (Orca's more-keys sheet). */
@@ -253,7 +268,18 @@ private fun MoreKeys(screen: TerminalPage, done: () -> Unit) {
 
 /** One key; [repeats] keeps typing while held, like a keyboard's arrows. */
 @Composable
-private fun KeyCap(label: String, modifier: Modifier = Modifier, held: Boolean = false, repeats: Boolean = false, action: () -> Unit) {
+private fun KeyCap(
+    label: String,
+    modifier: Modifier = Modifier,
+    held: Boolean = false,
+    repeats: Boolean = false,
+    /** Green, as the main key (Enter). */
+    primary: Boolean = false,
+    /** What TalkBack says, when the key's text alone doesn't say it. */
+    spoken: String? = null,
+    action: () -> Unit,
+) {
+    val green = held || primary
     val view = LocalView.current
     // Repeating ends with the key: also when the key bar goes away while it is held (offline, the page closed).
     val scope = rememberCoroutineScope()
@@ -261,10 +287,10 @@ private fun KeyCap(label: String, modifier: Modifier = Modifier, held: Boolean =
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         action()
     }
-    val base = modifier.defaultMinSize(minWidth = 40.dp, minHeight = 36.dp).clip(RoundedCornerShape(6.dp))
-        .background(if (held) palette.green else palette.button)
+    val base = modifier.defaultMinSize(minWidth = 30.dp, minHeight = 36.dp).clip(RoundedCornerShape(6.dp))
+        .background(if (green) palette.green else palette.button)
         .semantics {
-            contentDescription = label
+            contentDescription = spoken ?: label
             role = Role.Button
         }
     val input = if (repeats) {
@@ -289,9 +315,9 @@ private fun KeyCap(label: String, modifier: Modifier = Modifier, held: Boolean =
     } else {
         base.clickable(onClick = tap)
     }
-    Box(input.padding(horizontal = 8.dp), Alignment.Center) {
+    Box(input.padding(horizontal = 2.dp), Alignment.Center) {
         Label(
-            label, size = 14.sp, color = if (held) palette.onGreen else palette.text, maxLines = 1,
+            label, size = 13.sp, color = if (green) palette.onGreen else palette.text, maxLines = 1,
             style = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
         )
     }

@@ -1294,6 +1294,7 @@
   "mobile.nextStep.hide": "閉じる",
   "mobile.terminal.copy": "ターミナルのテキストをコピー",
   "mobile.terminal.paste": "ペースト",
+  "mobile.terminal.enter": "Enter キー",
   "mobile.terminal.moreKeys": "その他のキー",
   "mobile.terminal.hideKeyboard": "キーボードを閉じる",
   "mobile.terminal.desktopWidth": "パソコンの幅で表示",

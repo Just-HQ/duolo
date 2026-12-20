@@ -1294,6 +1294,7 @@
   "mobile.nextStep.hide": "Nascondi",
   "mobile.terminal.copy": "Copia il testo del terminale",
   "mobile.terminal.paste": "Incolla",
+  "mobile.terminal.enter": "Invio",
   "mobile.terminal.moreKeys": "Altri tasti",
   "mobile.terminal.hideKeyboard": "Nascondi la tastiera",
   "mobile.terminal.desktopWidth": "Mostra alla larghezza del computer",

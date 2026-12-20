@@ -324,8 +324,8 @@ private struct TerminalWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
-/// The keys a phone keyboard lacks, above it (Orca's terminal key bar): Esc, Tab, held Ctrl and Alt, arrows that
-/// repeat while held, the common Ctrl combinations, paste, more keys.
+/// The keys a phone keyboard lacks, above it: two rows that fit the width, so every key is in sight (none scrolled off).
+/// Enter, which sends what was typed, is green at the end of the first row; the rest of the keys are under ⋯.
 struct TerminalKeyBar: View {
     @Environment(AppModel.self) private var model
     let screen: TerminalScreen
@@ -333,39 +333,55 @@ struct TerminalKeyBar: View {
 
     var body: some View {
         let t = model.t
-        HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    KeyCap("Esc") { screen.key("escape") }
-                    KeyCap("Tab") { screen.key("tab") }
-                    KeyCap("Ctrl", held: screen.modifiers.ctrl) { screen.modifiers.ctrl.toggle() }
-                    KeyCap("Alt", held: screen.modifiers.alt) { screen.modifiers.alt.toggle() }
-                    KeyCap("←", repeats: true) { screen.key("arrowLeft") }
-                    KeyCap("↑", repeats: true) { screen.key("arrowUp") }
-                    KeyCap("↓", repeats: true) { screen.key("arrowDown") }
-                    KeyCap("→", repeats: true) { screen.key("arrowRight") }
-                    KeyCap("^C") { screen.key("ctrlC") }
-                    KeyCap("⇧Tab") { screen.key("shiftTab") }
-                    KeyCap("⏎") { screen.key("enter") }
-                    KeyCap("^D") { screen.key("ctrlD") }
-                    KeyCap("^Z") { screen.key("ctrlZ") }
-                    KeyCap("^L") { screen.key("ctrlL") }
-                    KeyCap("^R") { screen.key("ctrlR") }
-                    KeyCap("Home") { screen.key("home") }
-                    KeyCap("End") { screen.key("end") }
-                }
-                .padding(.horizontal, 8)
+        VStack(spacing: 6) {
+            HStack(spacing: 5) {
+                KeyCap("Esc", wide: true) { screen.key("escape") }
+                KeyCap("Tab", wide: true) { screen.key("tab") }
+                KeyCap("⇧Tab", wide: true) { screen.key("shiftTab") }
+                KeyCap("←", repeats: true, wide: true) { screen.key("arrowLeft") }
+                KeyCap("↑", repeats: true, wide: true) { screen.key("arrowUp") }
+                KeyCap("↓", repeats: true, wide: true) { screen.key("arrowDown") }
+                KeyCap("→", repeats: true, wide: true) { screen.key("arrowRight") }
+                KeyCap("⏎", wide: true, primary: true, label: t("mobile.terminal.enter")) { screen.key("enter") }
             }
-            IconButton(icon: "paste", label: t("mobile.terminal.paste")) { screen.paste() }
-            IconButton(icon: "kebab-horizontal", label: t("mobile.terminal.moreKeys")) { moreKeys = true }
-            if screen.keyboardShown {
-                IconButton(icon: "chevron-down", label: t("mobile.terminal.hideKeyboard")) { screen.hideKeyboard() }
-            } else {
-                IconButton(icon: "keyboard", label: t("mobile.terminal.showKeyboard")) { screen.showKeyboard() }
+            HStack(spacing: 5) {
+                KeyCap("Ctrl", held: screen.modifiers.ctrl, wide: true) { screen.modifiers.ctrl.toggle() }
+                KeyCap("Alt", held: screen.modifiers.alt, wide: true) { screen.modifiers.alt.toggle() }
+                KeyCap("^C", wide: true) { screen.key("ctrlC") }
+                KeyCap("^D", wide: true) { screen.key("ctrlD") }
+                KeyCap("^Z", wide: true) { screen.key("ctrlZ") }
+                KeyCap("^R", wide: true) { screen.key("ctrlR") }
+                IconKey(icon: "paste", label: t("mobile.terminal.paste")) { screen.paste() }
+                IconKey(icon: "kebab-horizontal", label: t("mobile.terminal.moreKeys")) { moreKeys = true }
+                if screen.keyboardShown {
+                    IconKey(icon: "chevron-down", label: t("mobile.terminal.hideKeyboard")) { screen.hideKeyboard() }
+                } else {
+                    IconKey(icon: "keyboard", label: t("mobile.terminal.showKeyboard")) { screen.showKeyboard() }
+                }
             }
         }
-        .frame(height: 48)
+        .padding(.horizontal, 6).padding(.vertical, 6)
         .background(Palette.raised)
+    }
+}
+
+/// A key of the key bar drawn as an icon (paste, more keys, the keyboard).
+private struct IconKey: View {
+    let icon: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            Icon(icon).frame(maxWidth: .infinity, minHeight: 36)
+                .background(Palette.button, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .foregroundStyle(Palette.text)
+        .accessibilityLabel(label)
     }
 }
 
@@ -409,26 +425,37 @@ private struct KeyCap: View {
     var held = false
     var repeats = false
     var wide = false
+    /// Green, as the main key (Enter).
+    var primary = false
+    /// What VoiceOver says, when the key's text alone doesn't say it.
+    var spoken: String?
     let action: () -> Void
     @State private var repeater: Task<Void, Never>?
 
-    init(_ label: String, held: Bool = false, repeats: Bool = false, wide: Bool = false, action: @escaping () -> Void) {
+    init(
+        _ label: String, held: Bool = false, repeats: Bool = false, wide: Bool = false, primary: Bool = false,
+        label spoken: String? = nil, action: @escaping () -> Void
+    ) {
         self.label = label
         self.held = held
         self.repeats = repeats
         self.wide = wide
+        self.primary = primary
+        self.spoken = spoken
         self.action = action
     }
 
     var body: some View {
-        Text(label).font(.code(14)).foregroundStyle(held ? Palette.onGreen : Palette.text)
-            .frame(minWidth: 36, maxWidth: wide ? .infinity : nil, minHeight: 34).padding(.horizontal, 6)
-            .background(held ? Palette.green : Palette.button, in: RoundedRectangle(cornerRadius: 6))
+        let green = held || primary
+        Text(label).font(.code(14)).foregroundStyle(green ? Palette.onGreen : Palette.text)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(minWidth: 30, maxWidth: wide ? .infinity : nil, minHeight: 36).padding(.horizontal, wide ? 0 : 6)
+            .background(green ? Palette.green : Palette.button, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
             .onTapGesture { if !repeats { tap() } }
             .simultaneousGesture(repeats ? hold : nil)
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(label)
+            .accessibilityLabel(spoken ?? label)
             .accessibilityAction { action() }
             // Repeating ends with the key: also when the key bar goes away while it is held (offline, the page closed).
             .onDisappear {

@@ -1294,6 +1294,7 @@
   "mobile.nextStep.hide": "숨기기",
   "mobile.terminal.copy": "터미널 텍스트 복사",
   "mobile.terminal.paste": "붙여넣기",
+  "mobile.terminal.enter": "Enter 키",
   "mobile.terminal.moreKeys": "키 더 보기",
   "mobile.terminal.hideKeyboard": "키보드 숨기기",
   "mobile.terminal.desktopWidth": "컴퓨터 너비로 표시",

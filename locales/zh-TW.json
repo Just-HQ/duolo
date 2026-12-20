@@ -1294,6 +1294,7 @@
   "mobile.nextStep.hide": "收起",
   "mobile.terminal.copy": "複製終端機文字",
   "mobile.terminal.paste": "貼上",
+  "mobile.terminal.enter": "Enter 鍵",
   "mobile.terminal.moreKeys": "更多按鍵",
   "mobile.terminal.hideKeyboard": "收起鍵盤",
   "mobile.terminal.desktopWidth": "依電腦寬度顯示",

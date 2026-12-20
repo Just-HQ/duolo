@@ -1294,6 +1294,7 @@
   "mobile.nextStep.hide": "Ẩn",
   "mobile.terminal.copy": "Sao chép văn bản của terminal",
   "mobile.terminal.paste": "Dán",
+  "mobile.terminal.enter": "Enter",
   "mobile.terminal.moreKeys": "Thêm phím",
   "mobile.terminal.hideKeyboard": "Ẩn bàn phím",
   "mobile.terminal.desktopWidth": "Hiển thị theo chiều rộng của máy tính",

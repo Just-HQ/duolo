@@ -1403,6 +1403,14 @@ final class AppModel {
         return try await engine.load(target, method: method, headers: headers, body: body, followRedirects: followRedirects)
     }
 
+    // MARK: Terminal on the phone
+
+    /// Mirrors `task`'s terminal (`TerminalView`); nil while there is no connection to the computer.
+    func openTerminal(_ task: Int64) async -> TerminalSession? {
+        guard let engine else { return nil }
+        return await engine.openTerminal(task: task)
+    }
+
     /// 错误给用户看的说明。
     func message(_ problem: AppError) -> String {
         switch problem.code {

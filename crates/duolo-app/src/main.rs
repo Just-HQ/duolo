@@ -478,6 +478,8 @@ fn main() {
             commands::link_hide_previews,
             commands::link_localhost,
             commands::set_link_localhost,
+            commands::link_terminal,
+            commands::set_link_terminal,
             commands::link_pair,
             commands::link_unpair,
             commands::clipboard_paths,

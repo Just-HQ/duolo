@@ -2624,6 +2624,48 @@ impl Engine {
         self.attach(key, sink)
     }
 
+    /// Mirrors the terminal of `task`'s writer to another watcher (a phone), beside the desktop's: what it shows now,
+    /// then every new byte, until [`Engine::unwatch_terminal`] or the agent's process ends. A writer in chat mode has
+    /// no terminal ([`UserError::TerminalInChat`]: switch it with [`Engine::set_surface`]).
+    pub fn watch_terminal(&mut self, task: TaskId, sink: OutputSink) -> Result<(AgentKey, u64, duolo_pty::Mirror)> {
+        let key = self.writer_key(task)?;
+        if self.surface_of(key) == duolo_core::Surface::Chat {
+            return Err(UserError::TerminalInChat.into());
+        }
+        let session = self.sessions.get_mut(&key).ok_or(UserError::AgentNotRunning)?;
+        if session.poll_exit().is_some() {
+            return Err(UserError::AgentNotRunning.into());
+        }
+        let (id, mirror) = session.watch(sink);
+        // The desktop says a phone watches.
+        self.changes().raise();
+        Ok((key, id, mirror))
+    }
+
+    pub fn unwatch_terminal(&self, key: AgentKey, id: u64) {
+        if let Some(session) = self.sessions.get(&key) {
+            session.unwatch(id);
+            self.changes().raise();
+        }
+    }
+
+    /// Whether another watcher (a phone) mirrors `key`'s terminal.
+    pub fn terminal_watched(&self, key: AgentKey) -> bool {
+        self.sessions.get(&key).is_some_and(|s| s.watched())
+    }
+
+    /// The size of the terminal `id` watches: None once that process is gone (exited, or restarted as another). An
+    /// exited one stays in `sessions` for the desktop to show its last screen.
+    pub fn watched_terminal(&mut self, key: AgentKey, id: u64) -> Option<duolo_pty::Size> {
+        let session = self.sessions.get_mut(&key).filter(|s| s.watched_by(id))?;
+        session.poll_exit().is_none().then(|| session.size())
+    }
+
+    /// What the terminal `id` watches shows now, for a watcher that fell behind to start over from.
+    pub fn terminal_mirror(&self, key: AgentKey, id: u64) -> Option<duolo_pty::Mirror> {
+        self.sessions.get(&key).filter(|s| s.watched_by(id)).map(|s| s.mirror())
+    }
+
     /// Writes raw bytes to the agent's terminal. Typing there takes over from Duolo (see `Engine::user_typed`).
     pub fn write(&mut self, key: AgentKey, bytes: &[u8]) -> Result<()> {
         self.write_with(key, bytes, false)

@@ -836,6 +836,10 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             duolo_core::process::await_shell_env();
             lock(engine).restart_agent(task).map(|()| None)
         }
+        Command::SetSurface { task, surface } => {
+            duolo_core::process::await_shell_env();
+            lock(engine).set_surface(task, surface).map(|()| None)
+        }
         Command::SetReviewer { task, agent } => lock(engine).set_reviewer(task, AgentKind(agent)).map(|()| None),
         Command::CloseTask { task } => close_task(engine, task).map(|_| None),
         Command::OpenBot => lock(engine).open_bot().map(Some),

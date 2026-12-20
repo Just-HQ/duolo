@@ -1372,6 +1372,23 @@ pub fn set_link_localhost(state: State<'_, AppState>, on: bool) -> Res<()> {
     Ok(())
 }
 
+/// Whether paired phones can see the tasks' terminals and type into them.
+#[tauri::command]
+pub fn link_terminal(state: State<'_, AppState>) -> bool {
+    let path = state.engine().paths().settings_file();
+    Settings::load(&path).unwrap_or_default().phone_terminal()
+}
+
+#[tauri::command]
+pub fn set_link_terminal(state: State<'_, AppState>, on: bool) -> Res<()> {
+    let path = state.engine().paths().settings_file();
+    Settings::update(&path, |s| s.phone_terminal = Some(on))?;
+    if let Some((_, host)) = state.link.get() {
+        host.set_terminal(on);
+    }
+    Ok(())
+}
+
 /// 连服务器失败：连不上和被拒绝分开说。
 fn link_error(err: anyhow::Error) -> anyhow::Error {
     if err.downcast_ref::<UserError>().is_some() {

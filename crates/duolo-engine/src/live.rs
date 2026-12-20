@@ -490,6 +490,12 @@ impl Digest {
             EventKind::ModelUnavailable { agent, model } => {
                 self.model_unavailable = Some((event.seq, *agent, model.clone()));
             }
+            // The last thing a phone's list and notification say: why the turn came back with nothing.
+            EventKind::AgentError { text, .. } => {
+                self.last.clone_from(text);
+                self.last_at = event.at;
+                self.last_from_user = false;
+            }
             EventKind::WriterChanged { .. } => {
                 self.fresh = None;
                 self.switched = None;
@@ -817,7 +823,9 @@ impl Engine {
                     HookEvent::Approval { tool, target } => {
                         self.record(key.task, EventKind::Approval { agent: key.agent, tool, target });
                     }
-                    HookEvent::Failed(error) => self.agent_failed(key, &error),
+                    HookEvent::Failed(error) => {
+                        self.agent_failed(key, &error);
+                    }
                     HookEvent::ToolStarted { id, tool, input } => {
                         if plugin.ask().is_some_and(|ask| ask.tools.contains(&tool)) {
                             // Some agents omit call ids. Even then a new call needs its own prompt sequence.
@@ -4968,6 +4976,25 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         (dir, engine, task, key)
+    }
+
+    /// A phone watching an agent's terminal: once the process exits, the watch is over (the session stays, for the
+    /// desktop to show its last screen) and a new one is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_watched_terminal_ends_with_its_process() {
+        let (_dir, mut engine, task, key) = quitter();
+        let (_, id, _) = engine.watch_terminal(task, Box::new(|_: &[u8]| {})).unwrap();
+        assert!(engine.watched_terminal(key, id).is_some());
+        engine.write(key, b"fixme").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.session_mut(key).unwrap().poll_exit().is_none() {
+            assert!(Instant::now() < deadline, "did not exit");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(engine.watched_terminal(key, id).is_none());
+        assert!(engine.watch_terminal(task, Box::new(|_: &[u8]| {})).is_err());
+        engine.shutdown();
     }
 
     /// An agent that exits after the paste and before its delayed Enter: no Enter goes and the findings are unsent.

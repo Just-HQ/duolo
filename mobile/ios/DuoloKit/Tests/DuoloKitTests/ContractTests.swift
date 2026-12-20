@@ -550,6 +550,7 @@ extension JSONValue {
                 case .notices(let group):
                     .object(["kind": .string("notices"), "seq": .int(group.seq), "items": .array(group.items.map(json))])
                 case .notice(let seq, let text): .object(["kind": .string("notice"), "seq": .int(seq), "text": .string(text)])
+                case .error(let seq, let text): .object(["kind": .string("error"), "seq": .int(seq), "text": .string(text)])
                 case .user(let seq, let text): .object(["kind": .string("user"), "seq": .int(seq), "text": .string(text)])
                 case .agent(let seq, let text): .object(["kind": .string("agent"), "seq": .int(seq), "text": .string(text)])
                 case .steps(let steps):

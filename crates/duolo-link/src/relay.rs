@@ -448,6 +448,8 @@ fn handle(link: &Link, device: &str, frame: Frame, socket: &mut Socket, late: &m
                     on_phone_message(link, &from, message, was_live, relayed)?;
                 } else if let Some(request) = crate::localhost::decode(&plaintext) {
                     crate::localhost::serve(link, &from, request);
+                } else if let Some(message) = crate::terminal::decode(&plaintext) {
+                    link.on_terminal(&from, message);
                 } else if let Some(id) = desk::unreadable_command(&plaintext) {
                     // A newer phone's command: say this computer is too old for it rather than leave the phone waiting.
                     let result = desk::refused(duolo_core::UserError::ComputerTooOld.code());

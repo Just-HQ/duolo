@@ -859,6 +859,58 @@ pub struct AppHost {
     localhost: AtomicBool,
     /// The accounts' sign-ins as last checked for phones.
     known: crate::accounts::KnownStatuses,
+    terminals: Arc<PhoneTerminals>,
+}
+
+/// This computer's terminals as phones mirror them ([`duolo_link::terminal`]): the writer of a task, watched beside
+/// the desktop's view; typing from the phone is the user's typing (it takes over from Duolo, as on the desktop).
+struct PhoneTerminals {
+    state: Arc<HostState>,
+    /// Settings → Phone → Terminal on the phone; kept here, as `localhost`, not read from the file for every key.
+    on: AtomicBool,
+}
+
+impl duolo_link::terminal::Terminals for PhoneTerminals {
+    fn terminal_enabled(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
+    fn watch(
+        &self,
+        task: TaskId,
+        sink: duolo_link::terminal::Sink,
+    ) -> Result<(duolo_link::terminal::Watched, duolo_link::terminal::Snapshot), String> {
+        if self.state.hosts.get().is_some_and(|hosts| hosts.task_on(task.0).is_some()) {
+            return Err(duolo_link::terminal::code::REMOTE.into());
+        }
+        let (key, watch, mirror) = self.state.engine().watch_terminal(task, sink).map_err(error_code)?;
+        let watched = duolo_link::terminal::Watched { task, agent: key.agent, watch };
+        let snapshot =
+            duolo_link::terminal::Snapshot { bytes: mirror.bytes, cols: mirror.size.cols, rows: mirror.size.rows };
+        Ok((watched, snapshot))
+    }
+
+    fn unwatch(&self, watched: duolo_link::terminal::Watched) {
+        self.state.engine().unwatch_terminal(watched_key(watched), watched.watch);
+    }
+
+    fn size(&self, watched: duolo_link::terminal::Watched) -> Option<(u16, u16)> {
+        let size = self.state.engine().watched_terminal(watched_key(watched), watched.watch)?;
+        Some((size.cols, size.rows))
+    }
+
+    fn write(&self, watched: duolo_link::terminal::Watched, bytes: &[u8], scroll: bool) -> Result<(), String> {
+        let mut engine = self.state.engine();
+        let key = watched_key(watched);
+        if engine.watched_terminal(key, watched.watch).is_none() {
+            return Err(duolo_link::terminal::code::ENDED.into());
+        }
+        if scroll { engine.write_scroll(key, bytes) } else { engine.write(key, bytes) }.map_err(error_code)
+    }
+}
+
+fn watched_key(watched: duolo_link::terminal::Watched) -> duolo_core::AgentKey {
+    duolo_core::AgentKey { task: watched.task, agent: watched.agent }
 }
 
 impl std::fmt::Debug for AppHost {
@@ -874,12 +926,19 @@ impl AppHost {
         paired: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let localhost = AtomicBool::new(localhost_enabled(settings));
-        Self { state, paired: Box::new(paired), localhost, known: Default::default() }
+        let terminals =
+            Arc::new(PhoneTerminals { state: state.clone(), on: AtomicBool::new(settings.phone_terminal()) });
+        Self { state, paired: Box::new(paired), localhost, known: Default::default(), terminals }
     }
 
     /// 设置里改了"在手机上打开本机网页"。
     pub fn set_localhost(&self, on: bool) {
         self.localhost.store(on, Ordering::Relaxed);
+    }
+
+    /// Settings → Phone → Terminal on the phone changed.
+    pub fn set_terminal(&self, on: bool) {
+        self.terminals.on.store(on, Ordering::Relaxed);
     }
 
     /// This computer's overview, with the phone theme the desktop chose.
@@ -1184,6 +1243,10 @@ impl duolo_link::Host for AppHost {
 
     fn localhost_enabled(&self) -> bool {
         self.localhost.load(Ordering::Relaxed)
+    }
+
+    fn terminals(&self) -> Option<Arc<dyn duolo_link::terminal::Terminals>> {
+        Some(self.terminals.clone())
     }
 
     fn accounts(&self, force: bool, checked: bool) -> Option<duolo_core::wire::AccountsOverview> {

@@ -53,6 +53,11 @@ pub mod feature {
     pub const TASK_ACCOUNT: &str = "task_account";
     /// [`crate::Command::RestartAgent`].
     pub const RESTART_AGENT: &str = "restart_agent";
+    /// [`crate::Command::SetSurface`].
+    pub const SET_SURFACE: &str = "set_surface";
+    /// A phone mirrors a task's terminal and types into it (`terminal_open` and the rest, docs/mobile.md
+    /// "Terminal on the phone"). Turned off in the settings, an open is refused with `terminalOff`.
+    pub const TERMINAL: &str = "terminal";
     /// Answers [`super::PhoneMessage::TaskPage`], [`super::PhoneMessage::PlanHistory`] and
     /// [`super::PhoneMessage::Branches`]: what phones reading [`phone::OVERVIEW_WINDOW`] leave out of the overview.
     pub const OVERVIEW_WINDOW: &str = "overview_window";
@@ -104,6 +109,8 @@ pub mod feature {
         CREATE_PROJECT,
         REPO_BASES,
         PROJECT_SOURCES,
+        SET_SURFACE,
+        TERMINAL,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -1538,6 +1545,7 @@ impl Command {
             Self::FindingsLooked { .. } => Some(feature::FINDINGS_LOOKED),
             Self::CreateTask { account: Some(_), .. } | Self::SetTaskAccount { .. } => Some(feature::TASK_ACCOUNT),
             Self::RestartAgent { .. } => Some(feature::RESTART_AGENT),
+            Self::SetSurface { .. } => Some(feature::SET_SURFACE),
             Self::SendMessage { images, .. } | Self::CreateTask { images, .. } if !images.is_empty() => {
                 Some(feature::IMAGES)
             }

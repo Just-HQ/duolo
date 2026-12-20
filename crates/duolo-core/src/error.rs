@@ -75,6 +75,8 @@ pub enum UserError {
     TerminalCannotContinue,
     #[error("this agent runs only in chat mode")]
     ChatOnly,
+    #[error("this task's agent runs in chat mode, which has no terminal to show")]
+    TerminalInChat,
     #[error("an agent needs a name and a command that starts it, with its quotes closed")]
     CustomAgentIncomplete,
     #[error("{kind} was not added in Settings, so it cannot be removed there")]
@@ -375,6 +377,7 @@ impl UserError {
             Self::ChatCannotContinue => "chatCannotContinue",
             Self::TerminalCannotContinue => "terminalCannotContinue",
             Self::ChatOnly => "chatOnly",
+            Self::TerminalInChat => "terminalInChat",
             Self::CustomAgentIncomplete => "customAgentIncomplete",
             Self::AgentNotRemovable { .. } => "agentNotRemovable",
             Self::AcpNoBuild { .. } => "acpNoBuild",
@@ -749,6 +752,7 @@ mod tests {
             UserError::ChatCannotContinue,
             UserError::TerminalCannotContinue,
             UserError::ChatOnly,
+            UserError::TerminalInChat,
             UserError::CustomAgentIncomplete,
             UserError::AgentNotRemovable { kind: "k".into() },
             UserError::AcpNoBuild { agent: "a".into() },

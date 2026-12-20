@@ -66,6 +66,8 @@ export interface Agent {
   queuedMessages?: number;
   /** Queued messages are held back because the terminal input box may hold an unsent draft. */
   inputHeld?: boolean;
+  /** A paired phone shows this terminal and may type into it. */
+  phoneWatching?: boolean;
 }
 
 /** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */
@@ -1282,6 +1284,7 @@ export type TaskEvent = { task: number; seq: number; at: number } & (
   | { type: "review_finished"; ok: boolean; verdict: Review["verdict"]; issues: number; summary: string }
   | { type: "diff"; files: number; insertions: number; deletions: number }
   | { type: "notice"; agent: number; text: string }
+  | { type: "agent_error"; agent: number; text: string }
 );
 
 /** 远程命令（和 crates/duolo-core/src/event.rs 的 Command 一致）。 */
@@ -1718,6 +1721,8 @@ export const api = {
   setLinkPaused: (paused: boolean) => invoke<void>("set_link_paused", { paused }),
   linkLocalhost: () => invoke<boolean>("link_localhost"),
   setLinkLocalhost: (on: boolean) => invoke<void>("set_link_localhost", { on }),
+  linkTerminal: () => invoke<boolean>("link_terminal"),
+  setLinkTerminal: (on: boolean) => invoke<void>("set_link_terminal", { on }),
   /** 连上服务器开始录音；`task` 用来带上热词和最近的对话。 */
   /** Recording is always this computer's; for a remote task the desktop asks its host for the task's words. */
   voiceStart: (onCapture: (active: boolean) => void, task?: number, project?: string) => {

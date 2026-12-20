@@ -81,6 +81,10 @@ pub trait Host: Send + Sync + 'static {
     fn localhost_enabled(&self) -> bool {
         false
     }
+    /// The terminals phones mirror and type into ([`crate::terminal`]); None where there are none.
+    fn terminals(&self) -> Option<std::sync::Arc<dyn crate::terminal::Terminals>> {
+        None
+    }
 }
 
 /// 一次最多发多少条事件。

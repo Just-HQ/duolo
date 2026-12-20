@@ -35,6 +35,7 @@ import { AgentTerminal } from "./AgentTerminal";
 import { AccountNoteBar } from "./AccountNoteBar";
 import { ModelNoteBar } from "./ModelNoteBar";
 import { QueuedMessagesBar } from "./QueuedMessagesBar";
+import { PhoneWatchingBar } from "./PhoneWatchingBar";
 import { FreshSessionBar } from "./FreshSessionBar";
 
 interface Props {
@@ -226,6 +227,7 @@ function TaskBody(props: Props) {
           <AccountNoteBar task={task} onError={onError} />
           <ModelNoteBar task={task} />
           <QueuedMessagesBar task={task.id} agent={agent} onError={onError} />
+          <PhoneWatchingBar agent={agent} />
           {chat ? (
             <ChatView
               key={`${task.id}:${agent.id}`}

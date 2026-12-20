@@ -79,7 +79,7 @@ public actor SyncEngine {
     private let channel: SecureChannel
     private let transport: any RelayTransport
     private let timing: Timing
-    private let now: @Sendable () -> Int64
+    let now: @Sendable () -> Int64
 
     public private(set) var link: Link = .connecting
     private var connection: (any RelayConnection)?
@@ -171,6 +171,10 @@ public actor SyncEngine {
     private var uploadAttempt = 0
     /// 打开电脑本机网页时在等的请求（见 `SyncEngine+Localhost.swift`）。
     let localhost = LocalhostTunnel()
+    /// The terminals mirrored on this phone (see `SyncEngine+Terminal.swift`).
+    let terminals = TerminalHub()
+    /// The computer coming online or going away, told to `terminals` one after another, in order (as Android's flow).
+    private let linkChanges: AsyncStream<Bool>.Continuation
 
     public init(
         computer: Computer, secrets: Secrets, store: LocalStore, transport: any RelayTransport = URLSessionTransport(), timing: Timing = Timing(),
@@ -186,6 +190,15 @@ public actor SyncEngine {
         self.now = now
         token = secrets.token
         channel = try SecureChannel(privateKey: secrets.privateKey, desktopKey: computer.desktopKey, secret: secrets.secret)
+        let (changes, linkChanges) = AsyncStream.makeStream(of: Bool.self)
+        self.linkChanges = linkChanges
+        Task { [terminals] in
+            for await online in changes { await terminals.linkChanged(online: online) }
+        }
+    }
+
+    deinit {
+        linkChanges.finish()
     }
 
     // MARK: 生命周期
@@ -235,8 +248,13 @@ public actor SyncEngine {
 
     private func set(_ next: Link) {
         guard link != next else { return }
+        let wasOnline = link == .connected(computerOnline: true)
         link = next
         emit(.link(next))
+        let online = next == .connected(computerOnline: true)
+        if online != wasOnline {
+            linkChanges.yield(online)
+        }
     }
 
     private func run() async {
@@ -510,6 +528,10 @@ public actor SyncEngine {
     private func apply(_ plaintext: Data) async throws {
         if let frame = LocalhostFrame.decode(plaintext) {
             await localhost.receive(frame)
+            return
+        }
+        if let message = TerminalIncoming.decode(plaintext) {
+            await terminals.receive(message)
             return
         }
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
@@ -1058,7 +1080,9 @@ public actor SyncEngine {
     private func remaining(_ item: OutboxItem) -> Int64 { max(1000, item.at + Self.commandTTL - now()) }
 
     /// 不进离线信箱的消息（打开电脑本机网页的请求）。
+    /// False when it didn't go: the computer is offline, or the connection dropped.
     func sendTransient(_ plaintext: Data, id: String) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
         guard let body = try? channel.seal(plaintext, id: id, from: computer.deviceId, to: computer.id) else { return false }
         return await transmit(.send(to: computer.id, id: id, body: body, transient: true))
     }

@@ -518,6 +518,9 @@ pub struct AgentView {
     /// Queued messages are held back because the terminal input box may hold an unsent draft. Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub input_held: bool,
+    /// A paired phone shows this terminal and may type into it. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub phone_watching: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1286,6 +1289,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             early_exit: engine.early_exit(task.key(agent.id)),
             queued_messages: engine.queued_messages(task.key(agent.id)),
             input_held: engine.input_held(task.key(agent.id)),
+            phone_watching: engine.terminal_watched(task.key(agent.id)),
         })
         .collect();
     let state = {

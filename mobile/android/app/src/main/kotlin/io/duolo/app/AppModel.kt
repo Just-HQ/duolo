@@ -11,6 +11,7 @@ import kotlinx.serialization.encodeToString
 import io.duolo.app.core.AccountsOverview
 import io.duolo.app.core.TokenReport
 import io.duolo.app.core.AppError
+import io.duolo.app.core.AppUpdate
 import io.duolo.app.core.ChangesOverview
 import io.duolo.app.core.FileChangeOverview
 import io.duolo.app.core.FileDiffOverview
@@ -57,6 +58,8 @@ import io.duolo.app.core.MessageImage
 import io.duolo.app.core.defaultHttp
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
@@ -211,6 +214,26 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     private val secrets = KeystoreSecrets(app)
     private val accountStore = KeystoreAccounts(app)
     private val http = defaultHttp()
+
+    /** Google Play installed this app: Play updates it, and its policy forbids offering another way. */
+    private val fromPlay: Boolean = runCatching {
+        val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            app.packageManager.getInstallerPackageName(app.packageName)
+        }
+        installer == "com.android.vending"
+    }.getOrDefault(false)
+
+    /** The newest apps the home server last named, kept across launches. */
+    private var latestApps by mutableStateOf(
+        prefs.getString("appUpdate.latest", null)?.let { runCatching { WireJson.decodeFromString(AppUpdate.Latest.serializer(), it) }.getOrNull() },
+    )
+
+    /** The newer version whose reminder was closed: Settings still offers it. */
+    private var dismissedAppUpdate by mutableStateOf(prefs.getString("appUpdate.dismissed", null))
+    private var appUpdateCheck: Job? = null
 
     /** A voice connection made before the user speaks; see [warmVoice]. */
     private val voiceWarmer = VoiceWarmer(http, scope)
@@ -630,6 +653,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
         foreground = true
         warmVoice()
+        checkForAppUpdate()
         scope.launch { refreshAccount() }
         background?.cancel()
         refreshNotificationStatus()
@@ -1463,7 +1487,54 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** 扫到、粘贴的内容，或者点开的链接。 */
     fun handlePairing(text: String) {
         val link = PairingLink.parse(text)
-        if (link != null) pendingPairing = link else problem = AppError.badPairingLink
+        if (link != null) {
+            pendingPairing = link
+        } else {
+            problem = if (AppUpdate.isInstallLink(text)) AppError.installCode else AppError.badPairingLink
+        }
+    }
+
+    // ---- Updates (`appUpdate` in mobile/contract/behavior.json) ----
+
+    /** A newer .apk to offer in Settings, dismissed or not; never for an install from Google Play. */
+    val appUpdate: AppUpdate.Offer?
+        get() = latestApps?.let { AppUpdate.offer("android", fromPlay, BuildConfig.VERSION_NAME, it, null) }
+
+    /** A newer .apk to remind of over the tab bar: not one whose reminder was closed. */
+    val appUpdateReminder: AppUpdate.Offer?
+        get() = latestApps?.let { AppUpdate.offer("android", fromPlay, BuildConfig.VERSION_NAME, it, dismissedAppUpdate) }
+
+    /** Asks the home server for the newest apps when it is time to (not for an install from Google Play). */
+    private fun checkForAppUpdate() {
+        if (fromPlay || appUpdateCheck?.isActive == true) return
+        val now = System.currentTimeMillis()
+        val asked = prefs.getLong("appUpdate.askedAt", -1).takeIf { it >= 0 }
+        if (!AppUpdate.isDue(asked, prefs.getBoolean("appUpdate.answered", false), now)) return
+        val server = homeServer
+        appUpdateCheck = scope.launch {
+            val answer = runCatching { ServerApi(server, http).latestApps() }
+            prefs.edit {
+                putLong("appUpdate.askedAt", now)
+                putBoolean("appUpdate.answered", answer.isSuccess)
+            }
+            // A server without the route answered with nothing: keep what an earlier answer said.
+            val latest = answer.getOrNull() ?: return@launch
+            latestApps = latest
+            prefs.edit { putString("appUpdate.latest", WireJson.encodeToString(AppUpdate.Latest.serializer(), latest)) }
+        }
+    }
+
+    /** Opens the .apk in the browser, which downloads it; opening the file installs it over this one. */
+    fun openAppUpdate(offer: AppUpdate.Offer) {
+        runCatching {
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(offer.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { problem = AppError("cantOpenUrl") }
+    }
+
+    /** Closes the reminder for this version; Settings still offers it. */
+    fun dismissAppUpdate(offer: AppUpdate.Offer) {
+        dismissedAppUpdate = offer.version
+        prefs.edit { putString("appUpdate.dismissed", offer.version) }
     }
 }
 

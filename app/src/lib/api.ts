@@ -679,6 +679,13 @@ export interface Pairing {
   expiresAt: number;
 }
 
+/** The QR code that installs the phone app (`duolo_link::InstallCode`): `<server>/app`. */
+export interface InstallCode {
+  url: string;
+  /** The QR code (SVG). */
+  svg: string;
+}
+
 export interface Updates {
   /** Duolo 的新版本，已经是最新时为 null。 */
   duolo: { version: string; url: string; /** 能在应用里直接更新并重启；否则只能打开下载页。 */ installable: boolean } | null;
@@ -1633,6 +1640,8 @@ export const api = {
   linkDecidePairing: (requestId: string, allow: boolean) => invoke<void>("link_decide_pairing", { requestId, allow }),
   linkHidePreviews: (hide?: boolean) => invoke<boolean>("link_hide_previews", { hide }),
   linkPair: () => invoke<Pairing>("link_pair"),
+  /** The QR code that installs the phone app; null when this computer has no server. */
+  linkInstallCode: () => invoke<InstallCode | null>("link_install_code"),
   linkUnpair: (id: string) => invoke<void>("link_unpair", { id }),
   /** Pauses or resumes remote control from phones. */
   setLinkPaused: (paused: boolean) => invoke<void>("set_link_paused", { paused }),

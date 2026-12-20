@@ -122,6 +122,11 @@ final class AppModel {
     private let pushBadges = PushBadges(group: Bundle.main.object(forInfoDictionaryKey: "DuoloKeychainGroup") as? String)
     /// 点了通知要打开的任务，任务列表看到就打开。
     var notificationTask: Int64?
+    /// The newest apps the home server last named (`AppModel+Update.swift`), kept across launches.
+    var latestApps: AppUpdate.Latest?
+    /// The newer version whose reminder was closed: Settings still offers it.
+    var dismissedAppUpdate: String?
+    @ObservationIgnored var appUpdateCheck: Task<Void, Never>?
     private var engine: SyncEngine?
     private var listener: Task<Void, Never>?
     private let network = NWPathMonitor()
@@ -134,6 +139,7 @@ final class AppModel {
         appearance = UserDefaults.standard.string(forKey: "appearance") ?? "dark"
         followTheme = UserDefaults.standard.object(forKey: "followTheme") as? Bool ?? true
         t = Self.localizer(UserDefaults.standard.string(forKey: "language") ?? "auto")
+        loadAppUpdate()
         reloadComputers()
         pushKeys.removeLegacyCredentials()
         for computer in computers {
@@ -469,6 +475,7 @@ final class AppModel {
     func becameActive() {
         foreground = true
         warmVoice()
+        checkForAppUpdate()
         Task { await refreshAccount() }
         Task {
             await engine?.start()

@@ -3,7 +3,7 @@ import { QrCode, Smartphone, Trash2 } from "lucide-react";
 
 import { errorMessage, useI18n } from "../i18n";
 import { api, type OfflineSummary, type PhoneView } from "../lib/api";
-import { usePairing, usePhones } from "../lib/phones";
+import { useInstallCode, usePairing, usePhones } from "../lib/phones";
 import { day } from "../lib/usage";
 import { Confirm, type ConfirmSpec } from "./Confirm";
 
@@ -16,6 +16,7 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   const { status, phones: listed, pending, refresh } = usePhones(POLL_MS);
   const phones = listed ?? [];
   const { pairing, making, pair } = usePairing(listed, pending, onError);
+  const install = useInstallCode();
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
   const [hidden, setHidden] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
@@ -94,6 +95,22 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
       </div>
 
       <div className="settings-card">
+        {install && (
+          <div className="settings-row">
+            <span className="grow">
+              {t("onboard.phoneInstall")}
+              <span className="settings-hint">{t("onboard.phoneInstallHint")}</span>
+            </span>
+            <img
+              className="install-qr"
+              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(install.svg)}`}
+              alt={t("onboard.phoneInstall")}
+              title={install.url}
+              width={72}
+              height={72}
+            />
+          </div>
+        )}
         <div className="settings-row">
           <span className="grow">
             {t("phone.pair")}

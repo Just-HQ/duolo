@@ -670,6 +670,32 @@ class BehaviorContractTest {
     }
 
     @Test
+    fun appUpdates() {
+        val rules = contract.at("appUpdate")
+        assertEquals(rules.at("everyMs").jsonPrimitive.long, AppUpdate.EVERY_MS)
+        assertEquals(rules.at("retryMs").jsonPrimitive.long, AppUpdate.RETRY_MS)
+        for (c in rules.at("due").jsonArray) {
+            val askedAt = (c.at("askedAt") as? JsonPrimitive)?.contentOrNull?.toLong()
+            assertEquals(c.at("why").string, c.at("due").jsonPrimitive.boolean, AppUpdate.isDue(askedAt, c.at("answered").jsonPrimitive.boolean, c.at("now").jsonPrimitive.long))
+        }
+        for (c in rules.at("newer").jsonArray) {
+            val (latest, installed) = c.at("latest").string to c.at("installed").string
+            assertEquals("$latest > $installed", c.at("newer").jsonPrimitive.boolean, AppUpdate.isNewer(latest, installed))
+        }
+        for (c in rules.at("offers").jsonArray) {
+            val offer = AppUpdate.offer(
+                c.at("platform").string, c.at("fromPlay").jsonPrimitive.boolean, c.at("installed").string,
+                WireJson.decodeFromJsonElement(AppUpdate.Latest.serializer(), c.at("latest")),
+                (c.at("dismissed") as? JsonPrimitive)?.contentOrNull,
+            )
+            val expected = (c.at("offer") as? JsonObject)?.let { AppUpdate.Offer(it.at("version").string, it.at("url").string) }
+            assertEquals(c.at("why").string, expected, offer)
+        }
+        for (link in rules.at("installLinks").at("yes").jsonArray) assertTrue(link.string, AppUpdate.isInstallLink(link.string))
+        for (link in rules.at("installLinks").at("no").jsonArray) assertTrue(link.string, !AppUpdate.isInstallLink(link.string))
+    }
+
+    @Test
     fun plurals() {
         val dir = Repo.root.resolve("locales")
         for (c in contract.at("plurals").at("cases").jsonArray) {

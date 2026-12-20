@@ -58,7 +58,10 @@ struct HomeView: View {
                 if !keyboard {
                     let away = barHidden && !voiceOver
                     VStack(spacing: 0) {
-                        if shown != .settings { NotificationReminder() }
+                        if shown != .settings {
+                            AppUpdateReminder()
+                            NotificationReminder()
+                        }
                         HomeTabBar(tabs: tabs, selected: Binding(get: { shown }, set: { tab = $0 }))
                     }
                     .offset(y: away && !reduceMotion ? 160 : 0).opacity(away && reduceMotion ? 0 : 1)

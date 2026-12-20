@@ -576,6 +576,27 @@ extension JSONValue {
         for c in contract["pairing"]["invalid"].array { #expect(PairingLink(c["link"].string) == nil, "\(c["why"].string)") }
     }
 
+    @Test func appUpdates() throws {
+        let rules = contract["appUpdate"]
+        #expect(rules["everyMs"].int == AppUpdate.everyMs)
+        #expect(rules["retryMs"].int == AppUpdate.retryMs)
+        for c in rules["due"].array {
+            #expect(AppUpdate.isDue(askedAt: c["askedAt"].int, answered: c["answered"].bool, now: c["now"].int!) == c["due"].bool, "\(c["why"].string)")
+        }
+        for c in rules["newer"].array {
+            #expect(AppUpdate.isNewer(c["latest"].string, than: c["installed"].string) == c["newer"].bool, "\(c["latest"].string) > \(c["installed"].string)")
+        }
+        for c in rules["offers"].array {
+            let offer = AppUpdate.offer(
+                platform: c["platform"].string, fromPlay: c["fromPlay"].bool, installed: c["installed"].string,
+                latest: try c["latest"].decoded(AppUpdate.Latest.self), dismissed: c["dismissed"] == .null ? nil : c["dismissed"].string)
+            let expected = c["offer"] == .null ? nil : AppUpdate.Offer(version: c["offer"]["version"].string, url: URL(string: c["offer"]["url"].string)!)
+            #expect(offer == expected, "\(c["why"].string)")
+        }
+        for link in rules["installLinks"]["yes"].array { #expect(AppUpdate.isInstallLink(link.string), "\(link.string)") }
+        for link in rules["installLinks"]["no"].array { #expect(!AppUpdate.isInstallLink(link.string), "\(link.string)") }
+    }
+
     @Test func plurals() {
         let dir = Repo.root.appending(path: "locales")
         for c in contract["plurals"]["cases"].array {

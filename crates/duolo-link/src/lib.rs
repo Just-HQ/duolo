@@ -112,6 +112,15 @@ pub struct Pairing {
     pub expires_at: u64,
 }
 
+/// The QR code that installs the phone app: `<server>/app`, which the server sends to the phone's app store or `.apk`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallCode {
+    pub url: String,
+    /// The QR code (SVG).
+    pub svg: String,
+}
+
 /// 和服务器、手机之间的连接。克隆的都是同一个。
 #[derive(Clone)]
 pub struct Link {
@@ -1248,6 +1257,11 @@ impl Link {
         Ok(())
     }
 
+    /// The QR code for installing the phone app from this computer's server; None without a server. Needs no network.
+    pub fn install_code(&self) -> Result<Option<InstallCode>> {
+        install_code(&self.inner.options.server)
+    }
+
     /// 生成一个配对二维码（要连服务器，请在后台线程调用）。
     pub fn pair(&self) -> Result<Pairing> {
         let (token, _) = self.ready()?;
@@ -1510,6 +1524,15 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
+fn install_code(server: &str) -> Result<Option<InstallCode>> {
+    let server = server.trim_end_matches('/');
+    if server.is_empty() {
+        return Ok(None);
+    }
+    let url = format!("{server}/app");
+    Ok(Some(InstallCode { svg: qr_svg(&url)?, url }))
+}
+
 fn qr_svg(text: &str) -> Result<String> {
     use qrcode::render::svg;
     let code = qrcode::QrCode::new(text.as_bytes()).context("cannot make the QR code")?;
@@ -1706,6 +1729,15 @@ mod tests {
         assert!(link.pending_phone().is_none());
         check_revoked();
         responder.join().unwrap();
+    }
+
+    #[test]
+    fn the_install_code_opens_the_servers_app_page() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(offline_link(dir.path()).install_code().unwrap(), None);
+        let code = install_code("https://relay.example.org/").unwrap().unwrap();
+        assert_eq!(code.url, "https://relay.example.org/app");
+        assert!(code.svg.contains("<svg"));
     }
 
     fn offline_link(dir: &std::path::Path) -> Link {

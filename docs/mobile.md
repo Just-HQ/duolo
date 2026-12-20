@@ -38,6 +38,12 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
   Android 画不了背后的模糊，用半透明底、细描边和阴影，页面不穿过它。深色下没选中的图标用 `tabIcon`（比 `dim` 亮）。
 - Token 用量：电脑的 Token 用量插件开着（`features` 里有 `token_usage`）时底栏多一个图表图标，和电脑端同样的数字
   （总量、四类、每天或每小时按 Agent、按模型）。界面在 `TokensView.swift`、`TokensScreen.kt`。
+- 更新提示（`behavior.json` 的 `appUpdate`，核心在 `AppUpdate.swift`、`AppUpdate.kt`）：在前台时每天问一次主服务器的
+  `GET /v1/app/latest`（失败了隔一小时，没有这个接口的旧服务器算答过、什么也没有），回答存下来。iPhone 比 App Store 上的旧时、
+  Android 不是 Google Play 装的且比服务器的 `.apk` 旧时，在底栏上方提示（关掉只关这个版本），设置里一直有"更新到 x.y.z"。
+  iPhone 打开 App Store；Android 在浏览器里打开 `.apk`（下载后系统安装器覆盖安装，App 自己不下载、不申请安装权限）；
+  Google Play 装的（`installingPackageName` 是 `com.android.vending`）不问也不提示，交给 Play。扫码页扫到下载码（`<服务器>/app`）
+  时说这是下载码（`error.installCode`），不说"不是配对码"。
 - 语音的"整理成指令"需要电脑端的整理命令，手机上没有。
 - 语音用配对的服务器识别（`/v1/voice`，和电脑端同一个接口），只发录音和整理选项。热词在本地修正识别文字，旧版发送的任务提示会被新版服务器丢弃。
 

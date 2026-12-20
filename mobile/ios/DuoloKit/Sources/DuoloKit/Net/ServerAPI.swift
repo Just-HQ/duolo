@@ -25,6 +25,8 @@ public struct AppError: Error, Hashable, Sendable {
     public static let computerOffline = AppError("computerOffline")
     public static let storage = AppError("storage")
     public static let badPairingLink = AppError("badPairingLink")
+    /// The install QR (`<server>/app`) was scanned where a pairing code belongs.
+    public static let installCode = AppError("installCode")
     /// The server wants this phone signed in before it pairs.
     public static let signInRequired = AppError("signInRequired")
     /// A decision went to the computer but no result came back in time: it may or may not have been done.
@@ -200,6 +202,26 @@ public struct ServerAPI: Sendable {
             throw failure
         } catch {
             throw refusal
+        }
+    }
+
+    /// The newest phone apps this server knows (`GET /v1/app/latest`); nil from a server without the route.
+    public func latestApps() async throws -> AppUpdate.Latest? {
+        var request = URLRequest(url: server.appending(path: "/v1/app/latest"), timeoutInterval: 20)
+        request.httpMethod = "GET"
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw AppError.network
+        }
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200..<300:
+            guard let latest = try? JSONDecoder().decode(AppUpdate.Latest.self, from: data) else { throw AppError.server }
+            return latest
+        case 404: return nil
+        default: throw AppError.server
         }
     }
 

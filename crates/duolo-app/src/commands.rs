@@ -1220,6 +1220,13 @@ pub fn link_hide_previews(state: State<'_, AppState>, hide: Option<bool>) -> Res
     Ok(link.hide_push_details())
 }
 
+/// The QR code that installs the phone app (`<server>/app`); null when this computer has no server.
+#[tauri::command]
+pub fn link_install_code(state: State<'_, AppState>) -> Res<Option<duolo_link::InstallCode>> {
+    let Some((link, _)) = state.link.get() else { return Ok(None) };
+    Ok(link.install_code().map_err(link_error)?)
+}
+
 /// 生成给手机扫的配对二维码（要连服务器）。
 #[tauri::command]
 pub async fn link_pair(app: AppHandle) -> Res<duolo_link::Pairing> {

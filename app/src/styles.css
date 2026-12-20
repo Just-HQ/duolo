@@ -1061,6 +1061,13 @@ body.is-resizing * {
   font-size: 12px;
   line-height: 1.5;
 }
+/* The phone app's install code beside "Install Duolo on your phone" (side panel, first-run guide, Settings → Phone). */
+.install-qr {
+  flex: none;
+  border-radius: 6px;
+  background: #fff; /* fixed: QR codes need a white background in every theme */
+  padding: 3px;
+}
 .phone-panel-qr {
   display: flex;
   flex-direction: column;

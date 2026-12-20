@@ -441,6 +441,7 @@ fun SettingsScreen(addComputer: () -> Unit, accounts: () -> Unit) {
                     Link(t("mobile.settings.disconnect"), palette.bad) { disconnecting = computer }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp), color = palette.line)
+                model.appUpdate?.let { offer -> Link(t("mobile.settings.update", "version" to offer.version), palette.greenText) { model.openAppUpdate(offer) } }
                 PrivacyPolicyLink()
                 Link(t("mobile.settings.licenses")) { licenses = true }
                 Label(t("mobile.settings.version", "version" to BuildConfig.VERSION_NAME), Modifier.padding(bottom = 16.dp), size = 13.sp, color = palette.dim)

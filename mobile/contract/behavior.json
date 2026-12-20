@@ -585,5 +585,264 @@
       {"name": "paused after failing", "autoPaused": true, "runs": ["ok"], "out": true}
     ]
   },
-  "forms": {"comment": "A form an agent asks in chat mode (PromptOverview.questions, crates/duolo-core/src/event.rs Question): every question needs an answer that fits it before the form is sent, all at once (answer_form). fits: the picked options exist, no repeats, at most one unless multi; own words only where other is true or there are no options; and something is answered except for textInput dialogs which allow empty values and preserve whitespace. toggle: tapping option `option` ticks or unticks it in a multi-select, and in a single choice picks it (again: unpicks it) and drops the words written. write: words written for a single choice stand instead of its picked option; in a multi-select they go with the ticked ones.", "fits": [{"name": "a text dialog accepts an empty answer", "question": {"header": "", "question": "Edit", "options": [], "multi": false, "other": false, "secret": false, "textInput": {"multiline": true, "prefill": "  First\n  Second\n", "placeholder": ""}}, "answer": {}, "out": true}, {"name": "nothing", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {}, "out": false}, {"name": "one", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [1]}, "out": true}, {"name": "two of a single choice", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "out": false}, {"name": "two of a multi-select", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "out": true}, {"name": "repeated", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 0]}, "out": false}, {"name": "no such option", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [2]}, "out": false}, {"name": "words where none are taken", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"text": "Green"}, "out": false}, {"name": "own words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"text": "Green"}, "out": true}, {"name": "blank words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"text": "  "}, "out": false}, {"name": "words only", "question": {"header": "", "question": "Which?", "options": [], "multi": false, "other": false, "secret": false}, "answer": {"text": "sk-1"}, "out": true}, {"name": "ticks and words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"picked": [1], "text": "Green"}, "out": true}], "toggle": [{"name": "tick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [1]}, "option": 0, "out": {"picked": [0, 1]}}, {"name": "untick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "option": 1, "out": {"picked": [0]}}, {"name": "tick keeps the words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"text": "Green"}, "option": 1, "out": {"picked": [1], "text": "Green"}}, {"name": "pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0], "text": "Green"}, "option": 1, "out": {"picked": [1]}}, {"name": "unpick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [1]}, "option": 1, "out": {}}], "write": [{"name": "instead of the pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0]}, "text": "Green", "out": {"text": "Green"}}, {"name": "cleared keeps the pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0], "text": "G"}, "text": "", "out": {"picked": [0]}}, {"name": "with the ticks", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"picked": [0]}, "text": "Green", "out": {"picked": [0], "text": "Green"}}]}
+  "forms": {"comment": "A form an agent asks in chat mode (PromptOverview.questions, crates/duolo-core/src/event.rs Question): every question needs an answer that fits it before the form is sent, all at once (answer_form). fits: the picked options exist, no repeats, at most one unless multi; own words only where other is true or there are no options; and something is answered except for textInput dialogs which allow empty values and preserve whitespace. toggle: tapping option `option` ticks or unticks it in a multi-select, and in a single choice picks it (again: unpicks it) and drops the words written. write: words written for a single choice stand instead of its picked option; in a multi-select they go with the ticked ones.", "fits": [{"name": "a text dialog accepts an empty answer", "question": {"header": "", "question": "Edit", "options": [], "multi": false, "other": false, "secret": false, "textInput": {"multiline": true, "prefill": "  First\n  Second\n", "placeholder": ""}}, "answer": {}, "out": true}, {"name": "nothing", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {}, "out": false}, {"name": "one", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [1]}, "out": true}, {"name": "two of a single choice", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "out": false}, {"name": "two of a multi-select", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "out": true}, {"name": "repeated", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 0]}, "out": false}, {"name": "no such option", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [2]}, "out": false}, {"name": "words where none are taken", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"text": "Green"}, "out": false}, {"name": "own words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"text": "Green"}, "out": true}, {"name": "blank words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"text": "  "}, "out": false}, {"name": "words only", "question": {"header": "", "question": "Which?", "options": [], "multi": false, "other": false, "secret": false}, "answer": {"text": "sk-1"}, "out": true}, {"name": "ticks and words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"picked": [1], "text": "Green"}, "out": true}], "toggle": [{"name": "tick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [1]}, "option": 0, "out": {"picked": [0, 1]}}, {"name": "untick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": false, "secret": false}, "answer": {"picked": [0, 1]}, "option": 1, "out": {"picked": [0]}}, {"name": "tick keeps the words", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"text": "Green"}, "option": 1, "out": {"picked": [1], "text": "Green"}}, {"name": "pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0], "text": "Green"}, "option": 1, "out": {"picked": [1]}}, {"name": "unpick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": false, "secret": false}, "answer": {"picked": [1]}, "option": 1, "out": {}}], "write": [{"name": "instead of the pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0]}, "text": "Green", "out": {"text": "Green"}}, {"name": "cleared keeps the pick", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": false, "other": true, "secret": false}, "answer": {"picked": [0], "text": "G"}, "text": "", "out": {"picked": [0]}}, {"name": "with the ticks", "question": {"header": "", "question": "Which?", "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": ""}], "multi": true, "other": true, "secret": false}, "answer": {"picked": [0]}, "text": "Green", "out": {"picked": [0], "text": "Green"}}]},
+  "appUpdate": {
+    "comment": "Offering a newer phone app (server: GET /v1/app/latest). Asked once a day while the app is in the foreground, an hour after a failed try (due: askedAt is when it was last asked, null for never; a time ahead of the clock counts as never); a server without the route (404) counts as answered with nothing. An iPhone takes `ios`; an Android phone installed by Google Play takes nothing (Play updates it and forbids other channels), any other Android install takes `android`. Offered only when newer than the installed version (x.y.z compared as numbers, missing parts are 0, anything after - or + ignored; a version that doesn't parse is never newer) and not the version dismissed. installLinks: what the in-app scanner recognises as the install QR (an http(s) link whose path is /app), to say it is not a pairing code.",
+    "everyMs": 86400000,
+    "retryMs": 3600000,
+    "newer": [
+      {
+        "latest": "0.2.41",
+        "installed": "0.2.40",
+        "newer": true
+      },
+      {
+        "latest": "0.3.0",
+        "installed": "0.2.40",
+        "newer": true
+      },
+      {
+        "latest": "1.0",
+        "installed": "0.9.9",
+        "newer": true
+      },
+      {
+        "latest": "0.2.10",
+        "installed": "0.2.9",
+        "newer": true
+      },
+      {
+        "latest": "0.2.40",
+        "installed": "0.2.40",
+        "newer": false
+      },
+      {
+        "latest": "0.2.40",
+        "installed": "0.2.40-rc1",
+        "newer": false
+      },
+      {
+        "latest": "0.2.39",
+        "installed": "0.2.40",
+        "newer": false
+      },
+      {
+        "latest": "0.2",
+        "installed": "0.2.0",
+        "newer": false
+      },
+      {
+        "latest": "next",
+        "installed": "0.2.40",
+        "newer": false
+      },
+      {
+        "latest": "0.2.41",
+        "installed": "",
+        "newer": false
+      },
+      {
+        "latest": "-1.0",
+        "installed": "0.2.40",
+        "newer": false
+      },
+      {
+        "latest": "+1.0",
+        "installed": "0.2.40",
+        "newer": false
+      }
+    ],
+    "due": [
+      { "why": "never asked", "askedAt": null, "answered": false, "now": 1000, "due": true },
+      { "why": "answered an hour ago", "askedAt": 0, "answered": true, "now": 3600000, "due": false },
+      { "why": "answered a day ago", "askedAt": 0, "answered": true, "now": 86400000, "due": true },
+      { "why": "failed an hour ago", "askedAt": 0, "answered": false, "now": 3600000, "due": true },
+      { "why": "failed a minute ago", "askedAt": 0, "answered": false, "now": 60000, "due": false },
+      { "why": "the clock went back", "askedAt": 5000, "answered": true, "now": 1000, "due": true }
+    ],
+    "offers": [
+      {
+        "why": "iPhone: the App Store version",
+        "platform": "ios",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": {
+          "version": "0.2.41",
+          "url": "https://apps.apple.com/app/id6839929556"
+        }
+      },
+      {
+        "why": "Android, not from Google Play: the .apk",
+        "platform": "android",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": {
+          "version": "0.2.41",
+          "url": "https://duolo.example.org/download/apk"
+        }
+      },
+      {
+        "why": "Android from Google Play: Play updates it",
+        "platform": "android",
+        "fromPlay": true,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "already the newest",
+        "platform": "ios",
+        "fromPlay": false,
+        "installed": "0.2.41",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "this version was dismissed",
+        "platform": "android",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": "0.2.41",
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "an older version was dismissed",
+        "platform": "ios",
+        "fromPlay": false,
+        "installed": "0.2.39",
+        "dismissed": "0.2.40",
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          },
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": {
+          "version": "0.2.41",
+          "url": "https://apps.apple.com/app/id6839929556"
+        }
+      },
+      {
+        "why": "the server knows no version for this system",
+        "platform": "ios",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": null,
+          "android": {
+            "version": "0.2.41",
+            "url": "https://duolo.example.org/download/apk",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "an older server without the field",
+        "platform": "android",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "ios": {
+            "version": "0.2.41",
+            "url": "https://apps.apple.com/app/id6839929556"
+          }
+        },
+        "offer": null
+      },
+      {
+        "why": "a link that isn't http(s) is not offered",
+        "platform": "android",
+        "fromPlay": false,
+        "installed": "0.2.40",
+        "dismissed": null,
+        "latest": {
+          "android": {
+            "version": "0.2.41",
+            "url": "javascript:alert(1)"
+          }
+        },
+        "offer": null
+      }
+    ],
+    "installLinks": {
+      "yes": [
+        "https://duolo.ottermind.cn/app",
+        "https://relay.example.org:9443/app/",
+        "http://192.168.1.5:8787/app"
+      ],
+      "no": [
+        "https://duolo.ottermind.cn/",
+        "https://duolo.ottermind.cn/apps",
+        "https://example.org/app/extra",
+        "duolo://pair?v=1",
+        "app",
+        "ftp://example.org/app"
+      ]
+    }
+  }
 }

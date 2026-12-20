@@ -469,6 +469,7 @@ fn main() {
             commands::link_localhost,
             commands::set_link_localhost,
             commands::link_pair,
+            commands::link_install_code,
             commands::link_unpair,
             commands::clipboard_paths,
             commands::voice_start,

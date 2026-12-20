@@ -345,11 +345,11 @@ fn leaves_the_input_box(bytes: &[u8], arrows_scroll: bool) -> bool {
 /// that folder (a project that is not a Git repository, under the same path or a link to it). An agent's records
 /// there may be theirs.
 pub(crate) fn folder_sessions(state: &State, key: AgentKey) -> impl Iterator<Item = &str> {
-    let mine = state.task(key.task).map(|t| folder(&t.worktree));
+    let mine = state.task(key.task).map(|t| folder(t.folder()));
     state
         .tasks
         .iter()
-        .filter(move |t| t.id == key.task || mine.as_ref().is_some_and(|m| folder(&t.worktree) == *m))
+        .filter(move |t| t.id == key.task || mine.as_ref().is_some_and(|m| folder(t.folder()) == *m))
         .flat_map(move |t| t.agents.iter().chain(&t.retired).filter(move |a| t.key(a.id) != key))
         .filter_map(|a| a.session.as_deref())
 }
@@ -360,9 +360,9 @@ pub(crate) fn folder_sessions(state: &State, key: AgentKey) -> impl Iterator<Ite
 pub(crate) fn shares_folder(state: &State, key: AgentKey) -> bool {
     let Some(task) = state.task(key.task) else { return false };
     let kind = task.agent(key.agent).map(|a| &a.kind);
-    let mine = folder(&task.worktree);
+    let mine = folder(task.folder());
     task.agents.iter().any(|a| a.id != key.agent && Some(&a.kind) == kind)
-        || state.tasks.iter().any(|t| t.id != key.task && folder(&t.worktree) == mine)
+        || state.tasks.iter().any(|t| t.id != key.task && folder(t.folder()) == mine)
 }
 
 fn folder(path: &std::path::Path) -> std::path::PathBuf {
@@ -764,7 +764,7 @@ impl Engine {
         match self
             .plugin_of(key)
             .ok()
-            .and_then(|plugin| plugin.watch(&task.worktree, &self.home_of(key), sessions, self.agents.env_remove()))
+            .and_then(|plugin| plugin.watch(task.folder(), &self.home_of(key), sessions, self.agents.env_remove()))
         {
             Some(watch) => {
                 watch.raise_on_entries(self.changes());
@@ -922,9 +922,9 @@ impl Engine {
     /// 告诉任务里每个 Agent 的会话记录：别的 Agent 的会话是哪些，不要认成自己的。
     /// Also those of other tasks in the same folder (see [`folder_sessions`]).
     pub(crate) fn share_sessions(&self, task: TaskId) {
-        let Some(mine) = self.state.task(task).map(|t| folder(&t.worktree)) else { return };
+        let Some(mine) = self.state.task(task).map(|t| folder(t.folder())) else { return };
         for (key, watch) in &self.live.watchers {
-            let same = key.task == task || self.state.task(key.task).is_some_and(|t| folder(&t.worktree) == mine);
+            let same = key.task == task || self.state.task(key.task).is_some_and(|t| folder(t.folder()) == mine);
             if same {
                 watch.set_others(folder_sessions(&self.state, *key).map(str::to_string).collect());
             }
@@ -2954,6 +2954,9 @@ mod tests {
                 writer: None,
                 reviewer: None,
                 images: Vec::new(),
+                repos: Vec::new(),
+                model: None,
+                bases: Default::default(),
             },
         );
         assert!(result.ok, "{result:?}");

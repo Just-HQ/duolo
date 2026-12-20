@@ -158,6 +158,24 @@ pub(crate) struct ReviewJob {
     pub(crate) account: Option<String>,
 }
 
+/// Another repository a multi-repo task changes, reviewed with it: checked out next to the main one in the copy.
+pub(crate) struct Companion {
+    pub name: String,
+    pub worktree: PathBuf,
+    /// Where its branch forked from its base: its changes since are written for the reviewer.
+    pub fork: String,
+}
+
+/// How a multi-repo task's copy is laid out, as its folder is: a folder holding each repository's checkout by name,
+/// the reviewer running in it.
+pub(crate) struct Layout {
+    /// The main repository's folder name in it.
+    pub main: String,
+    /// The task's folder: paths in the copy are said back as paths there.
+    pub root: PathBuf,
+    pub companions: Vec<Companion>,
+}
+
 impl ReviewJob {
     /// 在后台把 `worktree` 检出到 `copy`，在那里运行审阅命令，结束后删掉 `copy`。
     /// `fork` 是任务从基准分支分出来的提交，副本里写一份从它开始的改动给审阅者看。
@@ -170,6 +188,7 @@ impl ReviewJob {
         copy: PathBuf,
         fork: String,
         since: Option<String>,
+        layout: Option<Layout>,
     ) -> Result<Self> {
         let program = match &reviewer {
             Reviewer::Command { command, .. } if command.argv.is_empty() => {
@@ -209,7 +228,13 @@ impl ReviewJob {
         };
         thread::Builder::new().name("duolo-review".into()).spawn(move || {
             let mut before = None;
-            let outcome = match prepare(&worktree, &copy, &fork, since.as_deref()) {
+            let prepared = match &layout {
+                Some(layout) => prepare_layout(&worktree, &copy, &fork, since.as_deref(), layout),
+                None => prepare(&worktree, &copy, &fork, since.as_deref()),
+            };
+            // Paths in the copy are said back as the task's own: its folder for a multi-repo task.
+            let own = layout.as_ref().map_or_else(|| worktree.clone(), |l| l.root.clone());
+            let outcome = match prepared {
                 Ok((snapshot, known)) => {
                     *commit.lock().unwrap_or_else(|p| p.into_inner()) = Some(snapshot);
                     let prompt = prompt.replace("{since}", if known { SINCE_IN_FILE } else { SINCE_UNKNOWN });
@@ -225,7 +250,7 @@ impl ReviewJob {
                         }
                         Reviewer::Interactive(agent) => run_interactive(agent, &prompt, &copy, &running, &cancelled),
                     }
-                    .map(|out| own_paths(out, &copy, &worktree))
+                    .map(|out| own_paths(out, &copy, &own))
                 }
                 Err(err) => Err(Failed::said(tf("review.copyFailed", &[("detail", &format!("{err:#}"))]))),
             };
@@ -325,6 +350,30 @@ fn prepare(worktree: &Path, copy: &Path, fork: &str, since: Option<&str>) -> Res
     Ok((commit, later.is_some()))
 }
 
+/// A multi-repo task's copy: each repository checked out in a folder of its own in `copy`, and one file of changes
+/// for them all at the top, a section per repository. What changed since the last round is known for the main one.
+fn prepare_layout(
+    worktree: &Path,
+    copy: &Path,
+    fork: &str,
+    since: Option<&str>,
+    layout: &Layout,
+) -> Result<(String, bool)> {
+    std::fs::create_dir_all(copy)?;
+    let main = copy.join(&layout.main);
+    let (commit, known) = prepare(worktree, &main, fork, since)?;
+    let main_report = std::fs::read_to_string(main.join(REVIEW_FILE))?;
+    std::fs::remove_file(main.join(REVIEW_FILE))?;
+    let mut report = format!("# Repository `{}` (the main one)\n\n{main_report}", layout.main);
+    for c in &layout.companions {
+        let snapshot = duolo_git::snapshot(&c.worktree, &copy.join(&c.name))?;
+        let changes = duolo_git::changes_report(&c.worktree, &c.fork, &snapshot)?;
+        report.push_str(&format!("\n\n# Repository `{}`\n\n{changes}", c.name));
+    }
+    std::fs::write(copy.join(REVIEW_FILE), report)?;
+    Ok((commit, known))
+}
+
 /// At most this many of the files a reviewer changed are named.
 const CHANGED_SHOWN: usize = 10;
 
@@ -341,7 +390,8 @@ fn files_in(copy: &Path) -> Files {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if folder == copy && [".git", REVIEW_FILE, CONCLUSION_FILE].contains(&name.as_str()) {
+            // `.git` anywhere: a multi-repo task's copy holds a repository in each folder.
+            if name == ".git" || (folder == copy && [REVIEW_FILE, CONCLUSION_FILE].contains(&name.as_str())) {
                 continue;
             }
             let Ok(meta) = path.symlink_metadata() else { continue };
@@ -702,6 +752,7 @@ mod tests {
             dir.path().join("missing"),
             dir.path().join("copy"),
             "HEAD".into(),
+            None,
             None,
         )
         .unwrap();

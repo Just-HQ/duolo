@@ -85,8 +85,10 @@ export function MergeDialog({
   /** A branch the user picked; until then the task's base, as it is now (another window may change it). */
   const [picked, setPicked] = useState<string | null>(null);
   const target = picked ?? task.base;
+  /** Each repository of a multi-repo task merges into its own base, without pushing: neither option is offered. */
+  const multi = (task.checkouts?.length ?? 0) > 1;
   /** The task's host knows the branch to merge into and pushing (an older remote host ignores both). */
-  const [options, setOptions] = useState(!task.host);
+  const [options, setOptions] = useState(!task.host && !multi);
   const [branches, setBranches] = useState<string[] | null>(null);
   const [picking, setPicking] = useState(false);
   const [push, setPush] = useState(true);
@@ -118,7 +120,7 @@ export function MergeDialog({
     api.mergeCheck(task.id).then(
       (check) => {
         if (!alive) return;
-        setOptions(true);
+        setOptions(!multi);
         setRemote(check?.hasRemote ?? true);
       },
       () => alive && setRemote(true),
@@ -290,6 +292,8 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ url: string; existed: boolean } | null>(null);
+  // Remembered: whoever opens drafts usually keeps doing so.
+  const [draft, setDraft] = useState(() => localStorage.getItem("duolo.prDraft") === "1");
 
   useEffect(() => {
     let alive = true;
@@ -314,7 +318,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
     setRunning(true);
     setError(null);
     try {
-      setDone(await api.createPr(task.id, message.trim() || defaultMessage(task), title.trim(), body, base.trim()));
+      setDone(await api.createPr(task.id, message.trim() || defaultMessage(task), title.trim(), body, base.trim(), draft));
     } catch (err) {
       setError(errorMessage(t, err));
     } finally {
@@ -386,6 +390,18 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
         <textarea className="text-input" rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
       </label>
       {uncommitted && <CommitField value={message} onChange={setMessage} />}
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={draft}
+          onChange={(e) => {
+            setDraft(e.target.checked);
+            localStorage.setItem("duolo.prDraft", e.target.checked ? "1" : "0");
+          }}
+        />
+        <span>{t("changes.prDraft")}</span>
+      </label>
+      {(task.checkouts?.length ?? 0) > 1 && <p className="dim">{t("changes.prEachRepo", { count: task.checkouts!.length })}</p>}
       <p className="meta merge-steps">
         {[
           ...(uncommitted ? [t("merge.stepCommit")] : []),

@@ -72,7 +72,8 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `file_diff { task, from, to, path, oldPath? }` | 要一个文件的 diff；`from`、`to` 是 `changes` 回答里的原样交回 |
 | `task_page { project?, before?, limit, request? }` | 窗口外更早的任务，从新到旧，接在 `before`（手机已有的最旧一条：`{ at, id }`）之后。电脑发的是窗口才发 |
 | `plan_history { before?, beforeId?, limit, request? }` | 窗口外的计划（「请求记录」用），从新到旧，接在手机已有的最旧一个（创建时间 `before`、编号 `beforeId`）之后 |
-| `branches { project }` | 一个项目的分支（新建任务选基础分支用） |
+| `branches { project, repo? }` | 一个项目的分支（新建任务选基础分支用）；带 `repo` 时是项目里这个仓库的分支（电脑带 `multi_repo` 才发） |
+| `models { agent }` | Agent 能选的模型（新建任务选模型用），按电脑上次列出的回答。电脑带 `task_model` 才发 |
 | `overview_ack { rev }` | 手机已经有了这个版本的总览（整份或补丁都回）。电脑的 `features` 里有 `overview_ack`、手机的 `features` 里也带着时才用：电脑等到确认才发下一份，最多等 10 秒（docs/design/push-pacing.md）。不进服务器的离线信箱 |
 | `token_usage { days, offset, request? }` | 要各 Agent 最近 `days` 天用的 token（1 是最近 24 小时，按小时）；`offset` 是手机的时区（相对 UTC 的分钟数），按手机的零点分天。电脑的 `features` 里有 `token_usage`（Token 用量插件开着）时才发 |
 
@@ -89,6 +90,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
 | `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
 | `task_page { project?, tasks, more, rev, request? }`、`plan_history { plans, tasks, states?, more, rev, request? }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的行，其余的只在 `states`（任务编号 → 状态）里带状态，手机算进度时没有行就用它，两处都没有的算已关闭。电脑把这些任务也记为这台手机存着的：之后的补丁说它删了，手机就去掉它的状态；补丁带来它的新行，手机就把它存成行。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行。`request` 是手机给这次请求起的名字，电脑原样带回：手机只认还在等的请求，收到整份窗口时清空，之前发出的请求的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
+| `models { agent, models }` | 回答 `models`：每个模型的 `id`（建任务时发回去）、`name`、`description`、`default`；Agent 不列模型时为空，手机让用户自己输入 |
 | `sync_again` | 心跳的 `sync` 只带了版本号，而它不是电脑上次发给这台手机的那一份：手机马上带着窗口里每行的版本和窗口外存着的行完整同步一次。电脑的 `features` 里有 `sync_again`、手机的也带着时才发 |
 
 **总览的窗口**（docs/design/overview-size.md）：手机在 `sync` 的 `features` 里带 `overview_window` 时，总览只是一个有上限的窗口——
@@ -228,6 +230,15 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
     Bot 的输入框不再单放图片按钮；任务的输入框没有 +，图片按钮照旧。电脑上还没建好 Bot 时也是这一屏：
     第一句话让电脑建好 Bot 再发给它（`BotIntent.say`），等的时候这句话淡淡地显示在输入框上方；建不成时放回输入框，不会丢。
   - **任务**：标题是"全部"或正在看的项目，点了下拉选项目；右边是搜索和新任务。点了任务的通知在首页上面打开任务，返回回到原来那一格。
+  - **新任务**：整页只写需求，下面一行写着项目和 Agent，点开是一张选项卡片，每一项一行，点了从底部弹出单独的列表（项目、分支、模型多于 7 个时可以搜，
+    分支和模型还可以直接输入列表里没有的）。按电脑的功能显示：
+    - 项目里有几个仓库时（`multi_repo`，总览里项目的 `repos`）多出"仓库"（主仓库）和"同时修改"（勾选其他仓库），一个任务同时改它们，每个仓库用同一个分支；
+      分支名可以自己填，不填由电脑按需求起名。随手任务没有 git，不显示分支。
+    - 选了写代码的 Agent 后可以选模型（`task_model`，按 `models` 取电脑上次列出的）。
+    - 项目列表最下面"添加项目"（`create_project`）：填 Git 地址克隆，或者新建空文件夹，放在电脑的项目文件夹里。克隆在电脑后台进行，进度和失败原因在总览的 `adding` 里，
+      新建任务页在项目一行下面显示；加好后自动选中这个项目。添加项目是决定（不进离线信箱），电脑不在线时按钮变灰。
+    - 随手任务（项目的 `quick`）排在最后，名字按手机的语言显示。
+    界面在 `NewTaskView.swift`、`NewTaskScreen.kt`。
   - **设置**：电脑（点一台换过去，下面"连接另一台电脑"）；定时任务和 AI 账号（右边写有几个要你看、或者为什么看不了）；
     通用（语言、外观、跟随电脑的主题）、通知、断开这台电脑、隐私政策和开源许可。选中的值用普通文字色，不用绿色。
     外观默认深色（和电脑一样），可以改成浅色或跟随系统；启动时那一瞬的背景也是深色，不会先闪一下白底。

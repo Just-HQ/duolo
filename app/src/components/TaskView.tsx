@@ -168,10 +168,19 @@ function TaskBody(props: Props) {
             {t("task.inFolder")}
           </span>
         ) : (
-          <span className="topbar-meta" data-tauri-drag-region title={t("task.basedOn", { base: task.base })}>
+          <span
+            className="topbar-meta"
+            data-tauri-drag-region
+            title={
+              task.checkouts?.length
+                ? task.checkouts.map((c) => t("task.checkoutBasedOn", { repo: c.name, branch: c.branch, base: c.base })).join("\n")
+                : t("task.basedOn", { base: task.base })
+            }
+          >
             <GitBranch size={12} strokeWidth={1.75} />
-            {task.repo && `${task.repo} · `}
+            {task.checkouts?.length ? `${task.checkouts[0].name} · ` : task.repo && `${task.repo} · `}
             {task.branch}
+            {task.checkouts && task.checkouts.length > 1 && <span className="dim"> +{task.checkouts.length - 1}</span>}
             {diff && diff.files > 0 && (
               <>
                 {"  "}

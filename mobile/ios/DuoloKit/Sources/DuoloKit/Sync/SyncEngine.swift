@@ -49,7 +49,11 @@ public actor SyncEngine {
         /// patches have them, a task gone dropped.
         case planStates([Int64: PlanTaskState])
         /// A project's branches (`requestBranches`).
-        case branches(project: String, branch: String, branches: [String])
+        case branches(project: String, repo: String?, branch: String, branches: [String])
+        /// The models an agent offers (`requestModels`).
+        case models(agent: String, models: [ModelOverview])
+        /// The folders in a folder of the computer (`requestFolders`), or the error code it couldn't be read with.
+        case folders(path: String, parent: String?, folders: [FolderEntry], error: String?)
         /// An agent's icon came and is kept under its hash (`requestAgentIcon`).
         case agentIcon(String)
     }
@@ -140,6 +144,8 @@ public actor SyncEngine {
     /// before the pages started over.
     private var pagesAsked: Set<String> = []
     private var pagesCount = 0
+    /// The last folder listing asked for, by its `request`: an answer to an earlier one is dropped.
+    private var foldersAsked: String?
     private var observers: [UUID: AsyncStream<Change>.Continuation] = [:]
     /// The images this phone sends (`ImageStore`); none in tests that send no images.
     private let images: ImageStore?
@@ -667,8 +673,15 @@ public actor SyncEngine {
             emit(.planHistory(plans: plans, more: more))
             if !states.isEmpty { emit(.planStates(planStates)) }
             if !tasks.isEmpty || !newer.isEmpty { emit(.overview) }
-        case .branches(let project, let branch, let branches):
-            emit(.branches(project: project, branch: branch, branches: branches))
+        case .branches(let project, let repo, let branch, let branches):
+            emit(.branches(project: project, repo: repo, branch: branch, branches: branches))
+        case .models(let agent, let models):
+            emit(.models(agent: agent, models: models))
+        case .folders(let path, let parent, let folders, let error, let request):
+            // An answer to an earlier ask (one that took longer) would show the wrong folder.
+            if request == nil || request == foldersAsked {
+                emit(.folders(path: path, parent: parent, folders: folders, error: error))
+            }
         case .agentIcon(let icon):
             try store.saveAgentIcon(icon)
             emit(.agentIcon(icon.icon))
@@ -746,9 +759,28 @@ public actor SyncEngine {
 
     /// Asks for a project's branches (they arrive as `.branches`). False while the computer is away.
     @discardableResult
-    public func requestBranches(project: String) async -> Bool {
+    public func requestBranches(project: String, repo: String? = nil) async -> Bool {
         guard link == .connected(computerOnline: true) else { return false }
-        await request(.branches(project: project))
+        await request(.branches(project: project, repo: repo))
+        return true
+    }
+
+    /// Asks for the models an agent offers (they arrive as `.models`). False while the computer is away.
+    @discardableResult
+    public func requestModels(agent: String) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        await request(.models(agent: agent))
+        return true
+    }
+
+    /// Asks for the folders in `path` on the computer, its home folder when nil (they arrive as `.folders`). False while
+    /// the computer is away.
+    @discardableResult
+    public func requestFolders(path: String? = nil) async -> Bool {
+        guard link == .connected(computerOnline: true) else { return false }
+        pagesCount += 1
+        foldersAsked = "f\(pagesCount)"
+        await request(.folders(path: path, request: foldersAsked))
         return true
     }
 

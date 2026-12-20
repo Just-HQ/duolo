@@ -118,6 +118,8 @@ export interface Task {
   canSelfReview?: boolean;
   /** 改的是项目里的哪个仓库（相对项目文件夹）；项目本身就是仓库时为空。 */
   repo: string;
+  /** A multi-repo task's checkouts, the main one first (folder name in the task's folder); none for one repository. */
+  checkouts?: Checkout[];
   /** 正在后台审阅时的开始时间（Unix 秒）。 */
   reviewingSince: number | null;
   /** The base branch the running review compares with; the task's base may have changed since it started. */
@@ -306,6 +308,8 @@ export interface PlanItem {
   reviewNote: string | null;
   /** 预计会改的文件。 */
   files: string[];
+  /** The repositories a new task changes, the main one first; absent for one. */
+  repos?: string[];
   /** 批准后建好的任务。 */
   created: number | null;
   /** Unticked when approved. */
@@ -581,6 +585,8 @@ export interface Snapshot {
   automations: Automation[];
   /** 专门放"不针对哪个项目"的定时任务的项目。 */
   automationsProject: string | null;
+  /** The project of quick tasks, once made: named and listed apart from the user's projects. */
+  scratchProject?: string | null;
   /** 调度 bot 的任务（还没打开过调度时为 null）和它所在的项目（不在侧边栏的项目列表里）。 */
   bot: number | null;
   /** The dispatch bot is on (Settings → General): the sidebar shows its row. */
@@ -1242,9 +1248,38 @@ export interface PullRequest {
 }
 
 /** 一个 git 仓库。在项目里时 `name` 是相对项目文件夹的路径（项目本身就是仓库时为空）。 */
+/** A task's repository and its branch's pull request, as GitHub has it now. */
+export interface RepoPr {
+  name: string;
+  branch: string;
+  pr: {
+    number: number;
+    url: string;
+    title: string;
+    state: "open" | "merged" | "closed";
+    draft: boolean;
+    checks: "failure" | "pending" | "success" | "neutral";
+  } | null;
+  /** Asking GitHub failed: why. */
+  error: string | null;
+}
+
 export interface Repo {
   name: string;
   path: string;
+  /** Added to the project from elsewhere: it can be taken off again. */
+  extra?: boolean;
+  /** The branch new tasks start from in it (project settings); unset: the one checked out in it. */
+  base?: string;
+}
+
+/** One of the signed-in user's GitHub repositories (`gh repo list`), offered to clone. */
+export interface AccountRepo {
+  /** `owner/name`. */
+  name: string;
+  url: string;
+  description: string;
+  private: boolean;
 }
 
 /** 任务里发生的一件事（和 crates/duolo-core/src/event.rs 一致）。手机端也用同一套格式。 */
@@ -1299,6 +1334,13 @@ export interface BaseBranch {
   remote: boolean;
 }
 
+/** One of a multi-repo task's repositories. */
+export interface Checkout {
+  name: string;
+  branch: string;
+  base: string;
+}
+
 export interface NewTaskOptions {
   /** 项目里的哪个仓库（路径）。 */
   repo?: string | null;
@@ -1320,6 +1362,12 @@ export interface NewTaskOptions {
   account?: string | null;
   /** The model the writer runs on, as the agent takes it; none: the agent's own default. */
   model?: string | null;
+  /** A quick task's folder: one of the user's, used as it is; none: a new folder of its own. */
+  dir?: string | null;
+  /** The other repositories of the project the task changes too, besides `repo`. */
+  repos?: string[];
+  /** The base branch of each of `repos` where chosen (by path). */
+  bases?: Record<string, string>;
 }
 
 export interface VoiceStatus {
@@ -1394,6 +1442,10 @@ export const api = {
   environment: () => invoke<Check[]>("environment"),
   takeOpenRequest: () => invoke<string | null>("take_open_request"),
   addProject: (path: string) => invoke<string>("add_project", { path }),
+  /** The project of quick tasks, made on first use; its id. */
+  /** Keeps a quick task as a project of its own, its folder where it is; the project's id. */
+  keepAsProject: (task: number, name: string | null) => invoke<string>("keep_as_project", { task, name }),
+  scratchProject: () => invoke<string>("scratch_project"),
   /** 把项目挪到 `before` 前面，`before` 为 null 时挪到最后。 */
   /** Projects move among those of their own host. */
   moveProject: (project: string, before: string | null) =>
@@ -1449,6 +1501,9 @@ export const api = {
       images: opts.images?.length ? opts.images : null,
       account: opts.account ?? null,
       model: opts.model ?? null,
+      dir: opts.dir ?? null,
+      repos: opts.repos?.length ? opts.repos : null,
+      bases: opts.bases && Object.keys(opts.bases).length ? opts.bases : null,
     }),
   taskEvents: (task: number, after: number) => invoke<TaskEvent[]>("task_events", { task, after }),
   execute: (command: RemoteCommand) => invoke<CommandResult>("execute", { command }),
@@ -1518,6 +1573,13 @@ export const api = {
   /** 读一个 issue（编号、#123 或链接），拼好需求。 */
   githubIssue: (repo: string, issue: string) => invoke<IssueDraft>("github_issue", { repo, issue }),
   discoverRepos: () => invoke<Repo[]>("discover_repos"),
+  /** The git repositories in a folder about to be added as a project (the folder itself when it is one). */
+  folderRepos: (path: string) => invoke<Repo[]>("folder_repos", { path }),
+  /** The signed-in user's GitHub repositories, those pushed to last first (asks GitHub through `gh`). */
+  githubRepos: () => invoke<AccountRepo[]>("github_repos"),
+  /** The branch new tasks start from in one of the project's repositories; null: the one checked out in it. */
+  setRepoBase: (project: string, repo: string, base: string | null) =>
+    invoke<void>("set_repo_base", { project, repo, base }),
   /** 克隆仓库并加为项目，进度交给 `onProgress`；`cancelClone` 取消（报错码 `cancelled`）。 */
   cloneProject: (url: string, onProgress: (p: CloneProgress) => void) => {
     const channel = new Channel<CloneProgress>();
@@ -1525,6 +1587,22 @@ export const api = {
     return invoke<string>("clone_project", { url, onProgress: channel });
   },
   cancelClone: () => invoke<void>("cancel_clone"),
+  /** Clones a repository into a project (into its folder, or next to it when it is itself a repository). */
+  cloneRepo: (project: string, url: string, onProgress: (p: CloneProgress) => void) => {
+    const channel = new Channel<CloneProgress>();
+    channel.onmessage = onProgress;
+    return invoke<string>("clone_repo", { project, url, onProgress: channel });
+  },
+  /** Clones one of several repositories into the folder `group` under ~/DuoloProjects, adding no project yet. */
+  cloneIntoGroup: (url: string, group: string, onProgress: (p: CloneProgress) => void) => {
+    const channel = new Channel<CloneProgress>();
+    channel.onmessage = onProgress;
+    return invoke<string>("clone_into_group", { url, group, onProgress: channel });
+  },
+  /** Adds a repository from elsewhere to the project; its root. */
+  addExistingRepo: (project: string, path: string) => invoke<string>("add_existing_repo", { project, path }),
+  /** Takes a repository added from elsewhere off the project (its folder stays). */
+  removeProjectRepo: (project: string, path: string) => invoke<void>("remove_project_repo", { project, path }),
   nameTask: (task: number, prompt: string) => invoke<void>("name_task", { task, prompt, branch: null }),
   closeTask: (task: number) => invoke<Closed>("close_task", { task }),
   /** 移除项目：先关闭它的任务（改动存到各自的分支），再从列表里去掉；磁盘上的文件夹不动。 */
@@ -1627,8 +1705,10 @@ export const api = {
   mergeCheck: (task: number) => invoke<MergeCheck>("merge_check", { task }),
   /** 提交没提交的改动，推送分支，用 gh 创建 PR。 */
   prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
-  createPr: (task: number, message: string, title: string, body: string, base: string) =>
-    invoke<PullRequest>("create_pr", { task, message, title, body, base }),
+  /** Each of the task's repositories with its pull request; asks GitHub (when shown, never polled). */
+  taskPullRequests: (task: number) => invoke<RepoPr[]>("task_pull_requests", { task }),
+  createPr: (task: number, message: string, title: string, body: string, base: string, draft = false) =>
+    invoke<PullRequest>("create_pr", { task, message, title, body, base, draft }),
   /** Shows a folder or file in Finder / File Explorer; on a remote `host`, through `\\wsl.localhost`. */
   reveal: (path: string, host?: string) =>
     host ? invokeLocal<void>("host_reveal", { host, path }) : invokeLocal<void>("reveal", { path }),

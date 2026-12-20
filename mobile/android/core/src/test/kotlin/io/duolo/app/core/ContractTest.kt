@@ -126,6 +126,13 @@ class WireContractTest {
                     assertTrue(m.overview.dispatchDisabled && m.overview.reviewsDisabled && m.overview.automationsDisabled)
                     assertEquals(7, m.overview.rev)
                     assertEquals(listOf("main", "develop"), m.overview.projects[0].branches)
+                    // A project of several repositories, quick tasks, and projects being added from a phone.
+                    val o = m.overview
+                    assertTrue(o.projects[0].repos == listOf("api", "web") && !o.projects[0].quick && o.projects[1].repos.isEmpty())
+                    assertTrue(o.projects[0].repoBases == mapOf("web" to "release") && o.projects[1].repoBases.isEmpty())
+                    assertTrue(o.projects[2].quick && o.projects[2].id == "@quick")
+                    assertEquals(listOf("docs", "private", "notes"), o.adding.map { it.name })
+                    assertTrue(o.adding[0].percent == 42 && o.adding[1].error != null && o.adding[2].url == null && o.adding[2].percent == null)
                     // A task on a WSL host: numbered by the computer, labelled with the host.
                     assertNull(m.overview.projects[0].host)
                     assertEquals("shop", m.overview.projects[0].label)
@@ -272,7 +279,23 @@ class WireContractTest {
                     assertEquals(listOf("needs_you" to 0, "issues" to 3), rows.map { it.state to it.issues })
                 }
                 is DesktopMessage.Branches -> "branches".also {
-                    assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))
+                    if (m.repo != null) {
+                        assertTrue(m.project == "shop" && m.repo == "web" && m.branch == "main" && m.branches == listOf("main", "next"))
+                    } else {
+                        assertTrue(m.project == "shop" && m.branch == "main" && m.branches == listOf("main", "develop", "release/1.2"))
+                    }
+                }
+                is DesktopMessage.Folders -> "folders".also {
+                    if (m.error != null) {
+                        assertTrue(m.path == "/gone" && m.error == "notAFolder" && m.parent == null && m.folders.isEmpty() && m.request == null)
+                    } else {
+                        assertTrue(m.path == "/Users/me/code" && m.parent == "/Users/me" && m.request == "f2")
+                        assertEquals(listOf(FolderEntry("notes", "/Users/me/code/notes"), FolderEntry("shop", "/Users/me/code/shop", repo = true)), m.folders)
+                    }
+                }
+                is DesktopMessage.Models -> "models".also {
+                    assertTrue(m.agent == "claude" && m.models.map { it.id } == listOf("opus", "sonnet") && m.models[0].default)
+                    assertTrue(m.models[0].label == "Opus" && m.models[1].label == "sonnet" && !m.models[1].default)
                 }
                 is DesktopMessage.AgentIconCame -> "agentIcon".also {
                     val icon = m.icon
@@ -294,7 +317,7 @@ class WireContractTest {
             listOf(
                 "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
                 "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory",
-                "branches", "agentIcon", "syncAgain",
+                "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain",
             ),
             kinds,
         )
@@ -706,6 +729,8 @@ class BehaviorContractTest {
             assertEquals(code, t("error.hostTooOldUnnamed"), t.error("hostTooOld"))
             assertTrue(code, "{" !in t.error("hostTooOld"))
             assertEquals(code, t("error.findingNotFoundUnnamed"), t.error("findingNotFound"))
+            assertEquals(code, t("error.pathExistsUnnamed"), t.error("pathExists"))
+            assertTrue(code, "{" !in t.error("pathExists"))
         }
     }
 

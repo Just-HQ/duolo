@@ -201,7 +201,7 @@ impl Engine {
             && agent.resume_note.is_none()
             && agent.session.as_deref().is_some_and(|id| {
                 let home = self.live.home.with_vars(env.iter().cloned());
-                plugin.session_file_missing(&task.worktree, &home, id)
+                plugin.session_file_missing(task.folder(), &home, id)
             })
             && self.chat_never_started(key.task);
         let resumed = !fresh && agent.launched && !empty_session;
@@ -215,7 +215,7 @@ impl Engine {
             resume_args: launch.resume_args,
             env,
             env_remove: self.agents.env_remove(),
-            cwd: task.worktree.clone(),
+            cwd: task.folder().to_path_buf(),
             session: agent.session.clone().filter(|_| resumed),
             // A session started in the terminal whose id is not known: the latest one of the folder, unless another
             // task works there (then it is not picked up, see `require_session`).

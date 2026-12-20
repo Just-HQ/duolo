@@ -390,6 +390,63 @@ const automations: Automation[] = [];
 /** 调度 bot 的任务；手机发 open_bot 前没有。 */
 let bot: Task | null = null;
 let rev = Date.now();
+
+// ---- Projects: one of several repositories, the ones the phone adds, and those being added ----
+
+type SandboxProject = { id: string; name: string; branch: string; branches: string[]; repos?: string[]; repoBases?: Record<string, string>; quick?: boolean };
+const projects: SandboxProject[] = [
+  { id: "shop", name: "shop", branch: "main", branches: ["main", "develop"], repos: ["api", "web", "docs-site"], repoBases: { web: "release" } },
+  { id: "docs", name: "docs", branch: "main", branches: ["main"] },
+  { id: "@quick", name: "Quick tasks", branch: "", branches: [], quick: true },
+];
+/** Projects being added from a phone (`Overview.adding`). */
+const adding: { name: string; url?: string; percent?: number; error?: string }[] = [];
+/** Each repository's branches, as `branches` with a `repo` answers. */
+const REPO_BRANCHES: Record<string, string[]> = { api: ["main", "develop", "feat/export"], web: ["main", "release", "next"], "docs-site": ["main"] };
+/** The simulated computer's folders (`folders`), under its home folder; a name ending in `*` is a repository. */
+const HOME = "/Users/sandbox";
+const FOLDERS: Record<string, string[]> = {
+  [HOME]: ["code", "Desktop", "Documents"],
+  [`${HOME}/code`]: ["billing*", "infra*", "playground", "website*"],
+  [`${HOME}/code/playground`]: ["experiment-a*", "experiment-b*"],
+  [`${HOME}/Desktop`]: [],
+  [`${HOME}/Documents`]: ["notes"],
+  [`${HOME}/Documents/notes`]: [],
+};
+const folderName = (path: string) => path.split("/").filter(Boolean).pop() ?? path;
+function listFolders(path: string | undefined, request: unknown) {
+  const at = path ?? HOME;
+  const kids = FOLDERS[at];
+  if (!kids) return { v: 1, type: "folders", path: at, folders: [], error: "notAFolder", ...(request ? { request } : {}) };
+  const parent = at === HOME ? undefined : at.slice(0, at.lastIndexOf("/")) || "/";
+  const folders = kids.map((k) => {
+    const repo = k.endsWith("*");
+    const name = repo ? k.slice(0, -1) : k;
+    return { name, path: `${at}/${name}`, ...(repo ? { repo: true } : {}) };
+  });
+  return { v: 1, type: "folders", path: at, ...(parent ? { parent } : {}), folders, ...(request ? { request } : {}) };
+}
+const repoOf = (url: string) => url.trim().replace(/\/+$/, "").split(/[/:]/).pop()?.replace(/\.git$/, "") ?? "";
+function addProject(name: string, repos: string[] = []) {
+  projects.splice(projects.length - 1, 0, { id: name, name, branch: "main", branches: ["main"], ...(repos.length > 1 ? { repos } : {}) });
+  broadcast(overview());
+}
+/** Like the computer: a clone's progress shows in the overview, then the project is in. */
+function cloneInto(name: string, url: string, repos: string[]) {
+  const entry: (typeof adding)[number] = { name, url, percent: 0 };
+  adding.push(entry);
+  broadcast(overview());
+  const step = () => {
+    entry.percent = Math.min(100, (entry.percent ?? 0) + 25);
+    if (entry.percent < 100) {
+      broadcast(overview());
+      return later(1000, step);
+    }
+    adding.splice(adding.indexOf(entry), 1);
+    addProject(name, repos);
+  };
+  later(1000, step);
+}
 let nextId = 1;
 
 function addTask(project: string, title: string, branch: string, ago: number, writer = "claude", reviewer = "codex"): Task {
@@ -671,10 +728,8 @@ function overview() {
     type: "overview",
     noticeAt: Date.now(),
     rev: ++rev,
-    projects: [
-      { id: "shop", name: "shop", branch: "main", branches: ["main", "develop"] },
-      { id: "docs", name: "docs", branch: "main", branches: ["main"] },
-    ],
+    projects,
+    ...(adding.length ? { adding } : {}),
     tasks: tasks.map((t) => {
       const { review, events, writer, reviewer, rounds: _rounds, ...rest } = t;
       // Like the computer: a new conversation of the bot has nothing said in it yet.
@@ -686,7 +741,10 @@ function overview() {
     }),
     agents: Object.keys(NAMES).map(agent),
     // What this simulated computer can do beyond the first version (wire.rs `feature`).
-    features: ["review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images", "token_usage"],
+    features: [
+      "review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images", "token_usage",
+      "multi_repo", "task_model", "create_project", "repo_bases", "project_sources",
+    ],
     writer: "claude",
     reviewer: "codex",
     ...(bot ? { bot: bot.id } : {}),
@@ -779,6 +837,30 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     });
     later(6000, () => update(task, () => (say(task, "agent", "Done. Have a look."), status(task, "idle"))));
     return { ok: true, task: task.id };
+  }
+  if (command.type === "create_project") {
+    const urls = ((command.urls as string[] | undefined) ?? []).filter((u) => u.trim());
+    const url = command.url as string | undefined;
+    const path = command.path as string | undefined;
+    const given = (command.name as string | undefined)?.trim() || undefined;
+    if (path) {
+      if (!FOLDERS[path] && !Object.values(FOLDERS).some((kids) => kids.includes(`${folderName(path)}*`))) return { ok: false, error: "notAFolder" };
+      if (projects.some((p) => p.name === folderName(path))) return { ok: false, error: "pathExists" };
+      addProject(folderName(path));
+      return { ok: true };
+    }
+    if (urls.length > 0) {
+      const name = given ?? `${repoOf(urls[0])}-workspace`;
+      cloneInto(name, urls.join(" "), urls.map(repoOf));
+      return { ok: true };
+    }
+    if (url) {
+      cloneInto(given ?? repoOf(url), url, []);
+      return { ok: true };
+    }
+    if (!given) return { ok: false, error: "notAFolder" };
+    addProject(given);
+    return { ok: true };
   }
   if (command.type === "open_bot") {
     const had = bot != null;
@@ -1053,6 +1135,21 @@ function onPhoneMessage(phone: Phone, text: string) {
       return later(300, () =>
         sendTo(phone, { v: 1, type: "file_diff", task: message.task, path: message.path, to: message.to, diff: sampleDiff(message.path) }),
       );
+    case "branches": {
+      const project = projects.find((p) => p.id === message.project);
+      if (!project) return;
+      const list = message.repo ? (REPO_BRANCHES[message.repo] ?? ["main"]) : project.branches;
+      return later(200, () => sendTo(phone, { v: 1, type: "branches", project: project.id, ...(message.repo ? { repo: message.repo } : {}), branch: "main", branches: list }));
+    }
+    case "models":
+      return later(200, () =>
+        sendTo(phone, {
+          v: 1, type: "models", agent: message.agent,
+          models: message.agent === "claude" ? [{ id: "opus", name: "Opus", description: "Most capable", default: true }, { id: "sonnet", name: "Sonnet" }] : [],
+        }),
+      );
+    case "folders":
+      return later(200, () => sendTo(phone, listFolders(message.path, message.request)));
     case "fetch": {
       const task = tasks.find((t) => t.id === message.task);
       if (!task) return;

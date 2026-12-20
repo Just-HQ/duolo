@@ -42,6 +42,7 @@ class Localizer(val code: String, open: (String) -> InputStream) {
             "pluginUnavailable" to "pluginUnavailableUnnamed",
             "hostTooOld" to "hostTooOldUnnamed",
             "findingNotFound" to "findingNotFoundUnnamed",
+            "pathExists" to "pathExistsUnnamed",
         )
 
         /** 支持的语言，名字用该语言自己的写法。与 app/src/i18n/index.tsx 的 `LOCALES` 一致。 */

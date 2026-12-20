@@ -683,6 +683,25 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.reviewRound("mac", 4, 1) == nil)
     }
 
+    /// A folder listing asked for before the last one is dropped when it comes later: it would show the wrong folder.
+    @Test func anEarlierFolderListingIsDropped() async throws {
+        let rig = try Rig()
+        let changes = await rig.engine.changes()
+        try await rig.online()
+        #expect(await rig.engine.requestFolders(path: "/slow"))
+        #expect(await rig.engine.requestFolders())
+        try await until("asked") { rig.received.filter { $0["type"].string == "folders" }.count == 2 }
+        let asked = rig.received.filter { $0["type"].string == "folders" }.compactMap { $0["request"].string }
+        #expect(asked.count == 2 && asked[0] != asked[1])
+        rig.desktop(#"{"v":1,"type":"folders","path":"/slow","folders":[],"request":"\#(asked[0])"}"#)
+        rig.desktop(#"{"v":1,"type":"folders","path":"/home","folders":[],"request":"\#(asked[1])"}"#)
+        for await change in changes {
+            guard case .folders(let path, _, _, _) = change else { continue }
+            #expect(path == "/home")
+            break
+        }
+    }
+
     /// A task gone from the overview takes its stored review rounds with it, as on Android.
     @Test func roundsOfAGoneTaskAreCleared() async throws {
         let rig = try Rig()

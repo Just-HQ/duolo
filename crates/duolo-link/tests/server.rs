@@ -36,6 +36,9 @@ impl Host for FakeHost {
             host: None,
             missing: vec![],
             agents: None,
+            repos: Vec::new(),
+            repo_bases: Default::default(),
+            quick: false,
         };
         Overview {
             projects: vec![project],

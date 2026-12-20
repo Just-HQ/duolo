@@ -250,7 +250,7 @@ file = ".toy.json"         # 配置文件，相对家目录
 env = "TOY_HOME"           # 设置了这个环境变量时，配置文件是它下面的 env_file
 env_file = "config.json"
 file_env = "TOY_TRUSTED_PATH"  # 直接指向配置文件本身的环境变量（Gemini 的 GEMINI_CLI_TRUSTED_FOLDERS_PATH），设了时优先
-scope = "worktree"         # worktree：任务的目录（关任务、目录删掉以后删掉这一项）；repo：主仓库（留着）
+scope = "worktree"         # worktree：任务的目录（关任务、目录删掉以后删掉这一项）；repo：主仓库（留着），任务目录不在任何仓库里（多仓库任务的总文件夹、随手任务）时记它本身，删掉后也删
 
 [env]
 remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变量

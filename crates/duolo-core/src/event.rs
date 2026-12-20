@@ -332,6 +332,31 @@ pub enum Command {
         /// ([`crate::wire::feature::TASK_ACCOUNT`]); absent: the one chosen for its kind of agent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+        /// The project's other repositories the task changes too, by name, `repo` (by name or path) the main one
+        /// ([`crate::wire::feature::MULTI_REPO`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        repos: Vec<String>,
+        /// The writer's model ([`crate::wire::feature::TASK_MODEL`]); absent: its default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// The branch each of `repos` starts from, by name ([`crate::wire::feature::REPO_BASES`]); one not here starts
+        /// from the project's default for it, else the one checked out in it. The main one's is `base`.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        bases: std::collections::BTreeMap<String, String>,
+    },
+    /// Adds a project from a phone ([`crate::wire::feature::CREATE_PROJECT`]): clones `url` into the computer's
+    /// projects folder (in the background, its progress in the overview's `adding`), or makes an empty folder `name`.
+    /// With [`crate::wire::feature::PROJECT_SOURCES`]: `urls` cloned one after another into the folder `name`, one
+    /// project; or `path`, a folder already on the computer (as [`crate::wire::DesktopMessage::Folders`] names it).
+    CreateProject {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        urls: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
     },
     /// 给任务的 Agent 发一句话（Agent 没在运行时先接着上次的会话启动）。
     SendMessage {

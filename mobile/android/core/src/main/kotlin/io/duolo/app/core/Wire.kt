@@ -77,9 +77,54 @@ data class ProjectOverview(
     val missing: List<String> = emptyList(),
     /** The agents installed on its remote host; empty for the computer's own projects and from old computers. */
     val agents: List<AgentOption>? = null,
+    /** Its repositories by their folder in it, when it holds several ([Feature.MULTI_REPO]): a new task's main one and the
+     *  others it changes too. */
+    val repos: List<String> = emptyList(),
+    /** Quick tasks (no project, no git): listed after the others and named in the phone's language. */
+    val quick: Boolean = false,
+    /** The branch a new task starts from in each of [repos], by name, when the project sets one ([Feature.REPO_BASES]). */
+    val repoBases: Map<String, String> = emptyMap(),
 ) {
     /** What the lists show: the name, and the host for a remote project ("shop · Ubuntu"). */
     val label: String get() = host?.let { "$name · $it" } ?: name
+}
+
+/** A project being added from a phone ([Overview.adding]): a clone's progress, or why it failed. */
+@Serializable
+data class AddingProject(
+    /** The folder it goes to on the computer. */
+    val name: String,
+    /** What is cloned; null for a new empty folder. */
+    val url: String? = null,
+    /** How far the clone is (0–100), when known. */
+    val percent: Int? = null,
+    /** Why it failed, in the computer's words; null while it runs. */
+    val error: String? = null,
+)
+
+/** A folder on the computer ([DesktopMessage.Folders]). */
+@Serializable
+data class FolderEntry(
+    val name: String,
+    /** Its whole path, sent back to browse into it or to add it ([Command.CreateProject.path]). */
+    val path: String,
+    /** It is a git repository. */
+    val repo: Boolean = false,
+)
+
+/** A model an agent offers ([DesktopMessage.Models]). */
+@Serializable
+data class ModelOverview(
+    /** What the agent takes to pick it ([Command.CreateTask.model]). */
+    val id: String,
+    /** The agent's name for it; empty when it gives none. */
+    val name: String = "",
+    val description: String = "",
+    /** The one used when none is chosen. */
+    val default: Boolean = false,
+) {
+    /** What the lists show. */
+    val label: String get() = name.ifEmpty { id }
 }
 
 /** Return the prompt event number `seq` with the answer. Submit all `questions` together via [Command.AnswerForm]. */
@@ -574,6 +619,8 @@ data class Overview(
     val older: Map<String, Int>? = null,
     /** A window: how many plans were left out of it, read with [PhoneMessage.PlanHistory]. */
     val olderPlans: Int = 0,
+    /** Projects being added from a phone ([Command.CreateProject]); one that is in leaves the list. */
+    val adding: List<AddingProject> = emptyList(),
 )
 
 /** A task in the window this phone has, and its version there ([TaskOverview.v]). */
@@ -812,7 +859,8 @@ sealed interface Command {
     data class CreateTask(
         val project: String,
         val prompt: String,
-        // 仓库和分支名由电脑按默认值定。
+        /** The main repository of a project of several (by its name in [ProjectOverview.repos]); null: the computer's
+         *  default. With [branch] (the new branch's name) and [repos], needs [Feature.MULTI_REPO]. */
         @EncodeDefault val repo: String? = null,
         @EncodeDefault val base: String? = null,
         @EncodeDefault val branch: String? = null,
@@ -822,6 +870,26 @@ sealed interface Command {
         @EncodeDefault(EncodeDefault.Mode.NEVER) override val images: List<MessageImage> = emptyList(),
         /** The writer's own account ([AccountOverview.id]), only that one; needs [Feature.TASK_ACCOUNT]. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val account: String? = null,
+        /** The project's other repositories the task changes too; needs [Feature.MULTI_REPO]. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val repos: List<String> = emptyList(),
+        /** The writer's model ([ModelOverview.id]); null: its default. Needs [Feature.TASK_MODEL]. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val model: String? = null,
+        /** The branch each of [repos] starts from, by name; one not here starts from the project's default. Needs
+         *  [Feature.REPO_BASES]. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val bases: Map<String, String> = emptyMap(),
+    ) : Command
+
+    /** Adds a project to the computer's projects folder: a clone of [url] (into a folder [name], else named after it), or
+     *  an empty repository [name]. A clone's progress is in [Overview.adding]. Needs [Feature.CREATE_PROJECT]; [urls]
+     *  (cloned one after another into the folder [name], one project) and [path] (a folder on the computer, as
+     *  [DesktopMessage.Folders] names it) need [Feature.PROJECT_SOURCES]. */
+    @Serializable
+    @SerialName("create_project")
+    data class CreateProject(
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val name: String? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val url: String? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val urls: List<String> = emptyList(),
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val path: String? = null,
     ) : Command
 
     /** The text may be empty when images go with it; those need [Feature.IMAGES]. */
@@ -1012,7 +1080,15 @@ sealed interface Command {
             is SetTaskAccount -> Feature.TASK_ACCOUNT
             is RestartAgent -> Feature.RESTART_AGENT
             is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
-            is CreateTask -> if (account != null) Feature.TASK_ACCOUNT else Feature.IMAGES.takeIf { images.isNotEmpty() }
+            is CreateTask -> when {
+                account != null -> Feature.TASK_ACCOUNT
+                images.isNotEmpty() -> Feature.IMAGES
+                bases.isNotEmpty() -> Feature.REPO_BASES
+                repo != null || branch != null || repos.isNotEmpty() -> Feature.MULTI_REPO
+                model != null -> Feature.TASK_MODEL
+                else -> null
+            }
+            is CreateProject -> if (urls.isNotEmpty() || path != null) Feature.PROJECT_SOURCES else Feature.CREATE_PROJECT
             else -> null
         }
 
@@ -1100,10 +1176,26 @@ sealed interface PhoneMessage {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
     ) : PhoneMessage
 
-    /** A project's branches, for a new task's base. */
+    /** A project's branches, for a new task's base: those of its repository [repo] ([ProjectOverview.repos], needs
+     *  [Feature.MULTI_REPO]) when given. */
     @Serializable
     @SerialName("branches")
-    data class Branches(val project: String) : PhoneMessage
+    @OptIn(ExperimentalSerializationApi::class)
+    data class Branches(val project: String, @EncodeDefault(EncodeDefault.Mode.NEVER) val repo: String? = null) : PhoneMessage
+
+    /** The models [agent] offers, answered with [DesktopMessage.Models]. Needs [Feature.TASK_MODEL]. */
+    @Serializable
+    @SerialName("models")
+    data class Models(val agent: String) : PhoneMessage
+
+    /** The folders in [path] on the computer (its home folder when null), to add one as a project; answered with
+     *  [DesktopMessage.Folders], [request] as [TaskPage]'s. Needs [Feature.PROJECT_SOURCES]. */
+    @Serializable
+    @SerialName("folders")
+    data class Folders(
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val path: String? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
+    ) : PhoneMessage
 
     /** The icon of an agent added in the computer's Settings, answered with [DesktopMessage.AgentIconCame]. [icon] is the
      *  hash wanted ([AgentOption.icon]): the same agent may have another icon on a remote host. */
@@ -1225,8 +1317,21 @@ sealed interface DesktopMessage {
         val states: Map<Long, PlanTaskState> = emptyMap(),
     ) : DesktopMessage
 
-    /** A project's branches ([PhoneMessage.Branches]). */
-    data class Branches(val project: String, val branch: String, val branches: List<String>) : DesktopMessage
+    /** A project's branches ([PhoneMessage.Branches]), of its repository [repo] when asked for those. */
+    data class Branches(val project: String, val branch: String, val branches: List<String>, val repo: String? = null) : DesktopMessage
+
+    /** The models an agent offers ([PhoneMessage.Models]); none when it lists none. */
+    data class Models(val agent: String, val models: List<ModelOverview>) : DesktopMessage
+
+    /** The folders in a folder of the computer ([PhoneMessage.Folders]): [parent] the one above it (null at the top),
+     *  [error] an error code when it can't be read. */
+    data class Folders(
+        val path: String,
+        val parent: String? = null,
+        val folders: List<FolderEntry> = emptyList(),
+        val error: String? = null,
+        val request: String? = null,
+    ) : DesktopMessage
 
     /** An agent's icon ([PhoneMessage.AgentIcon]). */
     data class AgentIconCame(val icon: io.duolo.app.core.AgentIcon) : DesktopMessage
@@ -1289,6 +1394,16 @@ sealed interface DesktopMessage {
                 "branches" -> Branches(
                     text("project"), (o["branch"] as? JsonPrimitive)?.contentOrNull ?: "",
                     (o["branches"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                    (o["repo"] as? JsonPrimitive)?.contentOrNull,
+                )
+                "models" -> Models(
+                    text("agent"),
+                    (o["models"] as? JsonArray).orEmpty().mapNotNull { runCatching { WireJson.decodeFromJsonElement<ModelOverview>(it) }.getOrNull() },
+                )
+                "folders" -> Folders(
+                    text("path"), (o["parent"] as? JsonPrimitive)?.contentOrNull,
+                    (o["folders"] as? JsonArray).orEmpty().mapNotNull { runCatching { WireJson.decodeFromJsonElement<FolderEntry>(it) }.getOrNull() },
+                    (o["error"] as? JsonPrimitive)?.contentOrNull, (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "agent_icon" -> AgentIconCame(WireJson.decodeFromJsonElement(o))
                 "sync_again" -> SyncAgain

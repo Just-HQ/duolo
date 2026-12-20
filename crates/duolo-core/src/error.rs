@@ -201,6 +201,8 @@ pub enum UserError {
     StillChanging { path: String },
     #[error("{path} is being used by another program, so the task was kept")]
     FolderInUse { path: String },
+    #[error("{path} is locked with `git worktree lock`, so the task was kept")]
+    WorktreeLocked { path: String },
     #[error("could not save uncommitted changes, so the task was kept: {detail}")]
     SaveChangesFailed { detail: String },
     #[error("state.json was damaged and has been restored from its backup; the damaged file is at {path}")]
@@ -225,6 +227,13 @@ pub enum UserError {
     GhTimedOut { seconds: u64 },
     #[error("nothing to merge into {base}")]
     NothingToMerge { base: String },
+    /// A multi-repo task's merge that went into some repositories (`merged`, their names) and then failed in `repo`.
+    #[error("merged {merged}, then {repo} failed: {detail}")]
+    MergedPartly { merged: String, repo: String, detail: String },
+    /// A multi-repo task's pull requests that opened in some repositories (`opened`, their links) and then failed in
+    /// `repo`.
+    #[error("opened {opened}, then {repo} failed: {detail}")]
+    PrOpenedPartly { opened: String, repo: String, detail: String },
     #[error("{base} is not a branch on the remote")]
     PrBaseMissing { base: String },
     #[error("no commits to open a pull request into {base}")]
@@ -436,6 +445,7 @@ impl UserError {
             Self::NestedRepo { .. } => "nestedRepo",
             Self::StillChanging { .. } => "stillChanging",
             Self::FolderInUse { .. } => "folderInUse",
+            Self::WorktreeLocked { .. } => "worktreeLocked",
             Self::SaveChangesFailed { .. } => "saveChangesFailed",
             Self::StateRestored { .. } => "stateRestored",
             Self::StateReset { .. } => "stateReset",
@@ -448,6 +458,8 @@ impl UserError {
             Self::GhFailed { .. } => "ghFailed",
             Self::GhTimedOut { .. } => "ghTimedOut",
             Self::NothingToMerge { .. } => "nothingToMerge",
+            Self::MergedPartly { .. } => "mergedPartly",
+            Self::PrOpenedPartly { .. } => "prOpenedPartly",
             Self::PrBaseMissing { .. } => "prBaseMissing",
             Self::PrNoCommits { .. } => "prNoCommits",
             Self::MergeUncommitted => "mergeUncommitted",
@@ -512,6 +524,16 @@ impl UserError {
                 params.insert("command", command.clone());
                 params.insert("detail", detail.clone());
             }
+            Self::MergedPartly { merged, repo, detail } => {
+                params.insert("merged", merged.clone());
+                params.insert("repo", repo.clone());
+                params.insert("detail", detail.clone());
+            }
+            Self::PrOpenedPartly { opened, repo, detail } => {
+                params.insert("opened", opened.clone());
+                params.insert("repo", repo.clone());
+                params.insert("detail", detail.clone());
+            }
             Self::CommandNotFound { program } => {
                 params.insert("program", program.clone());
             }
@@ -570,6 +592,7 @@ impl UserError {
             | Self::NestedRepo { path }
             | Self::StillChanging { path }
             | Self::FolderInUse { path }
+            | Self::WorktreeLocked { path }
             | Self::StateRestored { path }
             | Self::StateReset { path } => {
                 params.insert("path", path.clone());
@@ -806,6 +829,7 @@ mod tests {
             UserError::NestedRepo { path: "/x".into() },
             UserError::StillChanging { path: "/x".into() },
             UserError::FolderInUse { path: "/x".into() },
+            UserError::WorktreeLocked { path: "/x".into() },
             UserError::SaveChangesFailed { detail: "d".into() },
             UserError::StateRestored { path: "/x".into() },
             UserError::StateReset { path: "/x".into() },
@@ -818,6 +842,8 @@ mod tests {
             UserError::GhFailed { detail: "d".into() },
             UserError::GhTimedOut { seconds: 20 },
             UserError::NothingToMerge { base: "b".into() },
+            UserError::MergedPartly { merged: "api".into(), repo: "web".into(), detail: "d".into() },
+            UserError::PrOpenedPartly { opened: "u".into(), repo: "web".into(), detail: "d".into() },
             UserError::PrBaseMissing { base: "b".into() },
             UserError::PrNoCommits { base: "b".into() },
             UserError::MergeUncommitted,

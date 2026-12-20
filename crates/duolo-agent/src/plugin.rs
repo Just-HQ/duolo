@@ -907,11 +907,10 @@ impl Plugin {
 
     /// Removes the record for a task's folder once the folder is gone (the task was closed and its worktree
     /// removed). A folder that is still there (a task run in the project folder) keeps its record, as does the
-    /// main repository (`scope = "repo"`): those are the user's.
+    /// main repository (`scope = "repo"`; only the gone folder's own record goes, there one for a folder in no
+    /// repository): those are the user's.
     pub fn forget_trust(&self, home: &Home, worktree: &Path) -> anyhow::Result<()> {
-        let Some((spec, store)) = self.trust_store().filter(|(spec, _)| spec.scope == TrustScope::Worktree) else {
-            return Ok(());
-        };
+        let Some((spec, store)) = self.trust_store() else { return Ok(()) };
         if worktree.exists() {
             return Ok(());
         }
@@ -1604,6 +1603,32 @@ mod tests {
         std::fs::remove_dir(&other).unwrap();
         p.forget_trust(&home, &other).unwrap();
         assert!(!read().contains("2-y"), "{}", read());
+    }
+
+    /// An agent trusting repositories: the main repository's record stays when a task closes; one made for a task
+    /// folder in no repository (given as its own repository) goes once the folder is gone.
+    #[test]
+    fn a_repository_record_stays_and_a_gone_folders_own_goes() {
+        let text = "schema = 1\nid = \"x\"\nname = \"X\"\ncommand = \"x\"\n\
+                    [trust]\nformat = \"trust-levels\"\nfile = \".x/trusted.json\"\n\
+                    file_env = \"X_TRUSTED_PATH\"\nscope = \"repo\"\n";
+        let p = Plugin::new(Manifest::parse(text).unwrap(), None);
+        let dir = tempfile::tempdir().unwrap();
+        let named = dir.path().join("trusted.json");
+        let home = Home::User.with_vars([("X_TRUSTED_PATH".to_string(), named.display().to_string())]);
+        let read = || std::fs::read_to_string(&named).unwrap();
+        let (repo, worktree, folder) = (dir.path().join("shop"), dir.path().join("1-x"), dir.path().join("2-y"));
+        for d in [&repo, &worktree, &folder] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        p.trust(&home, &worktree, &repo).unwrap();
+        p.trust(&home, &folder, &folder).unwrap();
+        assert!(read().contains("shop") && read().contains("2-y"), "{}", read());
+        std::fs::remove_dir(&worktree).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+        p.forget_trust(&home, &worktree).unwrap();
+        p.forget_trust(&home, &folder).unwrap();
+        assert!(read().contains("shop") && !read().contains("2-y"), "{}", read());
     }
 
     /// A relative path in that variable is read from the task's folder, where the agent runs, not from where

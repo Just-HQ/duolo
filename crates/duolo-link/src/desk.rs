@@ -60,6 +60,23 @@ pub trait Host: Send + Sync + 'static {
     fn agent_icon(&self, _kind: &str, _icon: Option<&str>) -> Option<duolo_core::wire::AgentIconOverview> {
         None
     }
+    /// The branches of a project's repository `repo` (by name) for a new task's base: the current one and all
+    /// (on a thread of its own: runs git). None when there is no such repository.
+    fn repo_branches(&self, _project: &str, _repo: &str) -> Option<(String, Vec<String>)> {
+        None
+    }
+    /// The folders in `path` on this computer (none: the home folder), to add one as a project: the folder's own path,
+    /// the one above it and those in it (on a thread of its own). `Err` is an error code.
+    fn folders(
+        &self,
+        _path: Option<&str>,
+    ) -> Result<(String, Option<String>, Vec<duolo_core::wire::FolderEntry>), String> {
+        Err(UserError::ComputerTooOld.code().into())
+    }
+    /// The models an agent offers, as last listed (on a thread of its own).
+    fn models(&self, _agent: &str) -> Vec<duolo_core::wire::ModelOverview> {
+        Vec::new()
+    }
     /// 配好对的手机能不能打开这台电脑本机的网页（设置 → 手机）。
     fn localhost_enabled(&self) -> bool {
         false
@@ -704,6 +721,9 @@ mod tests {
             writer: None,
             reviewer: None,
             images: Vec::new(),
+            repos: Vec::new(),
+            model: None,
+            bases: Default::default(),
         };
         let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         start(&mut saved, "c1", 1_000, 1_000);

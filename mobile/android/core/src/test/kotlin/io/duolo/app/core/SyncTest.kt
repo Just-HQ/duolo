@@ -838,6 +838,26 @@ class SyncTest {
         rig.engine.stop()
     }
 
+    /** A folder listing asked for before the last one is dropped when it comes later: it would show the wrong folder. */
+    @Test
+    fun anEarlierFolderListingIsDropped() = test {
+        val rig = Rig()
+        val changes = mutableListOf<SyncEngine.Change>()
+        val watching = launch(start = CoroutineStart.UNDISPATCHED) { rig.engine.changes.collect { changes += it } }
+        rig.online()
+        assertTrue(rig.engine.requestFolders("/slow"))
+        assertTrue(rig.engine.requestFolders())
+        until("asked") { rig.received.count { it.text("type") == "folders" } == 2 }
+        val asked = rig.received.filter { it.text("type") == "folders" }.map { it.text("request") }
+        assertTrue(asked[0] != null && asked[1] != null && asked[0] != asked[1])
+        rig.desktop("""{"v":1,"type":"folders","path":"/slow","folders":[],"request":"${asked[0]}"}""")
+        rig.desktop("""{"v":1,"type":"folders","path":"/home","folders":[],"request":"${asked[1]}"}""")
+        until("listed") { changes.any { it is SyncEngine.Change.Folders } }
+        assertEquals(listOf("/home"), changes.filterIsInstance<SyncEngine.Change.Folders>().map { it.path })
+        watching.cancel()
+        rig.engine.stop()
+    }
+
     @Test
     fun answersAreNeverQueued() = test {
         val rig = Rig()

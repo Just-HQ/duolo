@@ -35,6 +35,74 @@ const RESUME_GRACE: Duration = Duration::from_secs(5);
 /// message would sit there unsent. So the Enter waits at least this long there (see `[keys].submit_delay_ms`).
 const WINDOWS_SUBMIT_DELAY_MS: u64 = 300;
 
+/// Whether bytes written into a terminal from the desktop hold something the user did, rather than only what the
+/// desktop's terminal answers by itself or reports on its own: replies to a program's queries (cursor position `…R`,
+/// device attributes `…c`, status `…n`, modes `…$y`, window reports `…t`, colors and other OSC, DCS), focus reports
+/// (`ESC [ I`, `ESC [ O`) and the mouse moving or its wheel turning. Anything else counts: keys, Esc, modified keys
+/// (`ESC [ 1 ; 5 C`, Shift+Tab, Alt+key, function keys), a paste (`ESC [ 200 ~ …`), a mouse button pressed.
+pub(crate) fn typed_keys(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while at < bytes.len() {
+        let (len, typed) = terminal_token(&bytes[at..]);
+        if typed {
+            return true;
+        }
+        at += len.max(1);
+    }
+    false
+}
+
+/// The first token of `bytes`: its length, and whether it is something the user did ([`typed_keys`]).
+fn terminal_token(bytes: &[u8]) -> (usize, bool) {
+    const ESC: u8 = 0x1b;
+    // Where a string (OSC, DCS, APC, PM) ends: BEL, or ESC \.
+    let string_end = |from: usize| {
+        let mut i = from;
+        while i < bytes.len() {
+            match bytes[i] {
+                0x07 => return i + 1,
+                ESC if bytes.get(i + 1) == Some(&b'\\') => return i + 2,
+                _ => i += 1,
+            }
+        }
+        bytes.len()
+    };
+    match bytes {
+        [ESC, b']' | b'P' | b'_' | b'^', ..] => (string_end(2), false),
+        [ESC, b'[', b'M', rest @ ..] if rest.len() >= 3 => (6, mouse_pressed(u32::from(rest[0]).saturating_sub(32))),
+        [ESC, b'[', rest @ ..] => {
+            // CSI: parameters and intermediates, then one final byte.
+            let Some(end) = rest.iter().position(|b| (0x40..=0x7e).contains(b)) else { return (bytes.len(), true) };
+            let (params, last) = (&rest[..end], rest[end]);
+            let len = 3 + end;
+            let reply = match last {
+                b'I' | b'O' => params.is_empty(),
+                b'R' | b'c' | b'n' | b't' => true,
+                b'y' => params.ends_with(b"$"),
+                b'M' | b'm' if params.first() == Some(&b'<') => {
+                    let button = params[1..].split(|b| *b == b';').next().and_then(|n| std::str::from_utf8(n).ok());
+                    !button.and_then(|n| n.parse().ok()).is_some_and(mouse_pressed) || last == b'm'
+                }
+                _ => false,
+            };
+            (len, !reply)
+        }
+        [ESC, b'O', _, ..] => (3, true),
+        [ESC, _, ..] => (2, true),
+        _ => (1, true),
+    }
+}
+
+/// `phone`, with no more rows or columns than `desktop`.
+fn within(phone: Size, desktop: Size) -> Size {
+    Size::new(phone.rows.min(desktop.rows), phone.cols.min(desktop.cols))
+}
+
+/// Whether a mouse report's button code is a button pressed (not the mouse moving, nor its wheel).
+fn mouse_pressed(code: u32) -> bool {
+    code & 32 == 0 && code & 64 == 0 && code & 3 != 3
+}
+
 /// How long after a paste its Enter is pressed, for an agent that declares `declared` (ms): never less than
 /// [`WINDOWS_SUBMIT_DELAY_MS`] on Windows.
 pub(crate) fn submit_delay_ms(declared: u64) -> u64 {
@@ -700,6 +768,9 @@ pub struct Engine {
     pane: Size,
     /// 每个 Agent 终端自己的尺寸：分屏时两格宽度不同，不能共用一个。没有时用 `pane`。
     sizes: HashMap<AgentKey, Size>,
+    /// Terminals a phone shows at its own size (docs/mobile.md, "Terminal on the phone"): the watch that asked, and
+    /// that size. Until it stops watching or the user types on the desktop, the desktop's resizes are only kept.
+    phone_fit: HashMap<AgentKey, (u64, Size)>,
     /// 多个账号，见 `accounts.rs`。
     pub(crate) accounts: crate::accounts::Accounts,
     /// The models each kind of agent offers, see `models.rs`.
@@ -820,6 +891,7 @@ impl Engine {
             last_surface,
             pane: Size::new(24, 80),
             sizes: HashMap::new(),
+            phone_fit: HashMap::new(),
             accounts: crate::accounts::Accounts::new(&settings),
             models,
             agent_packages: Box::new(|_| true),
@@ -1148,8 +1220,14 @@ impl Engine {
     pub fn set_pane_size(&mut self, size: Size) {
         self.pane = size;
         self.sizes.clear();
-        for session in self.sessions.values_mut() {
-            let _ = session.resize(size);
+        let fitted: HashMap<AgentKey, Size> = self
+            .phone_fit
+            .iter()
+            .filter(|(k, _)| self.phone_fitted(**k))
+            .map(|(k, (_, phone))| (*k, within(*phone, size)))
+            .collect();
+        for (key, session) in &mut self.sessions {
+            let _ = session.resize(fitted.get(key).copied().unwrap_or(size));
         }
     }
 
@@ -1157,9 +1235,71 @@ impl Engine {
     pub fn set_agent_size(&mut self, key: AgentKey, size: Size) {
         self.pane = size;
         self.sizes.insert(key, size);
+        // At a phone's size: no larger than the desktop's new one.
+        let to = match self.phone_fit.get(&key) {
+            Some((_, phone)) if self.phone_fitted(key) => within(*phone, size),
+            _ => size,
+        };
+        if let Some(session) = self.sessions.get_mut(&key) {
+            let _ = session.resize(to);
+        }
+    }
+
+    /// The size the desktop gave `key`'s terminal.
+    fn desktop_size(&self, key: AgentKey) -> Size {
+        self.sizes.get(&key).copied().unwrap_or(self.pane)
+    }
+
+    /// Whether a phone shows `key`'s terminal at its own size now (the watch that asked still watches this process).
+    pub fn phone_fitted(&self, key: AgentKey) -> bool {
+        self.phone_fit.get(&key).is_some_and(|(watch, _)| self.sessions.get(&key).is_some_and(|s| s.watched_by(*watch)))
+    }
+
+    /// Whether `key`'s terminal is at the size the phone watching as `watch` asked for (it is until the desktop takes
+    /// its size back, or another watch gives it its own).
+    pub fn fitted_by(&self, key: AgentKey, watch: u64) -> bool {
+        self.phone_fit.get(&key).is_some_and(|(w, _)| *w == watch) && self.phone_fitted(key)
+    }
+
+    /// The phone watching `key`'s terminal as `watch` shows it at `size` (Orca's phone fit): the terminal takes that
+    /// size, and programs lay themselves out for the phone. None gives it back the desktop's size, if this watch had
+    /// it. False when `watch` doesn't watch that terminal.
+    pub fn fit_to_phone(&mut self, key: AgentKey, watch: u64, size: Option<Size>) -> bool {
+        if !self.sessions.get(&key).is_some_and(|s| s.watched_by(watch)) {
+            return false;
+        }
+        let to = match size {
+            Some(size) => {
+                self.phone_fit.insert(key, (watch, size));
+                // No more rows or columns than the desktop shows: its own view of the terminal stays whole.
+                within(size, self.desktop_size(key))
+            }
+            None if self.phone_fit.get(&key).is_some_and(|(w, _)| *w == watch) => {
+                self.phone_fit.remove(&key);
+                self.desktop_size(key)
+            }
+            None => return true,
+        };
+        if let Some(session) = self.sessions.get_mut(&key) {
+            let _ = session.resize(to);
+        }
+        // The desktop says the terminal is at the phone's size.
+        self.changes().raise();
+        true
+    }
+
+    /// The user typed into `key`'s terminal on the desktop: it takes back the desktop's size from a phone that had
+    /// it (the phone gets it back when typing there). Answers to the program's queries and focus reports aren't
+    /// typing (see [`typed_keys`]).
+    pub fn typed_on_desktop(&mut self, key: AgentKey, bytes: &[u8]) {
+        if !typed_keys(bytes) || self.phone_fit.remove(&key).is_none() {
+            return;
+        }
+        let size = self.desktop_size(key);
         if let Some(session) = self.sessions.get_mut(&key) {
             let _ = session.resize(size);
         }
+        self.changes().raise();
     }
 
     // ---- 项目 ----
@@ -2642,7 +2782,11 @@ impl Engine {
         Ok((key, id, mirror))
     }
 
-    pub fn unwatch_terminal(&self, key: AgentKey, id: u64) {
+    pub fn unwatch_terminal(&mut self, key: AgentKey, id: u64) {
+        // The phone that had it at its size is gone: the desktop's size again.
+        if self.phone_fit.get(&key).is_some_and(|(watch, _)| *watch == id) {
+            self.fit_to_phone(key, id, None);
+        }
         if let Some(session) = self.sessions.get(&key) {
             session.unwatch(id);
             self.changes().raise();
@@ -4081,6 +4225,52 @@ fi"#;
         assert!(!worktree.join("junk").exists());
         let left: Vec<_> = std::fs::read_dir(home.join("review")).unwrap().collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn only_keys_typed_on_the_desktop_take_back_its_size() {
+        let typed: [&[u8]; 17] = [
+            b"a",
+            b"\r",
+            b"\x7f",
+            b"\x03",
+            b"\x1b",
+            b"\x1b[A",
+            b"\x1bOB",
+            b"\x1b[5~",
+            "你好".as_bytes(),
+            // A paste, modified keys, Alt+key, function keys, a mouse button pressed (SGR and the old encoding).
+            b"\x1b[200~fix it\x1b[201~",
+            b"\x1b[1;5C",
+            b"\x1b[Z",
+            b"\x1bx",
+            b"\x1bOP",
+            b"\x1b[15;2~",
+            b"\x1b[<0;10;5M",
+            b"\x1b[M !!",
+        ];
+        for keys in typed {
+            assert!(typed_keys(keys), "{keys:?}");
+        }
+        let answers: [&[u8]; 13] = [
+            b"",
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[12;40R",
+            b"\x1b[?1;2c",
+            b"\x1b[>0;276;0c",
+            b"\x1b[0n",
+            b"\x1b[?2004;1$y",
+            b"\x1b[8;24;80t",
+            b"\x1b]11;rgb:1616/1616/1616\x07",
+            b"\x1bP>|xterm\x1b\\",
+            // The mouse moving, its wheel, a button let go.
+            b"\x1b[<35;10;5M\x1b[<64;10;5M",
+            b"\x1b[<0;10;5m",
+        ];
+        for answer in answers {
+            assert!(!typed_keys(answer), "{answer:?}");
+        }
     }
 
     #[test]

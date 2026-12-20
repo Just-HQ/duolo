@@ -812,7 +812,9 @@ host_commands! {
         if scroll.unwrap_or(false) {
             host.engine().write_scroll(key(task, agent), data.as_bytes())
         } else {
-            host.engine().write(key(task, agent), data.as_bytes())
+            let mut engine = host.engine();
+            engine.typed_on_desktop(key(task, agent), data.as_bytes());
+            engine.write(key(task, agent), data.as_bytes())
         }
     }
 

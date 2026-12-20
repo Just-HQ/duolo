@@ -1,14 +1,18 @@
 // The phone's view of a computer's terminal (docs/mobile.md, "Terminal on the phone"), shared by iOS (WKWebView) and
-// Android (WebView). Modeled on Orca's mobile terminal document: xterm.js draws what the computer's terminal shows at
-// the computer's size; the phone fits it to its width and zooms with two fingers. Everything about the connection
-// (frames, acknowledgements, input numbering, modifiers) is the native core's: this page only draws, measures and
-// reports what was typed.
+// Android (WebView). Modeled on Orca's mobile terminal document: xterm.js draws what the computer's terminal shows.
+// As Orca's phone fit (the default), the page works out how many columns and rows fit the phone at a readable size and
+// asks for the terminal at that size (`fit`), so programs lay themselves out for the phone; in desktop width, the
+// terminal stays at the computer's size and the page fits it to the phone's width. Two fingers zoom in either.
+// Everything about the connection (frames, acknowledgements, input numbering, modifiers) is the native core's: this
+// page only draws, measures and reports what was typed.
 //
 // Native -> page: window.duolo.receive({ t, ... })
-//   init { theme, zoom, fontFamily }   write { seq, data (base64) }   reset { seq, cols, rows, data }
+//   init { theme, zoom, fontFamily, phoneFit }   write { seq, data (base64) }   reset { seq, cols, rows, data }
 //   resize { cols, rows }   input { enabled }   focus   blur   paste { text }   clear   text   bottom   zoom { value }
+//   phoneFit { on }
 // Page -> native (post): ready   written { seq }   data { text }   modes { appCursor, bracketedPaste, mouse }
 //   link { url }   text { text }   zoom { value }   tap   size { width, height }   scroll { text }
+//   fit { cols, rows } (0 x 0: the computer's size)
 (function () {
   "use strict";
 
@@ -33,6 +37,10 @@
   var MAX_FONT = 28;
   var MIN_ZOOM = 0.5;
   var MAX_ZOOM = 4;
+  // The font size at the phone's own size, before zooming (Orca's phone fit uses the same).
+  var PHONE_FONT = 12;
+  // The keyboard sliding in resizes the page many times: the size asked for waits for it to settle.
+  var FIT_SETTLE_MS = 250;
 
   var frame = document.getElementById("frame");
   var host = document.getElementById("term");
@@ -41,6 +49,9 @@
   var cols = 80;
   var rows = 24;
   var inputEnabled = false;
+  var phoneFit = true;
+  var asked = null;
+  var fitTimer = 0;
   var modes = { appCursor: false, bracketedPaste: false, mouse: false };
 
   var term = new Terminal({
@@ -144,17 +155,55 @@
     return measure.measureText("W").width;
   }
 
-  // The font size that fits `cols` in the phone's width, times the zoom; past the width, the frame scrolls sideways.
+  function clampFont(size) {
+    return Math.max(MIN_FONT, Math.min(MAX_FONT, Math.floor(size * 10) / 10));
+  }
+
+  // A cell's height as xterm draws it at the current font size (its own measure once it has drawn), else a
+  // generous guess: too many rows would hide the last one, where programs ask and are typed into.
+  function cellHeight(size) {
+    var core = term._core;
+    var cell = core && core._renderService && core._renderService.dimensions && core._renderService.dimensions.css.cell;
+    if (cell && cell.height > 0 && term.options.fontSize === size) return cell.height;
+    return Math.ceil(size * 1.25);
+  }
+
+  // Phone fit: the phone's own font size (times the zoom) when the terminal is at most as wide as that fits, else (the
+  // computer hasn't taken the phone's size yet, or can't) the size that fits its width. Desktop width: fitted to the
+  // width, times the zoom; past the width, the frame scrolls sideways.
   function fit() {
     var width = frame.clientWidth - 12;
     if (width <= 0) return;
     var perPx = cellWidth(100) / 100;
-    var fitted = width / (cols * perPx);
-    var size = Math.max(MIN_FONT, Math.min(MAX_FONT, Math.floor(fitted * zoom * 10) / 10));
+    var own = clampFont(PHONE_FONT * zoom);
+    var size;
+    if (phoneFit && cols * perPx * own <= width + 1) {
+      size = own;
+    } else {
+      size = clampFont((width / (cols * perPx)) * (phoneFit ? 1 : zoom));
+    }
     if (term.options.fontSize !== size) term.options.fontSize = size;
     host.style.width = Math.max(width, Math.ceil(cols * perPx * size) + 2) + 12 + "px";
     // Rows fill the height as the computer's; the rest stays empty below.
     post({ t: "size", width: frame.clientWidth, height: frame.clientHeight });
+    window.clearTimeout(fitTimer);
+    fitTimer = window.setTimeout(askSize, FIT_SETTLE_MS);
+  }
+
+  // The size the terminal should be: what fits the phone at its own font size, or 0 x 0 for the computer's.
+  function askSize() {
+    var want = { cols: 0, rows: 0 };
+    if (phoneFit) {
+      var own = clampFont(PHONE_FONT * zoom);
+      var width = frame.clientWidth - 12;
+      var height = frame.clientHeight - 4;
+      if (width <= 0 || height <= 0) return;
+      want.cols = Math.floor(width / cellWidth(own));
+      want.rows = Math.floor(height / cellHeight(own));
+    }
+    if (asked && asked.cols === want.cols && asked.rows === want.rows) return;
+    asked = want;
+    post({ t: "fit", cols: want.cols, rows: want.rows });
   }
 
   function resizeTo(c, r) {
@@ -303,6 +352,11 @@
           if (message.fontFamily) fontFamily = message.fontFamily + ", " + FONT;
           term.options.fontFamily = fontFamily;
           if (message.zoom) zoom = message.zoom;
+          if (message.phoneFit === false) phoneFit = false;
+          fit();
+          break;
+        case "phoneFit":
+          phoneFit = !!message.on;
           fit();
           break;
         case "reset":

@@ -39,6 +39,8 @@ class TerminalContractTest {
         assertEquals(samples[4], TerminalWire.ack("t-1", 3))
         assertEquals(samples[5], TerminalWire.ack("t-1", 3, resync = true))
         assertEquals(samples[6], TerminalWire.close("t-1"))
+        assertEquals(samples[7], TerminalWire.fit("t-1", 44, 30))
+        assertEquals(samples[8], TerminalWire.fit("t-1", 0, 0))
     }
 
     @Test

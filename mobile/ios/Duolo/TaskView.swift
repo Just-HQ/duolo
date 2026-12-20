@@ -59,11 +59,15 @@ struct TaskView: View {
 
     /// 一次多显示多少段对话。
     private static let page = 60
+    /// How long a task the phone doesn't know yet shows as loading before it's said to be gone.
+    private static let rowWait: Duration = .seconds(10)
     /// 对话最底下的位置。
     private static let end = "end"
     /// 对话框的坐标，量底部在哪用。
     private static let viewport = "conversation"
 
+    /// The task stayed unknown for `rowWait`: it's gone (or the computer can't say).
+    @State private var rowGivenUp = false
     private var row: TaskRow? { model.row(id) }
     private var isBot: Bool { id == model.overview?.bot }
     /// This task's conversation; empty until it's opened (the one opened before may still be another task's for a moment).
@@ -105,6 +109,10 @@ struct TaskView: View {
                     activity(row)
                     composer(row)
                 }
+            } else if !rowGivenUp && (model.link == .connecting || model.link == .connected(computerOnline: true)) {
+                // Opened from a notification before the computer's overview came (a task new since the app last ran):
+                // loading, not gone.
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text(t("error.taskNotFound")).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -212,6 +220,11 @@ struct TaskView: View {
             return .handled
         })
         .onAppear { model.open(id) }
+        .task(id: row == nil) {
+            guard row == nil else { return }
+            try? await Task.sleep(for: Self.rowWait)
+            if !Task.isCancelled { rowGivenUp = true }
+        }
         // 从首页打开 bot 时顺带要做的：写好输入框、弹出键盘、打开那件待你确认的事。做完再清掉（清掉会取消这个 task）。
         .task(id: isBot ? model.botIntent : nil) {
             guard isBot, let intent = model.botIntent else { return }
@@ -638,7 +651,7 @@ struct TaskView: View {
                 .padding(.horizontal, -16)
             }
             if !isBot, delivering != nil || showsNextStep(row) {
-                NextStepBar(task: row.task, delivering: delivering) { deliverAsk = .pullRequest }
+                NextStepBar(task: row.task, delivering: delivering, openChanges: { showChanges = true }) { deliverAsk = .pullRequest }
             }
             Composer(text: $draft, focused: $composing, placeholder: isBot ? model.t("bot.placeholder") : model.t("mobile.composer"),
                      more: isBot ? { moreOpen = true } : {
@@ -1140,31 +1153,48 @@ struct FormFields: View {
     }
 }
 
-/// 电脑认不出 Agent 要用户选什么：显示终端底部的画面，照着按键回答（数字是画面上出现的选项编号）。
-/// 按的时候带上看到的画面，电脑上的已经变了就不按。
+/// Duolo can't tell what the agent asks: the question and its numbered options read off the bottom of its terminal
+/// (`ScreenChoices`), each answered with a tap that presses its number; the keys under them for anything else, and the
+/// screen itself one tap away. Keys go with the screen they answer: if the computer's has changed, nothing is pressed.
 struct ScreenPanel: View {
     @Environment(AppModel.self) private var model
     let task: TaskOverview
     let screen: String
     @State private var pressing = false
+    @State private var showsScreen = false
 
     var body: some View {
         let t = model.t
+        let choices = ScreenChoices(screen: screen)
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                StatusBadge(style: StatusStyle(.needsYou, t), size: 18)
-                Text(t("mobile.screen.title", ["agent": task.writer.name])).font(.app(14, .medium, relativeTo: .subheadline))
-                    .foregroundStyle(Palette.wait)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t("mobile.screen.title", ["agent": task.writer.name])).font(.app(15, .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(Palette.text)
+                    Text(t("mobile.screen.hint")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                }
+                Spacer(minLength: 8)
+                Button(t(showsScreen ? "mobile.screen.hideScreen" : "mobile.screen.showScreen")) { showsScreen.toggle() }
+                    .font(.app(13, .medium, relativeTo: .footnote)).foregroundStyle(Palette.greenText)
             }
-            ScrollView([.horizontal, .vertical]) {
-                Text(screen).font(.code(12)).fixedSize().textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            if showsScreen || choices.options.isEmpty {
+                ScrollView {
+                    Text(showsScreen ? screen : choices.question.joined(separator: "\n")).font(.code(12))
+                        .foregroundStyle(Palette.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .defaultScrollAnchor(.bottom)
+                .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
+                .padding(10).background(Palette.bg, in: .rect(cornerRadius: 10))
+            } else if !choices.question.isEmpty {
+                Text(choices.question.joined(separator: "\n")).font(.app(15, relativeTo: .body)).foregroundStyle(Palette.text)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            .defaultScrollAnchor(.bottomLeading)
-            .frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true)
-            .padding(10).background(Palette.bg, in: .rect(cornerRadius: 12))
-            // Keep Enter and the navigation keys visible even when the screen has numbered options.
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], spacing: 8) {
-                ForEach(ScreenPanel.numbers(in: screen), id: \.self) { n in key(n, label: n, name: n) }
+            if !choices.options.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(choices.options, id: \.key) { option in optionRow(option) }
+                }
+            }
+            HStack(spacing: 6) {
                 key("up", label: "↑", name: t("mobile.key.up"))
                 key("down", label: "↓", name: t("mobile.key.down"))
                 key("left", label: "←", name: t("mobile.key.left"))
@@ -1172,38 +1202,58 @@ struct ScreenPanel: View {
                 // Space ticks a box and Tab moves on in a multi-select form.
                 key("space", label: "␣", name: t("mobile.key.space"))
                 key("tab", label: "⇥", name: t("mobile.key.tab"))
-                key("enter", label: "⏎", name: t("mobile.key.enter"))
                 key("esc", label: "Esc", name: t("mobile.key.esc"))
             }
-            .disabled(pressing || !model.computerOnline)
+            Button { press("enter") } label: {
+                Text(t("mobile.screen.enter")).font(.app(15, .semibold)).foregroundStyle(Palette.onGreen)
+                    .frame(maxWidth: .infinity, minHeight: 44).background(Palette.green, in: .rect(cornerRadius: 10))
+            }
+            .accessibilityLabel(t("mobile.key.enter"))
         }
-        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
+        .disabled(pressing || !model.computerOnline)
+        .padding(14)
+        .background(Palette.raised, in: .rect(cornerRadius: 16))
+        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
+    }
+
+    private func optionRow(_ option: ScreenChoices.Option) -> some View {
+        Button { press(option.key) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(option.key).font(.app(13, .semibold)).monospacedDigit()
+                    .foregroundStyle(option.current ? Palette.onGreen : Palette.muted)
+                    .frame(width: 22, height: 22).background(option.current ? Palette.green : Palette.bg, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.text).font(.app(15, relativeTo: .body)).foregroundStyle(Palette.text)
+                    if !option.detail.isEmpty {
+                        Text(option.detail.joined(separator: " ")).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    }
+                }
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 10).padding(.horizontal, 12).frame(minHeight: 44)
+            .background(Palette.button, in: .rect(cornerRadius: 12))
+            .overlay { if option.current { RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.green, lineWidth: 1.5) } }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(option.current ? .isSelected : [])
     }
 
     private func key(_ key: String, label: String, name: String) -> some View {
-        Button {
-            pressing = true
-            Task {
-                await model.submit(.pressKeys(task: task.id, keys: [key], screen: screen))
-                pressing = false
-            }
-        } label: {
-            Text(label).font(.code(16)).foregroundStyle(Palette.text)
-                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44).background(Palette.button, in: .rect(cornerRadius: 10))
+        Button { press(key) } label: {
+            Text(label).font(.code(15)).foregroundStyle(Palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: 40).background(Palette.button, in: .rect(cornerRadius: 10))
         }
         .accessibilityLabel(name)
     }
 
-    /// 画面上像选项编号的数字（行首的 `1.`、`❯ 2)` 这类），按顺序，最多 9 个。
-    static func numbers(in screen: String) -> [String] {
-        var found: [String] = []
-        for line in screen.split(separator: "\n") {
-            let rest = line.drop { " ❯>›│┃".contains($0) }
-            guard let first = rest.first, first.isNumber, first != "0", let digit = first.wholeNumberValue, digit < 10 else { continue }
-            let after = rest.dropFirst().first
-            if after == "." || after == ")" || after == " ", !found.contains("\(digit)") { found.append("\(digit)") }
+    private func press(_ key: String) {
+        pressing = true
+        Task {
+            await model.submit(.pressKeys(task: task.id, keys: [key], screen: screen))
+            pressing = false
         }
-        return found.sorted()
     }
 }
 

@@ -913,6 +913,15 @@ impl duolo_link::terminal::Terminals for PhoneTerminals {
         }
         if scroll { engine.write_scroll(key, bytes) } else { engine.write(key, bytes) }.map_err(error_code)
     }
+
+    fn fit(&self, watched: duolo_link::terminal::Watched, size: Option<(u16, u16)>) {
+        let size = size.map(|(cols, rows)| duolo_engine::Size::new(rows, cols));
+        self.state.engine().fit_to_phone(watched_key(watched), watched.watch, size);
+    }
+
+    fn fitted(&self, watched: duolo_link::terminal::Watched) -> bool {
+        self.state.engine().fitted_by(watched_key(watched), watched.watch)
+    }
 }
 
 fn watched_key(watched: duolo_link::terminal::Watched) -> duolo_core::AgentKey {

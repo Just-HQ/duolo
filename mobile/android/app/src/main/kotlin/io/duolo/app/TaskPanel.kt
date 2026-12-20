@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -257,7 +258,9 @@ fun DeliverDialogs(
 /** Above a task's input once the agent is done: what changed, and opening a pull request; closed, it stays away until
  *  the changes change. While delivering: what is under way. Same as iOS's. */
 @Composable
-fun NextStepBar(task: TaskOverview, delivering: TaskPanelPick?, modifier: Modifier = Modifier, openPr: () -> Unit) {
+fun NextStepBar(
+    task: TaskOverview, delivering: TaskPanelPick?, modifier: Modifier = Modifier, openChanges: () -> Unit = {}, openPr: () -> Unit,
+) {
     val model = LocalModel.current
     val t = model.t
     Row(
@@ -284,7 +287,10 @@ fun NextStepBar(task: TaskOverview, delivering: TaskPanelPick?, modifier: Modifi
                         withStyle(SpanStyle(color = palette.bad)) { append(" −${diff.deletions}") }
                     }
                 },
-                Modifier.weight(1f), color = palette.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                // The summary of what changed opens the changes.
+                Modifier.weight(1f).clickable(role = Role.Button, onClickLabel = t("changes.title"), onClick = openChanges)
+                    .heightIn(min = 32.dp).wrapContentHeight(Alignment.CenterVertically),
+                color = palette.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Box(
                 Modifier.clip(CircleShape).background(palette.text).clickable(role = Role.Button, onClick = openPr)

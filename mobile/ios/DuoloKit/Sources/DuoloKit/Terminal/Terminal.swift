@@ -36,6 +36,11 @@ public enum TerminalWire {
         encode(["v": wireVersion, "type": "terminal_close", "id": id])
     }
 
+    /// The terminal at the phone's size (`cols` × `rows`); 0 × 0: at the desktop's.
+    public static func fit(id: String, cols: Int, rows: Int) -> Data {
+        encode(["v": wireVersion, "type": "terminal_fit", "id": id, "cols": cols, "rows": rows])
+    }
+
     private static func encode(_ object: [String: Any]) -> Data {
         (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
     }

@@ -24,6 +24,8 @@ import Testing
         #expect(try json(TerminalWire.ack(id: "t-1", seq: 3)) == samples[4])
         #expect(try json(TerminalWire.ack(id: "t-1", seq: 3, resync: true)) == samples[5])
         #expect(try json(TerminalWire.close(id: "t-1")) == samples[6])
+        #expect(try json(TerminalWire.fit(id: "t-1", cols: 44, rows: 30)) == samples[7])
+        #expect(try json(TerminalWire.fit(id: "t-1", cols: 0, rows: 0)) == samples[8])
     }
 
     @Test func computerMessagesAreUnderstood() throws {

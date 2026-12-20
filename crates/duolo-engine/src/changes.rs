@@ -407,14 +407,15 @@ pub fn pr_target(engine: &Mutex<Engine>, id: TaskId) -> Result<PrTarget> {
     duolo_git::pr_target(&worktree, &base)
 }
 
-/// 没给提交信息时用的 PR 标题和说明：从 issue 建的用 issue 的完整标题、只关联 issue
-/// （需求里还有写给 Agent 的话，不该贴进 PR）；否则是任务的标题和需求。
+/// The pull request's title and body when no commit message was given: a task made from an issue has the issue's full
+/// title and only links the issue (the request also holds words for the agent, not for the pull request); otherwise the
+/// task's title, in full where the sidebar cut it from the request ([`duolo_core::text::full_title`]), and the request.
 pub fn default_pr_text(engine: &Mutex<Engine>, id: TaskId) -> Result<(String, String)> {
     let engine = lock(engine);
     let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
     Ok(match &task.issue {
         Some(issue) => (issue.title.clone(), format!("Fixes {}", issue.url)),
-        None => (task.title.clone(), task.prompt.clone()),
+        None => (duolo_core::text::full_title(&task.title, &task.prompt), task.prompt.clone()),
     })
 }
 
@@ -638,6 +639,19 @@ mod tests {
     }
 
     use super::*;
+
+    /// The sidebar's title is cut from a long request; the pull request has it in full, not ending in "…".
+    #[test]
+    fn a_pull_request_has_the_title_in_full() {
+        let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let prompt = "In the api repository add subtract(a, b) to calc.py and test it";
+        let id = engine.create_task(&project, prompt).unwrap();
+        assert!(engine.state().task(id).unwrap().title.ends_with('…'));
+        let engine = Mutex::new(engine);
+        let (title, body) = default_pr_text(&engine, id).unwrap();
+        assert_eq!(title, prompt);
+        assert_eq!(body, prompt);
+    }
 
     #[test]
     fn a_pull_request_lists_the_tasks_others() {

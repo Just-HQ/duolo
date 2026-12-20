@@ -26,6 +26,10 @@ final class AppModel {
     /// The task pages open, the one on top last. The page under the top one stays here: a swipe back starts showing it
     /// (its `onAppear` opens it) while the top page is still on screen, and it must keep its conversation until it's gone.
     private var openStack: [OpenedTask] = []
+    /// The last task told to the engine as open: each waits for the one before, so the engine ends on the page on top.
+    /// Two started at once (the bot's home page and a tapped notification's task, at launch) could otherwise reach the
+    /// engine in the other order, and the task on screen was never fetched: it spun until opened again.
+    private var focusing: Task<Void, Never>?
     /// The task on top: the one kept up to date and told to the computer.
     private(set) var opened: OpenedTask? {
         get { openStack.last }
@@ -774,7 +778,16 @@ final class AppModel {
         openStack.removeAll { $0.id == id }
         openStack.append(OpenedTask(id: id, live: LiveTimeline(task: id)))
         reloadTask()
-        Task { await engine?.open(id) }
+        focus(id)
+    }
+
+    /// Tells the engine which task is open, after what it was told before.
+    private func focus(_ id: Int64?) {
+        let before = focusing
+        focusing = Task { [engine] in
+            await before?.value
+            await engine?.open(id)
+        }
     }
 
     func leave(_ id: Int64) {
@@ -784,9 +797,9 @@ final class AppModel {
         // The page on top went (a swipe back given up puts the one under it away again): the one now on top goes on.
         if let top = openStack.last {
             reloadTask()
-            Task { await engine?.open(top.id) }
+            focus(top.id)
         } else {
-            Task { await engine?.open(nil) }
+            focus(nil)
         }
     }
 

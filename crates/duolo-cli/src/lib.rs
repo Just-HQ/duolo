@@ -698,21 +698,28 @@ fn task_arg(engine: &Engine, cwd: &Path, task: Option<u64>) -> Result<TaskId> {
     }
 }
 
-/// 命令针对的项目：在任务里运行时是任务所在的项目（不把任务的工作目录当成新项目），
-/// 否则是当前目录所在的项目；都不是时把当前目录加为项目。
+/// The project a command is for: the one the current directory is in; in a task's own folder (or anywhere else outside
+/// the projects) the task's project, so its working folder isn't added as a new project; otherwise the current directory
+/// is added as one. An agent that went into another project's folder makes its task there, as `--help` says.
 fn current_project(engine: &mut Engine, cwd: &Path) -> Result<ProjectId> {
-    if let Some(task) = current_task(engine, cwd).and_then(|id| engine.state().task(id)) {
-        return Ok(task.project.clone());
-    }
-    let inside = engine
-        .state()
+    let task = current_task(engine, cwd);
+    project_at(engine, cwd, task)
+}
+
+fn project_at(engine: &mut Engine, cwd: &Path, task: Option<TaskId>) -> Result<ProjectId> {
+    let state = engine.state();
+    let task = task.and_then(|id| state.task(id));
+    let inside = state
         .projects
         .iter()
         .filter(|p| duolo_core::paths::is_within(cwd, &p.root))
-        .max_by_key(|p| p.root.as_os_str().len());
-    match inside {
-        Some(project) => Ok(project.id.clone()),
-        None => engine.add_project(cwd),
+        .max_by_key(|p| p.root.as_os_str().len())
+        .map(|p| p.id.clone());
+    match (task, inside) {
+        (Some(task), _) if duolo_core::paths::is_within(cwd, task.folder()) => Ok(task.project.clone()),
+        (_, Some(project)) => Ok(project),
+        (Some(task), None) => Ok(task.project.clone()),
+        (None, None) => engine.add_project(cwd),
     }
 }
 
@@ -1555,6 +1562,33 @@ mod tests {
         assert!(cut.ends_with('…') && cut.width() <= 30, "{cut}");
         assert_eq!(pad(&cut, 31).width(), 31);
         assert_eq!(pad(&clip("New task", 30), 31).width(), 31);
+    }
+
+    /// In a task, a command run in another project's folder is for that project; in the task's own folder, or outside
+    /// every project, for the task's.
+    #[test]
+    fn a_command_is_for_the_project_its_folder_is_in() {
+        let dir = tempfile::tempdir().unwrap();
+        // As the shell gives it: the real path (projects are kept by it).
+        let home = dir.path().canonicalize().unwrap();
+        let (api, web) = (home.join("api"), home.join("web"));
+        for repo in [&api, &web] {
+            std::fs::create_dir_all(repo).unwrap();
+            for args in [
+                &["init", "-q"][..],
+                &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"],
+            ] {
+                assert!(std::process::Command::new("git").arg("-C").arg(repo).args(args).status().unwrap().success());
+            }
+        }
+        let mut engine = duolo_engine::Engine::open(duolo_core::Paths::at(dir.path().join(".duolo"))).unwrap();
+        let (a, b) = (engine.add_project(&api).unwrap(), engine.add_project(&web).unwrap());
+        let task = engine.create_task(&a, "Export orders").unwrap();
+        let folder = engine.state().task(task).unwrap().folder().to_path_buf();
+        assert_eq!(super::project_at(&mut engine, &web, Some(task)).unwrap(), b);
+        assert_eq!(super::project_at(&mut engine, &folder, Some(task)).unwrap(), a);
+        assert_eq!(super::project_at(&mut engine, &home, Some(task)).unwrap(), a);
+        assert_eq!(super::project_at(&mut engine, &web.join("src"), None).unwrap(), b);
     }
 
     /// A repository is named as `duolo status --json` names it: by its folder in the project (wherever the command

@@ -68,6 +68,8 @@ export interface Agent {
   inputHeld?: boolean;
   /** A paired phone shows this terminal and may type into it. */
   phoneWatching?: boolean;
+  /** That phone shows the terminal at its own size: narrower here until the user types here. */
+  phoneFitted?: boolean;
 }
 
 /** A way a chat-mode agent offers to sign in (names and descriptions in its own words). */

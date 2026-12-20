@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -115,10 +117,11 @@ fun TerminalScreen(task: Long, close: () -> Unit, openLocalhost: (LocalhostTarge
                 align = TextAlign.Center,
             )
             IconButton(R.drawable.ic_copy, t("mobile.terminal.copy")) { screen.copyText() }
+            // Shows the other way: the computer's width while at the phone's size, and back.
             IconButton(
-                R.drawable.ic_pencil, t(if (screen.typing) "mobile.terminal.stopTyping" else "mobile.terminal.type"),
-                tint = if (screen.typing) palette.greenText else palette.text, enabled = screen.state == TerminalSession.State.Live,
-            ) { screen.toggleTyping(!screen.typing) }
+                if (screen.phoneFit) R.drawable.ic_device_desktop else R.drawable.ic_device_mobile,
+                t(if (screen.phoneFit) "mobile.terminal.desktopWidth" else "mobile.terminal.phoneSize"),
+            ) { screen.usePhoneFit(!screen.phoneFit) }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line))
         Column(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding().imePadding()) {
@@ -126,7 +129,7 @@ fun TerminalScreen(task: Long, close: () -> Unit, openLocalhost: (LocalhostTarge
                 AndroidView({ screen.web }, Modifier.fillMaxSize())
                 Overlay(screen, task)
             }
-            if (screen.typing && screen.state == TerminalSession.State.Live) KeyBar(screen) { moreKeys = true }
+            if (screen.typing) KeyBar(screen) { moreKeys = true }
         }
     }
     if (moreKeys) {
@@ -185,6 +188,7 @@ private fun Overlay(screen: TerminalPage, task: Long) {
 }
 
 /** The keys a phone keyboard lacks, above it (Orca's terminal key bar). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun KeyBar(screen: TerminalPage, more: () -> Unit) {
     val t = LocalModel.current.t
@@ -213,7 +217,11 @@ private fun KeyBar(screen: TerminalPage, more: () -> Unit) {
         }
         IconButton(R.drawable.ic_paste, t("mobile.terminal.paste")) { screen.paste() }
         IconButton(R.drawable.ic_kebab_horizontal, t("mobile.terminal.moreKeys"), onClick = more)
-        IconButton(R.drawable.ic_chevron_down, t("mobile.terminal.hideKeyboard")) { screen.hideKeyboard() }
+        if (WindowInsets.isImeVisible) {
+            IconButton(R.drawable.ic_chevron_down, t("mobile.terminal.hideKeyboard")) { screen.hideKeyboard() }
+        } else {
+            IconButton(R.drawable.ic_keyboard, t("mobile.terminal.showKeyboard")) { screen.showKeyboard() }
+        }
     }
 }
 
@@ -299,8 +307,8 @@ private class TerminalPage(private val context: Context) {
         private set
     var ended by mutableStateOf<Ended?>(null)
         private set
-    var typing by mutableStateOf(false)
-        private set
+    /** Typing goes in whenever the terminal is live, as Orca's. */
+    val typing: Boolean get() = state == TerminalSession.State.Live && ended == null
     var switching by mutableStateOf(false)
 
     /** Held on the key bar for the next key (Orca's sticky modifiers). */
@@ -311,12 +319,18 @@ private class TerminalPage(private val context: Context) {
     var onLink: (String) -> Unit = {}
     private var session: TerminalSession? = null
     private var opener: (suspend () -> TerminalSession?)? = null
+    /** The size the page last asked for: it asks once, maybe before the session is there, which gets it when attached. */
+    private var wantedFit: Pair<Int, Int>? = null
     private var listener: kotlinx.coroutines.Job? = null
     private val main = Handler(Looper.getMainLooper())
     private val ui = kotlinx.coroutines.MainScope()
     private var ready = false
     private val pending = mutableListOf<String>()
     private val prefs = context.getSharedPreferences("terminal", Context.MODE_PRIVATE)
+
+    /** At the phone's own size (Orca's phone fit); off: at the computer's, fitted to the phone's width. */
+    var phoneFit by mutableStateOf(prefs.getBoolean("phoneFit", true))
+        private set
 
     val web: WebView = WebView(context).apply {
         setBackgroundColor(AndroidColor.TRANSPARENT)
@@ -348,6 +362,7 @@ private class TerminalPage(private val context: Context) {
             return
         }
         this.session = session
+        wantedFit?.let { (cols, rows) -> ui.launch { session.fit(cols, rows) } }
         listener = ui.launch { session.events.collect(::handle) }
     }
 
@@ -366,16 +381,17 @@ private class TerminalPage(private val context: Context) {
         if (session != null) session.reopen() else attach(opener?.invoke())
     }
 
-    fun toggleTyping(on: Boolean) {
-        typing = on
-        call(JSONObject().put("t", "input").put("enabled", on))
-        if (on) {
-            web.requestFocus()
-            call(JSONObject().put("t", "focus"))
-            (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(web, 0)
-        } else {
-            hideKeyboard()
-        }
+    fun usePhoneFit(on: Boolean) {
+        phoneFit = on
+        prefs.edit().putBoolean("phoneFit", on).apply()
+        call(JSONObject().put("t", "phoneFit").put("on", on))
+    }
+
+    fun showKeyboard() {
+        if (!typing) return
+        web.requestFocus()
+        call(JSONObject().put("t", "focus"))
+        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(web, 0)
     }
 
     fun copyText() = call(JSONObject().put("t", "text"))
@@ -405,10 +421,10 @@ private class TerminalPage(private val context: Context) {
             is TerminalEvent.State -> {
                 state = event.state
                 if (event.state == TerminalSession.State.Live) ended = null
+                call(JSONObject().put("t", "input").put("enabled", typing))
             }
             is TerminalEvent.Ended -> {
                 ended = Ended(event.error)
-                typing = false
                 call(JSONObject().put("t", "input").put("enabled", false))
             }
             is TerminalEvent.Step -> when (val step = event.step) {
@@ -446,7 +462,8 @@ private class TerminalPage(private val context: Context) {
             "ready" -> {
                 ready = true
                 val zoom = prefs.getFloat("zoom", 1f)
-                web.evaluateJavascript("window.duolo.receive(${JSONObject().put("t", "init").put("zoom", zoom.toDouble())})", null)
+                val init = JSONObject().put("t", "init").put("zoom", zoom.toDouble()).put("phoneFit", phoneFit)
+                web.evaluateJavascript("window.duolo.receive($init)", null)
                 for (script in pending) web.evaluateJavascript(script, null)
                 pending.clear()
             }
@@ -478,6 +495,14 @@ private class TerminalPage(private val context: Context) {
                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(text, text))
             }
             "zoom" -> prefs.edit().putFloat("zoom", message.optDouble("value", 1.0).toFloat()).apply()
+            "fit" -> {
+                val (cols, rows) = message.optInt("cols") to message.optInt("rows")
+                wantedFit = cols to rows
+                val session = session ?: return
+                ui.launch { session.fit(cols, rows) }
+            }
+            // A tap on the terminal: the keyboard comes up to type there (the page focuses its field).
+            "tap" -> showKeyboard()
         }
     }
 }

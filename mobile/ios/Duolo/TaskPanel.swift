@@ -201,6 +201,8 @@ struct NextStepBar: View {
     @Environment(AppModel.self) private var model
     let task: TaskOverview
     let delivering: TaskPanelPick?
+    /// The summary of what changed opens the changes.
+    var openChanges: () -> Void = {}
     let openPr: () -> Void
 
     var body: some View {
@@ -213,12 +215,19 @@ struct NextStepBar: View {
                 Spacer(minLength: 4)
                 ProgressView().controlSize(.small)
             } else {
-                if let diff = task.diff {
-                    (Text(t("changes.files", ["count": "\(diff.files)"])) + Text("  +\(diff.insertions)").foregroundColor(Palette.greenText)
-                        + Text(" −\(diff.deletions)").foregroundColor(Palette.bad))
-                        .font(.app(14)).foregroundStyle(Palette.text).lineLimit(1)
+                Button(action: openChanges) {
+                    HStack(spacing: 0) {
+                        if let diff = task.diff {
+                            (Text(t("changes.files", ["count": "\(diff.files)"])) + Text("  +\(diff.insertions)").foregroundColor(Palette.greenText)
+                                + Text(" −\(diff.deletions)").foregroundColor(Palette.bad))
+                                .font(.app(14)).foregroundStyle(Palette.text).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    .frame(minHeight: 32).contentShape(Rectangle())
                 }
-                Spacer(minLength: 4)
+                .buttonStyle(.plain)
+                .accessibilityLabel(t("changes.title"))
                 Button(action: openPr) {
                     Text(t("mobile.nextStep.prShort")).font(.app(14, .semibold)).foregroundStyle(Palette.bg)
                         .padding(.horizontal, 12).padding(.vertical, 6).background(Palette.text, in: .capsule)

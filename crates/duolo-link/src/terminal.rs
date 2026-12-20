@@ -4,8 +4,10 @@
 //! numbered messages, so one sent again after a reconnect is typed once.
 //!
 //! - `terminal_open`: the computer starts watching the writer's terminal (beside the desktop's own view) and sends
-//!   what it shows now, scrollback included, as the first frames (`reset`). No resize: the phone shows the terminal at
-//!   the computer's size, so the desktop isn't disturbed.
+//!   what it shows now, scrollback included, as the first frames (`reset`).
+//! - `terminal_fit`: the phone wants the terminal at its own size, so programs lay themselves out for it and its text
+//!   is readable (Orca's phone fit); 0 × 0 gives the desktop its size back. The desktop's terminal takes that size
+//!   until the phone closes the stream or the user types on the desktop; typing on the phone takes it again.
 //! - `terminal_output`: the output since, coalesced. At most [`WINDOW_BYTES`] go unacknowledged; past
 //!   [`BUFFER_BYTES`] waiting, the waiting output is dropped and the phone gets a fresh snapshot instead (as Orca's
 //!   paused-output drop).
@@ -95,7 +97,17 @@ pub enum PhoneTerminal {
     TerminalClose {
         id: String,
     },
+    /// Show the terminal at `cols` × `rows`, the phone's size; 0 × 0: at the desktop's.
+    TerminalFit {
+        id: String,
+        cols: u16,
+        rows: u16,
+    },
 }
+
+/// The sizes a phone may ask for (a narrow phone with a large font, up to a tablet's).
+pub const FIT_COLS: std::ops::RangeInclusive<u16> = 20..=400;
+pub const FIT_ROWS: std::ops::RangeInclusive<u16> = 5..=200;
 
 /// To the phone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +185,12 @@ pub trait Terminals: Send + Sync {
     /// Types into the watched terminal (`scroll`: what scrolling sends, see [`PhoneTerminal::TerminalInput`]). `Err`
     /// is an error code.
     fn write(&self, watched: Watched, bytes: &[u8], scroll: bool) -> Result<(), String>;
+    /// The watched terminal at the phone's size (cols, rows), or None: back at the desktop's (only if this watch had
+    /// changed it). Unwatching gives it back too.
+    fn fit(&self, watched: Watched, size: Option<(u16, u16)>);
+    /// Whether the terminal is at this watch's size now ([`Terminals::fit`]): not once the desktop took its size back
+    /// (the user typed there) or another watch gave it its own.
+    fn fitted(&self, watched: Watched) -> bool;
 }
 
 /// Sends a message to a phone (transient).
@@ -190,6 +208,8 @@ struct Stream {
     /// Output was dropped: watch again for a fresh snapshot once the window allows.
     stale: bool,
     size: (u16, u16),
+    /// The size the phone asked for (`terminal_fit`), applied whenever it watches.
+    fit: Option<(u16, u16)>,
     /// The size changed: say so in the next frame.
     resized: bool,
     seq: u64,
@@ -293,6 +313,7 @@ impl Streams {
                     self.wake.notify_one();
                 }
             }
+            PhoneTerminal::TerminalFit { id, cols, rows } => self.fit(phone, &id, cols, rows),
             PhoneTerminal::TerminalClose { id } => {
                 let removed = self.lock().streams.remove(&(phone.to_string(), id));
                 if let Some(watched) = removed.and_then(|s| s.watched) {
@@ -335,6 +356,7 @@ impl Streams {
                     reset: None,
                     stale: false,
                     size: (0, 0),
+                    fit: None,
                     resized: false,
                     seq: 0,
                     acked: 0,
@@ -349,7 +371,7 @@ impl Streams {
         };
         match self.host.watch(task, self.sink(&key, generation)) {
             Ok((watched, snapshot)) => {
-                self.started(&key, generation, watched, snapshot);
+                self.started(&key, generation, watched, snapshot, true);
                 self.ensure_flusher();
             }
             Err(error) => {
@@ -382,11 +404,15 @@ impl Streams {
         })
     }
 
-    /// Watching started: the snapshot goes first, then what came since.
-    fn started(&self, key: &Key, generation: u64, watched: Watched, snapshot: Snapshot) {
+    /// Watching started: the snapshot goes first, then what came since. At the phone's size if it asked for it and
+    /// `refit` (watching again: only if the old watch still had it, so the desktop keeps a size it took back).
+    fn started(&self, key: &Key, generation: u64, watched: Watched, snapshot: Snapshot, refit: bool) {
         let mut state = self.lock();
         match state.streams.get_mut(key).filter(|s| s.generation == generation) {
             Some(stream) => {
+                // The size change follows the snapshot (the program then lays itself out again). Also told when the
+                // terminal is at that size already, so the computer knows this watch has it.
+                let fit = stream.fit.filter(|_| refit);
                 stream.watched = Some(watched);
                 let mut bytes = snapshot.bytes;
                 bytes.append(&mut stream.pending);
@@ -394,6 +420,11 @@ impl Streams {
                 stream.size = (snapshot.cols, snapshot.rows);
                 stream.reset = Some(stream.size);
                 stream.resized = false;
+                drop(state);
+                if fit.is_some() {
+                    self.host.fit(watched, fit);
+                    self.check_soon(key);
+                }
                 self.wake.notify_one();
             }
             // Closed meanwhile.
@@ -404,9 +435,37 @@ impl Streams {
         }
     }
 
+    /// The phone's size (`terminal_fit`); out of [`FIT_COLS`] × [`FIT_ROWS`] (or 0 × 0) is the desktop's.
+    fn fit(&self, phone: &str, id: &str, cols: u16, rows: u16) {
+        let fit = (FIT_COLS.contains(&cols) && FIT_ROWS.contains(&rows)).then_some((cols, rows));
+        let watched = {
+            let mut state = self.lock();
+            let Some(stream) = state.streams.get_mut(&(phone.to_string(), id.to_string())) else { return };
+            stream.heard = Instant::now();
+            if stream.fit == fit {
+                return;
+            }
+            stream.fit = fit;
+            stream.watched
+        };
+        // Still opening: applied once it watches (`started`).
+        if let Some(watched) = watched {
+            self.host.fit(watched, fit);
+            self.check_soon(&(phone.to_string(), id.to_string()));
+        }
+    }
+
+    /// The size is looked at in the next round, not up to [`CHECK_EVERY`] later: the phone redraws at once.
+    fn check_soon(&self, key: &Key) {
+        if let Some(stream) = self.lock().streams.get_mut(key) {
+            stream.checked = Instant::now().checked_sub(CHECK_EVERY).unwrap_or(stream.checked);
+        }
+        self.wake.notify_one();
+    }
+
     fn input(&self, phone: &str, id: &str, seq: u64, data: &str, scroll: bool) {
         let key = (phone.to_string(), id.to_string());
-        let watched = {
+        let (watched, refit) = {
             let mut state = self.lock();
             let Some(stream) = state.streams.get_mut(&key) else { return };
             stream.heard = Instant::now();
@@ -421,8 +480,15 @@ impl Streams {
                 return;
             }
             let Some(watched) = stream.watched else { return };
-            watched
+            (watched, stream.fit.filter(|_| !scroll))
         };
+        // Typing on the phone takes the phone's size back from the desktop (where typing took it), asked of the
+        // computer: the size the stream last saw may not have caught up yet.
+        let refit = refit.filter(|_| !self.host.fitted(watched));
+        if refit.is_some() {
+            self.host.fit(watched, refit);
+            self.check_soon(&key);
+        }
         if data.len() > MAX_INPUT {
             return self.close(&key, Some(code::BAD));
         }
@@ -553,12 +619,16 @@ impl Streams {
             }
         }
         for (key, task, old, generation) in rewatch {
+            // The new watch takes the phone's size over before the old one goes, which would give the desktop its
+            // size back: the terminal isn't resized twice, and a size the desktop took back stays the desktop's.
+            let held = old.is_some_and(|old| self.host.fitted(old));
+            let watching = self.host.watch(task, self.sink(&key, generation));
+            match watching {
+                Ok((watched, snapshot)) => self.started(&key, generation, watched, snapshot, held),
+                Err(error) => self.close(&key, Some(&error)),
+            }
             if let Some(old) = old {
                 self.host.unwatch(old);
-            }
-            match self.host.watch(task, self.sink(&key, generation)) {
-                Ok((watched, snapshot)) => self.started(&key, generation, watched, snapshot),
-                Err(error) => self.close(&key, Some(&error)),
             }
         }
         !self.lock().streams.is_empty()

@@ -521,6 +521,9 @@ pub struct AgentView {
     /// A paired phone shows this terminal and may type into it. Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub phone_watching: bool,
+    /// That phone shows the terminal at its own size (narrower here until typing here). Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub phone_fitted: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1290,6 +1293,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             queued_messages: engine.queued_messages(task.key(agent.id)),
             input_held: engine.input_held(task.key(agent.id)),
             phone_watching: engine.terminal_watched(task.key(agent.id)),
+            phone_fitted: engine.phone_fitted(task.key(agent.id)),
         })
         .collect();
     let state = {

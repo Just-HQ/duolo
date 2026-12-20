@@ -58,6 +58,11 @@ object TerminalWire {
     fun close(id: String): JsonObject = buildJsonObject {
         put("v", WIRE_VERSION); put("type", "terminal_close"); put("id", id)
     }
+
+    /** The terminal at the phone's size ([cols] x [rows]); 0 x 0: at the desktop's. */
+    fun fit(id: String, cols: Int, rows: Int): JsonObject = buildJsonObject {
+        put("v", WIRE_VERSION); put("type", "terminal_fit"); put("id", id); put("cols", cols); put("rows", rows)
+    }
 }
 
 /** A frame of the computer's output (`terminal_output`); [data] is base64. [input] is the last `terminal_input` typed. */
@@ -356,6 +361,8 @@ class TerminalSession internal constructor(
     private var open = false
     private var closed = false
     private var ticker: Job? = null
+    /** The phone's size the terminal should take (`terminal_fit`), sent again with every new stream; null: the desktop's. */
+    private var fitted: Pair<Int, Int>? = null
 
     /** Opens a new stream (also after it ended, or after a reconnect). */
     suspend fun reopen() {
@@ -372,7 +379,11 @@ class TerminalSession internal constructor(
             set(State.Connecting)
             engine.terminals.register(this, id)
             // Not sent (the computer is offline): shown offline, and opened again when it is back (relinked).
-            if (!send(TerminalWire.open(id, now(), task))) set(State.Offline)
+            if (!send(TerminalWire.open(id, now(), task))) {
+                set(State.Offline)
+            } else {
+                fitted?.let { send(TerminalWire.fit(id, it.first, it.second)) }
+            }
             startTicker()
         }
     }
@@ -387,6 +398,19 @@ class TerminalSession internal constructor(
             open = false
             engine.terminals.forget(id)
             channel.close()
+        }
+    }
+
+    /**
+     * Shows the terminal at the phone's size, [cols] x [rows] (programs lay themselves out for it); 0 x 0: at the
+     * desktop's. A computer from before this keeps its own size, and the screen fits that to the phone's width.
+     */
+    suspend fun fit(cols: Int, rows: Int) {
+        lock.withLock {
+            val next = if (cols > 0 && rows > 0) cols to rows else null
+            if (next == fitted) return
+            fitted = next
+            if (open) send(TerminalWire.fit(id, next?.first ?: 0, next?.second ?: 0))
         }
     }
 

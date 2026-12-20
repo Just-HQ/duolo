@@ -4,6 +4,9 @@ use serde_json::Value;
 
 use super::*;
 
+/// A size a stream asked for: the watch, and the size (None: the desktop's).
+type Fit = (u64, Option<(u16, u16)>);
+
 /// A computer with one terminal per task: output is pushed in by the test, writes are recorded.
 #[derive(Default)]
 struct Fake {
@@ -16,6 +19,9 @@ struct Fake {
     written: Mutex<Vec<Vec<u8>>>,
     scrolled: Mutex<Vec<bool>>,
     unwatched: Mutex<Vec<u64>>,
+    fits: Mutex<Vec<Fit>>,
+    /// The watch the terminal is at the size of.
+    holder: Mutex<Option<u64>>,
 }
 
 impl Fake {
@@ -24,6 +30,12 @@ impl Fake {
         *fake.size.lock().unwrap() = (80, 24);
         *fake.screen.lock().unwrap() = b"$ ".to_vec();
         Arc::new(fake)
+    }
+
+    /// The user typed on the desktop: it takes its size back.
+    fn typed_on_desktop(&self) {
+        *self.holder.lock().unwrap() = None;
+        *self.size.lock().unwrap() = (120, 40);
     }
 
     /// The terminal prints `bytes`.
@@ -52,6 +64,11 @@ impl Terminals for Fake {
     fn unwatch(&self, watched: Watched) {
         self.sinks.lock().unwrap().remove(&watched.watch);
         self.unwatched.lock().unwrap().push(watched.watch);
+        let mut holder = self.holder.lock().unwrap();
+        if *holder == Some(watched.watch) {
+            *holder = None;
+            *self.size.lock().unwrap() = (80, 24);
+        }
     }
     fn size(&self, _: Watched) -> Option<(u16, u16)> {
         (!self.gone.load(Ordering::Relaxed)).then(|| *self.size.lock().unwrap())
@@ -60,6 +77,24 @@ impl Terminals for Fake {
         self.scrolled.lock().unwrap().push(scroll);
         self.written.lock().unwrap().push(bytes.to_vec());
         Ok(())
+    }
+    fn fit(&self, watched: Watched, size: Option<(u16, u16)>) {
+        self.fits.lock().unwrap().push((watched.watch, size));
+        let mut holder = self.holder.lock().unwrap();
+        match size {
+            Some(size) => {
+                *holder = Some(watched.watch);
+                *self.size.lock().unwrap() = size;
+            }
+            None if *holder == Some(watched.watch) => {
+                *holder = None;
+                *self.size.lock().unwrap() = (80, 24);
+            }
+            None => {}
+        }
+    }
+    fn fitted(&self, watched: Watched) -> bool {
+        *self.holder.lock().unwrap() == Some(watched.watch)
     }
 }
 
@@ -377,4 +412,96 @@ fn limits_match_the_contract() {
     assert_eq!(limits["quietMs"], QUIET.as_millis() as u64);
     assert_eq!(limits["maxInput"], MAX_INPUT);
     assert_eq!(limits["windowMs"], WINDOW_MS);
+    assert_eq!(limits["fitCols"], serde_json::json!([FIT_COLS.start(), FIT_COLS.end()]));
+    assert_eq!(limits["fitRows"], serde_json::json!([FIT_ROWS.start(), FIT_ROWS.end()]));
+}
+
+fn fit(streams: &Arc<Streams>, id: &str, cols: u16, rows: u16) {
+    streams.handle("phone", PhoneTerminal::TerminalFit { id: id.into(), cols, rows }, NOW);
+}
+
+#[test]
+fn a_phone_gets_the_terminal_at_its_own_size_and_gives_it_back() {
+    let fake = Fake::new();
+    let (streams, sent) = streams(&fake);
+    // Asked while still opening: applied once it watches, after the snapshot.
+    open(&streams, "s1", 7);
+    fit(&streams, "s1", 44, 30);
+    wait_until(|| outputs(&sent).iter().any(|f| f.cols == Some(44) && f.rows == Some(30) && !f.reset));
+    assert_eq!(*fake.fits.lock().unwrap(), vec![(1, Some((44, 30)))]);
+    // The same size again changes nothing; 0 × 0 (and a size no phone has) is the desktop's.
+    fit(&streams, "s1", 44, 30);
+    fit(&streams, "s1", 0, 0);
+    fit(&streams, "s1", 9999, 30);
+    assert_eq!(*fake.fits.lock().unwrap(), vec![(1, Some((44, 30))), (1, None)]);
+}
+
+#[test]
+fn typing_on_the_phone_takes_its_size_back_from_the_desktop() {
+    let fake = Fake::new();
+    let (streams, sent) = streams(&fake);
+    open(&streams, "s1", 7);
+    wait_until(|| !outputs(&sent).is_empty());
+    fit(&streams, "s1", 44, 30);
+    wait_until(|| outputs(&sent).iter().any(|f| f.cols == Some(44)));
+    // The user typed on the desktop, which took its size back.
+    fake.typed_on_desktop();
+    wait_until(|| outputs(&sent).iter().any(|f| f.cols == Some(120)));
+    // Scrolling isn't typing; a key is.
+    streams.handle(
+        "phone",
+        PhoneTerminal::TerminalInput { id: "s1".into(), seq: 1, data: "\x1b[A".into(), scroll: true },
+        NOW,
+    );
+    assert_eq!(fake.fits.lock().unwrap().len(), 1);
+    streams.handle(
+        "phone",
+        PhoneTerminal::TerminalInput { id: "s1".into(), seq: 2, data: "y".into(), scroll: false },
+        NOW,
+    );
+    assert_eq!(fake.fits.lock().unwrap().last(), Some(&(1, Some((44, 30)))));
+    assert_eq!(fake.fits.lock().unwrap().len(), 2);
+    // The phone redraws at its size again.
+    wait_until(|| outputs(&sent).iter().rev().find_map(|f| f.cols) == Some(44));
+}
+
+#[test]
+fn watching_again_keeps_the_size_without_resizing_twice() {
+    let fake = Fake::new();
+    let (streams, sent) = streams(&fake);
+    open(&streams, "s1", 7);
+    fit(&streams, "s1", 44, 30);
+    wait_until(|| outputs(&sent).iter().any(|f| f.cols == Some(44)));
+    // A resync: the new watch takes the size over, the desktop's size is never put back in between.
+    streams.handle("phone", PhoneTerminal::TerminalAck { id: "s1".into(), seq: 1, resync: true }, NOW);
+    wait_until(|| fake.unwatched.lock().unwrap().contains(&1));
+    assert_eq!(*fake.fits.lock().unwrap(), vec![(1, Some((44, 30))), (2, Some((44, 30)))]);
+    assert_eq!(*fake.holder.lock().unwrap(), Some(2));
+    // The desktop took its size back: watching again leaves it the desktop's, until the phone types.
+    fake.typed_on_desktop();
+    streams.handle("phone", PhoneTerminal::TerminalAck { id: "s1".into(), seq: 1, resync: true }, NOW);
+    wait_until(|| fake.unwatched.lock().unwrap().contains(&2));
+    assert_eq!(fake.fits.lock().unwrap().len(), 2);
+    assert_eq!(*fake.size.lock().unwrap(), (120, 40));
+}
+
+#[test]
+fn a_terminal_at_the_size_already_is_still_told_and_typing_refits_at_once() {
+    let fake = Fake::new();
+    *fake.size.lock().unwrap() = (44, 30);
+    let (streams, sent) = streams(&fake);
+    open(&streams, "s1", 7);
+    fit(&streams, "s1", 44, 30);
+    wait_until(|| !fake.fits.lock().unwrap().is_empty());
+    assert_eq!(*fake.holder.lock().unwrap(), Some(1));
+    wait_until(|| !outputs(&sent).is_empty());
+    // Typing on the phone right after the desktop took the size back, before a round saw the new size.
+    fake.typed_on_desktop();
+    streams.handle(
+        "phone",
+        PhoneTerminal::TerminalInput { id: "s1".into(), seq: 1, data: "y".into(), scroll: false },
+        NOW,
+    );
+    assert_eq!(*fake.holder.lock().unwrap(), Some(1));
+    assert_eq!(fake.fits.lock().unwrap().len(), 2);
 }

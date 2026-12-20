@@ -4,8 +4,9 @@ import UIKit
 import WebKit
 
 /// A task's terminal on the phone (docs/mobile.md, "Terminal on the phone"): the computer's terminal as it shows it,
-/// drawn by xterm.js (mobile/terminal/, shared with Android), at the computer's size fitted to the phone's width.
-/// Watching only until "Type" is on; then the keyboard and the key bar type into it, as Orca's mobile terminal.
+/// drawn by xterm.js (mobile/terminal/, shared with Android). As Orca's mobile terminal: at the phone's own size by
+/// default (the computer's terminal takes it, so programs lay themselves out for the phone), or at the computer's,
+/// fitted to the phone's width; the keyboard and the key bar always type into it.
 struct TerminalView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -22,12 +23,11 @@ struct TerminalView: View {
                 IconButton(icon: "x", label: t("common.collapse")) { dismiss() }
                 Text(title).font(.app(15, .semibold)).foregroundStyle(Palette.text).lineLimit(1).frame(maxWidth: .infinity)
                 IconButton(icon: "copy", label: t("mobile.terminal.copy")) { screen.copyText() }
-                Button { screen.setTyping(!screen.typing) } label: {
-                    Icon("pencil").frame(width: 44, height: 44).contentShape(Rectangle())
-                        .foregroundStyle(screen.typing ? Palette.greenText : Palette.text)
-                }
-                .accessibilityLabel(t(screen.typing ? "mobile.terminal.stopTyping" : "mobile.terminal.type"))
-                .disabled(screen.state != .live)
+                // Shows the other way: the computer's width while at the phone's size, and back.
+                IconButton(
+                    icon: screen.phoneFit ? "device-desktop" : "device-mobile",
+                    label: t(screen.phoneFit ? "mobile.terminal.desktopWidth" : "mobile.terminal.phoneSize")
+                ) { screen.setPhoneFit(!screen.phoneFit) }
             }
             .padding(.horizontal, 8).padding(.vertical, 2)
             Palette.line.frame(height: 1)
@@ -36,7 +36,7 @@ struct TerminalView: View {
                 overlay
             }
             .background(Color(red: 0x16 / 255, green: 0x16 / 255, blue: 0x16 / 255))
-            if screen.typing && screen.state == .live {
+            if screen.typing {
                 TerminalKeyBar(screen: screen, moreKeys: $moreKeys)
             }
         }
@@ -98,8 +98,12 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
     private(set) var state: TerminalSession.State = .connecting
     /// Set when the stream ended: the error, or nil inside when it just ended.
     private(set) var ended: AppError??
-    private(set) var typing = false
     private(set) var switching = false
+    /// At the phone's own size (Orca's phone fit); off: at the computer's, fitted to the phone's width.
+    private(set) var phoneFit = UserDefaults.standard.object(forKey: TerminalScreen.phoneFitKey) as? Bool ?? true
+    private(set) var keyboardShown = false
+    /// Typing goes in whenever the terminal is live, as Orca's.
+    var typing: Bool { state == .live && ended == nil }
     /// Held on the key bar for the next key (Orca's sticky modifiers).
     var modifiers = TerminalModifiers()
     /// The program asked for application cursor keys: the arrows type their SS3 form.
@@ -111,9 +115,13 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
     @ObservationIgnored private var ready = false
     @ObservationIgnored private var pending: [String] = []
     @ObservationIgnored private var task: Int64 = 0
+    /// The size the page last asked for: it asks once, maybe before the session is there, which gets it when attached.
+    @ObservationIgnored private var wantedFit: (cols: Int, rows: Int)?
     @ObservationIgnored private weak var model: AppModel?
 
     private static let zoomKey = "terminal.zoom"
+    private static let phoneFitKey = "terminal.phoneFit"
+    @ObservationIgnored private var keyboardObservers: [NSObjectProtocol] = []
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -131,6 +139,15 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
         if let page = Bundle.main.url(forResource: "terminal", withExtension: "html", subdirectory: "terminal") {
             view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
         }
+        let center = NotificationCenter.default
+        keyboardObservers = [
+            center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keyboardShown = true }
+            },
+            center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keyboardShown = false }
+            },
+        ]
     }
 
     func start(model: AppModel, task: Int64) async {
@@ -146,6 +163,7 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
 
     private func attach(_ session: TerminalSession) {
         self.session = session
+        if let wantedFit { Task { await session.fit(cols: wantedFit.cols, rows: wantedFit.rows) } }
         listener?.cancel()
         listener = Task { [weak self] in
             for await event in session.events {
@@ -155,6 +173,8 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
     }
 
     func stop() {
+        keyboardObservers.forEach(NotificationCenter.default.removeObserver)
+        keyboardObservers = []
         listener?.cancel()
         if let session { Task { await session.close() } }
         session = nil
@@ -181,11 +201,13 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
         await reopen()
     }
 
-    func setTyping(_ on: Bool) {
-        typing = on
-        call(["t": "input", "enabled": on])
-        call(["t": on ? "focus" : "blur"])
+    func setPhoneFit(_ on: Bool) {
+        phoneFit = on
+        UserDefaults.standard.set(on, forKey: Self.phoneFitKey)
+        call(["t": "phoneFit", "on": on])
     }
+
+    func showKeyboard() { call(["t": "focus"]) }
 
     func copyText() { call(["t": "text"]) }
 
@@ -211,9 +233,9 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
         case .state(let next):
             state = next
             if next == .live { ended = nil }
+            call(["t": "input", "enabled": typing])
         case .ended(let error):
             ended = .some(error)
-            typing = false
             call(["t": "input", "enabled": false])
         case .step(let step, let seq):
             switch step {
@@ -250,7 +272,8 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
         case "ready":
             ready = true
             let zoom = UserDefaults.standard.double(forKey: Self.zoomKey)
-            view.evaluateJavaScript("window.duolo.receive(\(#"{"t":"init","zoom":"#)\(zoom > 0 ? zoom : 1)})", completionHandler: nil)
+            let initial = #"{"t":"init","zoom":"# + "\(zoom > 0 ? zoom : 1),\"phoneFit\":\(phoneFit)}"
+            view.evaluateJavaScript("window.duolo.receive(\(initial))", completionHandler: nil)
             for script in pending { view.evaluateJavaScript(script, completionHandler: nil) }
             pending.removeAll()
         case "written":
@@ -274,6 +297,11 @@ final class TerminalScreen: NSObject, WKScriptMessageHandler {
             if let text = object["text"] as? String { UIPasteboard.general.string = text }
         case "zoom":
             if let zoom = object["value"] as? Double { UserDefaults.standard.set(zoom, forKey: Self.zoomKey) }
+        case "fit":
+            let cols = (object["cols"] as? NSNumber)?.intValue ?? 0
+            let rows = (object["rows"] as? NSNumber)?.intValue ?? 0
+            wantedFit = (cols, rows)
+            Task { await session?.fit(cols: cols, rows: rows) }
         default:
             break
         }
@@ -330,7 +358,11 @@ struct TerminalKeyBar: View {
             }
             IconButton(icon: "paste", label: t("mobile.terminal.paste")) { screen.paste() }
             IconButton(icon: "kebab-horizontal", label: t("mobile.terminal.moreKeys")) { moreKeys = true }
-            IconButton(icon: "chevron-down", label: t("mobile.terminal.hideKeyboard")) { screen.hideKeyboard() }
+            if screen.keyboardShown {
+                IconButton(icon: "chevron-down", label: t("mobile.terminal.hideKeyboard")) { screen.hideKeyboard() }
+            } else {
+                IconButton(icon: "keyboard", label: t("mobile.terminal.showKeyboard")) { screen.showKeyboard() }
+            }
         }
         .frame(height: 48)
         .background(Palette.raised)

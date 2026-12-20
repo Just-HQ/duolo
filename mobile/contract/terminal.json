@@ -1,14 +1,16 @@
 {
-  "comment": "Terminal on the phone (docs/mobile.md, \"Terminal on the phone\"): the phone mirrors a task's terminal and types into it. Rust (crates/duolo-link/src/terminal.rs), Swift (DuoloKit/Terminal) and Kotlin (core/Terminal.kt) tests all read this file. data in terminal_output is standard base64 of the terminal's bytes; data in terminal_input is the typed text as is; scroll: true marks what scrolling a program that scrolls itself sends (wheel reports, or arrows in a full-screen one): not typing, so it does not take over the agent's input box.",
+  "comment": "Terminal on the phone (docs/mobile.md, \"Terminal on the phone\"): the phone mirrors a task's terminal and types into it. Rust (crates/duolo-link/src/terminal.rs), Swift (DuoloKit/Terminal) and Kotlin (core/Terminal.kt) tests all read this file. data in terminal_output is standard base64 of the terminal's bytes; data in terminal_input is the typed text as is; scroll: true marks what scrolling a program that scrolls itself sends (wheel reports, or arrows in a full-screen one): not typing, so it does not take over the agent's input box. terminal_fit asks for the terminal at the phone's size (cols x rows, as Orca's phone fit) so programs lay themselves out for it; 0 x 0 gives the desktop its size back. The desktop keeps the phone's size until the stream closes or the user types there; the phone's next typed key (not scrolling) takes it again.",
   "limits": {
-    "comment": "frameBytes: output bytes in one frame at most (before base64); windowBytes: output sent and not acknowledged at most; heartbeatMs: how often a phone showing a terminal acknowledges, also when nothing came; quietMs: a stream the phone said nothing about this long is closed; maxInput: bytes in one terminal_input at most (a paste); windowMs: how far an open's at may be from the computer's time; resendMs: input not acknowledged in this long is sent again",
+    "comment": "frameBytes: output bytes in one frame at most (before base64); windowBytes: output sent and not acknowledged at most; heartbeatMs: how often a phone showing a terminal acknowledges, also when nothing came; quietMs: a stream the phone said nothing about this long is closed; maxInput: bytes in one terminal_input at most (a paste); windowMs: how far an open's at may be from the computer's time; resendMs: input not acknowledged in this long is sent again; fitCols/fitRows: the sizes a terminal_fit may ask for (inclusive), anything else (0 x 0) gives the desktop its own size back",
     "frameBytes": 49152,
     "windowBytes": 196608,
     "heartbeatMs": 15000,
     "quietMs": 45000,
     "maxInput": 32768,
     "windowMs": 600000,
-    "resendMs": 3000
+    "resendMs": 3000,
+    "fitCols": [20, 400],
+    "fitRows": [5, 200]
   },
   "phone": [
     {
@@ -57,6 +59,20 @@
       "v": 1,
       "type": "terminal_close",
       "id": "t-1"
+    },
+    {
+      "v": 1,
+      "type": "terminal_fit",
+      "id": "t-1",
+      "cols": 44,
+      "rows": 30
+    },
+    {
+      "v": 1,
+      "type": "terminal_fit",
+      "id": "t-1",
+      "cols": 0,
+      "rows": 0
     }
   ],
   "desktop": [

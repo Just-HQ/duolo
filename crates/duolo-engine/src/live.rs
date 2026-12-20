@@ -5429,6 +5429,44 @@ mod tests {
         engine.shutdown();
     }
 
+    /// A phone shows the terminal at its own size: the desktop's resizes are kept for later, typing on the desktop
+    /// takes the desktop's size back, and the phone stopping to watch gives it back too.
+    #[cfg(unix)]
+    #[test]
+    fn a_phone_shows_the_terminal_at_its_size_until_the_desktop_takes_it_back() {
+        use duolo_pty::Size;
+        let (_dir, mut engine, task, key) = quitter();
+        engine.set_agent_size(key, Size::new(40, 120));
+        let (_, id, _) = engine.watch_terminal(task, Box::new(|_: &[u8]| {})).unwrap();
+        assert!(!engine.fit_to_phone(key, id + 99, Some(Size::new(30, 44))), "only a watch of this terminal");
+        assert!(engine.fit_to_phone(key, id, Some(Size::new(30, 44))));
+        assert!(engine.phone_fitted(key));
+        assert_eq!(engine.watched_terminal(key, id), Some(Size::new(30, 44)));
+        // The desktop's pane changed meanwhile: kept, not applied.
+        engine.set_agent_size(key, Size::new(42, 130));
+        assert_eq!(engine.watched_terminal(key, id), Some(Size::new(30, 44)));
+        // Never more rows or columns than the desktop shows: a tall phone gets the desktop's rows, and a smaller pane
+        // shrinks it.
+        engine.fit_to_phone(key, id, Some(Size::new(60, 44)));
+        assert_eq!(engine.watched_terminal(key, id), Some(Size::new(42, 44)));
+        engine.set_agent_size(key, Size::new(36, 40));
+        assert_eq!(engine.watched_terminal(key, id), Some(Size::new(36, 40)));
+        engine.set_agent_size(key, Size::new(42, 130));
+        engine.fit_to_phone(key, id, Some(Size::new(30, 44)));
+        // The desktop answering the program isn't typing there; a key is.
+        engine.typed_on_desktop(key, b"\x1b[12;40R");
+        assert!(engine.phone_fitted(key));
+        engine.typed_on_desktop(key, b"a");
+        assert!(!engine.phone_fitted(key));
+        assert_eq!(engine.watched_terminal(key, id), Some(Size::new(42, 130)));
+        // The phone again, then gone.
+        engine.fit_to_phone(key, id, Some(Size::new(30, 44)));
+        engine.unwatch_terminal(key, id);
+        assert!(!engine.phone_fitted(key));
+        assert_eq!(engine.session_mut(key).unwrap().size(), Size::new(42, 130));
+        engine.shutdown();
+    }
+
     /// An agent that exits after the paste and before its delayed Enter: no Enter goes and the findings are unsent.
     #[cfg(unix)]
     #[test]

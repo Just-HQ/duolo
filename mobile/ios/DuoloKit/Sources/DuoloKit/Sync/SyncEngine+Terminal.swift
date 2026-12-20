@@ -35,6 +35,8 @@ public actor TerminalSession {
     private var open = false
     private var closed = false
     private var ticker: Task<Void, Never>?
+    /// The phone's size the terminal should take (`terminal_fit`), sent again with every new stream; nil: the desktop's.
+    private var fitted: [Int]?
 
     init(task: Int64, engine: SyncEngine, now: @escaping @Sendable () -> Int64) {
         self.task = task
@@ -57,7 +59,11 @@ public actor TerminalSession {
         set(.connecting)
         await engine.terminals.register(self, id: id)
         // Not sent (the computer is offline): shown offline, and opened again when it is back (relinked).
-        if !(await send(TerminalWire.open(id: id, at: now(), task: task))) { set(.offline) }
+        if !(await send(TerminalWire.open(id: id, at: now(), task: task))) {
+            set(.offline)
+        } else if let fitted {
+            await send(TerminalWire.fit(id: id, cols: fitted[0], rows: fitted[1]))
+        }
         startTicker()
     }
 
@@ -70,6 +76,15 @@ public actor TerminalSession {
         open = false
         await engine?.terminals.forget(id)
         continuation.finish()
+    }
+
+    /// Shows the terminal at the phone's size, `cols` × `rows` (programs lay themselves out for it); nil: at the
+    /// desktop's. A computer from before this keeps its own size, and the screen fits that to the phone's width.
+    public func fit(cols: Int, rows: Int) async {
+        let next = cols > 0 && rows > 0 ? [cols, rows] : nil
+        guard next != fitted else { return }
+        fitted = next
+        if open { await send(TerminalWire.fit(id: id, cols: next?[0] ?? 0, rows: next?[1] ?? 0)) }
     }
 
     /// The screen drew the frame `seq`: acknowledge it, so the computer sends more.

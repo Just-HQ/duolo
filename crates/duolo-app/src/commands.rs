@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use duolo_core::{AgentKey, AgentKind, Command, CommandResult, Image, TaskEvent, TaskId};
-use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError, VoiceConfig};
+use duolo_core::{Permission, Settings, Surface, TaskToolbar, UserError};
 use duolo_engine::check_environment;
 use duolo_plugin_api::protocol::{task_source, SourceDraft};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -49,11 +49,10 @@ pub fn startup_notices(state: State<'_, AppState>) -> Vec<crate::Error> {
 /// 检查 git、Agent CLI 和语音。会运行几个 `--version`，放到后台线程执行。
 #[tauri::command]
 pub async fn environment(state: State<'_, AppState>) -> Res<Vec<CheckView>> {
-    let (mut config, agents) = {
+    let (config, agents) = {
         let engine = state.engine();
         (engine.config().clone(), engine.available_agents())
     };
-    config.voice = voice_config(&state);
     let checks = tauri::async_runtime::spawn_blocking(move || {
         // Finds what was installed since (the registry's PATH on Windows; quick).
         duolo_host::agent_path::refresh_quick();
@@ -1205,8 +1204,25 @@ pub async fn merge_task(
     message: String,
     merge_commit: bool,
     base: Option<String>,
+    into: Option<String>,
+    push: Option<bool>,
 ) -> Res<view::MergedView> {
-    blocking(app, move |state| host::merge_task(&state.host, task, message, merge_commit, base)).await
+    blocking(app, move |state| host::merge_task(&state.host, task, message, merge_commit, base, into, push)).await
+}
+
+#[tauri::command]
+pub async fn send_dictated(app: AppHandle, task: u64, agent: u32, text: String) -> Res<bool> {
+    blocking(app, move |state| host::send_dictated(&state.host, task, agent, text)).await
+}
+
+#[tauri::command]
+pub async fn push_merge(app: AppHandle, task: u64, into: Option<String>) -> Res<String> {
+    blocking(app, move |state| host::push_merge(&state.host, task, into)).await
+}
+
+#[tauri::command]
+pub async fn merge_check(app: AppHandle, task: u64) -> Res<view::MergeCheckView> {
+    blocking(app, move |state| host::merge_check(&state.host, task)).await
 }
 
 #[tauri::command]
@@ -1428,18 +1444,9 @@ pub async fn open_agent_app(app: AppHandle, agent: String) -> Res<()> {
 
 // ---- 语音 ----
 
-/// 实际使用的语音配置：是否整理按界面里的设置。
-fn voice_config(state: &AppState) -> VoiceConfig {
-    let (mut config, settings_path) = {
-        let engine = state.engine();
-        (engine.config().voice.clone(), engine.paths().settings_file())
-    };
-    let settings = Settings::load(&settings_path).unwrap_or_default();
-    if let Some(organize) = settings.voice_organize {
-        config.organize = organize;
-    }
-    config
-}
+/// Voice never asks the server to clean the transcript up: what was heard live goes as soon as recognition ends,
+/// rather than after another round trip to a model. (`voice.organize` and the saved setting stay, unused.)
+const NO_CLEANUP: bool = false;
 
 /// 界面里的语音设置。
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -1598,9 +1605,8 @@ pub async fn voice_start(
             };
             (engine.paths().clone(), engine.config().server.clone(), hints)
         };
-        let organize = voice_config(state).organize;
         crate::voice_key::check(generation)?;
-        let recorder = duolo_voice::start_cancellable(&paths, &server, hints, organize, control.clone(), || {
+        let recorder = duolo_voice::start_cancellable(&paths, &server, hints, NO_CLEANUP, control.clone(), || {
             crate::voice_key::set_recording(true);
             if control.is_cancelled() || on_capture.send(true).is_err() {
                 control.cancel();

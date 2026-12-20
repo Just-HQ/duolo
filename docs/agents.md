@@ -186,6 +186,8 @@ submit_retry = { every_ms = 1000, for_ms = 30000 }  # 粘贴后的回车有时�
                            # 和粘贴时一样，就每隔 every_ms 再按一次回车，最多 for_ms；在等用户时不按。不报告状态的 Agent 写了也不起作用
 submit_delay_ms = 300      # 粘贴后等这么久再按回车（和文字一起到的回车被当成换行的），只按这一次；这期间要发的下一条先排着，
                            # 用户动了输入框、到时它在等用户，就不按（这段话留在输入框里）
+takes_messages_while_working = true  # 干活时打进去的消息它会留着（这一轮里读，或者做完再读）：Duolo 发的消息和语音在它干活时直接打进去。
+                           # 默认 false：干活时消息先排队，这一轮结束再发（和 Orca 等 Agent 空闲一样）。只给确认过的 Agent 打开
 
 [session_list]             # 会话存在数据库里、没有会话记录文件的：用它的命令列出会话，认出这次的编号
 args = ["session", "list", "--format", "json"]   # 在任务目录里运行，输出 JSON 数组

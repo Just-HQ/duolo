@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 use duolo_core::{TaskId, UserError};
-use duolo_git::{Changes, FileDiff, Merged, PrTarget, PullRequest, PullRequestDraft};
+use duolo_git::{Changes, FileDiff, MergeCheck, Merged, PrTarget, PullRequest, PullRequestDraft};
 
 use crate::engine::Engine;
 
@@ -212,31 +212,75 @@ pub fn default_commit_message(engine: &Mutex<Engine>, id: TaskId) -> Result<Stri
 pub struct MergeResult {
     pub merged: Merged,
     pub committed: bool,
+    /// The remote the task's branch and the merge were pushed to, when asked to push.
+    pub pushed: Option<String>,
 }
 
-/// 先用 `message` 提交没提交的改动，再把任务的分支合并进基准分支（见 [`duolo_git::merge_into_base`]）。
-/// 不能快进时 `merge_commit` 为 true 才建合并提交。
+/// Commits uncommitted changes with `message`, then merges the task's branch into its base (see
+/// [`duolo_git::merge_into_base`]). When it can't fast-forward, creates a merge commit only with `merge_commit`.
 /// `confirmed` is the base the user saw when confirming the merge: when the task's base has changed since (from
 /// another window), nothing is merged and the user is asked again.
+/// `into` is a local branch the user picked to merge into instead of the base, this once (the task's base stays);
+/// it is checked before anything is committed.
+/// `push` then pushes the task's branch and the merge (see [`duolo_git::push_merged`]). The remote is checked first
+/// (see [`duolo_git::push_check`]), so a refused push stops everything before anything changes. Asks the network:
+/// never under the lock.
 pub fn merge_task(
     engine: &Mutex<Engine>,
     id: TaskId,
     message: &str,
     merge_commit: bool,
     confirmed: Option<&str>,
+    into: Option<&str>,
+    push: bool,
 ) -> Result<MergeResult> {
     let checkouts = task_checkouts(engine, id)?;
+    let into = into.map(str::trim).filter(|b| !b.is_empty());
+    if let [(None, worktree, base)] = checkouts.as_slice() {
+        let target = match into {
+            Some(into) => {
+                if !duolo_git::branch_exists(worktree, into) {
+                    return Err(UserError::MergeBaseMissing { base: into.to_string() }.into());
+                }
+                into.to_string()
+            }
+            None => {
+                if confirmed.is_some_and(|confirmed| confirmed != base) {
+                    return Err(UserError::BaseChanged { base: base.clone() }.into());
+                }
+                base.clone()
+            }
+        };
+        let remote = if push { Some(duolo_git::push_check(worktree, &target)?) } else { None };
+        let committed = duolo_git::commit_changes(worktree, message)?;
+        let merged = duolo_git::merge_into_base(worktree, &target, merge_commit)?;
+        if let Some(remote) = &remote {
+            duolo_git::push_merged(worktree, &target, remote)?;
+        }
+        return Ok(MergeResult { merged, committed, pushed: remote });
+    }
+    // A multi-repo task merges each repository into its own base: another branch isn't offered for it.
+    if into.is_some() {
+        anyhow::bail!("a task of several repositories merges each into its own base");
+    }
     let (_, _, base) = &checkouts[0];
     if confirmed.is_some_and(|confirmed| confirmed != base) {
         return Err(UserError::BaseChanged { base: base.clone() }.into());
     }
-    if let [(None, worktree, base)] = checkouts.as_slice() {
-        let committed = duolo_git::commit_changes(worktree, message)?;
-        let merged = duolo_git::merge_into_base(worktree, base, merge_commit)?;
-        return Ok(MergeResult { merged, committed });
+    // Pushed: every repository with something to merge, and one merged before whose push never went (a merge that
+    // stopped partway). Each remote is checked before anything changes, so a refused push stops everything, as for
+    // one repository.
+    let mut pushes = Vec::new();
+    if push {
+        for (name, worktree, base) in &checkouts {
+            let check = duolo_git::merge_check(worktree, base)?;
+            if check.ahead || check.uncommitted || duolo_git::merge_unpushed(worktree, base)? {
+                pushes.push(Push { name, worktree, base, remote: duolo_git::push_check(worktree, base)? });
+            }
+        }
     }
-    // A multi-repo task: every repository's changes are committed (on the task's branch, nothing lost), then every
-    // merge is checked, and only when all can go is any made. A repository with nothing to merge is left as it is.
+    // Every repository's changes are committed (on the task's branch, nothing lost), then every merge is checked,
+    // and only when all can go is any made. A repository with nothing to merge is left as it is.
     let mut committed = false;
     for (_, worktree, _) in &checkouts {
         committed |= duolo_git::commit_changes(worktree, message)?;
@@ -251,30 +295,110 @@ pub fn merge_task(
     }
     // Something can still change between the check and the merge (a base moved): the merges made by then stay, and
     // the user is told which went and which didn't, to merge again once it is fixed.
-    let named = |name: &Option<String>, worktree: &PathBuf| {
-        name.clone()
-            .unwrap_or_else(|| worktree.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
-    };
     let mut first = None;
     let mut done: Vec<String> = Vec::new();
-    for (name, worktree, base) in ready {
+    let mut failed: Vec<&PathBuf> = Vec::new();
+    for (name, worktree, base) in &ready {
         match duolo_git::merge_into_base(worktree, base, merge_commit) {
             Ok(merged) => {
                 first.get_or_insert(merged);
-                done.push(named(name, worktree));
+                done.push(repo_name(name, worktree));
             }
             Err(err) if done.is_empty() => return Err(err),
             Err(err) => {
+                // Those merged go up now; any whose push fails goes with the next merge (see `merge_unpushed`).
+                failed.extend(ready.iter().skip_while(|(_, w, _)| w != worktree).map(|(_, w, _)| *w));
+                pushes.retain(|p| !failed.contains(&p.worktree));
+                let _ = push_each(&pushes);
                 let detail = err.downcast_ref::<UserError>().map_or_else(|| format!("{err:#}"), UserError::localized);
                 // The message goes on after it: its own full stop left out.
                 let detail = detail.trim_end().trim_end_matches(['.', '。', '．']).to_string();
-                let repo = named(name, worktree);
+                let repo = repo_name(name, worktree);
                 return Err(UserError::MergedPartly { merged: done.join(", "), repo, detail }.into());
             }
         }
     }
     let merged = first.ok_or_else(|| UserError::NothingToMerge { base: checkouts[0].2.clone() })?;
-    Ok(MergeResult { merged, committed })
+    let pushed = push_each(&pushes)?;
+    Ok(MergeResult { merged, committed, pushed })
+}
+
+/// One repository of a multi-repo task to push after merging: its remote, checked ([`duolo_git::push_check`]).
+struct Push<'a> {
+    name: &'a Option<String>,
+    worktree: &'a PathBuf,
+    base: &'a String,
+    remote: String,
+}
+
+/// Pushes each repository's task branch and merge, all of them even when one fails; then says which failed (the
+/// first, named) or the remotes they went to.
+fn push_each(pushes: &[Push]) -> Result<Option<String>> {
+    let mut failed = None;
+    for p in pushes {
+        if let Err(err) = duolo_git::push_merged(p.worktree, p.base, &p.remote) {
+            failed.get_or_insert(match err.downcast::<UserError>() {
+                Ok(UserError::MergedNotPushed { base, remote, detail }) => {
+                    let base = format!("{base} ({})", repo_name(p.name, p.worktree));
+                    UserError::MergedNotPushed { base, remote, detail }.into()
+                }
+                Ok(other) => other.into(),
+                Err(err) => err,
+            });
+        }
+    }
+    if let Some(err) = failed {
+        return Err(err);
+    }
+    let mut remotes: Vec<&str> = pushes.iter().map(|p| p.remote.as_str()).collect();
+    remotes.sort_unstable();
+    remotes.dedup();
+    Ok((!remotes.is_empty()).then(|| remotes.join(", ")))
+}
+
+/// A repository of a task as the user knows it: its name in the task's folder, else its folder's.
+fn repo_name(name: &Option<String>, worktree: &std::path::Path) -> String {
+    name.clone().unwrap_or_else(|| worktree.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
+/// Pushes a merge made earlier whose push failed: the task's branch, then `into` (the task's base when None). Checks
+/// the remote first, as [`merge_task`] does. Returns the remote. Asks the network: never under the lock.
+/// A multi-repo task pushes every repository merged whose push hasn't gone ([`duolo_git::merge_unpushed`]), each to
+/// its own base.
+pub fn push_merge(engine: &Mutex<Engine>, id: TaskId, into: Option<&str>) -> Result<String> {
+    let checkouts = task_checkouts(engine, id)?;
+    if let [(None, worktree, base)] = checkouts.as_slice() {
+        let target = into.map(str::trim).filter(|b| !b.is_empty()).unwrap_or(base);
+        let remote = duolo_git::push_check(worktree, target)?;
+        duolo_git::push_merged(worktree, target, &remote)?;
+        return Ok(remote);
+    }
+    let mut pushes = Vec::new();
+    for (name, worktree, base) in &checkouts {
+        if duolo_git::merge_unpushed(worktree, base)? {
+            pushes.push(Push { name, worktree, base, remote: duolo_git::push_check(worktree, base)? });
+        }
+    }
+    Ok(push_each(&pushes)?.unwrap_or_default())
+}
+
+/// What merging the task into its base would do now (see [`duolo_git::merge_check`]), with the base it checked:
+/// local git only, without the lock. A multi-repo task's repositories together: anything to merge or commit in any,
+/// their conflicts (a companion's under its name), and a remote only when every one has one.
+pub fn merge_check(engine: &Mutex<Engine>, id: TaskId) -> Result<(String, MergeCheck)> {
+    let checkouts = task_checkouts(engine, id)?;
+    let mut all = MergeCheck { ahead: false, uncommitted: false, conflicts: Vec::new(), has_remote: true };
+    for (name, worktree, base) in &checkouts {
+        let check = duolo_git::merge_check(worktree, base)?;
+        all.ahead |= check.ahead;
+        all.uncommitted |= check.uncommitted;
+        all.has_remote &= check.has_remote;
+        all.conflicts.extend(check.conflicts.into_iter().map(|file| match name {
+            Some(name) => format!("{name}/{file}"),
+            None => file,
+        }));
+    }
+    Ok((checkouts[0].2.clone(), all))
 }
 
 /// PR 能合并到远程的哪些分支、默认哪个（要问远程，几秒）。

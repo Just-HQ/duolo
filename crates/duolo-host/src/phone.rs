@@ -601,7 +601,8 @@ fn voice_overview(engine: &Engine) -> VoiceOverview {
     }
     VoiceOverview {
         disabled: false,
-        organize: settings.voice_organize.unwrap_or(engine.config().voice.organize),
+        // Phones send what was heard as soon as recognition ends, without the server cleaning it up.
+        organize: false,
         words: settings.voice_words,
     }
 }

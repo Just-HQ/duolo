@@ -1,6 +1,17 @@
 {
   "comment": "必须一致的行为。timeline 的 fresh 是换账号时开的新会话（fresh_session），current 表示之后没再换过写代码的 Agent、还能接回原会话。timeline 的 account 是额度用完后怎么接着做的（account_switched、no_account_left）：note 是 switched（换了账号）、back（额度恢复后用原账号）、failed（没能启动）或 waiting（所有账号都用完了，resetsAt 是 Unix 毫秒）；开了新会话的换号由 fresh 说，不再单独一项。timeline 的 earlier 是 Duolo Bot 之前几次对话的段数（conversation_started 之前的，没有时是 0）。rows 的状态由 Rust（wire.rs 的 TaskState）测；手机端拿样例里的 state 测分组和第二行。markdown 是 Agent 的话怎么分块（手机上显示用）。Swift 和 Kotlin 的测试都读这一份。",
   "voiceStart": { "type": "start", "organize": true },
+  "voiceFinalWaitMs": { "comment": "After the user stops: how long to wait for the server's final result before sending what was heard live (heard), or when nothing was heard yet (unheard: longer than the server's own 15 s wait). The desktop (cloud.rs) waits the same.", "heard": 3000, "unheard": 20000 },
+  "voiceHeardLive": {
+    "comment": "With no final result, what was heard live goes: the latest result, unless it lost a fifth or more of the longest one so far (the service dropped earlier sentences, not just corrected a word). The desktop (cloud.rs heard_live) does the same.",
+    "cases": [
+      { "latest": "fix the login page", "longest": "fix the login", "out": "fix the login page" },
+      { "latest": "fix the log-in page", "longest": "fix the login pages", "out": "fix the log-in page" },
+      { "latest": "Second sentence here.", "longest": "First sentence here. Second sentence here.", "out": "First sentence here. Second sentence here." },
+      { "latest": "第二句话。", "longest": "第一句话说完了。第二句话。", "out": "第一句话说完了。第二句话。" },
+      { "latest": "", "longest": "Fix the login page.", "out": "Fix the login page." }
+    ]
+  },
   "preview": [
     { "in": "", "out": "" },
     { "in": "Done.", "out": "Done." },

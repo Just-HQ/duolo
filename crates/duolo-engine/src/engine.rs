@@ -4348,6 +4348,56 @@ fi"#;
         assert!(!locked.exists() && !task.worktree.exists());
     }
 
+    /// A multi-repo task's merge pushes every repository to its own remote. One push refused: the merges stay, the
+    /// error names it, and pushing again sends only what hasn't gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_multi_repo_merge_pushes_every_repository() {
+        let (dir, mut engine, _) = engine_with_repo();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let project = engine.add_project(&plain).unwrap();
+        let api = engine.add_repo(&project, Some("api")).unwrap();
+        let web = engine.add_repo(&project, Some("web")).unwrap();
+        let bare = |name: &str| dir.path().join(format!("{name}.git"));
+        for (repo, name) in [(&api, "api"), (&web, "web")] {
+            git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
+            git(dir.path(), &["init", "-q", "--bare", bare(name).to_str().unwrap()]);
+            git(repo, &["remote", "add", "origin", bare(name).to_str().unwrap()]);
+            git(repo, &["push", "-q", "origin", "HEAD"]);
+        }
+        let opts = TaskOptions { repo: Some(api.clone()), repos: vec![api.clone(), web.clone()], ..Default::default() };
+        let id = engine.create_task_with(&project, "Add a field", &opts).unwrap();
+        let task = engine.state().task(id).unwrap().clone();
+        std::fs::write(task.worktree.join("schema.sql"), "x\n").unwrap();
+        std::fs::write(task.companions[0].worktree.join("form.ts"), "y\n").unwrap();
+        // web's remote refuses the push of its base.
+        let hook = bare("web").join("hooks/pre-receive");
+        std::fs::write(&hook, "#!/bin/sh\necho refused >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let engine = std::sync::Mutex::new(engine);
+
+        let (_, check) = crate::changes::merge_check(&engine, id).unwrap();
+        assert!(check.has_remote);
+        let err = crate::changes::merge_task(&engine, id, "Add a field", true, None, None, true).unwrap_err();
+        match err.downcast_ref() {
+            Some(UserError::MergedNotPushed { base, .. }) => assert!(base.ends_with("(web)"), "{base}"),
+            _ => panic!("{err:#}"),
+        }
+        let head = |repo: &Path, rev: &str| {
+            let out = Command::new("git").arg("-C").arg(repo).args(["rev-parse", rev]).output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        let base_of = |repo: &Path| head(repo, "HEAD");
+        assert!(web.join("form.ts").exists() && api.join("schema.sql").exists(), "both merged");
+        assert_eq!(head(&bare("api"), "HEAD"), base_of(&api), "api went up");
+        assert_ne!(head(&bare("web"), "HEAD"), base_of(&web));
+
+        std::fs::remove_file(&hook).unwrap();
+        assert_eq!(crate::changes::push_merge(&engine, id, None).unwrap(), "origin");
+        assert_eq!(head(&bare("web"), "HEAD"), base_of(&web), "web went up when pushed again");
+    }
+
     #[test]
     fn a_task_can_change_several_repositories() {
         let (dir, mut engine, _) = engine_with_repo();
@@ -4389,8 +4439,19 @@ fi"#;
             crate::changes::task_file_diff(&engine, id, &changes.from, &changes.to, "web/form.ts", None).unwrap();
         assert!(!diff.hunks.is_empty());
 
+        // Checked together: a change only the other repository has still makes something to merge.
+        let (_, check) = crate::changes::merge_check(&engine, id).unwrap();
+        assert!(check.uncommitted && check.conflicts.is_empty() && !check.has_remote, "{check:?}");
+        // No other branch: each repository merges into its own base.
+        assert!(crate::changes::merge_task(&engine, id, "Add a field", true, None, Some("dev"), false).is_err());
+        // A push with nowhere to go stops it before anything changes, nothing committed either.
+        let err = crate::changes::merge_task(&engine, id, "Add a field", true, None, None, true).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::NoRemote)), "{err:#}");
+        assert!(!api.join("schema.sql").exists(), "nothing merged");
+        assert!(crate::changes::merge_check(&engine, id).unwrap().1.uncommitted, "nothing committed");
+
         // Merging merges every repository's changes into its own base.
-        let merged = crate::changes::merge_task(&engine, id, "Add a field", true, None).unwrap();
+        let merged = crate::changes::merge_task(&engine, id, "Add a field", true, None, None, false).unwrap();
         assert!(merged.committed);
         for (repo, file) in [(&api, "schema.sql"), (&web, "form.ts")] {
             let base = duolo_git::current_branch(repo).unwrap();
@@ -4602,8 +4663,11 @@ fi"#;
         crate::ops::set_base(&engine, id, "dev").unwrap();
 
         // A merge confirmed for the old base (in another window) merges nothing.
-        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main")).unwrap_err();
+        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main"), None, false).unwrap_err();
         assert!(matches!(err.downcast_ref(), Some(UserError::BaseChanged { base }) if base == "dev"), "{err}");
+        // A branch picked to merge into is checked before anything is committed.
+        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("dev"), Some("gone"), false).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::MergeBaseMissing { base }) if base == "gone"), "{err}");
     }
 
     /// Another Duolo changed the base and saved a review for it: setting the same base from a stale state keeps it.

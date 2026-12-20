@@ -258,6 +258,16 @@ pub enum UserError {
     MergeWouldOverwrite { path: String, files: String },
     #[error("the repository has no remote")]
     NoRemote,
+    /// Merging and pushing: the remote's copy of the branch has commits the local one lacks. Nothing was changed.
+    #[error("{base} on {remote} has commits the local {base} doesn't have")]
+    PushBehind { base: String, remote: String },
+    /// Merging and pushing: the remote's copy of the task's branch has commits the local one lacks (it was rebased
+    /// since it was pushed). Nothing was changed.
+    #[error("{branch} on {remote} has commits the local {branch} doesn't have")]
+    BranchDiverged { branch: String, remote: String },
+    /// Merged locally, but pushing the result failed (the merge stays; push again later).
+    #[error("merged into {base}, but pushing to {remote} failed: {detail}")]
+    MergedNotPushed { base: String, remote: String, detail: String },
     #[error("the task is not on a branch")]
     NotOnBranch,
     /// A plugin is not installed, is off, or is being restarted after a crash.
@@ -464,6 +474,9 @@ impl UserError {
             Self::MergeBaseBusy { .. } => "mergeBaseBusy",
             Self::MergeWouldOverwrite { .. } => "mergeWouldOverwrite",
             Self::NoRemote => "noRemote",
+            Self::PushBehind { .. } => "pushBehind",
+            Self::BranchDiverged { .. } => "branchDiverged",
+            Self::MergedNotPushed { .. } => "mergedNotPushed",
             Self::NotOnBranch => "notOnBranch",
             Self::PluginUnavailable { .. } => "pluginUnavailable",
             Self::PluginFailed { .. } => "pluginFailed",
@@ -630,6 +643,19 @@ impl UserError {
             Self::MergeConflict { base, files } => {
                 params.insert("base", base.clone());
                 params.insert("files", files.clone());
+            }
+            Self::PushBehind { base, remote } => {
+                params.insert("base", base.clone());
+                params.insert("remote", remote.clone());
+            }
+            Self::BranchDiverged { branch, remote } => {
+                params.insert("branch", branch.clone());
+                params.insert("remote", remote.clone());
+            }
+            Self::MergedNotPushed { base, remote, detail } => {
+                params.insert("base", base.clone());
+                params.insert("remote", remote.clone());
+                params.insert("detail", detail.clone());
             }
             Self::MergeBaseDirty { path } | Self::MergeBaseBusy { path } => {
                 params.insert("path", path.clone());
@@ -833,6 +859,9 @@ mod tests {
             UserError::MergeBaseBusy { path: "/x".into() },
             UserError::MergeWouldOverwrite { path: "/x".into(), files: "f".into() },
             UserError::NoRemote,
+            UserError::PushBehind { base: "b".into(), remote: "r".into() },
+            UserError::BranchDiverged { branch: "b".into(), remote: "r".into() },
+            UserError::MergedNotPushed { base: "b".into(), remote: "r".into(), detail: "d".into() },
             UserError::NotOnBranch,
             UserError::PluginUnavailable { plugin: "a.b".into() },
             UserError::PluginFailed { plugin: "a.b".into(), detail: "d".into() },

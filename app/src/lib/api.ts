@@ -64,7 +64,7 @@ export interface Agent {
   sessionLost?: boolean;
   /** How many messages are queued in Duolo waiting to be delivered to this agent. */
   queuedMessages?: number;
-  /** Queued messages are held back because the terminal input box may hold an unsent draft. */
+  /** The terminal input box may hold something Duolo didn't send; the next message goes after it. */
   inputHeld?: boolean;
   /** A paired phone shows this terminal and may type into it. */
   phoneWatching?: boolean;
@@ -1216,6 +1216,22 @@ export interface Merged {
   committed: boolean;
   /** 基准分支检出在哪个文件夹；没检出时为 null。 */
   worktree: string | null;
+  /** The remote the branch and the merge were pushed to; null when not pushed. */
+  pushed: string | null;
+}
+
+/** What merging a task into its base would do now. */
+export interface MergeCheck {
+  /** The base branch it checked against. */
+  base: string;
+  /** Commits on the task's branch the base doesn't have. */
+  ahead: boolean;
+  /** Changes not committed yet; merging commits them first. */
+  uncommitted: boolean;
+  /** Files that would conflict (committed changes only). */
+  conflicts: string[];
+  /** The repository has a remote to push the merge to (left out by an older host). */
+  hasRemote?: boolean;
 }
 
 /** PR 能合并到远程的哪些分支，默认哪个。 */
@@ -1412,6 +1428,12 @@ export interface AgentRef {
 }
 
 export const agentKey = (r: AgentRef) => `${r.task}:${r.agent}`;
+
+/** An older (remote) host doesn't have the command asked for: it answers "unknown method …". */
+export function isUnknownMethod(err: unknown): boolean {
+  const message = err && typeof err === "object" ? (err as { message?: unknown }).message : undefined;
+  return typeof message === "string" && message.startsWith("unknown method");
+}
 
 export const api = {
   log: (message: string) => void invokeLocal("log", { message }).catch(() => {}),
@@ -1666,6 +1688,8 @@ export const api = {
   insertContext: (r: AgentRef, session: number, refs: import("../ui/context").Reference[]) =>
     invoke<void>("insert_context", { ...r, session, refs }),
   sendText: (r: AgentRef, text: string, submit: boolean) => invoke<void>("send_text", { ...r, text, submit }),
+  /** Dictated words sent as if typed: into the input box, then Enter. False: a dialog is on screen, left unsent. */
+  sendDictated: (r: AgentRef, text: string) => invoke<boolean>("send_dictated", { ...r, text }),
   resize: (r: AgentRef, rows: number, cols: number) => invoke<void>("resize", { ...r, rows, cols }),
   diffStat: (task: number) => invoke<Diff | null>("diff_stat", { task }),
   taskChanges: (task: number) => invoke<Changes>("task_changes", { task }),
@@ -1675,8 +1699,13 @@ export const api = {
   sendComments: (task: number, comments: LineComment[]) => invoke<void>("send_comments", { task, comments }),
   /** 提交没提交的改动，合并进基准分支。不能快进时 `mergeCommit` 为 true 才建合并提交。 */
   /** `base` is the branch the user confirmed merging into; the merge is refused if the task's base changed since. */
-  mergeTask: (task: number, message: string, mergeCommit: boolean, base: string) =>
-    invoke<Merged>("merge_task", { task, message, mergeCommit, base }),
+  /** `into`: another local branch to merge into, this once; `push`: then push the task's branch and the merge. */
+  mergeTask: (task: number, message: string, mergeCommit: boolean, base: string, into?: string, push = false) =>
+    invoke<Merged>("merge_task", { task, message, mergeCommit, base, into: into ?? null, push }),
+  /** Pushes a merge whose push failed (the task's branch, then `into`, the base by default); returns the remote. */
+  pushMerge: (task: number, into?: string) => invoke<string>("push_merge", { task, into: into ?? null }),
+  /** What merging into the base would do now: local git only, a moment. */
+  mergeCheck: (task: number) => invoke<MergeCheck>("merge_check", { task }),
   /** 提交没提交的改动，推送分支，用 gh 创建 PR。 */
   prTarget: (task: number) => invoke<PrTarget>("pr_target", { task }),
   /** Each of the task's repositories with its pull request; asks GitHub (when shown, never polled). */

@@ -535,7 +535,7 @@ private fun Conversation(
                 is Timeline.Item.Error -> AgentErrorLine(row.task.writer.name, item.text)
             }
         }
-        items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name) }
+        items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name, asks = row.task.status == "needs_input") }
         items(pending, { it.id }) { PendingBubble(it) }
     }
 }
@@ -693,15 +693,17 @@ fun Bubble(text: String, images: List<MessageImage> = emptyList()) = Column(Modi
 }
 
 /** A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with a
- *  turn, it gets it once the turn ends), and it says so. */
+ *  turn, it gets it once the turn ends), and it says so; while the agent [asks] the user something, the computer keeps
+ *  it until they answer (an Enter would answer for them), which it says instead. As on iOS. */
 @Composable
-private fun EchoBubble(echo: AppModel.Echo, agent: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.End) {
+private fun EchoBubble(echo: AppModel.Echo, agent: String, asks: Boolean) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.End) {
     Bubble(echo.text, echo.images)
     val waiting by produceState(System.currentTimeMillis() - echo.at >= ECHO_WAIT_MS, echo.at) {
         delay((ECHO_WAIT_MS - (System.currentTimeMillis() - echo.at)).coerceAtLeast(0))
         value = true
     }
-    if (waiting) Label(LocalModel.current.t("mobile.sentWaiting", "agent" to agent), size = 13.sp, color = palette.muted, align = TextAlign.End)
+    val line = if (asks) "mobile.sentAfterAnswer" else "mobile.sentWaiting"
+    if (waiting) Label(LocalModel.current.t(line, "agent" to agent), size = 13.sp, color = palette.muted, align = TextAlign.End)
 }
 
 /** How long a delivered message waits before it says the agent hasn't taken it yet (ms). As on iOS. */

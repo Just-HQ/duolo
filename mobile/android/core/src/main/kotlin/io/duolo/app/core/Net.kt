@@ -33,6 +33,15 @@ import kotlin.random.Random
 
 /** 给用户看的错误：错误码，文案是 `error.<code>`。 */
 data class AppError(val code: String) : Exception(code) {
+    /** What its text names (`{base}`, `{files}`), as the computer said ([CommandResult.params]). Not part of what the
+     *  error is. */
+    var params: Map<String, String> = emptyMap()
+        private set
+
+    constructor(code: String, params: Map<String, String>) : this(code) {
+        this.params = params
+    }
+
     companion object {
         val network = AppError("network")
         val server = AppError("server")
@@ -46,6 +55,10 @@ data class AppError(val code: String) : Exception(code) {
         val signInRequired = AppError("signInRequired")
         /** A decision went to the computer but no result came back in time: it may or may not have been done. */
         val noReply = AppError("noReply")
+        /** Something asked of the computer couldn't be: it was away all along. */
+        val offlineToView = AppError("offlineToView")
+        /** Something asked of the computer had no answer in time. */
+        val noAnswer = AppError("noAnswer")
     }
 }
 

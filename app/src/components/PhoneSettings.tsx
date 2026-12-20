@@ -21,6 +21,7 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   const [hidden, setHidden] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [localhost, setLocalhost] = useState<boolean | null>(null);
+  const [terminal, setTerminal] = useState<boolean | null>(null);
   const [offline, setOffline] = useState<OfflineSummary | null>(null);
   const [keepAwake, setKeepAwake] = useState(true);
   const [configFile, setConfigFile] = useState("");
@@ -28,6 +29,7 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
   useEffect(() => {
     api.linkHidePreviews().then(setHidden, () => setHidden(null));
     api.linkLocalhost().then(setLocalhost, onError);
+    api.linkTerminal().then(setTerminal, onError);
     api.offlineSummary().then(setOffline, () => {});
     api.backgroundSettings().then((s) => setKeepAwake(s.keepAwake), () => {});
     api.appInfo().then((info) => setConfigFile(info.configFile), () => {});
@@ -142,6 +144,23 @@ export function PhoneSettings({ onError }: { onError(err: unknown): void }) {
           onChange={(e) => {
             setLocalhost(e.target.checked);
             api.setLinkLocalhost(e.target.checked).catch(onError);
+          }}
+        />
+      </label>
+
+      <label className="settings-card settings-row">
+        <span className="grow">
+          {t("phone.terminal")}
+          <span className="settings-hint">{t("phone.terminalHint")}</span>
+        </span>
+        <input
+          type="checkbox"
+          className="switch"
+          checked={terminal ?? false}
+          disabled={terminal === null}
+          onChange={(e) => {
+            setTerminal(e.target.checked);
+            api.setLinkTerminal(e.target.checked).catch(onError);
           }}
         />
       </label>

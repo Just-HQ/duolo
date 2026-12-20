@@ -320,8 +320,8 @@ function ProjectStep({ snap, dragging, adder }: { snap: Snapshot; dragging: bool
         <Upload size={18} strokeWidth={1.75} />
         <span>{t("welcome.drop")}</span>
       </div>
-      {/* Added projects show above; they're opened when the guide ends. */}
-      <AddProject adder={adder} onAdded={() => {}} />
+      {/* Added projects show above; they're opened when the guide ends, so no task is started from here. */}
+      <AddProject adder={adder} onAdded={() => {}} finishLabel={t("addProject.title")} />
     </>
   );
 }

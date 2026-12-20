@@ -16,8 +16,16 @@ extension URLSession {
 /// 给用户看的错误：错误码，文案是 `error.<code>`。
 public struct AppError: Error, Hashable, Sendable {
     public let code: String
+    /// What its text names (`{base}`, `{files}`), as the computer said (`CommandResult.params`). Not part of what the error is.
+    public var params: [String: String] = [:]
 
-    public init(_ code: String) { self.code = code }
+    public init(_ code: String, params: [String: String] = [:]) {
+        self.code = code
+        self.params = params
+    }
+
+    public static func == (a: AppError, b: AppError) -> Bool { a.code == b.code }
+    public func hash(into hasher: inout Hasher) { hasher.combine(code) }
 
     public static let network = AppError("network")
     public static let server = AppError("server")
@@ -31,6 +39,10 @@ public struct AppError: Error, Hashable, Sendable {
     public static let signInRequired = AppError("signInRequired")
     /// A decision went to the computer but no result came back in time: it may or may not have been done.
     public static let noReply = AppError("noReply")
+    /// Something asked of the computer couldn't be: it was away all along.
+    public static let offlineToView = AppError("offlineToView")
+    /// Something asked of the computer had no answer in time.
+    public static let noAnswer = AppError("noAnswer")
 }
 
 public struct PeerInfo: Decodable, Hashable, Sendable {

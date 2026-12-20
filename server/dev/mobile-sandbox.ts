@@ -1179,18 +1179,20 @@ function onPhoneMessage(phone: Phone, text: string) {
   const message = JSON.parse(text);
   received.push(message);
   if (String(message.type).startsWith("terminal_")) return onTerminal(phone, message);
+  // Like the computer: an answer gives back the name of the request it answers.
+  const named = typeof message.request === "string" ? { request: message.request } : {};
   switch (message.type) {
     case "sync":
       return sendTo(phone, overview());
     case "review_round": {
       const task = tasks.find((t) => t.id === message.task);
       const kept = task?.rounds?.[message.round];
-      return sendTo(phone, { v: 1, type: "review_round", task: message.task, round: message.round, review: kept?.review ?? null, output: kept?.output ?? "" });
+      return sendTo(phone, { v: 1, type: "review_round", task: message.task, round: message.round, review: kept?.review ?? null, output: kept?.output ?? "", ...named });
     }
     case "accounts":
       // Like the computer: what's known at once, then again once usage is read.
-      sendTo(phone, accountsOverview(false));
-      later(message.force ? 2500 : 1200, () => sendTo(phone, accountsOverview(true)));
+      sendTo(phone, { ...accountsOverview(false), ...named });
+      later(message.force ? 2500 : 1200, () => sendTo(phone, { ...accountsOverview(true), ...named }));
       return;
     case "token_usage":
       if (tokensSilent) return;
@@ -1200,25 +1202,26 @@ function onPhoneMessage(phone: Phone, text: string) {
     case "changes": {
       // Like the computer: a task run right in the project folder has no branch to compare.
       const task = tasks.find((t) => t.id === message.task);
-      if (!task) return sendTo(phone, { v: 1, type: "changes", task: message.task, error: "taskNotFound" });
-      if (task.inPlace) return sendTo(phone, { v: 1, type: "changes", task: task.id, error: "needsGit" });
-      return later(400, () => sendTo(phone, { v: 1, type: "changes", task: task.id, changes: sampleChanges(task) }));
+      if (!task) return sendTo(phone, { v: 1, type: "changes", task: message.task, error: "taskNotFound", ...named });
+      if (task.inPlace) return sendTo(phone, { v: 1, type: "changes", task: task.id, error: "needsGit", ...named });
+      return later(400, () => sendTo(phone, { v: 1, type: "changes", task: task.id, changes: sampleChanges(task), ...named }));
     }
     case "file_diff":
       return later(300, () =>
-        sendTo(phone, { v: 1, type: "file_diff", task: message.task, path: message.path, to: message.to, diff: sampleDiff(message.path) }),
+        sendTo(phone, { v: 1, type: "file_diff", task: message.task, path: message.path, to: message.to, diff: sampleDiff(message.path), ...named }),
       );
     case "branches": {
       const project = projects.find((p) => p.id === message.project);
       if (!project) return;
       const list = message.repo ? (REPO_BRANCHES[message.repo] ?? ["main"]) : project.branches;
-      return later(200, () => sendTo(phone, { v: 1, type: "branches", project: project.id, ...(message.repo ? { repo: message.repo } : {}), branch: "main", branches: list }));
+      return later(200, () => sendTo(phone, { v: 1, type: "branches", project: project.id, ...(message.repo ? { repo: message.repo } : {}), branch: "main", branches: list, ...named }));
     }
     case "models":
       return later(200, () =>
         sendTo(phone, {
           v: 1, type: "models", agent: message.agent,
           models: message.agent === "claude" ? [{ id: "opus", name: "Opus", description: "Most capable", default: true }, { id: "sonnet", name: "Sonnet" }] : [],
+          ...named,
         }),
       );
     case "folders":
@@ -1228,7 +1231,7 @@ function onPhoneMessage(phone: Phone, text: string) {
       if (!task) return;
       // 分页：一次最多 200 条。
       const events = task.events.filter((e) => e.seq > message.after).slice(0, 200);
-      sendTo(phone, { v: 1, type: "events", task: task.id, events, latest: task.events.length });
+      sendTo(phone, { v: 1, type: "events", task: task.id, events, latest: task.events.length, request: message.request });
       if (task.review) sendTo(phone, { v: 1, type: "review", task: task.id, finishedAt: task.review.finishedAt, output: task.review.output });
       return;
     }

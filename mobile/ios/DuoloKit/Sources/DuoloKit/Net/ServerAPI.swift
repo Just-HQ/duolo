@@ -37,6 +37,10 @@ public struct AppError: Error, Hashable, Sendable {
     public static let signInRequired = AppError("signInRequired")
     /// A decision went to the computer but no result came back in time: it may or may not have been done.
     public static let noReply = AppError("noReply")
+    /// Something asked of the computer couldn't be: it was away all along.
+    public static let offlineToView = AppError("offlineToView")
+    /// Something asked of the computer had no answer in time.
+    public static let noAnswer = AppError("noAnswer")
 }
 
 public struct PeerInfo: Decodable, Hashable, Sendable {

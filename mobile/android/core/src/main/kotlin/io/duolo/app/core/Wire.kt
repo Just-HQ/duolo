@@ -1217,12 +1217,17 @@ sealed interface PhoneMessage {
     @Serializable
     @SerialName("branches")
     @OptIn(ExperimentalSerializationApi::class)
-    data class Branches(val project: String, @EncodeDefault(EncodeDefault.Mode.NEVER) val repo: String? = null) : PhoneMessage
+    data class Branches(
+        val project: String,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val repo: String? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
+    ) : PhoneMessage
 
     /** The models [agent] offers, answered with [DesktopMessage.Models]. Needs [Feature.TASK_MODEL]. */
     @Serializable
     @SerialName("models")
-    data class Models(val agent: String) : PhoneMessage
+    @OptIn(ExperimentalSerializationApi::class)
+    data class Models(val agent: String, @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null) : PhoneMessage
 
     /** The folders in [path] on the computer (its home folder when null), to add one as a project; answered with
      *  [DesktopMessage.Folders], [request] as [TaskPage]'s. Needs [Feature.PROJECT_SOURCES]. */
@@ -1237,7 +1242,8 @@ sealed interface PhoneMessage {
      *  hash wanted ([AgentOption.icon]): the same agent may have another icon on a remote host. */
     @Serializable
     @SerialName("agent_icon")
-    data class AgentIcon(val kind: String, val icon: String? = null) : PhoneMessage
+    @OptIn(ExperimentalSerializationApi::class)
+    data class AgentIcon(val kind: String, val icon: String? = null, @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null) : PhoneMessage
 
     /** This phone has the overview at [rev]: the computer sends the next one only then (docs/design/push-pacing.md, P2).
      *  Only to computers with [Feature.OVERVIEW_ACK]. */
@@ -1247,12 +1253,18 @@ sealed interface PhoneMessage {
 
     @Serializable
     @SerialName("fetch")
-    data class Fetch(val task: Long, val after: Long) : PhoneMessage
+    /** A task's events after the [after]-th; [request] names it, given back on the first page ([DesktopMessage.Events]). */
+    data class Fetch(
+        val task: Long,
+        val after: Long,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
+    ) : PhoneMessage
 
     /** An earlier round of a task's review ([ReviewOverview.earlier]). Needs [Feature.REVIEW_ROUNDS]. */
     @Serializable
     @SerialName("review_round")
-    data class ReviewRound(val task: Long, val round: Int) : PhoneMessage
+    @OptIn(ExperimentalSerializationApi::class)
+    data class ReviewRound(val task: Long, val round: Int, @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null) : PhoneMessage
 
     /** The agents' accounts and usage; [force] asks the providers again, [request] names it for its answers
      *  ([AccountsOverview.request]). Needs [Feature.ACCOUNTS]. */
@@ -1278,7 +1290,8 @@ sealed interface PhoneMessage {
     /** The files a task changed. Needs [Feature.CHANGES]. */
     @Serializable
     @SerialName("changes")
-    data class Changes(val task: Long) : PhoneMessage
+    @OptIn(ExperimentalSerializationApi::class)
+    data class Changes(val task: Long, @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null) : PhoneMessage
 
     /** One file's diff; [from] and [to] are the [ChangesOverview]'s. Needs [Feature.CHANGES]. */
     @Serializable
@@ -1290,6 +1303,7 @@ sealed interface PhoneMessage {
         val to: String,
         val path: String,
         @EncodeDefault(EncodeDefault.Mode.NEVER) val oldPath: String? = null,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val request: String? = null,
     ) : PhoneMessage
 
     @Serializable
@@ -1311,7 +1325,8 @@ sealed interface DesktopMessage {
 
     /** What changed since the overview with [OverviewPatch.base] ([PhoneFeature.OVERVIEW_PATCH]). */
     data class OverviewPatched(val patch: OverviewPatch) : DesktopMessage
-    data class Events(val task: Long, val events: List<TaskEvent>, val latest: Long) : DesktopMessage
+    /** [request]: the [PhoneMessage.Fetch] this answers; null for events pushed (and from older computers). */
+    data class Events(val task: Long, val events: List<TaskEvent>, val latest: Long, val request: String? = null) : DesktopMessage
     data class Review(val task: Long, val finishedAt: Long, val output: String) : DesktopMessage
     data class Result(val id: String, val result: CommandResult) : DesktopMessage
 
@@ -1320,7 +1335,10 @@ sealed interface DesktopMessage {
 
     /** A round of a task's review with its full text; [review] is null when the computer no longer keeps it. */
     /** [unavailable]: the host the task is on couldn't be asked now, not that the round is gone. */
-    data class ReviewRound(val task: Long, val round: Int, val review: ReviewOverview?, val output: String, val unavailable: Boolean = false) : DesktopMessage
+    data class ReviewRound(
+        val task: Long, val round: Int, val review: ReviewOverview?, val output: String, val unavailable: Boolean = false,
+        val request: String? = null,
+    ) : DesktopMessage
 
     /** The agents' accounts and usage; keep the one with the latest `at`. */
     data class Accounts(val accounts: AccountsOverview) : DesktopMessage
@@ -1329,10 +1347,12 @@ sealed interface DesktopMessage {
     data class TokenUsage(val report: TokenReport) : DesktopMessage
 
     /** The files a task changed, or the error code saying why they couldn't be read. */
-    data class Changes(val task: Long, val changes: ChangesOverview?, val error: String?) : DesktopMessage
+    data class Changes(val task: Long, val changes: ChangesOverview?, val error: String?, val request: String? = null) : DesktopMessage
 
     /** One file's diff ([path] and [to] as asked), or the error code saying why it couldn't be read. */
-    data class FileDiff(val task: Long, val path: String, val to: String, val diff: FileDiffOverview?, val error: String?) : DesktopMessage
+    data class FileDiff(
+        val task: Long, val path: String, val to: String, val diff: FileDiffOverview?, val error: String?, val request: String? = null,
+    ) : DesktopMessage
 
     /** Tasks left out of the window ([PhoneMessage.TaskPage]); [more] when there are older ones still. [rev] is the
      *  overview's they were read from (0 from an older computer): a later patch's word on a task stands over this.
@@ -1354,10 +1374,12 @@ sealed interface DesktopMessage {
     ) : DesktopMessage
 
     /** A project's branches ([PhoneMessage.Branches]), of its repository [repo] when asked for those. */
-    data class Branches(val project: String, val branch: String, val branches: List<String>, val repo: String? = null) : DesktopMessage
+    data class Branches(
+        val project: String, val branch: String, val branches: List<String>, val repo: String? = null, val request: String? = null,
+    ) : DesktopMessage
 
     /** The models an agent offers ([PhoneMessage.Models]); none when it lists none. */
-    data class Models(val agent: String, val models: List<ModelOverview>) : DesktopMessage
+    data class Models(val agent: String, val models: List<ModelOverview>, val request: String? = null) : DesktopMessage
 
     /** The folders in a folder of the computer ([PhoneMessage.Folders]): [parent] the one above it (null at the top),
      *  [error] an error code when it can't be read. */
@@ -1370,7 +1392,7 @@ sealed interface DesktopMessage {
     ) : DesktopMessage
 
     /** An agent's icon ([PhoneMessage.AgentIcon]). */
-    data class AgentIconCame(val icon: io.duolo.app.core.AgentIcon) : DesktopMessage
+    data class AgentIconCame(val icon: io.duolo.app.core.AgentIcon, val request: String? = null) : DesktopMessage
 
     /** The rev the heartbeat's `sync` said isn't the one last sent: sync again, with the rows ([Feature.SYNC_AGAIN]). */
     data object SyncAgain : DesktopMessage
@@ -1386,7 +1408,10 @@ sealed interface DesktopMessage {
             return when ((o["type"] as? JsonPrimitive)?.contentOrNull) {
                 "overview" -> OverviewChanged(WireJson.decodeFromJsonElement(o))
                 "overview_patch" -> OverviewPatched(OverviewPatch.parse(o))
-                "events" -> Events(number("task"), o.getValue("events").jsonArray.map { TaskEvent.parse(it.jsonObject) }, number("latest"))
+                "events" -> Events(
+                    number("task"), o.getValue("events").jsonArray.map { TaskEvent.parse(it.jsonObject) }, number("latest"),
+                    (o["request"] as? JsonPrimitive)?.contentOrNull,
+                )
                 "review" -> Review(number("task"), number("finishedAt"), text("output"))
                 "result" -> Result(text("id"), WireJson.decodeFromJsonElement(o.getValue("result")))
                 "notify" -> Notify(WireJson.decodeFromJsonElement(o))
@@ -1394,18 +1419,18 @@ sealed interface DesktopMessage {
                     number("task"), o.getValue("round").jsonPrimitive.int,
                     o["review"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<ReviewOverview>(it) },
                     (o["output"] as? JsonPrimitive)?.contentOrNull ?: "",
-                    (o["unavailable"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                    (o["unavailable"] as? JsonPrimitive)?.booleanOrNull ?: false, (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "accounts" -> Accounts(WireJson.decodeFromJsonElement(o))
                 "token_usage" -> TokenUsage(WireJson.decodeFromJsonElement(o))
                 "changes" -> Changes(
                     number("task"), o["changes"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<ChangesOverview>(it) },
-                    (o["error"] as? JsonPrimitive)?.contentOrNull,
+                    (o["error"] as? JsonPrimitive)?.contentOrNull, (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "file_diff" -> FileDiff(
                     number("task"), text("path"), text("to"),
                     o["diff"]?.takeIf { it is JsonObject }?.let { WireJson.decodeFromJsonElement<FileDiffOverview>(it) },
-                    (o["error"] as? JsonPrimitive)?.contentOrNull,
+                    (o["error"] as? JsonPrimitive)?.contentOrNull, (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "task_page" -> TaskPage(
                     (o["project"] as? JsonPrimitive)?.contentOrNull,
@@ -1430,18 +1455,19 @@ sealed interface DesktopMessage {
                 "branches" -> Branches(
                     text("project"), (o["branch"] as? JsonPrimitive)?.contentOrNull ?: "",
                     (o["branches"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
-                    (o["repo"] as? JsonPrimitive)?.contentOrNull,
+                    (o["repo"] as? JsonPrimitive)?.contentOrNull, (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "models" -> Models(
                     text("agent"),
                     (o["models"] as? JsonArray).orEmpty().mapNotNull { runCatching { WireJson.decodeFromJsonElement<ModelOverview>(it) }.getOrNull() },
+                    (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
                 "folders" -> Folders(
                     text("path"), (o["parent"] as? JsonPrimitive)?.contentOrNull,
                     (o["folders"] as? JsonArray).orEmpty().mapNotNull { runCatching { WireJson.decodeFromJsonElement<FolderEntry>(it) }.getOrNull() },
                     (o["error"] as? JsonPrimitive)?.contentOrNull, (o["request"] as? JsonPrimitive)?.contentOrNull,
                 )
-                "agent_icon" -> AgentIconCame(WireJson.decodeFromJsonElement(o))
+                "agent_icon" -> AgentIconCame(WireJson.decodeFromJsonElement(o), (o["request"] as? JsonPrimitive)?.contentOrNull)
                 "sync_again" -> SyncAgain
                 else -> Unknown
             }

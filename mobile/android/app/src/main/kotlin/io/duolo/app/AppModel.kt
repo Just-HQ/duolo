@@ -77,12 +77,15 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Base64
 
 class DuoloApplication : Application() {
@@ -381,6 +384,13 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         historyStates = emptyMap()
         historyAsked = false
         branchLists = emptyMap()
+        modelLists = emptyMap()
+        // What the last computer was asked for ends without it: its answers (or failures) aren't this one's.
+        loadingOlder = false
+        olderAsked++
+        folderListing = null
+        folderAsked = null
+        browses++
         link = SyncEngine.Link.Connecting
         prefs.edit { putString("computer", computer?.id) }
         // Paired again or another computer: the kept voice connection may have the old server or token.
@@ -518,12 +528,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         loadingOlder = true
         val asked = ++olderAsked
         scope.launch {
-            if (!engine.loadOlderTasks(project)) {
-                loadingOlder = false
-                return@launch
-            }
-            delay(ANSWER_WITHIN)
-            if (olderAsked == asked) loadingOlder = false
+            // Back once the page came, or the computer couldn't give it ([SyncEngine.ask]).
+            engine.loadOlderTasks(project)
+            if (olderAsked == asked && this@AppModel.engine === engine) loadingOlder = false
         }
     }
 
@@ -582,8 +589,19 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         if (!availability(Feature.PROJECT_SOURCES).isAvailable) return
         folderAsked = path
         if (path == null) folderListing = null
-        scope.launch { engine.requestFolders(path) }
+        val mine = ++browses
+        val before = folderListing
+        scope.launch {
+            // Not had (the computer away, or no answer): said in place of the folders. Up from it is the folder it was
+            // opened from when that was a step down; otherwise not known.
+            val error = engine.requestFolders(path) ?: return@launch
+            if (browses != mine || folderListing != before) return@launch
+            val parent = before?.takeIf { from -> from.folders.any { it.path == path } }?.path
+            folderListing = FolderListing(path ?: before?.path ?: "", parent, emptyList(), error.code)
+        }
     }
+
+    private var browses = 0
 
     /** A project's name as the lists show it: quick tasks' in the phone's language, a remote one's with its host. */
     fun label(project: ProjectOverview): String = when {
@@ -1063,10 +1081,16 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         submit(Command.FindingsLooked(task, review.round, items)) { ok -> if (ok) markHandled(Pending.Review(overview)) }
     }
 
-    /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. */
+    /** Asks the computer for an earlier round of the open task's review; it shows up in [OpenedTask.rounds]. Not had in
+     *  time, it is offered to ask again, as when the host it is on couldn't be reached. */
     fun fetchRound(task: Long, round: Int) {
+        val engine = engine ?: return
         opened?.takeIf { it.id == task }?.let { opened = it.copy(unavailable = it.unavailable - round) }
-        scope.launch { engine?.requestReviewRound(task, round) }
+        scope.launch {
+            engine.requestReviewRound(task, round) ?: return@launch
+            if (this@AppModel.engine !== engine) return@launch
+            opened?.takeIf { it.id == task && round !in it.rounds }?.let { opened = it.copy(unavailable = it.unavailable + round) }
+        }
     }
 
     // ---- Handoff ----
@@ -1193,11 +1217,16 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /** Asks every account's provider now (pull to refresh); [accountsRefresh] says how it went, 20 s at most. */
     fun refreshAccounts() {
+        if (engine == null || !availability(Feature.ACCOUNTS).isAvailable) return
         val asked = AccountsRefresh.Checking(System.currentTimeMillis(), java.util.UUID.randomUUID().toString())
         accountsRefresh = asked
-        loadAccounts(force = true, request = asked.request)
+        val first = loadAccounts(force = true, request = asked.request) ?: return
         scope.launch {
-            delay(20_000)
+            // Both answers within the same 20 s; not even the first (the computer away, or silent): no use waiting for
+            // the checked one.
+            val failed = withTimeoutOrNull(20_000) { first.await() != null }
+            if (failed == false) delay((asked.since + 20_000 - System.currentTimeMillis()).coerceAtLeast(0))
+            first.cancel()
             if (accountsRefresh == asked) accountsRefresh = AccountsRefresh.TimedOut
         }
     }
@@ -1237,12 +1266,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         val engine = engine ?: return
         if (changes[task] !is Loaded.Ready) changes = changes + (task to Loaded.Loading)
         scope.launch {
-            if (!engine.requestChanges(task)) {
-                if (changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed("offlineToView"))
-                return@launch
-            }
-            delay(ANSWER_WITHIN)
-            if (changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed("noReply"))
+            val error = engine.requestChanges(task) ?: return@launch
+            // Another computer chosen meanwhile: its task of that number isn't this one.
+            if (this@AppModel.engine === engine && changes[task] == Loaded.Loading) changes = changes + (task to Loaded.Failed(error.code))
         }
     }
 
@@ -1253,12 +1279,8 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         if (diffs[key] is Loaded.Ready || diffs[key] == Loaded.Loading) return
         diffs = diffs + (key to Loaded.Loading)
         scope.launch {
-            if (!engine.requestFileDiff(task, changes.from, changes.to, file.path, file.oldPath)) {
-                diffs = diffs + (key to Loaded.Failed("offlineToView"))
-                return@launch
-            }
-            delay(ANSWER_WITHIN)
-            if (diffs[key] == Loaded.Loading) diffs = diffs + (key to Loaded.Failed("noReply"))
+            val error = engine.requestFileDiff(task, changes.from, changes.to, file.path, file.oldPath) ?: return@launch
+            if (this@AppModel.engine === engine && diffs[key] == Loaded.Loading) diffs = diffs + (key to Loaded.Failed(error.code))
         }
     }
 
@@ -1269,7 +1291,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
 
     /**
      * Asks the computer for the tokens used in the last [days] days (1: the last 24 hours, by the hour). Waits for the
-     * answer [ANSWER_WITHIN] at most (the link dropped, or the computer's plugin turned off: none comes), as on iOS.
+     * answer until the computer couldn't give one (it was away, or its plugin turned off: none comes), as on iOS.
      */
     fun loadTokenUsage(days: Int) {
         val engine = engine ?: return
@@ -1278,19 +1300,20 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         tokenFailed = tokenFailed - days
         tokenWaits.remove(days)?.cancel()
         tokenWaits[days] = scope.launch {
-            val sent = engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString())
-            if (sent) delay(ANSWER_WITHIN)
+            val error = engine.requestTokenUsage(days, java.util.UUID.randomUUID().toString()) ?: return@launch
+            if (this@AppModel.engine !== engine) return@launch
             tokenLoading = tokenLoading - days
-            tokenFailed = tokenFailed + (days to if (sent) "noAnswer" else "offlineToView")
+            tokenFailed = tokenFailed + (days to error.code)
         }
     }
 
-    fun loadAccounts(force: Boolean = false, request: String? = null) {
-        val engine = engine ?: return
-        if (!availability(Feature.ACCOUNTS).isAvailable) return
+    /** Its first answer's wait: null once it came, else why it didn't. */
+    fun loadAccounts(force: Boolean = false, request: String? = null): Deferred<AppError?>? {
+        val engine = engine ?: return null
+        if (!availability(Feature.ACCOUNTS).isAvailable) return null
         // Every request is named: an answer without a name is from a computer too old to give it back.
         val named = request ?: java.util.UUID.randomUUID().toString()
-        scope.launch { engine.requestAccounts(force, named) }
+        return scope.async { engine.requestAccounts(force, named) }
     }
 
     /** The name an account goes by: its email, or by where it came from ([index] from the agent's list, like the desktop). */
@@ -1634,7 +1657,6 @@ sealed interface Loaded<out T> {
 data class DiffKey(val task: Long, val path: String, val to: String)
 
 /** How long to wait for an answer before saying the computer didn't give one (ms). */
-private const val ANSWER_WITHIN = 30_000L
 
 /** The tag of what the app did with the computer in logcat: commands by name and their results, and the connection's state; never what was said. */
 private const val LOG = "Duolo"

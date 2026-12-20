@@ -486,18 +486,21 @@ impl Link {
         self.inner.task_pushes.lock().unwrap_or_else(|e| e.into_inner()).get(&task).map_or(0, |p| p.0)
     }
 
-    /// A fetch's answer, read when the task had been pushed `pushes_before` times. Events pushed while it was read are
-    /// queued ahead of it: its `latest` is then theirs, so the phone doesn't take the older snapshot for a log that
-    /// started over, and asks for what the snapshot lacks.
+    /// A fetch's answer, read when the task had been pushed `pushes_before` times. Events pushed while it was read may
+    /// reach the phone on either side of it: its `latest` is then theirs, so the phone doesn't take the older snapshot
+    /// for a log that started over, and asks for what the snapshot lacks.
     pub(crate) fn send_fetched(&self, phone: &str, message: DesktopMessage, pushes_before: u64) {
         let pushes = self.inner.task_pushes.lock().unwrap_or_else(|e| e.into_inner());
         let message = match message {
-            DesktopMessage::Events { task, events, latest } => {
+            DesktopMessage::Events { task, events, latest, request } => {
                 let latest = match pushes.get(&task) {
                     Some(&(count, seq)) if count != pushes_before => latest.max(seq),
                     _ => latest,
                 };
-                DesktopMessage::Events { task, events, latest }
+                // An answer the phone waits for, not a push: it goes as a reply, not dropped after the few seconds a
+                // push may wait (a task the phone has nothing of yet has no gap to find a lost one by).
+                let frame = desk::encode(DesktopMessage::Events { task, events, latest, request });
+                return self.seal_and_send(phone, &frame, true, Lane::Reply);
             }
             other => other,
         };
@@ -879,7 +882,7 @@ impl Link {
     pub(crate) fn branches(&self, project: String) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
         let (branch, branches) = window::branches(&whole, &project);
-        DesktopMessage::Branches { project, repo: None, branch, branches }
+        DesktopMessage::Branches { project, repo: None, branch, branches, request: None }
     }
 
     /// Gives the overview its `rev`, a higher one only when it differs from the last (after a restart it goes on from
@@ -2494,18 +2497,20 @@ mod tests {
         }
         let task = duolo_core::TaskId(3);
         let event = |seq: u64| TaskEvent { task, seq, at: 1, kind: duolo_core::EventKind::TaskClosed };
-        let page = |events: Vec<TaskEvent>, latest: u64| DesktopMessage::Events { task, events, latest };
+        let page = |events: Vec<TaskEvent>, latest: u64| DesktopMessage::Events { task, events, latest, request: None };
+        // The fetched page's `latest` (the one starting at the first event).
         let latest = |got: Vec<DesktopMessage>| {
             got.iter()
-                .rev()
                 .find_map(|m| match m {
-                    DesktopMessage::Events { latest, .. } => Some(*latest),
+                    DesktopMessage::Events { latest, events, .. } if events.first().is_some_and(|e| e.seq == 1) => {
+                        Some(*latest)
+                    }
                     _ => None,
                 })
                 .unwrap()
         };
         let now = Instant::now();
-        // Read with events up to 2; the third is pushed meanwhile, and goes first.
+        // Read with events up to 2; the third is pushed meanwhile.
         let before = link.pushes(task);
         link.publish(Overview::default(), &[event(3)]);
         link.send_fetched("phone", page(vec![event(1), event(2)], 2), before);
@@ -2514,6 +2519,15 @@ mod tests {
         let before = link.pushes(task);
         link.send_fetched("phone", page(vec![event(1)], 1), before);
         assert_eq!(latest(written(&link, "phone", now)), 1);
+        // A page asked for waits longer than a push may to go out: the phone has nothing else of the task to show.
+        link.publish(Overview::default(), &[event(4)]);
+        link.send_fetched("phone", page(vec![event(1)], 1), link.pushes(task));
+        let got = written(&link, "phone", now + Duration::from_secs(10));
+        assert!(got.iter().any(|m| matches!(m, DesktopMessage::Events { events, .. } if events[0].seq == 1)));
+        assert!(
+            !got.iter().any(|m| matches!(m, DesktopMessage::Events { events, .. } if events[0].seq == 4)),
+            "a push that late goes no more"
+        );
     }
 
     #[test]

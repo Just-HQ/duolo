@@ -91,7 +91,8 @@ pub(crate) fn check_chosen_dir(dir: &Path) -> Result<PathBuf> {
     if !dir.is_dir() {
         return Err(UserError::NotAFolder { path: dir.display().to_string() }.into());
     }
-    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    // Written plainly: a verbatim Windows path (`\\?\C:\…`) would never be the home folder.
+    let dir = duolo_core::paths::real(dir).unwrap_or_else(|| dir.to_path_buf());
     let home = duolo_core::process::home_dir();
     if dir.parent().is_none() || same_folder(&home, &dir) {
         return Err(UserError::ProjectTooBroad { path: dir.display().to_string() }.into());

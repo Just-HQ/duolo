@@ -652,10 +652,36 @@ fn read_output(stdout: impl Read, stream: Option<Stream>, progress: &Progress, p
 fn own_paths(text: String, copy: &Path, worktree: &Path) -> String {
     let mut text = text;
     let real = copy.canonicalize().ok().filter(|real| real != copy);
-    for from in real.iter().map(PathBuf::as_path).chain([copy]) {
-        text = text.replace(&*from.to_string_lossy(), &worktree.to_string_lossy());
+    let plain = duolo_core::paths::real(copy).filter(|plain| plain != copy && Some(plain) != real.as_ref());
+    let to = worktree.to_string_lossy();
+    for from in real.iter().chain(&plain).map(PathBuf::as_path).chain([copy]) {
+        text = replace_path(&text, &from.to_string_lossy(), &to, cfg!(windows));
     }
     text
+}
+
+/// `text` with the path `from` written as `to`. `loose` (Windows): a program may write the path with `/` as well as
+/// `\` (a shell from Git for Windows does), and in any letter case.
+fn replace_path(text: &str, from: &str, to: &str, loose: bool) -> String {
+    if !loose || from.is_empty() {
+        return text.replace(from, to);
+    }
+    let same = |a: char, b: char| a.eq_ignore_ascii_case(&b) || (matches!(a, '/' | '\\') && matches!(b, '/' | '\\'));
+    let from: Vec<char> = from.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let mut chars = rest.char_indices();
+        let matched = from.iter().all(|&f| chars.next().is_some_and(|(_, c)| same(c, f)));
+        if matched {
+            out.push_str(to);
+            rest = &rest[chars.next().map_or(rest.len(), |(i, _)| i)..];
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
 }
 
 /// 结束审阅命令和它启动的所有进程。
@@ -714,6 +740,16 @@ pub(crate) fn remove_leftovers(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_copy_is_said_back_however_a_windows_program_writes_it() {
+        let copy = r"C:\Users\RUNNER~1\Temp\home\review\1-1";
+        let said = r"in C:\Users/RUNNER~1/Temp/home/review/1-1, c:\users\runner~1\temp\HOME\review\1-1\a.txt and élan";
+        assert_eq!(replace_path(said, copy, r"D:\shop", true), r"in D:\shop, D:\shop\a.txt and élan");
+        // Elsewhere `\` is part of a name and letter case tells names apart.
+        assert_eq!(replace_path("/w/Copy /w/copy", "/w/copy", "/shop", false), "/w/Copy /shop");
+        assert_eq!(replace_path(r"C:\x/y", r"C:\x\y\z", "D:", true), r"C:\x/y");
+    }
 
     /// Added, changed, removed and renamed files count, also in a dot folder that came with the code, and permissions
     /// changed alone; not what an agent keeps in one it created, nor `.git` or what Duolo writes.

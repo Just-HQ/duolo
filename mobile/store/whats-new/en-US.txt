@@ -1,0 +1,5 @@
+• See an agent's terminal on your phone at a size that fits the screen, and type into it directly.
+• When an agent asks a question in its terminal, tap an option to answer.
+• Open pull requests and merge tasks from your phone. Task actions are now behind one button.
+• Get a prompt when a new version of the app is available.
+• Fixed: opening a notification could close the app or keep loading.

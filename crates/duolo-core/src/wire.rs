@@ -186,11 +186,25 @@ pub enum PhoneMessage {
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         older_issues: std::collections::BTreeMap<String, u32>,
     },
-    /// 要任务第 `after` 条之后的事件（打开任务、发现中间缺了几条时）。
-    Fetch { task: TaskId, after: u64 },
+    /// A task's events after the `after`-th (a task opened, or a gap found). Answered with [`DesktopMessage::Events`];
+    /// `request` is the phone's name for it, given back on the first page: an answer, not events pushed meanwhile. Older
+    /// phones don't send it, older computers don't give it back.
+    Fetch {
+        task: TaskId,
+        after: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// An earlier round of the task's review (see [`ReviewOverview::earlier`]); answered with
-    /// [`DesktopMessage::ReviewRound`]. Only sent to computers with [`feature::REVIEW_ROUNDS`].
-    ReviewRound { task: TaskId, round: u32 },
+    /// [`DesktopMessage::ReviewRound`]. Only sent to computers with [`feature::REVIEW_ROUNDS`]. `request` is the
+    /// phone's name for it, given back on the answer, as for every request below that has one; older phones don't
+    /// send it, older computers don't give it back.
+    ReviewRound {
+        task: TaskId,
+        round: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// The agents' accounts and their usage, answered with [`DesktopMessage::Accounts`] (once from what the computer
     /// knows, again when it has checked). `force` skips the usage cache (the user pulled to refresh). Only sent to
     /// computers with [`feature::ACCOUNTS`].
@@ -204,7 +218,11 @@ pub enum PhoneMessage {
     },
     /// The files a task changed, answered with [`DesktopMessage::Changes`]. Only sent to computers with
     /// [`feature::CHANGES`].
-    Changes { task: TaskId },
+    Changes {
+        task: TaskId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// Tasks left out of the overview's window, newest first, after `before` (the oldest the phone has); `project`
     /// only that project's. Answered with [`DesktopMessage::TaskPage`]. Only sent to computers with
     /// [`feature::OVERVIEW_WINDOW`]. `request` is the phone's name for it, given back on the answer: the phone drops
@@ -238,9 +256,15 @@ pub enum PhoneMessage {
         project: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The models `agent` offers ([`feature::TASK_MODEL`]), as last listed. Answered with [`DesktopMessage::Models`].
-    Models { agent: String },
+    Models {
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// The icon of an agent the phone has none of built in, whose [`AgentOption::icon`] it hasn't kept. Answered with
     /// [`DesktopMessage::AgentIcon`], or not at all when the computer has no such icon. `icon` is the hash wanted: the
     /// same agent may be added with another icon on this computer and on a remote host.
@@ -248,6 +272,8 @@ pub enum PhoneMessage {
         kind: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         icon: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The folders in `path` on the computer, to add one as a project ([`feature::PROJECT_SOURCES`]); none: the user's
     /// home folder. Answered with [`DesktopMessage::Folders`]; `request` as [`PhoneMessage::TaskPage`]'s.
@@ -269,6 +295,8 @@ pub enum PhoneMessage {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         old_path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The tokens the agents used in the last `days` days, answered with [`DesktopMessage::TokenUsage`]. `offset` is
     /// the phone's UTC offset in minutes, where its days start. Only sent to computers with [`feature::TOKEN_USAGE`].
@@ -292,8 +320,15 @@ pub enum DesktopMessage {
     /// What changed since the overview the phone has ([`OverviewPatch`]); only to phones that read it
     /// ([`feature::phone::OVERVIEW_PATCH`]).
     OverviewPatch(Box<OverviewPatch>),
-    /// 任务的事件，按编号连续。`latest` 是电脑上最后一条的编号，没到就继续要。
-    Events { task: TaskId, events: Vec<TaskEvent>, latest: u64 },
+    /// A task's events, their seqs in a row; `latest` the seq of the computer's last one, asked for next when short of
+    /// it. `request`: the [`PhoneMessage::Fetch`] this answers; none for events pushed.
+    Events {
+        task: TaskId,
+        events: Vec<TaskEvent>,
+        latest: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     /// 最近一次审阅的全文（Markdown）。
     Review { task: TaskId, finished_at: u64, output: String },
     /// 命令的结果。
@@ -312,6 +347,9 @@ pub enum DesktopMessage {
         /// Phones keep nothing and may ask again. Old phones read it as gone.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unavailable: bool,
+        /// The request's `request`, as on the answers below that have one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The agents' accounts and their usage; phones keep the one with the latest `at`.
     Accounts(Box<AccountsOverview>),
@@ -324,6 +362,8 @@ pub enum DesktopMessage {
         changes: Option<ChangesOverview>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// One file's diff (`path` and `to` as asked), or the error code saying why it couldn't be read.
     FileDiff {
@@ -334,6 +374,8 @@ pub enum DesktopMessage {
         diff: Option<FileDiffOverview>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// Tasks left out of the overview's window ([`PhoneMessage::TaskPage`]), cut as the window's are; `more` when
     /// there are older ones still. `rev` is the overview's they were read from: phones keep a task as a later patch
@@ -380,6 +422,8 @@ pub enum DesktopMessage {
         agent: String,
         #[serde(default)]
         models: Vec<ModelOverview>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The folders in a folder of the computer ([`PhoneMessage::Folders`]), by name; `parent` the one above it (none
     /// at the top), `error` an error code when it can't be read (gone, not allowed).
@@ -404,6 +448,8 @@ pub enum DesktopMessage {
         branch: String,
         #[serde(default)]
         branches: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
     },
     /// The overview the phone said it has in a heartbeat's `sync` isn't the one last sent to it: it syncs again in full,
     /// with its rows ([`feature::SYNC_AGAIN`]).
@@ -1144,6 +1190,9 @@ pub struct AgentIconOverview {
     pub height: f64,
     /// Painted in order.
     pub paths: Vec<IconPath>,
+    /// The [`PhoneMessage::AgentIcon`] this answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 /// One shape of an [`AgentIconOverview`].

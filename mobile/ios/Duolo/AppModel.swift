@@ -241,6 +241,13 @@ final class AppModel {
         historyStates = [:]
         historyAsked = false
         branchLists = [:]
+        modelLists = [:]
+        // What the last computer was asked for ends without it: its answers (or failures) aren't this one's.
+        loadingOlder = false
+        olderAsked += 1
+        folderListing = nil
+        folderAsked = nil
+        browses += 1
         link = .connecting
         defaults.set(computer?.id, forKey: "computer")
         // Paired again or another computer: the kept voice connection may have the old server or token.
@@ -400,12 +407,9 @@ final class AppModel {
         loadingOlder = true
         olderAsked += 1
         let asked = olderAsked
-        guard await engine.loadOlderTasks(project: currentProject?.id) else {
-            loadingOlder = false
-            return
-        }
-        try? await Task.sleep(for: Self.answerWithin)
-        if olderAsked == asked { loadingOlder = false }
+        // Back once the page came, or the computer couldn't give it (`SyncEngine.ask`).
+        await engine.loadOlderTasks(project: currentProject?.id)
+        if olderAsked == asked, self.engine === engine { loadingOlder = false }
     }
 
     /// Reads the plans left out of the window (the request history), all pages.
@@ -443,11 +447,19 @@ final class AppModel {
 
     /// Browses the computer's folder `path` (its home folder when nil) to add one as a project.
     func browseFolders(_ path: String? = nil) async {
-        guard availability(Feature.projectSources).isAvailable else { return }
+        guard let engine, availability(Feature.projectSources).isAvailable else { return }
         folderAsked = path
         if path == nil { folderListing = nil }
-        await engine?.requestFolders(path: path)
+        browses += 1
+        let mine = browses
+        let before = folderListing
+        // Not had (the computer away, or no answer): said in place of the folders. Up from it is the folder it was opened
+        // from when that was a step down; otherwise not known.
+        guard let error = await engine.requestFolders(path: path), browses == mine, folderListing == before else { return }
+        let parent = before.flatMap { from in from.folders.contains { $0.path == path } ? from.path : nil }
+        folderListing = FolderListing(path: path ?? before?.path ?? "", parent: parent, folders: [], error: error.code)
     }
+    private var browses = 0
 
     /// The repositories the last task in `project` changed, the first one first (as the desktop remembers them): a
     /// multi-repo project's tasks often change the same ones. Nil when none was started there from this phone.
@@ -893,10 +905,13 @@ final class AppModel {
         if await submit(.findingsLooked(task: task.id, round: review.round, items: items)) { markHandled(.review(task)) }
     }
 
-    /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`.
+    /// Asks the computer for an earlier round of the open task's review; it shows up in `opened.rounds`. Not had in time,
+    /// it is offered to ask again, as when the host it is on couldn't be reached.
     func fetchRound(task: Int64, round: Int) async {
+        guard let engine else { return }
         if opened?.id == task { opened?.unavailable.remove(round) }
-        await engine?.requestReviewRound(task: task, round: round)
+        guard await engine.requestReviewRound(task: task, round: round) != nil, self.engine === engine, opened?.id == task else { return }
+        if opened?.rounds[round] == nil { opened?.unavailable.insert(round) }
     }
 
     // MARK: Handoff
@@ -945,19 +960,13 @@ final class AppModel {
     /// The diffs read so far. A new `to` (the task changed again) is another key, so an old diff isn't shown as new.
     private(set) var diffs: [DiffKey: Loaded<FileDiffOverview>] = [:]
 
-    /// How long to wait for an answer before saying the computer didn't give one.
-    private static let answerWithin: Duration = .seconds(30)
-
     /// Asks the computer for the files `task` changed. What was read before stays shown while the new list comes.
     func loadChanges(_ task: Int64) async {
         guard let engine else { return }
         if changes[task]?.value == nil { changes[task] = .loading }
-        guard await engine.requestChanges(task: task) else {
-            if changes[task] == .loading { changes[task] = .failed("offlineToView") }
-            return
-        }
-        try? await Task.sleep(for: Self.answerWithin)
-        if changes[task] == .loading { changes[task] = .failed("noReply") }
+        let error = await engine.requestChanges(task: task)
+        // Another computer chosen meanwhile: its task of that number isn't this one.
+        if let error, self.engine === engine, changes[task] == .loading { changes[task] = .failed(error.code) }
     }
 
     /// Asks for a file's diff, unless it's here already for the same `to`.
@@ -965,12 +974,8 @@ final class AppModel {
         let key = DiffKey(task: task, path: file.path, to: changes.to)
         guard let engine, diffs[key]?.value == nil, diffs[key] != .loading else { return }
         diffs[key] = .loading
-        guard await engine.requestFileDiff(task: task, from: changes.from, to: changes.to, path: file.path, oldPath: file.oldPath) else {
-            diffs[key] = .failed("offlineToView")
-            return
-        }
-        try? await Task.sleep(for: Self.answerWithin)
-        if diffs[key] == .loading { diffs[key] = .failed("noReply") }
+        let error = await engine.requestFileDiff(task: task, from: changes.from, to: changes.to, path: file.path, oldPath: file.oldPath)
+        if let error, self.engine === engine, diffs[key] == .loading { diffs[key] = .failed(error.code) }
     }
 
     func diff(_ task: Int64, _ changes: ChangesOverview, _ file: FileChangeOverview) -> Loaded<FileDiffOverview>? {
@@ -989,22 +994,16 @@ final class AppModel {
     var tokenUsageOn: Bool { overview?.features.contains(Feature.tokenUsage) == true }
 
     /// Asks the computer for the tokens used in the last `days` days (1: the last 24 hours, by the hour). Returns once
-    /// the answer is here, or after `answerWithin` (the link dropped, or the computer's plugin turned off: none comes),
-    /// as on Android: pulled to refresh, the page spins until then.
+    /// the answer is here, or the computer couldn't give one (it was away, or its plugin turned off: none comes), as on
+    /// Android: pulled to refresh, the page spins until then.
     func loadTokenUsage(days: Int) async {
         guard let engine, tokenUsageOn else { return }
         tokenLoading.insert(days)
         tokenFailed[days] = nil
-        guard await engine.requestTokenUsage(days: days, request: UUID().uuidString) else {
-            tokenLoading.remove(days)
-            tokenFailed[days] = "offlineToView"
-            return
-        }
-        let until = ContinuousClock.now + Self.answerWithin
-        while tokenLoading.contains(days), ContinuousClock.now < until, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        if tokenLoading.remove(days) != nil && !Task.isCancelled { tokenFailed[days] = "noAnswer" }
+        // Back once the report came (`.tokenUsage` took it off `tokenLoading`), or the computer couldn't give it.
+        let error = await engine.requestTokenUsage(days: days, request: UUID().uuidString)
+        // Asked again meanwhile (this wait cancelled), or another computer chosen: the state is the later ask's.
+        if let error, !Task.isCancelled, self.engine === engine, tokenLoading.remove(days) != nil { tokenFailed[days] = error.code }
     }
 
     // MARK: Accounts
@@ -1040,12 +1039,19 @@ final class AppModel {
     /// Asks every account's provider now (pull to refresh); returns once all have answered, 20 s at most, saying how it
     /// went (`accountsRefresh`).
     func refreshAccounts() async {
+        guard engine != nil, availability(Feature.accounts).isAvailable else { return }
         let request = UUID().uuidString
         accountsRefresh = .checking(since: .now, request: request)
         // Only this refresh's own: a later one, or another computer chosen meanwhile, is not ended by it.
         let mine = { if case .checking(_, request) = self.accountsRefresh { true } else { false } }
-        await loadAccounts(force: true, request: request)
-        for _ in 0..<100 {
+        // Not even the first answer (the computer away, or silent): no use waiting for the checked one.
+        let first = Task {
+            if await self.loadAccounts(force: true, request: request) != nil, !Task.isCancelled, mine() { self.accountsRefresh = .timedOut }
+        }
+        defer { first.cancel() }
+        // Both answers within the same 20 s.
+        let until = ContinuousClock.now + .seconds(20)
+        while ContinuousClock.now < until {
             guard mine(), !Task.isCancelled else { return }
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -1080,10 +1086,12 @@ final class AppModel {
     }
 
     /// Asks the computer for its accounts (they come twice: at once, then once checked). `force` asks the providers again.
-    func loadAccounts(force: Bool = false, request: String? = nil) async {
-        guard let engine, availability(Feature.accounts).isAvailable else { return }
+    /// Returns once the first answer came, or why it didn't.
+    @discardableResult
+    func loadAccounts(force: Bool = false, request: String? = nil) async -> AppError? {
+        guard let engine, availability(Feature.accounts).isAvailable else { return nil }
         // Every request is named: an answer without a name is from a computer too old to give it back.
-        await engine.requestAccounts(force: force, request: request ?? UUID().uuidString)
+        return await engine.requestAccounts(force: force, request: request ?? UUID().uuidString)
     }
 
     /// The name an account goes by: its email, or by where it came from (`index` from the agent's list, like the desktop).

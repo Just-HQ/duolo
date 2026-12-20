@@ -44,6 +44,10 @@ data class AppError(val code: String) : Exception(code) {
         val signInRequired = AppError("signInRequired")
         /** A decision went to the computer but no result came back in time: it may or may not have been done. */
         val noReply = AppError("noReply")
+        /** Something asked of the computer couldn't be: it was away all along. */
+        val offlineToView = AppError("offlineToView")
+        /** Something asked of the computer had no answer in time. */
+        val noAnswer = AppError("noAnswer")
     }
 }
 

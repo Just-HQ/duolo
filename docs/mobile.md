@@ -65,15 +65,15 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `type` | 用途 |
 |---|---|
 | `sync { rev? }` | 要最新总览。前台心跳每 15 秒带上手机已保存的版本号，电脑只在版本不同时回传；刚连接或回到前台时直接要完整总览。双方都有 `sync_again` 时，心跳这一次只带版本号、不进服务器的离线信箱，版本对不上时电脑回 `sync_again`，手机再带上窗口里每行的版本完整同步一次（docs/design/push-pacing.md，P6） |
-| `fetch { task, after }` | 要任务第 `after` 条之后的事件 |
+| `fetch { task, after, request? }` | 要任务第 `after` 条之后的事件。手机上还没有这个任务的事件时带 `request`（`e1`、`e2`…），电脑在回答的第一页原样带回 |
 | `command { id, at, command }` | 执行命令（`event.rs` 的 `Command`） |
 | `accounts { force?, request? }` | 要 AI 账号和额度；`force` 要电脑重新向服务商查一次（下拉刷新）；`request` 是手机给这次请求起的名字，电脑在两次回复里原样带回 |
-| `changes { task }` | 要任务改了哪些文件（相对任务分出来的地方，含没提交的改动和新文件）。电脑带 `changes` 功能才发 |
-| `file_diff { task, from, to, path, oldPath? }` | 要一个文件的 diff；`from`、`to` 是 `changes` 回答里的原样交回 |
+| `changes { task, request? }` | 要任务改了哪些文件（相对任务分出来的地方，含没提交的改动和新文件）。电脑带 `changes` 功能才发 |
+| `file_diff { task, from, to, path, oldPath?, request? }` | 要一个文件的 diff；`from`、`to` 是 `changes` 回答里的原样交回 |
 | `task_page { project?, before?, limit, request? }` | 窗口外更早的任务，从新到旧，接在 `before`（手机已有的最旧一条：`{ at, id }`）之后。电脑发的是窗口才发 |
 | `plan_history { before?, beforeId?, limit, request? }` | 窗口外的计划（「请求记录」用），从新到旧，接在手机已有的最旧一个（创建时间 `before`、编号 `beforeId`）之后 |
-| `branches { project, repo? }` | 一个项目的分支（新建任务选基础分支用）；带 `repo` 时是项目里这个仓库的分支（电脑带 `multi_repo` 才发） |
-| `models { agent }` | Agent 能选的模型（新建任务选模型用），按电脑上次列出的回答。电脑带 `task_model` 才发 |
+| `branches { project, repo?, request? }` | 一个项目的分支（新建任务选基础分支用）；带 `repo` 时是项目里这个仓库的分支（电脑带 `multi_repo` 才发） |
+| `models { agent, request? }` | Agent 能选的模型（新建任务选模型用），按电脑上次列出的回答。电脑带 `task_model` 才发 |
 | `overview_ack { rev }` | 手机已经有了这个版本的总览（整份或补丁都回）。电脑的 `features` 里有 `overview_ack`、手机的 `features` 里也带着时才用：电脑等到确认才发下一份，最多等 10 秒（docs/design/push-pacing.md）。不进服务器的离线信箱 |
 | `token_usage { days, offset, request? }` | 要各 Agent 最近 `days` 天用的 token（1 是最近 24 小时，按小时）；`offset` 是手机的时区（相对 UTC 的分钟数），按手机的零点分天。电脑的 `features` 里有 `token_usage`（Token 用量插件开着）时才发 |
 
@@ -82,16 +82,29 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `type` | 用途 |
 |---|---|
 | `overview { rev, projects, tasks, … }` | 列表页的全部内容，整份替换；`rev` 比手机上的旧就忽略。每个任务带着电脑算好的 `state`（见下一节）。电脑连着 WSL 主机时，那边的项目和任务也在里面：带可选的 `host`（主机名，如 `Ubuntu`），任务编号是电脑给的（主机号 × 2³² + 主机上的编号，不会和本机的撞），项目 id 是 `主机 + \u001f + id`；手机原样用这些编号发命令，电脑转给对应的主机。列表上显示 `label`（"shop · Ubuntu"） |
-| `events { task, events, latest }` | 任务的事件，编号连续；`latest` 是电脑上最后一条 |
+| `events { task, events, latest, request? }` | 任务的事件，编号连续；`latest` 是电脑上最后一条；`request` 是它回答的那次 `fetch`，推送的没有 |
 | `review { task, finishedAt, output }` | 最近一次审阅的全文，`fetch` 时一起发 |
 | `token_usage { at, days, hourly, total, sessions, agents, models, buckets, request? }` | 回答 `token_usage`：总量（`input`、`cacheRead`、`cacheWrite`、`output`）、按 Agent、按模型，`buckets` 是每小时或每天各 Agent 的总量（顺序同 `agents`）。读法见 `duolo_agent::tokens` |
 | `result { id, result }` | 命令的结果 |
 | `accounts { at, autoSwitch, agents, request?, checked? }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次（带 `checked`）；手机按 `at` 留新的，下拉刷新以带着自己 `request` 的 `checked` 那份为准（旧电脑不带这两项）。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
-| `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
-| `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
-| `task_page { project?, tasks, more, rev, request? }`、`plan_history { plans, tasks, states?, more, rev, request? }`、`branches { project, branch, branches }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的行，其余的只在 `states`（任务编号 → 状态）里带状态，手机算进度时没有行就用它，两处都没有的算已关闭。电脑把这些任务也记为这台手机存着的：之后的补丁说它删了，手机就去掉它的状态；补丁带来它的新行，手机就把它存成行。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行。`request` 是手机给这次请求起的名字，电脑原样带回：手机只认还在等的请求，收到整份窗口时清空，之前发出的请求的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
-| `models { agent, models }` | 回答 `models`：每个模型的 `id`（建任务时发回去）、`name`、`description`、`default`；Agent 不列模型时为空，手机让用户自己输入 |
+| `changes { task, changes?, error?, request? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
+| `file_diff { task, path, to, diff?, error?, request? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
+| `task_page { project?, tasks, more, rev, request? }`、`plan_history { plans, tasks, states?, more, rev, request? }`、`branches { project, repo?, branch, branches, request? }` | 上面三种请求的回答，每页有行数和字节上限。`plan_history` 的 `tasks` 是这些计划里窗口外的任务，手机存成翻页取到的行，用来算计划进度；一个计划的任务一页放不下时只带放得下的行，其余的只在 `states`（任务编号 → 状态）里带状态，手机算进度时没有行就用它，两处都没有的算已关闭。电脑把这些任务也记为这台手机存着的：之后的补丁说它删了，手机就去掉它的状态；补丁带来它的新行，手机就把它存成行。`rev` 是读取时的总览版本（旧电脑不带）：之后的补丁删掉的任务不存，补丁带来过新行的用补丁的那一行。`request` 是手机给这次请求起的名字，电脑原样带回：手机只认还在等的请求，收到整份窗口时清空，之前发出的请求的回答整个丢掉（任务页按"还有更多"处理，计划历史由界面重新取） |
+| `models { agent, models, request? }` | 回答 `models`：每个模型的 `id`（建任务时发回去）、`name`、`description`、`default`；Agent 不列模型时为空，手机让用户自己输入 |
 | `sync_again` | 心跳的 `sync` 只带了版本号，而它不是电脑上次发给这台手机的那一份：手机马上带着窗口里每行的版本和窗口外存着的行完整同步一次。电脑的 `features` 里有 `sync_again`、手机的也带着时才发 |
+
+**请求**（Requests）：手机向电脑要东西（`task_page`、`plan_history`、`branches`、`models`、`folders`、`agent_icon`、
+`review_round`、`accounts`、`token_usage`、`changes`、`file_diff`）都走同一套，参考 Orca 手机端的请求方式（`SyncEngine.ask`）：
+
+- **编号**：每次请求带 `request`（手机起的名字，如 `r3`；翻页是 `p1`、文件夹是 `f2`），电脑在回答里原样带回，回答按名字对上；
+  旧电脑不带回名字时，按请求的内容（任务、路径、项目……）对上最早的那一个；`accounts` 每次回两份、分不清是哪次的，
+  一份就算回答了所有在等的。带着别的名字的回答不算。重连补发按请求的先后。
+- **等连上再发**：还在连接时先排着，连上、电脑在线后马上发；回答到之前连接断了，下次连上用同一个名字再发一次。
+- **超时**：等 30 秒（`Timing.answer`）。没等到时返回原因：电脑一直不在线是 `offlineToView`，发出去了没回是 `noAnswer`；
+  已经知道电脑不在线时马上返回 `offlineToView`，不等；手机被解除配对时，在等的都马上返回 `offlineToView`。要的人不等了（页面关了、又要了一次）的请求马上放弃，不再补发。界面等这个结果，不再自己定时。
+- **回答本身**照旧作为变化（`Change`）发给界面；请求只返回"来了"或者为什么没来。过时的回答照旧按各自的规则丢：
+  翻页收到整份窗口后重来，文件夹只认最后一次。
+- 回答走电脑出站队列的 `Reply` 道（30 秒内送达），不和推送的事件挤。`fetch` 的第一页另有自己的编号和 5 秒重问（见下面"同步规则"）。
 
 **总览的窗口**（docs/design/overview-size.md）：手机在 `sync` 的 `features` 里带 `overview_window` 时，总览只是一个有上限的窗口——
 等你、在干活的任务都在，再按最近更新补到 60 行（任务行合计 64 KB、整份 180 KB 以内）；窗口外各项目还有多少个记在 `older`，
@@ -359,7 +372,7 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 ## 稳定性
 
 - **先存后确认**：收到的消息写进数据库才 `ack`。没存成（手机满了）就不确认，服务器下次补发。
-- **重复、乱序、丢失都能恢复**：总览看 `rev`；事件只接连续的，缺了就 `fetch`；电脑上的编号比手机上的还小，说明那边重来过，手机上的作废重取。
+- **重复、乱序、丢失都能恢复**：总览看 `rev`；事件只接连续的，缺了就 `fetch`；电脑上的编号比手机上的还小，说明那边重来过，手机上的作废重取。第一次打开、手机上还没有事件的任务没有"缺了"可查：要第一页的 `fetch` 带上编号，带着这次或更早一次编号的回答就是要的那一页，没带编号的推送等它回来再补（旧电脑不带回编号，就按"第一条是 `after` 的下一条"认）；要的第一页 5 秒没回来就再要一次（两端 `Timing.fetchAgain`），之后每次等的时间加倍、最长 1 分钟，直到回来或离开这个任务；回来的第一页是空的（新建的任务还没有事件，带不带编号都算）也不再要，除非它的 `latest` 比要的更新（读的时候又推了新的），那就再要一次；空页之后推来的跳过了中间的，就要中间那段，之后推来的就是第一页；离开时第一页还没回来，之后回来的不存（预先取的最近几个任务除外）；电脑把 `fetch` 的回答当作答复发（等 30 秒），不像推送的事件发不出去 5 秒就丢。
 - **命令分意图和决定**（docs/design/mobile-architecture-rules.md 规则 1，名单在 `mobile/contract/wire.json` 的 `commands`）：
   - 意图（新建、发消息、关闭、开 Duolo Bot、开新对话）先存进发件箱，断线、杀进程都不丢，没收到结果之前每次重连都用同一个编号再发
     （服务器收下了也再发：电脑可能从信箱取走后没回结果就退出了）。服务器说信箱满了、或者已经收下过的命令重发时出错，都不算失败，留着下次用原编号再发：前一次可能已经送到，换新编号重试会多做一次。电脑已经忘了的已发命令回 `commandExpired` 时，手机显示"不确定有没有做成"（`noReply`）。
@@ -381,7 +394,7 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - **解除**：关闭码 4401 不再重连，提示重新配对。
 - **坏数据不崩溃**：解不开的消息、读不懂的格式都跳过；数据库打不开就改名留着重建（里面只是缓存）。
 - **数据库升级**只往上加，在事务里做。SQL 只用 SQLite 3.18（Android 8）就有的写法。
-- 后台 5 秒后断开连接，回到前台重连并补齐；不做常驻后台，离开应用后靠推送通知提醒。
+- 后台 5 秒后断开连接（状态变回"连接中"，这时要的东西排着等重连），回到前台重连并补齐；不做常驻后台，离开应用后靠推送通知提醒。
 - **点进对话不等网络**：每次收到新的总览，最近有动静的 6 个任务里还没存过对话的，先要最近的一段存下来
   （`SyncEngine` 的 `warmUp`，第一次打开也只要最近 400 条）；存过的靠电脑推来的新事件跟上。打开任务时先显示本地存的，再补新的。
 - **对话不空白**：任务详情只排最近 60 段，顶上"显示更早的对话"每次再加 60 段。iOS 用普通的 `VStack` 全部排出来

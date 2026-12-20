@@ -156,6 +156,11 @@ class WireContractTest {
                     assertNull(theme.colors(true)["dim"])
                     "overview"
                 }
+                is DesktopMessage.Events if c.at("name").string == "a first page fetched" -> {
+                    assertEquals(listOf(42L), m.events.map { it.seq })
+                    assertEquals("e2", m.request)
+                    "page"
+                }
                 is DesktopMessage.Events if c.at("name").string == "message with images" -> {
                     val image = m.events[0].images.single()
                     assertEquals(TaskEvent.Kind.Message(true, "Why is this red?"), m.events[0].kind)
@@ -185,7 +190,7 @@ class WireContractTest {
                     }
                 }
                 is DesktopMessage.ReviewRound -> "reviewRound".also {
-                    assertTrue(m.task == 4L && m.round == 1)
+                    assertTrue(m.task == 4L && m.round == 1 && (m.request == "r8") == (m.review != null))
                     if (m.review == null) assertTrue(m.output.isEmpty()) else assertTrue(m.review!!.findings.size == 1 && m.output.startsWith("[ISSUES 2]"))
                     assertTrue(m.review == null || m.review!!.staleBase == "release")
                     assertEquals(c.at("name").jsonPrimitive.content, "couldn't" in c.at("name").jsonPrimitive.content, m.unavailable)
@@ -229,6 +234,7 @@ class WireContractTest {
                 }
                 is DesktopMessage.Changes -> "changes".also {
                     val changes = m.changes
+                    assertEquals(if (changes == null) null else "r3", m.request)
                     if (changes == null) {
                         assertEquals("needsGit", m.error)
                         return@also
@@ -241,6 +247,7 @@ class WireContractTest {
                 }
                 is DesktopMessage.FileDiff -> "fileDiff".also {
                     assertEquals("d4e5f6", m.to)
+                    assertEquals(m.diff != null && m.path == "src/order.rs", m.request == "r4")
                     val diff = m.diff
                     if (diff == null) {
                         assertEquals("hostNotResponding", m.error)
@@ -279,6 +286,7 @@ class WireContractTest {
                     assertEquals(listOf("needs_you" to 0, "issues" to 3), rows.map { it.state to it.issues })
                 }
                 is DesktopMessage.Branches -> "branches".also {
+                    assertEquals(m.repo != null, m.request == "r5")
                     if (m.repo != null) {
                         assertTrue(m.project == "shop" && m.repo == "web" && m.branch == "main" && m.branches == listOf("main", "next"))
                     } else {
@@ -294,11 +302,12 @@ class WireContractTest {
                     }
                 }
                 is DesktopMessage.Models -> "models".also {
-                    assertTrue(m.agent == "claude" && m.models.map { it.id } == listOf("opus", "sonnet") && m.models[0].default)
+                    assertTrue(m.agent == "claude" && m.request == "r6" && m.models.map { it.id } == listOf("opus", "sonnet") && m.models[0].default)
                     assertTrue(m.models[0].label == "Opus" && m.models[1].label == "sonnet" && !m.models[1].default)
                 }
                 is DesktopMessage.AgentIconCame -> "agentIcon".also {
                     val icon = m.icon
+                    assertEquals("r7", m.request)
                     assertTrue(icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)
                     assertEquals(listOf(IconPath("M0 0h4v4z", evenOdd = true), IconPath("M1 2L3 4", stroke = 1.5, cap = "round")), icon.paths)
                 }
@@ -315,7 +324,7 @@ class WireContractTest {
         }
         assertEquals(
             listOf(
-                "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
+                "overviewPatch", "overviewPatch", "overview", "window", "page", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
                 "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory",
                 "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain",
             ),

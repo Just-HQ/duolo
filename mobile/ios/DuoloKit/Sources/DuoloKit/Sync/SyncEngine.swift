@@ -68,6 +68,11 @@ public actor SyncEngine {
         /// Acknowledgements wait this long, or for `ackBatch` of them, and go together (D3).
         public var ackDelay: Duration = .milliseconds(100)
         public var reply: Duration = .seconds(15)
+        /// The first page of the open task not back in this long: asked for again. The computer drops a page it can't
+        /// send within seconds, and a task with nothing stored has no gap to find it by.
+        public var fetchAgain: Duration = .seconds(5)
+        /// How long a request (`ask`) waits for its answer, the computer coming back included, before it gives up.
+        public var answer: Duration = .seconds(30)
         public var backoff: @Sendable (Int) -> Duration = { Backoff.jittered($0) }
 
         public init() {}
@@ -100,6 +105,15 @@ public actor SyncEngine {
     /// 第一次打开、还没有事件的任务：要的是从哪条之后（见 `fetch`）。回来之前电脑推来的新事件不存，
     /// 否则手机以为已经有到最新的了，随后回来的前面的事件会被当成旧的丢掉。
     private var opening: [Int64: Int64] = [:]
+    /// First pages asked for and not answered yet, by the name each `fetch` was given (`firstPageAsked`): the answer to
+    /// any of them is a page from where it was asked, not events pushed meanwhile. A computer that doesn't give the name
+    /// back is answered by `opening` as before.
+    private var fetchesAsked: [String: Int64] = [:]
+    private var fetchCount = 0
+    /// The task's latest of them: only that one is asked again (`fetchAgainLater`).
+    private var openingAsk: [Int64: String] = [:]
+    /// How many times the task's first page was asked for again: each wait is longer (`fetchAgainLater`).
+    private var fetchTries: [Int64: Int] = [:]
     /// 预先取过对话的任务（见 `warmUp`）。
     private var warmed: Set<Int64> = []
     /// Watched tasks found behind the overview, asked for after the seq they had then, and when (`fetchMissing`).
@@ -195,14 +209,17 @@ public actor SyncEngine {
         runner = Task { [weak self] in await self?.run() }
     }
 
-    /// 应用进后台、换了电脑：断开，不再重连。
+    /// In the background, or another computer chosen: disconnects, and doesn't connect again until started. Not said to be
+    /// connected meanwhile: what is asked then waits for the next connection rather than going out on none.
     public func stop() {
         runner?.cancel()
         runner = nil
         sleeper?.cancel()
         connection?.close()
         connection = nil
+        if link != .unlinked { set(.connecting) }
         failLive(.network)
+        unsendAsks()
         Task { [localhost] in await localhost.failAll(.network) }
     }
 
@@ -234,6 +251,8 @@ public actor SyncEngine {
     }
 
     private func set(_ next: Link) {
+        // A message read before a stop, handled after it, doesn't make a connection that is gone connected again.
+        if case .connected = next, connection == nil { return }
         guard link != next else { return }
         link = next
         emit(.link(next))
@@ -247,10 +266,13 @@ public actor SyncEngine {
             connection?.close()
             connection = nil
             failLive(.network)
+            unsendAsks()
             await localhost.failAll(.network)
             if Task.isCancelled { return }
             if closed == 4401 {
                 set(.unlinked)
+                // Not to be connected again: what waits is told now, not when its time is up.
+                for name in Array(asks.keys) { finish(name, .offlineToView) }
                 runner = nil
                 return
             }
@@ -360,6 +382,13 @@ public actor SyncEngine {
     }
 
     /// Names a page or plan history asked for.
+    /// A page not had (the computer away, or no answer): no longer waited for, and what was kept for it goes when none
+    /// is.
+    private func notAsked(_ name: String) {
+        guard pagesAsked.remove(name) != nil else { return }
+        settle()
+    }
+
     private func askPages() -> String {
         pagesCount += 1
         let request = "p\(pagesCount)"
@@ -577,14 +606,35 @@ public actor SyncEngine {
                 resyncing = true
                 await sync(rev: .some(rev))
             }
-        case .events(let task, let events, let latest):
-            // 没打开过、也没在预先取的任务不存事件，列表用总览就够了。
+        case .events(let task, let events, let latest, let named):
+            // Tasks neither open nor fetched ahead keep no events: the overview is enough for the list.
             let known = try store.lastSeq(computer.id, task)
-            guard task == focus || known > 0 || opening[task] != nil else { return }
+            let asked = named.map { fetchesAsked[$0] == task } ?? false
+            guard task == focus || known > 0 || opening[task] != nil || asked else { return }
             if known == 0 {
-                // 还没有这个任务的事件：只认刚才要的那一段（从 `after` 的下一条开始），推来的新事件等它回来再补。
-                guard let after = opening[task], events.min(by: { $0.seq < $1.seq })?.seq == after + 1 else { return }
-                opening[task] = nil
+                // Nothing of the task yet: only a page asked for counts, events pushed meanwhile wait for it. One that
+                // names its fetch is one; from a computer that doesn't name them, the one starting after `opening`.
+                if named != nil {
+                    guard asked else { return }
+                } else {
+                    guard opening[task] != nil else { return }
+                }
+                let after = opening[task] ?? 0
+                // Nothing after `after` (a task just made; nothing is pushed empty, so from a computer that doesn't name
+                // them too, the answer to the fetch): asked no more, and the events pushed from there on are taken as its
+                // first page (`opening` stays). Unless the computer has more than it read then: asked for those.
+                if events.isEmpty {
+                    stopAsking(task)
+                    if latest > after { await fetch(task) } else { emit(.task(task)) }
+                    return
+                }
+                if named == nil, events.min(by: { $0.seq < $1.seq })?.seq != after + 1 {
+                    // Past what comes next while nothing is asked for (the first page came empty, and the push after it
+                    // was lost): the ones between are asked for.
+                    if openingAsk[task] == nil { await fetch(task) }
+                    return
+                }
+                answered(task)
             }
             switch try store.append(events, task: task, latest: latest, for: computer.id) {
             case .applied(let more):
@@ -593,8 +643,7 @@ public actor SyncEngine {
             case .gap(let after):
                 emit(.task(task))
                 // From the start again: only the answer to this counts, as on a first open.
-                if after == 0 { opening[task] = 0 }
-                await request(.fetch(task: task, after: after))
+                await request(.fetch(task: task, after: after, request: after == 0 ? firstPageAsked(task, after: 0) : nil))
             }
         case .review(let task, let finishedAt, let output):
             try store.saveReview(output, finishedAt: finishedAt, task: task, for: computer.id)
@@ -620,7 +669,7 @@ public actor SyncEngine {
                 finishLive(id, .failure(error))
             }
             emit(.outbox)
-        case .reviewRound(let task, let round, let review, let output, let unavailable):
+        case .reviewRound(let task, let round, let review, let output, let unavailable, let named):
             wantedRounds.remove(RoundKey(task: task, round: round))
             if let asked = hydrating[task], asked.round == round {
                 hydrating[task] = nil
@@ -636,18 +685,28 @@ public actor SyncEngine {
                 try store.saveReviewRound(review, output: output, round: round, task: task, for: computer.id)
                 emit(.task(task))
             }
+            // Once kept, as every answer: whoever waits finds it there (not when it couldn't be).
+            settle(named, Self.roundKey(task, round))
         case .accounts(let accounts):
+            // Emitted first: whoever waits for the ask finds them there.
             emit(.accounts(accounts))
+            // A computer that doesn't name them answers each ask twice, so which one an answer is for can't be told:
+            // the accounts as they are now answer all that wait.
+            settle(accounts.request, "accounts", all: accounts.request == nil)
         case .tokenUsage(let report):
             emit(.tokenUsage(report))
-        case .changes(let task, let changes, let error):
+            settle(report.request, "tokens:\(report.days)")
+        case .changes(let task, let changes, let error, let named):
             emit(.changes(task: task, changes: changes, error: error))
-        case .fileDiff(let task, let path, let to, let diff, let error):
+            settle(named, "changes:\(task)")
+        case .fileDiff(let task, let path, let to, let diff, let error, let named):
             emit(.fileDiff(task: task, path: path, to: to, diff: diff, error: error))
+            settle(named, "diff:\(task):\(path):\(to)")
         case .taskPage(let project, let tasks, let more, let rev, let request):
             // The pages start over from the new window's end: there are more to read.
             guard answered(request) else {
                 emit(.olderTasks(project: project, more: true))
+                settle(request, "page:\(project ?? "")")
                 break
             }
             try store.saveOlder(fresh(tasks, rev), for: computer.id)
@@ -655,9 +714,13 @@ public actor SyncEngine {
             if let oldest = tasks.last { pageCursors[project ?? ""] = TaskCursor(at: oldest.updatedAt, id: oldest.id) }
             emit(.olderTasks(project: project, more: more))
             emit(.overview)
+            settle(request, "page:\(project ?? "")")
         case .planHistory(let plans, let tasks, let states, let more, let rev, let request):
             // Asked for again, as the history is once the pages start over (`Change.olderReset`).
-            guard answered(request) else { break }
+            guard answered(request) else {
+                settle(request, "plans")
+                break
+            }
             // Their tasks, for how far each plan got: kept as rows read in pages; those it had no room for as their states,
             // or as a patch since had them.
             var newer: [TaskOverview] = []
@@ -673,18 +736,23 @@ public actor SyncEngine {
             emit(.planHistory(plans: plans, more: more))
             if !states.isEmpty { emit(.planStates(planStates)) }
             if !tasks.isEmpty || !newer.isEmpty { emit(.overview) }
-        case .branches(let project, let repo, let branch, let branches):
+            settle(request, "plans")
+        case .branches(let project, let repo, let branch, let branches, let named):
             emit(.branches(project: project, repo: repo, branch: branch, branches: branches))
-        case .models(let agent, let models):
+            settle(named, "branches:\(project):\(repo ?? "")")
+        case .models(let agent, let models, let named):
             emit(.models(agent: agent, models: models))
+            settle(named, "models:\(agent)")
         case .folders(let path, let parent, let folders, let error, let request):
             // An answer to an earlier ask (one that took longer) would show the wrong folder.
             if request == nil || request == foldersAsked {
                 emit(.folders(path: path, parent: parent, folders: folders, error: error))
             }
-        case .agentIcon(let icon):
+            settle(request, "folders")
+        case .agentIcon(let icon, let named):
             try store.saveAgentIcon(icon)
             emit(.agentIcon(icon.icon))
+            settle(named, "icon:\(icon.kind)")
         case .syncAgain:
             // The heartbeat said a rev other than the one last sent: the rows it has, for what it missed.
             await sync()
@@ -703,7 +771,91 @@ public actor SyncEngine {
         hydrating = [:]
         await sync()
         if let focus { await fetch(focus) }
-        for wanted in wantedRounds { await request(.reviewRound(task: wanted.task, round: wanted.round)) }
+        // Those still waiting go as asks, once each; those given up on are asked for again as before.
+        for wanted in wantedRounds where !asks.values.contains(where: { $0.key == Self.roundKey(wanted.task, wanted.round) }) {
+            await request(.reviewRound(task: wanted.task, round: wanted.round))
+        }
+        // In the order they were asked, as on Android: an answer without a name answers the oldest.
+        for name in asks.keys.sorted(by: { asks[$0]!.order < asks[$1]!.order }) { await sendAsk(name) }
+    }
+
+    // MARK: Requests
+
+    /// A request out (`ask`): its message, named; the key an answer from a computer that doesn't give names back is known
+    /// by; the order it was asked in; whether it went out on this connection; who waits for it; and the timer giving up.
+    private struct Ask {
+        let message: PhoneMessage
+        let key: String
+        let order: Int
+        var sent: Bool
+        let waiter: CheckedContinuation<AppError?, Never>
+        let timer: Task<Void, Never>
+    }
+
+    private var asks: [String: Ask] = [:]
+
+    private static func roundKey(_ task: Int64, _ round: Int) -> String { "round:\(task):\(round)" }
+    private var askCount = 0
+
+    /// Asks the computer for something, as every request does (docs/mobile.md "Requests"): named, so its answer is known
+    /// from what else comes; sent once the connection is up, again on the next when it dropped before the answer; given
+    /// up on after `timing.answer`. The answer itself arrives as a change; this returns once it did (nil), or why not:
+    /// `offlineToView` when the computer was away all along, `noAnswer` when it didn't answer.
+    private func ask(_ key: String, name given: String? = nil, _ make: (String) -> PhoneMessage) async -> AppError? {
+        // Known to be away: said at once, not after waiting.
+        if link == .connected(computerOnline: false) || link == .unlinked { return .offlineToView }
+        askCount += 1
+        let name = given ?? "r\(askCount)"
+        let message = make(name)
+        let order = askCount
+        // Whoever asked no longer waiting (a page left, asked again): given up on, and not asked again.
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (waiter: CheckedContinuation<AppError?, Never>) in
+                finish(name, nil)
+                let timer = Task { [weak self, wait = timing.answer] in
+                    try? await Task.sleep(for: wait)
+                    if !Task.isCancelled { await self?.giveUp(name, order: order) }
+                }
+                asks[name] = Ask(message: message, key: key, order: order, sent: false, waiter: waiter, timer: timer)
+                Task { await sendAsk(name) }
+            }
+        } onCancel: {
+            Task { [weak self] in await self?.giveUp(name, order: order) }
+        }
+    }
+
+    private func sendAsk(_ name: String) async {
+        guard let asked = asks[name], !asked.sent, link == .connected(computerOnline: true) else { return }
+        asks[name]?.sent = true
+        if await !send(asked.message, id: UUID().uuidString.lowercased(), ttl: Self.requestTTL) { asks[name]?.sent = false }
+    }
+
+    /// The connection dropped: an answer on its way may be lost with it, so what waits goes again on the next.
+    private func unsendAsks() {
+        for name in asks.keys { asks[name]?.sent = false }
+    }
+
+    /// The ask `order` (not a later one under the same name) had no answer in time, or no one waits for it any more.
+    private func giveUp(_ name: String, order: Int) {
+        guard let asked = asks[name], asked.order == order else { return }
+        finish(name, asked.sent ? .noAnswer : .offlineToView)
+    }
+
+    /// Ends the ask: its timer stops and whoever waits hears `result`.
+    private func finish(_ name: String, _ result: AppError?) {
+        guard let asked = asks.removeValue(forKey: name) else { return }
+        asked.timer.cancel()
+        asked.waiter.resume(returning: result)
+    }
+
+    /// An answer came: the request it names, or from a computer that doesn't name them, the oldest of its `key` (`all`
+    /// of them), is answered. False when it answers none waiting (one given up on, or asked by no one).
+    @discardableResult
+    private func settle(_ name: String?, _ key: String, all: Bool = false) -> Bool {
+        let mine = asks.filter { $0.value.key == key }.sorted { $0.value.order < $1.value.order }.map(\.key)
+        let found = if let name { asks[name] == nil ? [] : [name] } else { all ? mine : Array(mine.prefix(1)) }
+        for name in found { finish(name, nil) }
+        return !found.isEmpty
     }
 
     private func fetch(_ task: Int64) async {
@@ -713,8 +865,50 @@ public actor SyncEngine {
             // 第一次打开：只要最近的一段，很长的任务不从头拉。
             after = max(0, seq - 400)
         }
-        if last == 0 { opening[task] = after }
-        await request(.fetch(task: task, after: after))
+        await request(.fetch(task: task, after: after, request: last == 0 ? firstPageAsked(task, after: after) : nil))
+    }
+
+    /// A task with nothing stored is asked for its events after `after`: the name of that `fetch`, whose answer is the
+    /// first page (`opening`, `fetchesAsked`).
+    private func firstPageAsked(_ task: Int64, after: Int64) -> String {
+        fetchCount += 1
+        let name = "e\(fetchCount)"
+        opening[task] = after
+        openingAsk[task] = name
+        fetchesAsked[name] = task
+        if task == focus { fetchAgainLater(task, ask: name) }
+        return name
+    }
+
+    /// The first page of the task came: the fetches still out for it no longer count.
+    private func answered(_ task: Int64) {
+        opening[task] = nil
+        stopAsking(task)
+    }
+
+    /// The fetches out for the task's first page no longer count, nor is it asked for again.
+    private func stopAsking(_ task: Int64) {
+        fetchTries[task] = nil
+        openingAsk[task] = nil
+        fetchesAsked = fetchesAsked.filter { $0.value != task }
+    }
+
+    /// The open task's first page may be lost on the way (the computer drops it when it can't go out at once, the server
+    /// when the phone is between connections): asked for again until it comes, while the task is open and the computer here,
+    /// waiting longer each time.
+    private func fetchAgainLater(_ task: Int64, ask: String) {
+        // Each time twice as long, a minute at most: a large page may just take longer.
+        let wait = min(timing.fetchAgain * (1 << min(fetchTries[task] ?? 0, 6)), .seconds(60))
+        Task { [weak self, wait] in
+            try? await Task.sleep(for: wait)
+            await self?.fetchIfUnanswered(task, ask: ask)
+        }
+    }
+
+    private func fetchIfUnanswered(_ task: Int64, ask: String) async {
+        guard openingAsk[task] == ask, opening[task] != nil, focus == task, link == .connected(computerOnline: true) else { return }
+        fetchTries[task, default: 0] += 1
+        await fetch(task)
     }
 
     /// 最近有动静的几个任务先把最近的对话取回来（之后电脑推来的新事件也存着），点进去马上有内容，不用等网络。
@@ -732,6 +926,11 @@ public actor SyncEngine {
     /// A task opened, or left (nil). The computer hears which task is open, to push only its new events.
     public func open(_ task: Int64?) async {
         let changed = focus != task
+        // Left before its first page came: that page, if it comes now, isn't kept (a task fetched ahead's still is).
+        if changed, let left = focus {
+            fetchTries[left] = nil
+            if opening[left] != nil, !warmed.contains(left) { answered(left) }
+        }
         focus = task
         guard link == .connected(computerOnline: true) else { return }
         if changed { await sync() }
@@ -740,100 +939,87 @@ public actor SyncEngine {
     }
 
     /// Asks for the next page of tasks older than the window, `project`'s only when given (they arrive as
-    /// `.olderTasks` and in the overview). False while the computer is away.
+    /// `.olderTasks` and in the overview). Returns once it came, or why not (`ask`).
     @discardableResult
-    public func loadOlderTasks(project: String?) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
-        await request(.taskPage(project: project, before: pageCursors[project ?? ""], request: askPages()))
-        return true
+    public func loadOlderTasks(project: String?) async -> AppError? {
+        let name = askPages()
+        let error = await ask("page:\(project ?? "")", name: name) { .taskPage(project: project, before: pageCursors[project ?? ""], request: $0) }
+        if error != nil { notAsked(name) }
+        return error
     }
 
     /// Asks for plans left out of the window, older than `before` (the oldest this phone has: (createdAt, id)); they
-    /// arrive as `.planHistory`. False while the computer is away.
+    /// arrive as `.planHistory`. Returns once they came, or why not (`ask`).
     @discardableResult
-    public func requestPlanHistory(before: PlanOverview?) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
-        await request(.planHistory(before: before?.createdAt, beforeId: before?.id, request: askPages()))
-        return true
+    public func requestPlanHistory(before: PlanOverview?) async -> AppError? {
+        let name = askPages()
+        let error = await ask("plans", name: name) { .planHistory(before: before?.createdAt, beforeId: before?.id, request: $0) }
+        if error != nil { notAsked(name) }
+        return error
     }
 
-    /// Asks for a project's branches (they arrive as `.branches`). False while the computer is away.
+    /// Asks for a project's branches (they arrive as `.branches`).
     @discardableResult
-    public func requestBranches(project: String, repo: String? = nil) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
-        await request(.branches(project: project, repo: repo))
-        return true
+    public func requestBranches(project: String, repo: String? = nil) async -> AppError? {
+        await ask("branches:\(project):\(repo ?? "")") { .branches(project: project, repo: repo, request: $0) }
     }
 
-    /// Asks for the models an agent offers (they arrive as `.models`). False while the computer is away.
+    /// Asks for the models an agent offers (they arrive as `.models`).
     @discardableResult
-    public func requestModels(agent: String) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
-        await request(.models(agent: agent))
-        return true
+    public func requestModels(agent: String) async -> AppError? {
+        await ask("models:\(agent)") { .models(agent: agent, request: $0) }
     }
 
-    /// Asks for the folders in `path` on the computer, its home folder when nil (they arrive as `.folders`). False while
-    /// the computer is away.
+    /// Asks for the folders in `path` on the computer, its home folder when nil (they arrive as `.folders`; only the
+    /// last asked for show).
     @discardableResult
-    public func requestFolders(path: String? = nil) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
+    public func requestFolders(path: String? = nil) async -> AppError? {
         pagesCount += 1
-        foldersAsked = "f\(pagesCount)"
-        await request(.folders(path: path, request: foldersAsked))
-        return true
+        let name = "f\(pagesCount)"
+        foldersAsked = name
+        return await ask("folders", name: name) { .folders(path: path, request: $0) }
     }
 
-    /// Asks for an agent's icon (`AgentOption.icon`; it arrives as `.agentIcon` and is kept). False while the computer
-    /// is away.
+    /// Asks for an agent's icon (`AgentOption.icon`; it arrives as `.agentIcon` and is kept). A computer without that
+    /// icon doesn't answer: `noAnswer`.
     @discardableResult
-    public func requestAgentIcon(kind: String, icon: String? = nil) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
-        await request(.agentIcon(kind: kind, icon: icon))
-        return true
+    public func requestAgentIcon(kind: String, icon: String? = nil) async -> AppError? {
+        await ask("icon:\(kind)") { .agentIcon(kind: kind, icon: icon, request: $0) }
     }
 
-    /// Asks for an earlier round of a task's review (it arrives as a `.task` change, or `.roundUnavailable`); while the
-    /// computer is away, once it is back.
-    public func requestReviewRound(task: Int64, round: Int) async {
+    /// Asks for an earlier round of a task's review (it arrives as a `.task` change, or `.roundUnavailable`); asked again
+    /// whenever the computer comes back until it came.
+    @discardableResult
+    public func requestReviewRound(task: Int64, round: Int) async -> AppError? {
         wantedRounds.insert(RoundKey(task: task, round: round))
-        if link == .connected(computerOnline: true) { await request(.reviewRound(task: task, round: round)) }
+        return await ask(Self.roundKey(task, round)) { .reviewRound(task: task, round: round, request: $0) }
     }
 
-    /// Asks for the agents' accounts and usage (they arrive as `.accounts`, twice: at once, then once checked); `force`
-    /// asks the providers again. False while the computer is away.
+    /// Asks for the agents' accounts and usage (they arrive as `.accounts`, twice: at once, then once checked; this
+    /// returns with the first); `force` asks the providers again.
     @discardableResult
-    public func requestAccounts(force: Bool = false, request named: String? = nil) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
-        await request(.accounts(force: force, request: named))
-        return true
+    public func requestAccounts(force: Bool = false, request named: String? = nil) async -> AppError? {
+        await ask("accounts", name: named) { .accounts(force: force, request: $0) }
     }
 
     /// Asks for the tokens the agents used in the last `days` days, the days starting at this phone's midnight (they
-    /// arrive as `.tokenUsage`). False while the computer is away.
+    /// arrive as `.tokenUsage`).
     @discardableResult
-    public func requestTokenUsage(days: Int, request named: String? = nil) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
+    public func requestTokenUsage(days: Int, request named: String? = nil) async -> AppError? {
         let offset = TimeZone.current.secondsFromGMT() / 60
-        await request(.tokenUsage(days: days, offset: offset, request: named))
-        return true
+        return await ask("tokens:\(days)", name: named) { .tokenUsage(days: days, offset: offset, request: $0) }
     }
 
-    /// Asks for the files a task changed (they arrive as `.changes`). False while the computer is away.
+    /// Asks for the files a task changed (they arrive as `.changes`).
     @discardableResult
-    public func requestChanges(task: Int64) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
-        await request(.changes(task: task))
-        return true
+    public func requestChanges(task: Int64) async -> AppError? {
+        await ask("changes:\(task)") { .changes(task: task, request: $0) }
     }
 
-    /// Asks for a file's diff, `from` and `to` as the changes gave them (it arrives as `.fileDiff`). False while the
-    /// computer is away.
+    /// Asks for a file's diff, `from` and `to` as the changes gave them (it arrives as `.fileDiff`).
     @discardableResult
-    public func requestFileDiff(task: Int64, from: String, to: String, path: String, oldPath: String?) async -> Bool {
-        guard link == .connected(computerOnline: true) else { return false }
-        await request(.fileDiff(task: task, from: from, to: to, path: path, oldPath: oldPath))
-        return true
+    public func requestFileDiff(task: Int64, from: String, to: String, path: String, oldPath: String?) async -> AppError? {
+        await ask("diff:\(task):\(path):\(to)") { .fileDiff(task: task, from: from, to: to, path: path, oldPath: oldPath, request: $0) }
     }
 
     /// Pull to refresh, and back in the foreground: a connection that went quiet meanwhile is found within `timing.pong`.

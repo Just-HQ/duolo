@@ -151,13 +151,16 @@ extension JSONValue {
                 #expect(o.voice.disabled && o.voice.organize && o.voice.words == ["Tauri", "Claude Code"])
                 #expect(o.theme?.colors(dark: false) == ["bg": 0xFFF5F7, "text": 0x3B2A2F, "green": 0x07C160, "greenText": 0x3B6A4A])
                 #expect(o.theme?.colors(dark: true)["bg"] == 0x1E1E2E && o.theme?.colors(dark: true)["dim"] == nil)
-            case .events(_, let events, _) where c["name"].string == "message with images":
+            case .events(_, let events, _, let request) where c["name"].string == "a first page fetched":
+                kinds.append("page")
+                #expect(events.map(\.seq) == [42] && request == "e2")
+            case .events(_, let events, _, _) where c["name"].string == "message with images":
                 kinds.append("images")
                 let image = events[0].images[0]
                 #expect(events[0].kind == .message(fromUser: true, text: "Why is this red?") && events[0].images.count == 1)
                 #expect(image.id == "q3Zt0123456789-_abcd" && image.width == 1536 && image.height == 2048 && image.key == nil)
                 #expect(Timeline(events).images[12] == [image])
-            case .events(let task, let events, let latest):
+            case .events(let task, let events, let latest, _):
                 kinds.append("events")
                 #expect(task == 3 && latest == 13 && events.map(\.seq) == Array(1...13))
                 #expect(!events.contains { $0.kind == .unknown })
@@ -180,25 +183,26 @@ extension JSONValue {
                 case "summary": #expect(n.isSummary && n.task == 0 && n.done == 3 && n.waiting == 1 && n.isUrgent)
                 default: #expect(n.task == 3 && n.state == "needs_you" && n.text == "Do you want to proceed?" && n.reason.isEmpty)
                 }
-            case .reviewRound(let task, let round, let review, let output, let unavailable):
+            case .reviewRound(let task, let round, let review, let output, let unavailable, let request):
                 kinds.append("reviewRound")
-                #expect(task == 4 && round == 1)
+                #expect(task == 4 && round == 1 && (request == "r8") == (review != nil))
                 #expect(review == nil ? output.isEmpty : review?.findings.count == 1 && output.hasPrefix("[ISSUES 2]"))
                 #expect(review == nil || review?.staleBase == "release")
                 #expect(unavailable == c["name"].string.contains("couldn't"))
-            case .changes(let task, let changes?, nil):
+            case .changes(let task, let changes?, nil, let request):
                 kinds.append("changes")
+                #expect(request == "r3")
                 #expect(task == 4 && changes.from == "a1b2c3" && changes.to == "d4e5f6" && changes.more == 2 && changes.uncommitted && changes.commits == 3)
                 #expect(changes.files.map(\.kind) == ["modified", "renamed", "added"] && changes.files[1].oldPath == "src/basket.rs")
                 #expect(changes.files[0].insertions == 12 && changes.files[2].binary && !changes.files[0].binary && changes.files[0].name == "order.rs")
-            case .changes(_, nil, let error):
+            case .changes(_, nil, let error, _):
                 kinds.append("changes")
                 #expect(error == "needsGit")
             case .changes:
                 Issue.record("changes with both a list and an error")
-            case .fileDiff(_, let path, let to, let diff?, nil):
+            case .fileDiff(_, let path, let to, let diff?, nil, let request):
                 kinds.append("fileDiff")
-                #expect(to == "d4e5f6")
+                #expect(to == "d4e5f6" && (request == "r4") == (path == "src/order.rs"))
                 if path == "src/order.rs" {
                     let lines = diff.hunks[0].lines
                     #expect(diff.truncated && !diff.tooLarge && diff.hunks[0].section == "fn total(&self)" && diff.hunks[0].newStart == 40)
@@ -206,7 +210,7 @@ extension JSONValue {
                 } else {
                     #expect(diff.tooLarge && diff.hunks.isEmpty)
                 }
-            case .fileDiff(_, _, _, nil, let error):
+            case .fileDiff(_, _, _, nil, let error, _):
                 kinds.append("fileDiff")
                 #expect(error == "hostNotResponding")
             case .fileDiff:
@@ -236,8 +240,9 @@ extension JSONValue {
                 #expect(Set(tasks.map(\.id) + states.keys) == Set(plans[0].items.compactMap(\.created)))
                 let rows = PlanProgress(plans[0], tasks: tasks, states: states).rows
                 #expect(rows.map(\.state) == ["needs_you", "issues"] && rows.map(\.issues) == [0, 3])
-            case .branches(let project, let repo, let branch, let branches):
+            case .branches(let project, let repo, let branch, let branches, let request):
                 kinds.append("branches")
+                #expect((request == "r5") == (repo != nil))
                 if let repo {
                     #expect(project == "shop" && repo == "web" && branch == "main" && branches == ["main", "next"])
                 } else {
@@ -251,13 +256,13 @@ extension JSONValue {
                     #expect(path == "/Users/me/code" && parent == "/Users/me" && request == "f2")
                     #expect(folders.map(\.name) == ["notes", "shop"] && folders.map(\.repo) == [false, true] && folders[1].path == "/Users/me/code/shop")
                 }
-            case .models(let agent, let models):
+            case .models(let agent, let models, let request):
                 kinds.append("models")
-                #expect(agent == "claude" && models.map(\.id) == ["opus", "sonnet"] && models[0].default && models[0].label == "Opus")
+                #expect(agent == "claude" && request == "r6" && models.map(\.id) == ["opus", "sonnet"] && models[0].default && models[0].label == "Opus")
                 #expect(models[1].label == "sonnet" && !models[1].default)
-            case .agentIcon(let icon):
+            case .agentIcon(let icon, let request):
                 kinds.append("agentIcon")
-                #expect(icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)
+                #expect(request == "r7" && icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)
                 #expect(icon.paths[0].evenOdd && icon.paths[0].stroke == nil && icon.paths[1].stroke == 1.5 && icon.paths[1].cap == "round")
                 #expect(IconDrawing(icon)?.shapes.count == 2)
             case .syncAgain:
@@ -266,13 +271,13 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain"])
+        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "page", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {
         let cases = contract["tolerated"].array
         #expect(try cases[0]["json"].decoded(DesktopMessage.self) == .unknown)
-        guard case .events(_, let events, _) = try cases[1]["json"].decoded(DesktopMessage.self) else {
+        guard case .events(_, let events, _, _) = try cases[1]["json"].decoded(DesktopMessage.self) else {
             Issue.record("not events")
             return
         }

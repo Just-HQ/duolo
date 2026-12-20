@@ -138,12 +138,12 @@ mod tests {
         assert!(!ta.worktree.exists());
         assert!(tb.worktree.join("total.csv").exists());
 
-        // A folder of the user's: used as it is, kept when the task closes.
+        // A folder of the user's: used as it is (its real path, written plainly), kept when the task closes.
         let mine = dir.path().join("reports");
         std::fs::create_dir(&mine).unwrap();
         let opts = TaskOptions { dir: Some(mine.clone()), ..TaskOptions::default() };
         let c = engine.create_task_with(&project, "Tidy up", &opts).unwrap();
-        assert_eq!(engine.state().task(c).unwrap().worktree, mine.canonicalize().unwrap());
+        assert_eq!(engine.state().task(c).unwrap().worktree, duolo_core::paths::real(&mine).unwrap());
         engine.close_task(c).unwrap();
         assert!(mine.is_dir());
     }

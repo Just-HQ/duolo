@@ -79,6 +79,12 @@ public enum Command: Codable, Hashable, Sendable {
     /// Runs the task's writer in its terminal (`terminal`) or its chat mode (`chat`), going on with the same conversation.
     /// Needs `Feature.setSurface`: the terminal on the phone switches a chat over to mirror it.
     case setSurface(task: Int64, surface: String)
+    /// Commits what is uncommitted, pushes the task's branch and opens a pull request into the remote's default branch, with
+    /// the task's title and request; the result's `url` is the pull request's. Needs `Feature.deliver`.
+    case createPr(task: Int64, draft: Bool)
+    /// Commits what is uncommitted and merges the task's branch into its base, a merge commit only with `mergeCommit`
+    /// (asked for after `mergeNotFastForward`); `push` then pushes the branch and the merge. Needs `Feature.deliver`.
+    case mergeTask(task: Int64, mergeCommit: Bool, push: Bool)
 
     /// A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): sent only while the
     /// computer is online, waiting for its result, never queued; a late "allow" could approve something else. The rest
@@ -106,6 +112,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .sendMessage(let task, _, _), .answer(let task, _, _), .answerForm(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
             .findingsLooked(let task, _, _), .setTaskAccount(let task, _, _), .restartAgent(let task), .setSurface(let task, _),
+            .createPr(let task, _), .mergeTask(let task, _, _),
             .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _, _), .handoff(let task, _, _, _, _):
             task
         }
@@ -125,6 +132,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .setTaskAccount, .createTask(_, _, _, _, _, _, .some, _, _, _, _, _): Feature.taskAccount
         case .restartAgent: Feature.restartAgent
         case .setSurface: Feature.setSurface
+        case .createPr, .mergeTask: Feature.deliver
         case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
         case .createTask(_, _, _, _, _, let images, _, _, _, _, _, _) where !images.isEmpty: Feature.images
         case .createTask(_, _, _, _, _, _, _, _, _, _, _, let bases) where !bases.isEmpty: Feature.repoBases
@@ -147,7 +155,8 @@ public enum Command: Codable, Hashable, Sendable {
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
         case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected, fixer
-        case images, restart, answers, repos, model, name, url, bases, urls, path, surface
+        case images, restart, answers, repos, model, name, url, bases, urls, path, surface, draft
+        case mergeCommit = "merge_commit", push
     }
 
     public init(from decoder: Decoder) throws {
@@ -226,6 +235,11 @@ public enum Command: Codable, Hashable, Sendable {
                 restart: try c.decodeIfPresent(Bool.self, forKey: .restart) ?? false)
         case "restart_agent": self = .restartAgent(task: try task())
         case "set_surface": self = .setSurface(task: try task(), surface: try c.decode(String.self, forKey: .surface))
+        case "create_pr": self = .createPr(task: try task(), draft: try c.decodeIfPresent(Bool.self, forKey: .draft) ?? false)
+        case "merge_task":
+            self = .mergeTask(
+                task: try task(), mergeCommit: try c.decodeIfPresent(Bool.self, forKey: .mergeCommit) ?? false,
+                push: try c.decodeIfPresent(Bool.self, forKey: .push) ?? false)
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -376,6 +390,15 @@ public enum Command: Codable, Hashable, Sendable {
             try c.encode("set_surface", forKey: .type)
             try c.encode(task, forKey: .task)
             try c.encode(surface, forKey: .surface)
+        case .createPr(let task, let draft):
+            try c.encode("create_pr", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(draft, forKey: .draft)
+        case .mergeTask(let task, let mergeCommit, let push):
+            try c.encode("merge_task", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(mergeCommit, forKey: .mergeCommit)
+            try c.encode(push, forKey: .push)
         case .findingsLooked(let task, let round, let items):
             try c.encode("findings_looked", forKey: .type)
             try c.encode(task, forKey: .task)
@@ -425,8 +448,20 @@ public struct HandoffSeen: Codable, Hashable, Sendable {
 public struct CommandResult: Codable, Hashable, Sendable {
     public var ok: Bool
     public var task: Int64?
-    /// 错误码，文案是 `error.<code>`。
+    /// The error code; its text is `error.<code>`.
     public var error: String?
+    /// A pull request's address (`Command.createPr`).
+    public var url: String? = nil
+    /// What the error's text names (`{base}`, `{files}`), for `Localizer.error`.
+    public var params: [String: String]? = nil
+
+    public init(ok: Bool, task: Int64? = nil, error: String? = nil, url: String? = nil, params: [String: String]? = nil) {
+        self.ok = ok
+        self.task = task
+        self.error = error
+        self.url = url
+        self.params = params
+    }
 }
 
 /// A task in the window this phone has, and its version there (`TaskOverview.v`).

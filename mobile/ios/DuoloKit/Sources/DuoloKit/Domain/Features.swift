@@ -26,6 +26,8 @@ public enum Feature {
     public static let restartAgent = "restart_agent"
     /// Switching the writer between its terminal and chat mode (`Command.setSurface`).
     public static let setSurface = "set_surface"
+    /// Opening a pull request and merging from the phone (`Command.createPr`, `Command.mergeTask`).
+    public static let deliver = "deliver"
     /// Mirroring a task's terminal and typing into it (`SyncEngine.openTerminal`).
     public static let terminal = "terminal"
     /// Waits for `PhoneMessage.overviewAck` before the next overview.

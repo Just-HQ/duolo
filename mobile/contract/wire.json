@@ -3,7 +3,7 @@
   "commands": {
     "comment": "命令分两类（docs/design/mobile-architecture-rules.md 规则 1）。queued 是意图：晚点执行也是用户想要的，电脑离线时进离线信箱，按编号重发到有结果。live 是决定：针对用户此刻看到的东西，电脑在线才发、等结果，晚到 5 分钟不执行。新命令默认是决定。",
     "queued": ["create_task", "send_message", "close_task", "open_bot", "new_bot_conversation"],
-    "live": ["answer", "answer_form", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account", "reset_usage_limit", "findings_looked", "set_task_account", "restart_agent", "create_project", "set_surface"]
+    "live": ["answer", "answer_form", "press_keys", "interrupt", "start_review", "switch_writer", "resume_session", "set_reviewer", "approve_plan", "discard_plan", "cancel_wake", "set_automation_enabled", "run_automation", "decide_finding", "review_with", "cancel_review", "send_findings", "handoff", "choose_account", "set_auto_switch_account", "decide_finding_seen", "change_account", "reset_usage_limit", "findings_looked", "set_task_account", "restart_agent", "create_project", "set_surface", "create_pr", "merge_task"]
   },
   "phone": [
     { "name": "sync", "json": { "v": 1, "type": "sync" } },
@@ -99,6 +99,8 @@
     { "name": "a task back to the chosen account", "json": { "v": 1, "type": "command", "id": "c-unpin", "at": 1, "command": { "type": "set_task_account", "task": 4, "restart": false } } },
     { "name": "go on now after running out", "json": { "v": 1, "type": "command", "id": "c-go", "at": 1, "command": { "type": "restart_agent", "task": 4 } } },
     { "name": "run the writer in its terminal", "json": { "v": 1, "type": "command", "id": "c-surface", "at": 1, "command": { "type": "set_surface", "task": 4, "surface": "terminal" } } },
+    { "name": "open a pull request", "json": { "v": 1, "type": "command", "id": "c-pr", "at": 1, "command": { "type": "create_pr", "task": 4, "draft": false } } },
+    { "name": "merge into the base and push", "json": { "v": 1, "type": "command", "id": "c-merge", "at": 1, "command": { "type": "merge_task", "task": 4, "merge_commit": false, "push": true } } },
     { "name": "conditionally change account", "json": { "v": 1, "type": "command", "id": "c-undo", "at": 1, "command": { "type": "change_account", "agent": "test", "account": "", "previous": "a", "version": "new", "expected": "prior" } } },
     { "name": "decide finding", "json": {"v": 1, "type": "command", "id": "c-10", "at": 1795370000000, "command": {"type": "decide_finding", "task": 4, "item": 2, "decision": "accepted"}} },
     {
@@ -269,6 +271,7 @@
     { "name": "review", "json": { "v": 1, "type": "review", "task": 4, "finishedAt": 1795361000000, "output": "[ISSUES 2] Two problems\n\n- CI uses Node 18\n- Old esbuild" } },
     { "name": "result ok", "json": { "v": 1, "type": "result", "id": "c-1", "result": { "ok": true, "task": 9 } } },
     { "name": "result error", "json": { "v": 1, "type": "result", "id": "c-3", "result": { "ok": false, "error": "promptChanged" } } },
+    { "name": "result with a pull request", "json": { "v": 1, "type": "result", "id": "c-pr", "result": { "ok": true, "url": "https://github.com/acme/shop/pull/12" } } },
     {
       "name": "notify",
       "json": { "v": 1, "type": "notify", "task": 3, "project": "shop", "title": "Export orders as CSV", "untitled": false, "state": "needs_you", "issues": 0, "text": "Do you want to proceed?" }

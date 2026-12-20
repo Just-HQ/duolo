@@ -4670,6 +4670,33 @@ fi"#;
         assert!(matches!(err.downcast_ref(), Some(UserError::MergeBaseMissing { base }) if base == "gone"), "{err}");
     }
 
+    /// A phone merges a task (`Command::MergeTask`) with the task's title as the commit message. The base having moved
+    /// on comes back as its code with the base named (for the phone's text), and asking for a merge commit then merges.
+    #[test]
+    fn a_phone_merges_a_task() {
+        let (_dir, mut engine, project) = engine_with_repo();
+        let root = engine.state().project(&project).unwrap().root.clone();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let worktree = engine.state().task(id).unwrap().worktree.clone();
+        std::fs::write(worktree.join("export.rs"), "x\n").unwrap();
+        git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "elsewhere"]);
+        let engine = std::sync::Mutex::new(engine);
+        let merge = |merge_commit| {
+            crate::ops::execute_from(
+                &engine,
+                None,
+                duolo_core::Command::MergeTask { task: id, merge_commit, push: false },
+            )
+        };
+
+        let result = merge(false);
+        assert_eq!(result.error.as_deref(), Some("mergeNotFastForward"), "{result:?}");
+        assert_eq!(result.params.get("base").map(String::as_str), Some("main"));
+        let result = merge(true);
+        assert!(result.ok && result.params.is_empty(), "{result:?}");
+        assert!(root.join("export.rs").exists(), "merged into main, checked out in the project folder");
+    }
+
     /// Another Duolo changed the base and saved a review for it: setting the same base from a stale state keeps it.
     #[test]
     fn a_base_set_elsewhere_keeps_its_review() {

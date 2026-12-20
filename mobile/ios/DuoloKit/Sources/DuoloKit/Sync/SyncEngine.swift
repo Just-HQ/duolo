@@ -116,7 +116,7 @@ public actor SyncEngine {
     /// How long an intent may still run, from when it was queued: the computer's `COMMAND_TTL_MS`.
     static let commandTTL: Int64 = 7 * 24 * 3600 * 1000
     /// 在等结果的实时命令（回答、打断）。
-    private var live: [String: CheckedContinuation<Void, any Error>] = [:]
+    private var live: [String: CheckedContinuation<CommandResult, any Error>] = [:]
     /// The decisions waiting for their result (they aren't in the outbox).
     private var liveSent: [String: Command] = [:]
     /// Those of them handed to the server: cut off before the result, the computer may have done them (`noReply`).
@@ -627,12 +627,12 @@ public actor SyncEngine {
             if case .handoff(let from, _, .fork, _, _) = sent, let to = result.task { emit(.forked(from: from, to: to)) }
             // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
             let expired = result.error == "commandExpired" && queued?.state == .sent
-            let error = expired ? AppError.noReply : AppError(result.error ?? "internal")
+            let error = expired ? AppError.noReply : AppError(result.error ?? "internal", params: result.params ?? [:])
             // Gone from the server meanwhile (the computer was away too long): they go up again with a retry.
             if result.error == "imageUnavailable" { sent?.images.forEach { uploaded[$0.id] = nil } }
             if result.ok {
                 try store.dequeue(id)
-                finishLive(id, .success(()))
+                finishLive(id, .success(result))
             } else if result.task != nil {
                 // Made, but not all the way (its agent didn't start): it isn't made again.
                 try store.dequeue(id)
@@ -868,11 +868,12 @@ public actor SyncEngine {
 
     /// Has the computer do something. Decisions (`Command.isLive`) wait for the computer's result and throw when it is offline, refuses
     /// or doesn't answer in time (`noReply`: it may have been done); intents are stored first and reach it once online.
-    public func submit(_ command: Command) async throws {
+    @discardableResult
+    public func submit(_ command: Command) async throws -> CommandResult {
         let item = OutboxItem(id: UUID().uuidString.lowercased(), command: command, at: now(), state: .queued)
         if command.isLive {
             guard link == .connected(computerOnline: true) else { throw AppError.computerOffline }
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CommandResult, any Error>) in
                 live[item.id] = continuation
                 liveSent[item.id] = command
                 Task {
@@ -881,20 +882,23 @@ public actor SyncEngine {
                     if await !transmit(item) { finishLive(item.id, .failure(AppError.network)) }
                 }
                 Task {
-                    try? await Task.sleep(for: timing.reply)
+                    // Pushing and opening a pull request asks the network: it is given longer.
+                    try? await Task.sleep(for: command.feature == Feature.deliver ? timing.reply * 8 : timing.reply)
                     guard live[item.id] != nil else { return }
                     finishLive(item.id, .failure(AppError.noReply))
                     // Whatever it did shows in the overview.
                     await catchUp()
                 }
             }
-            return
         }
         // Tapped again before its result: the one waiting is enough.
-        if command.isOnce, (try? store.outbox(computer.id))?.contains(where: { $0.command == command && $0.state != .failed }) == true { return }
+        if command.isOnce, (try? store.outbox(computer.id))?.contains(where: { $0.command == command && $0.state != .failed }) == true {
+            return CommandResult(ok: true)
+        }
         do { try store.enqueue(item, for: computer.id) } catch { throw AppError.storage }
         emit(.outbox)
         pump()
+        return CommandResult(ok: true)
     }
 
     /// Answers that don't say whether a task was made: retried with the same id, so the computer finds it rather than
@@ -1100,13 +1104,13 @@ public actor SyncEngine {
         }
     }
 
-    private func finishLive(_ id: String, _ result: Result<Void, AppError>) {
+    private func finishLive(_ id: String, _ result: Result<CommandResult, AppError>) {
         // A result after the wait gave up finds nothing to say what it was for: the overview shows what it did.
         liveSent[id] = nil
         liveTransmitted.remove(id)
         guard let continuation = live.removeValue(forKey: id) else { return }
         switch result {
-        case .success: continuation.resume()
+        case .success(let value): continuation.resume(returning: value)
         case .failure(let error): continuation.resume(throwing: error)
         }
     }

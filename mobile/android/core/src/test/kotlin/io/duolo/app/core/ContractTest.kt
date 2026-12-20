@@ -174,7 +174,13 @@ class WireContractTest {
                     "events"
                 }
                 is DesktopMessage.Review -> "review".also { assertTrue(m.output.startsWith("[ISSUES 2]")) }
-                is DesktopMessage.Result -> "result".also { assertEquals(if (m.result.ok) 9L else null, m.result.task) }
+                is DesktopMessage.Result -> "result".also {
+                    when (m.id) {
+                        "c-1" -> assertEquals(9L, m.result.task)
+                        "c-pr" -> assertEquals("https://github.com/acme/shop/pull/12", m.result.url)
+                        else -> assertEquals("promptChanged", m.result.error)
+                    }
+                }
                 is DesktopMessage.Notify -> "notify".also {
                     val n = m.notice
                     when (n.reason) {
@@ -315,7 +321,7 @@ class WireContractTest {
         }
         assertEquals(
             listOf(
-                "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
+                "overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound",
                 "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory",
                 "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain",
             ),

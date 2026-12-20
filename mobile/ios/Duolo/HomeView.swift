@@ -467,7 +467,7 @@ struct BotStartView: View {
                     }
                     .padding(.horizontal, -16)
                 }
-                Composer(text: $draft, focused: $composing, placeholder: t("bot.placeholder"), more: { moreOpen = true }) { say($0) }
+                Composer(text: $draft, focused: $composing, placeholder: t("bot.placeholder"), more: { moreOpen = true }, moreLabel: t("bot.panelCan")) { say($0) }
             }
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8)
         }

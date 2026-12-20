@@ -733,6 +733,8 @@ pub fn clone_name(url: &str, name: Option<&str>) -> Result<String> {
 }
 
 pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Command) -> CommandResult {
+    // A pull request's address, for the result.
+    let mut url = None;
     let result = match command {
         Command::CreateTask {
             project,
@@ -864,6 +866,25 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
             duolo_core::process::await_shell_env();
             lock(engine).set_surface(task, surface).map(|()| None)
         }
+        // As the desktop's dialogs do with what they fill in: the task's title (its issue's) and request. Pushing and
+        // `gh` need the user's variables.
+        Command::CreatePr { task, draft } => {
+            duolo_core::process::await_shell_env();
+            crate::changes::default_pr_text(engine, task)
+                .and_then(|(title, body)| {
+                    crate::changes::pull_request(engine, task, &title, &title, &body, None, draft)
+                })
+                .map(|prs| {
+                    url = prs.into_iter().next().map(|pr| pr.url);
+                    None
+                })
+        }
+        Command::MergeTask { task, merge_commit, push } => {
+            duolo_core::process::await_shell_env();
+            crate::changes::default_pr_text(engine, task)
+                .and_then(|(title, _)| crate::changes::merge_task(engine, task, &title, merge_commit, None, None, push))
+                .map(|_| None)
+        }
         Command::SetReviewer { task, agent } => lock(engine).set_reviewer(task, AgentKind(agent)).map(|()| None),
         Command::CloseTask { task } => close_task(engine, task).map(|_| None),
         Command::OpenBot => lock(engine).open_bot().map(Some),
@@ -917,11 +938,14 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
         }
     };
     match result {
-        Ok(task) => CommandResult { ok: true, task, error: None },
+        Ok(task) => CommandResult { ok: true, task, error: None, url, ..Default::default() },
         Err(err) => {
-            let code = err.chain().find_map(|e| e.downcast_ref::<UserError>()).map_or("internal", UserError::code);
+            let user = err.chain().find_map(|e| e.downcast_ref::<UserError>());
+            let code = user.map_or("internal", UserError::code);
+            let params =
+                user.map(|e| e.params().into_iter().map(|(k, v)| (k.to_string(), v)).collect()).unwrap_or_default();
             let task = err.downcast_ref::<Started>().map(|s| s.task);
-            CommandResult { ok: false, task, error: Some(code.to_string()) }
+            CommandResult { ok: false, task, error: Some(code.to_string()), params, ..Default::default() }
         }
     }
 }
@@ -951,7 +975,7 @@ fn started_result(engine: &Mutex<Engine>, task: TaskId) -> CommandResult {
     let error = start_unattended(engine, task)
         .err()
         .map(|e| e.downcast_ref::<UserError>().map_or("internal", UserError::code).to_string());
-    CommandResult { ok: error.is_none(), task: Some(task), error }
+    CommandResult { ok: error.is_none(), task: Some(task), error, ..Default::default() }
 }
 
 /// 手机上建的任务没人在电脑前点开，直接启动 Agent（已经在运行的不动）。

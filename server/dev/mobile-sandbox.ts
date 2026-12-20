@@ -744,6 +744,7 @@ function overview() {
     features: [
       "review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images", "token_usage",
       "multi_repo", "task_model", "create_project", "repo_bases", "project_sources", "terminal", "set_surface",
+      "deliver",
     ],
     writer: "claude",
     reviewer: "codex",
@@ -864,6 +865,11 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
   }
   // The made-up terminal is always there: switching to it has nothing to do.
   if (command.type === "set_surface") return { ok: true, task: Number(command.task) };
+  // Delivering: a made-up pull request; a merge first finds the base moved on, so the merge-commit question shows.
+  if (command.type === "create_pr") return { ok: true, url: `https://github.com/acme/shop/pull/${Number(command.task)}` };
+  if (command.type === "merge_task") {
+    return command.merge_commit ? { ok: true } : { ok: false, error: "mergeNotFastForward", params: { base: "main" } };
+  }
   if (command.type === "open_bot") {
     const had = bot != null;
     const task = openBot();

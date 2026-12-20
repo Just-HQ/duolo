@@ -126,7 +126,7 @@ public actor TerminalSession {
             open = false
             ticker?.cancel()
             await engine?.terminals.forget(id)
-            continuation.yield(.ended(error.map(AppError.init)))
+            continuation.yield(.ended(error.map { AppError($0) }))
         }
     }
 

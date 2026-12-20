@@ -191,7 +191,7 @@ class SyncEngine(
     private val missing = mutableMapOf<Long, Missing>()
 
     /** 在等结果的实时命令（回答、打断）。 */
-    private val live = mutableMapOf<String, CompletableDeferred<Unit>>()
+    private val live = mutableMapOf<String, CompletableDeferred<CommandResult>>()
     /** The decisions waiting for their result (they aren't in the outbox). */
     private val liveSent = mutableMapOf<String, Command>()
     /** Those of them handed to the server: cut off before the result, the computer may have done them ([AppError.noReply]). */
@@ -658,13 +658,13 @@ class SyncEngine(
                 if (sent is Command.Handoff && sent.mode == HandoffMode.FORK && to != null) emit(Change.Forked(sent.task, to))
                 // A computer that no longer remembers a command it got (rule 2) can't tell whether it ran it.
                 val expired = result.error == "commandExpired" && queued?.state == OutboxItem.State.sent
-                val error = if (expired) AppError.noReply else AppError(result.error ?: "internal")
+                val error = if (expired) AppError.noReply else AppError(result.error ?: "internal", result.params)
                 // Gone from the server meanwhile (the computer was away too long): they go up again with a retry.
                 if (result.error == "imageUnavailable") sent?.images?.forEach { uploaded.remove(it.id) }
                 when {
                     result.ok -> {
                         store.dequeue(message.id)
-                        live.remove(message.id)?.complete(Unit)
+                        live.remove(message.id)?.complete(result)
                     }
                     // Made, but not all the way (its agent didn't start): it isn't made again.
                     to != null -> {
@@ -892,16 +892,18 @@ class SyncEngine(
      * Has the computer do something. Decisions ([Command.isLive]) wait for the computer's result and throw when it is offline, refuses or
      * doesn't answer in time ([AppError.noReply]: it may have been done); intents are stored first and reach it once online.
      */
-    suspend fun submit(command: Command) = withContext(confined) {
+    suspend fun submit(command: Command): CommandResult = withContext(confined) {
         val item = OutboxItem(UUID.randomUUID().toString(), command, now(), OutboxItem.State.queued)
         if (command.isLive) {
             if (linkState.value != Link.Connected(true)) throw AppError.computerOffline
-            val reply = CompletableDeferred<Unit>()
+            val reply = CompletableDeferred<CommandResult>()
             live[item.id] = reply
             liveSent[item.id] = command
             if (transmit(item)) liveTransmitted += item.id else reply.completeExceptionally(AppError.network)
             try {
-                withTimeoutOrNull(timing.reply) { reply.await() } ?: run {
+                // Pushing and opening a pull request asks the network: it is given longer.
+                val wait = if (command.feature == Feature.DELIVER) timing.reply * 8 else timing.reply
+                withTimeoutOrNull(wait) { reply.await() } ?: run {
                     // Whatever it did shows in the overview.
                     catchUp()
                     throw AppError.noReply
@@ -913,7 +915,9 @@ class SyncEngine(
             }
         } else {
             // Tapped again before its result: the one waiting is enough.
-            if (command.isOnce && store.outbox(computer.id).any { it.command == command && it.state != OutboxItem.State.failed }) return@withContext
+            if (command.isOnce && store.outbox(computer.id).any { it.command == command && it.state != OutboxItem.State.failed }) {
+                return@withContext CommandResult(ok = true)
+            }
             try {
                 store.enqueue(item, computer.id)
             } catch (_: Exception) {
@@ -921,8 +925,8 @@ class SyncEngine(
             }
             emit(Change.Outbox)
             pump()
+            CommandResult(ok = true)
         }
-        Unit
     }
 
     /** A new task whose answer didn't say whether it was made goes again with the same id, so the computer finds it

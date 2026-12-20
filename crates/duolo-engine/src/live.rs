@@ -3036,7 +3036,10 @@ mod tests {
             &Mutex::new(engine),
             Command::SendMessage { task: TaskId(99), text: "hi".into(), images: Vec::new() },
         );
-        assert_eq!(result, CommandResult { ok: false, task: None, error: Some("taskNotFound".into()) });
+        assert_eq!(
+            result,
+            CommandResult { ok: false, task: None, error: Some("taskNotFound".into()), ..Default::default() }
+        );
     }
 
     /// 假 Agent：和 Claude Code 一样，先空白一阵（此时的输入会丢），画出输入框后才打开括号粘贴、开始读。

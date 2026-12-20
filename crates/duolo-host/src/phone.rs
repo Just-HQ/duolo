@@ -757,7 +757,12 @@ pub fn command_on(
 /// another into the folder `name` there, one project. Checked first (a bad URL, a folder already there are answered at
 /// once), then cloned on a thread of its own, its progress in the overview's `adding`, and added as a project once in.
 fn start_clone(state: &Arc<HostState>, name: Option<&str>, url: Option<&str>, urls: &[String]) -> CommandResult {
-    let refused = |err: anyhow::Error| CommandResult { ok: false, task: None, error: Some(error_code(err)) };
+    let refused = |err: anyhow::Error| CommandResult {
+        ok: false,
+        task: None,
+        error: Some(error_code(err)),
+        ..Default::default()
+    };
     let planned = if urls.is_empty() {
         let url = url.unwrap_or_default().trim().to_string();
         duolo_engine::ops::clone_name(&url, name).map(|folder| {
@@ -837,7 +842,7 @@ fn start_clone(state: &Arc<HostState>, name: Option<&str>, url: Option<&str>, ur
         state.changed();
     });
     match spawned {
-        Ok(_) => CommandResult { ok: true, task: None, error: None },
+        Ok(_) => CommandResult { ok: true, task: None, error: None, ..Default::default() },
         Err(err) => {
             state.phone.set_adding(&folder, None);
             refused(err.into())
@@ -1109,7 +1114,8 @@ pub fn remote_events(state: &HostState, task: TaskId, after: u64) -> Option<Vec<
 pub fn remote_execute(state: &HostState, id: &str, command: &Command) -> Option<CommandResult> {
     let hosts = state.hosts.get()?;
     let (host, remote) = command_on(command, |t| hosts.task_on(t))?;
-    let failed = |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()) };
+    let failed =
+        |code: &str| CommandResult { ok: false, task: None, error: Some(code.to_string()), ..Default::default() };
     // The images were received here (`duolo_link`); the task's agent reads them on its host.
     if let Command::SendMessage { images, .. } | Command::CreateTask { images, .. } = command {
         let paths = state.engine().paths().clone();
@@ -1233,11 +1239,21 @@ impl duolo_link::Host for AppHost {
                     task: r.task.map(|t| TaskId(crate::hosts::remote_task(&host, t.0))),
                     ..r
                 }),
-                None => Some(CommandResult { ok: false, task: None, error: Some("commandUnconfirmed".into()) }),
+                None => Some(CommandResult {
+                    ok: false,
+                    task: None,
+                    error: Some("commandUnconfirmed".into()),
+                    ..Default::default()
+                }),
             };
         }
         if matches!(command, Command::Handoff { task, .. } if is_remote(Some(task.0), None)) {
-            return Some(CommandResult { ok: false, task: None, error: Some("hostNotConnected".into()) });
+            return Some(CommandResult {
+                ok: false,
+                task: None,
+                error: Some("hostNotConnected".into()),
+                ..Default::default()
+            });
         }
         duolo_engine::ops::created_by(&self.state.engine, id)
     }

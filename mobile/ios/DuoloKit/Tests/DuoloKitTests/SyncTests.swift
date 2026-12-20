@@ -716,13 +716,13 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
         #expect(try rig.store.outbox("mac").isEmpty)
 
         try await rig.online()
-        async let answer: Void = rig.engine.submit(.answer(task: 3, option: 0, prompt: 7))
+        async let answer: CommandResult = rig.engine.submit(.answer(task: 3, option: 0, prompt: 7))
         try await until("answer sent") { rig.received.contains { $0["command"]["prompt"].int == 7 } }
         let id = rig.received.first { $0["type"].string == "command" }!["id"].string
         #expect(rig.relay.sent.contains { $0["id"].string == id && $0["transient"].bool })
         rig.desktop(#"{"v":1,"type":"result","id":"\#(id)","result":{"ok":false,"error":"promptChanged"}}"#)
         do {
-            try await answer
+            _ = try await answer
             Issue.record("should fail")
         } catch {
             #expect(error as? AppError == AppError("promptChanged"))
@@ -748,12 +748,12 @@ func events(_ range: ClosedRange<Int>, latest: Int, task: Int = 3) -> String {
 
         let slow = try Rig()
         try await slow.online()
-        async let answer: Void = slow.engine.submit(.interrupt(task: 3))
+        async let answer: CommandResult = slow.engine.submit(.interrupt(task: 3))
         try await until("sent") { slow.received.contains { $0["type"].string == "command" } }
         // Cut off after it was sent: it may have been done too, not something to just try again.
         slow.relay.drop(1006)
         do {
-            try await answer
+            _ = try await answer
             Issue.record("should fail")
         } catch { #expect(error as? AppError == .noReply) }
     }

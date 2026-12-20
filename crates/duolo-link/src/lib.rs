@@ -2685,7 +2685,7 @@ mod tests {
             bases: Default::default(),
         };
         let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
-        let ok = CommandResult { ok: true, task: Some(TaskId(1)), error: None };
+        let ok = CommandResult { ok: true, task: Some(TaskId(1)), error: None, ..Default::default() };
 
         let link = offline_link(dir.path());
         assert_eq!(link.begin("create", now, &create), Verdict::Run);
@@ -2704,7 +2704,11 @@ mod tests {
         assert_eq!(unsure.error.as_deref(), Some("commandUnconfirmed"));
         assert_eq!(link.begin("send", now, &send), Verdict::Done(unsure), "以后再来回一样的");
         assert_eq!(link.begin("done", now, &send), Verdict::Done(ok));
-        link.finish("create", now, &CommandResult { ok: true, task: Some(TaskId(9)), error: None });
+        link.finish(
+            "create",
+            now,
+            &CommandResult { ok: true, task: Some(TaskId(9)), error: None, ..Default::default() },
+        );
         drop(link);
         let saved = Saved::load(&dir.path().join("link.json"));
         assert!(saved.running.is_empty(), "都有了结果");

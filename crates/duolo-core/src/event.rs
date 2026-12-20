@@ -546,6 +546,23 @@ pub enum Command {
         task: TaskId,
         surface: crate::Surface,
     },
+    /// Commits what is uncommitted, pushes the task's branch and opens a pull request into the remote's default branch,
+    /// with the task's title and request ([`crate::wire::feature::DELIVER`]); the result's `url` is the pull request's.
+    CreatePr {
+        task: TaskId,
+        #[serde(default)]
+        draft: bool,
+    },
+    /// Commits what is uncommitted and merges the task's branch into its base ([`crate::wire::feature::DELIVER`]), with a
+    /// merge commit only when `merge_commit` (asked for after `mergeNotFastForward`); `push` then pushes the branch and
+    /// the merge.
+    MergeTask {
+        task: TaskId,
+        #[serde(default)]
+        merge_commit: bool,
+        #[serde(default)]
+        push: bool,
+    },
     /// Spends one of the account's usage-limit resets (`AccountOverview::id`); needs
     /// [`crate::wire::feature::RESET_LIMITS`]. Nothing to reset now and none left come back as their errors
     /// (`usageResetNothing`, `usageResetNoCredit`): no reset was spent.
@@ -611,17 +628,23 @@ pub fn screen_key(name: &str) -> Option<&'static str> {
     })
 }
 
-/// 命令的结果。失败时 `error` 是错误码（和桌面界面的 `error.*` 文案对应）。
+/// A command's result. On failure `error` is the error code (its text is the desktop's `error.*`).
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandResult {
     pub ok: bool,
-    /// 新建任务时是新任务的编号。
+    /// The new task, for a command that made one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The pull request's address ([`Command::CreatePr`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// What the error's text names (`{base}`, `{files}`): only the code would leave a phone with the bare placeholders.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 #[cfg(test)]

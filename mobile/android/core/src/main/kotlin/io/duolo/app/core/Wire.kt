@@ -1074,6 +1074,22 @@ sealed interface Command {
     @SerialName("set_surface")
     data class SetSurface(override val task: Long, val surface: String) : Command
 
+    /** Commits what is uncommitted, pushes the task's branch and opens a pull request into the remote's default branch,
+     *  with the task's title and request; the result's `url` is the pull request's. Needs [Feature.DELIVER]. */
+    @Serializable
+    @SerialName("create_pr")
+    data class CreatePr(override val task: Long, val draft: Boolean = false) : Command
+
+    /** Commits what is uncommitted and merges the task's branch into its base, a merge commit only with [mergeCommit]
+     *  (asked for after `mergeNotFastForward`); [push] then pushes the branch and the merge. Needs [Feature.DELIVER]. */
+    @Serializable
+    @SerialName("merge_task")
+    data class MergeTask(
+        override val task: Long,
+        @SerialName("merge_commit") val mergeCommit: Boolean = false,
+        val push: Boolean = false,
+    ) : Command
+
     val task: Long? get() = null
 
     /** The computer feature it needs ([Overview.features]); null for what every computer knows. */
@@ -1090,6 +1106,7 @@ sealed interface Command {
             is SetTaskAccount -> Feature.TASK_ACCOUNT
             is RestartAgent -> Feature.RESTART_AGENT
             is SetSurface -> Feature.SET_SURFACE
+            is CreatePr, is MergeTask -> Feature.DELIVER
             is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
             is CreateTask -> when {
                 account != null -> Feature.TASK_ACCOUNT
@@ -1137,7 +1154,15 @@ data class HandoffSeen(val writer: String, val since: Long, val turn: Long = 0) 
 }
 
 @Serializable
-data class CommandResult(val ok: Boolean, val task: Long? = null, val error: String? = null)
+data class CommandResult(
+    val ok: Boolean,
+    val task: Long? = null,
+    val error: String? = null,
+    /** A pull request's address ([Command.CreatePr]). */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val url: String? = null,
+    /** What the error's text names (`{base}`, `{files}`), for [Localizer.error]. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val params: Map<String, String> = emptyMap(),
+)
 
 /** 手机发给电脑的。 */
 @Serializable

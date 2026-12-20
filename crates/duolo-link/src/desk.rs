@@ -368,7 +368,7 @@ pub enum Verdict {
 }
 
 pub(crate) fn refused(code: &str) -> CommandResult {
-    CommandResult { ok: false, task: None, error: Some(code.into()) }
+    CommandResult { ok: false, task: None, error: Some(code.into()), ..Default::default() }
 }
 
 /// 同一个编号只执行一次；太晚到的不执行；回答必须带上它回答的是哪条提示。
@@ -666,7 +666,7 @@ mod tests {
         let none = HashSet::new();
         let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         assert_eq!(check(&saved, &none, "c1", 1_000, &send, 2_000), Verdict::Run);
-        let ok = CommandResult { ok: true, task: None, error: None };
+        let ok = CommandResult { ok: true, task: None, error: None, ..Default::default() };
         remember(&mut saved, "c1", 1_000, 2_000, &ok);
         assert_eq!(check(&saved, &none, "c1", 1_000, &send, 3_000), Verdict::Done(ok));
         let answer = Command::Answer { task: TaskId(1), option: 0, prompt: Some(4) };
@@ -704,7 +704,7 @@ mod tests {
         start(&mut saved, "c1", 1_000, 1_000);
         let busy = HashSet::from(["c1".to_string()]);
         assert_eq!(check(&saved, &busy, "c1", 1_000, &send, 1_500), Verdict::Busy);
-        let ok = CommandResult { ok: true, task: None, error: None };
+        let ok = CommandResult { ok: true, task: None, error: None, ..Default::default() };
         remember(&mut saved, "c1", 1_000, 2_000, &ok);
         assert!(!saved.is_running("c1"));
         assert_eq!(check(&saved, &HashSet::new(), "c1", 1_000, &send, 2_500), Verdict::Done(ok));

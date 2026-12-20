@@ -913,6 +913,85 @@ final class AppModel {
         return await submit(.handoff(task: task.id, to: to, mode: mode, request: request, seen: seen))
     }
 
+    // MARK: Delivering
+
+    /// How merging from the phone went.
+    enum MergeOutcome: Equatable {
+        case merged
+        /// The base moved on: merging needs a merge commit, asked for with the error's `base`.
+        case needsMergeCommit(AppError)
+        case failed
+    }
+
+    /// Why the task's changes can't be put in a pull request or merged from here now, nil when they can: the computer
+    /// must know how, and the task needs a branch with changes.
+    func deliverUnavailable(_ task: TaskOverview) -> String? {
+        if let why = availability(Feature.deliver, task: task).explanation(t) { return why }
+        if task.inPlace { return t("mobile.changes.inPlace") }
+        if (task.diff?.files ?? 0) == 0 { return t("mobile.deliver.nothing") }
+        return nil
+    }
+
+    /// Commits, pushes the task's branch and opens a pull request (`Command.createPr`); its address, nil when it couldn't
+    /// (the problem says why).
+    func createPr(_ task: TaskOverview, draft: Bool) async -> String? {
+        guard let result = await deliver(.createPr(task: task.id, draft: draft)) else { return nil }
+        delivered(task)
+        return result.url ?? ""
+    }
+
+    /// Commits and merges the task's branch into its base (`Command.mergeTask`).
+    func mergeTask(_ task: TaskOverview, mergeCommit: Bool, push: Bool) async -> MergeOutcome {
+        do {
+            _ = try await deliverOrThrow(.mergeTask(task: task.id, mergeCommit: mergeCommit, push: push))
+            delivered(task)
+            return .merged
+        } catch let error as AppError where error.code == "mergeNotFastForward" {
+            return .needsMergeCommit(error)
+        } catch {
+            problem = error as? AppError ?? .server
+            return .failed
+        }
+    }
+
+    private func deliver(_ command: Command) async -> CommandResult? {
+        do { return try await deliverOrThrow(command) } catch {
+            problem = error as? AppError ?? .server
+            return nil
+        }
+    }
+
+    private func deliverOrThrow(_ command: Command) async throws -> CommandResult {
+        guard let engine else { throw AppError.unauthorized }
+        log.notice("command \(command.name, privacy: .public) sent")
+        return try await engine.submit(command)
+    }
+
+    /// The task's changes as they were when the next-step line was closed, or when they were delivered from here: it
+    /// stays away until they change (`NextStep`).
+    private var nextStepClosed: [Int64: DiffOverview] = [:]
+    private var deliveredChanges: [Int64: DiffOverview] = [:]
+
+    func closeNextStep(_ task: TaskOverview) { nextStepClosed[task.id] = task.diff }
+
+    private func delivered(_ task: TaskOverview) { deliveredChanges[task.id] = task.diff }
+
+    func nextStepDismissed(_ task: TaskOverview) -> Bool {
+        task.diff != nil && (nextStepClosed[task.id] == task.diff || deliveredChanges[task.id] == task.diff)
+    }
+
+    /// Closed by the user, not delivered: the apps button keeps a dot for what waits in its panel.
+    func nextStepWaiting(_ task: TaskOverview) -> Bool {
+        task.diff != nil && nextStepClosed[task.id] == task.diff && deliveredChanges[task.id] != task.diff
+            && deliverUnavailable(task) == nil
+    }
+
+    /// How many times the task panel was opened: once it is known (`ComposerHint.learnedAfter`), the input stops
+    /// rotating through what it can do.
+    var panelOpened: Int = UserDefaults.standard.integer(forKey: "duolo.taskPanelOpened") {
+        didSet { UserDefaults.standard.set(panelOpened, forKey: "duolo.taskPanelOpened") }
+    }
+
     // MARK: Changes
 
     /// Something asked of the computer: on its way, here, or the error code saying why it couldn't be had.
@@ -1415,7 +1494,7 @@ final class AppModel {
     func message(_ problem: AppError) -> String {
         switch problem.code {
         case "voicePermission": t("mobile.voice.permission")
-        default: t.error(problem.code)
+        default: t.error(problem)
         }
     }
 

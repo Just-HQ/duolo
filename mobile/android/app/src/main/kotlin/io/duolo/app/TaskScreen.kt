@@ -1,5 +1,17 @@
 package io.duolo.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import io.duolo.app.core.ComposerHint
+import io.duolo.app.core.NextStep
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -41,6 +53,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.foundation.layout.padding
@@ -136,7 +149,7 @@ fun TaskScreen(
     var draft by rememberSaveable { mutableStateOf("") }
     /** Images going with the next message. */
     var draftImages by remember { mutableStateOf(emptyList<MessageImage>()) }
-    /** Duolo Bot's + adds photos with it, first ([BotMoreSheet]). */
+    /** The apps button's panel (Duolo Bot's, a task's) adds photos with it. */
     val photos = rememberImagePicker(draftImages) { draftImages = draftImages + it }
     var steps by rememberSaveable { mutableStateOf(false) }
     var confirmClose by rememberSaveable { mutableStateOf(false) }
@@ -147,7 +160,7 @@ fun TaskScreen(
     // The task as it was when stopping its review was asked about: a stop confirmed later still names that run.
     var stopReview by remember { mutableStateOf<TaskOverview?>(null) }
     var pickLocalhost by rememberSaveable { mutableStateOf(false) }
-    // Duolo Bot: what waits for you (and which item to open first), and the + by its input.
+    // Duolo Bot: what waits for you (and which item to open first), and the apps button by its input.
     val bot = id == model.overview?.bot
     var pendingOpen by rememberSaveable { mutableStateOf(false) }
     // Duolo Bot's earlier conversations, shown when asked for (Timeline.earlier).
@@ -156,6 +169,14 @@ fun TaskScreen(
     var crewOpen by rememberSaveable { mutableStateOf(false) }
     var pendingStart by rememberSaveable { mutableStateOf<String?>(null) }
     var moreOpen by rememberSaveable { mutableStateOf(false) }
+    // A task's panel behind the apps button.
+    var panelOpen by rememberSaveable { mutableStateOf(false) }
+    // Delivering the changes: asked to confirm (a pull request or a merge), under way, and what came of it.
+    var deliverAsk by remember { mutableStateOf<TaskPanelPick?>(null) }
+    var delivering by remember { mutableStateOf<TaskPanelPick?>(null) }
+    var prOpened by remember { mutableStateOf<String?>(null) }
+    var mergedText by remember { mutableStateOf<String?>(null) }
+    var mergeCommitAsk by remember { mutableStateOf<MergeCommitAsk?>(null) }
     // 自己发了几句：每发一句对话都回到底部。
     var sends by remember { mutableIntStateOf(0) }
     val composerFocus = remember { FocusRequester() }
@@ -270,12 +291,42 @@ fun TaskScreen(
                             }
                         }
                     }
+                    val deliverable = row != null && model.deliverUnavailable(row.task) == null
+                    val nextStep = !bot && row != null && NextStep.shows(
+                        changes = (row.task.diff?.files ?: 0) > 0, deliver = deliverable, working = row.state == TaskRow.State.Writing,
+                        reviewing = row.task.reviewingSince != null, typing = keyboard || draft.isNotEmpty(),
+                        dismissed = model.nextStepDismissed(row.task),
+                    )
+                    if (!bot && row != null && (delivering != null || nextStep)) {
+                        NextStepBar(row.task, delivering, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp)) {
+                            deliverAsk = TaskPanelPick.PULL_REQUEST
+                        }
+                    }
                     Composer(
                         draft, { draft = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
                         placeholder = if (bot) t("bot.placeholder") else t("mobile.composer"), focus = composerFocus,
-                        more = if (bot) ({ moreOpen = true }) else null,
+                        more = if (bot) ({ moreOpen = true }) else ({
+                            model.openedPanel()
+                            panelOpen = true
+                        }),
+                        moreLabel = t(if (bot) "bot.panelCan" else "mobile.taskPanel"),
+                        moreDot = !bot && row != null && delivering == null && model.nextStepWaiting(row.task),
                         images = draftImages.takeIf { model.takesImages(row?.task) },
                         addImage = { draftImages = draftImages + it }, removeImage = { draftImages = draftImages - it },
+                        hints = if (bot || row == null) emptyList() else remember(row, model.overview, model.panelOpened) {
+                            composerHints(
+                                ComposerHint.order(
+                                    working = row.state == TaskRow.State.Writing,
+                                    changes = (row.task.diff?.files ?: 0) > 0 && changesWhy(model, row.task) == null,
+                                    terminal = model.availability(Feature.TERMINAL, row.task).isAvailable,
+                                    handoff = model.availability(Feature.HANDOFF, row.task).isAvailable,
+                                    images = model.takesImages(row.task),
+                                    deliver = model.deliverUnavailable(row.task) == null,
+                                    learned = model.panelOpened >= ComposerHint.LEARNED_AFTER,
+                                ),
+                                t,
+                            )
+                        },
                     ) {
                         sends++
                         // Duolo Bot on the home screen: the keyboard goes once said, so the tab bar is back.
@@ -337,6 +388,41 @@ fun TaskScreen(
         model.reviewIntent = null
     }
     if (handingOff && row != null) HandoffSheet(row.task) { handingOff = false }
+    if (panelOpen && row != null) {
+        TaskPanelSheet(row.task, changesWhy(model, row.task), close = { panelOpen = false }, photos = photos.takeIf { model.takesImages(row.task) }) {
+            when (it) {
+                TaskPanelPick.HANDOFF -> handingOff = true
+                TaskPanelPick.TERMINAL -> openTerminal()
+                TaskPanelPick.CHANGES -> openChanges()
+                TaskPanelPick.PULL_REQUEST, TaskPanelPick.MERGE -> deliverAsk = it
+            }
+        }
+    }
+    if (row != null) {
+        val task = row.task
+        DeliverDialogs(
+            task, deliverAsk, { deliverAsk = null }, prOpened, { prOpened = null }, mergedText, { mergedText = null },
+            mergeCommitAsk, { mergeCommitAsk = null },
+            openPr = { draft ->
+                delivering = TaskPanelPick.PULL_REQUEST
+                model.createPr(task, draft) { url ->
+                    prOpened = url
+                    delivering = null
+                }
+            },
+            merge = { mergeCommit, push ->
+                delivering = TaskPanelPick.MERGE
+                model.mergeTask(task, mergeCommit, push) { outcome ->
+                    when (outcome) {
+                        AppModel.MergeOutcome.Merged -> mergedText = t(if (push) "mobile.deliver.mergedPushed" else "mobile.deliver.merged")
+                        is AppModel.MergeOutcome.NeedsMergeCommit -> mergeCommitAsk = MergeCommitAsk(outcome.error, push)
+                        AppModel.MergeOutcome.Failed -> {}
+                    }
+                    delivering = null
+                }
+            },
+        )
+    }
     stopReview?.let { seen ->
         // Stopping a review loses what it found so far: asked first.
         val since = seen.reviewingSince ?: System.currentTimeMillis()
@@ -395,63 +481,21 @@ private fun TaskHeader(
                     menu = false
                     action()
                 })
-                if (row != null) {
-                    // The task's changes: greyed out with why on an older computer or a task run in the project folder.
-                    val why = if (row.task.inPlace) t("mobile.changes.inPlace") else model.availability(Feature.CHANGES, row.task).explanation(t)
-                    val diff = row.task.diff
-                    DropdownMenuItem(
-                        {
-                            Column {
-                                Label(t("changes.title"), color = if (why == null) palette.text else palette.dim)
-                                val under = why ?: diff?.let { "${t("changes.files", "count" to it.files)} · +${it.insertions} −${it.deletions}" }
-                                under?.let { Label(it, size = 13.sp, color = palette.muted) }
-                            }
-                        },
-                        {
-                            menu = false
-                            openChanges()
-                        },
-                        enabled = why == null,
-                    )
-                }
                 item(t("mobile.steps.title"), action = showSteps)
                 item(t("mobile.localhost.open"), action = pickLocalhost)
-                if (row != null) {
-                    // The task's terminal, mirrored: greyed out with why on an older computer.
-                    val why = model.availability(Feature.TERMINAL, row.task).explanation(t)
-                    DropdownMenuItem(
-                        {
-                            Column {
-                                Label(t("mobile.terminal.open"), color = if (why == null) palette.text else palette.dim)
-                                why?.let { Label(it, size = 13.sp, color = palette.muted) }
-                            }
-                        },
-                        {
-                            menu = false
-                            openTerminal()
-                        },
-                        enabled = why == null,
-                    )
-                }
                 if (row != null && !row.task.inPlace && row.task.reviewingSince == null && model.overview?.reviewsDisabled != true) {
                     item(t(reviewTitle(row.task)), action = review)
-                }
-                if (row != null) {
-                    val available = model.availability(Feature.HANDOFF, row.task)
-                    DropdownMenuItem(
-                        { Label(t("handoff.button"), color = if (available.isAvailable) palette.text else palette.dim) },
-                        {
-                            menu = false
-                            handoff()
-                        },
-                        enabled = available.isAvailable,
-                    )
                 }
                 item(t("sidebar.copyBranch")) { row?.let { copy(context, it.task.branch) } }
                 item(t("confirm.closeAction"), palette.bad, close)
             }
         }
     }
+}
+
+/** Why the task's changes can't be read now: an older computer, or a task run right in the project folder; null when they can. */
+private fun changesWhy(model: AppModel, task: TaskOverview): String? {
+    return if (task.inPlace) model.t("mobile.changes.inPlace") else model.availability(Feature.CHANGES, task).explanation(model.t)
 }
 
 private fun copy(context: Context, text: String) =
@@ -788,12 +832,18 @@ private fun Activity(row: TaskRow, timeline: Timeline, stopReview: () -> Unit, s
 @Composable
 fun Composer(
     text: String, change: (String) -> Unit, modifier: Modifier, placeholder: String, focus: FocusRequester = remember { FocusRequester() },
-    /** Duolo Bot's +: what it can do, follow-ups, history. */
+    /** The apps button before the input: Duolo Bot's panel (what it can do, follow-ups, history), or a task's. */
     more: (() -> Unit)? = null,
+    /** The apps button's spoken name. */
+    moreLabel: String = "",
+    /** A dot on the apps button: something in its panel waits (the changes to deliver, once the next step was closed). */
+    moreDot: Boolean = false,
     /** The images going with the message; null where none can go (the computer doesn't take them). */
     images: List<MessageImage>? = null,
     addImage: (MessageImage) -> Unit = {},
     removeImage: (MessageImage) -> Unit = {},
+    /** Said in turn by the empty input, a few seconds each, instead of [placeholder] ([composerHints]). */
+    hints: List<AnnotatedString> = emptyList(),
     send: (String) -> Unit,
 ) {
     val model = LocalModel.current
@@ -808,15 +858,24 @@ fun Composer(
             verticalAlignment = Alignment.Bottom,
         ) {
             if (more != null) {
-                Box(Modifier.size(48.dp, 52.dp), Alignment.Center) { IconButton(R.drawable.ic_plus, t("bot.panelCan"), tint = palette.muted, onClick = more) }
+                Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
+                    IconButton(R.drawable.ic_apps, moreLabel, tint = palette.muted, onClick = more)
+                    if (moreDot) Box(Modifier.offset(9.dp, (-9).dp).size(7.dp).clip(CircleShape).background(palette.green))
+                }
             }
-            // Duolo Bot's + has the photos first (BotMoreSheet).
+            // The panel behind the apps button has the photos first.
             if (images != null && more == null) ImageButton(images, addImage)
+            var focused by remember { mutableStateOf(false) }
             BasicTextField(
-                text, change, Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus), maxLines = 6, textStyle = LocalTextStyle.current,
+                text, change,
+                Modifier.weight(1f).padding(vertical = 14.dp).focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                    .semantics { if (hints.isNotEmpty()) contentDescription = placeholder },
+                maxLines = 6, textStyle = LocalTextStyle.current,
                 cursorBrush = SolidColor(palette.green),
             ) { field ->
-                if (text.isEmpty()) Label(placeholder, color = palette.muted, maxLines = 1)
+                if (text.isEmpty()) {
+                    if (hints.isEmpty()) Label(placeholder, color = palette.muted, maxLines = 1) else RotatingHint(hints, focused)
+                }
                 field()
             }
             Box(Modifier.size(48.dp, 52.dp), Alignment.Center) {
@@ -844,6 +903,29 @@ fun Composer(
                 }
             }
         }
+    }
+}
+
+/** The empty input's hints, the next sliding up in every few seconds; still while typing (only the first then). */
+@Composable
+private fun RotatingHint(hints: List<AnnotatedString>, focused: Boolean) {
+    var hint by remember { mutableIntStateOf(0) }
+    LaunchedEffect(focused, hints.size) {
+        if (focused) return@LaunchedEffect
+        while (true) {
+            delay(4_000)
+            hint++
+        }
+    }
+    val shown = if (focused) 0 else hint % hints.size
+    // Animations follow the system's animator scale: with animations off, the line just changes.
+    AnimatedContent(shown, transitionSpec = {
+        (slideInVertically(tween(350)) { it } + fadeIn(tween(350))) togetherWith (slideOutVertically(tween(350)) { -it } + fadeOut(tween(350)))
+    }, label = "hint") { i ->
+        Text(
+            hints[i.coerceIn(hints.indices)], color = palette.muted, fontSize = 16.sp, lineHeight = 24.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, inlineContent = appsInline(palette.muted), modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 

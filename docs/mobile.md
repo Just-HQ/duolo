@@ -86,7 +86,7 @@ server/dev/mobile-sandbox.ts   联调沙箱：真的服务端 + 模拟电脑
 | `events { task, events, latest }` | 任务的事件，编号连续；`latest` 是电脑上最后一条 |
 | `review { task, finishedAt, output }` | 最近一次审阅的全文，`fetch` 时一起发 |
 | `token_usage { at, days, hourly, total, sessions, agents, models, buckets, request? }` | 回答 `token_usage`：总量（`input`、`cacheRead`、`cacheWrite`、`output`）、按 Agent、按模型，`buckets` 是每小时或每天各 Agent 的总量（顺序同 `agents`）。读法见 `duolo_agent::tokens` |
-| `result { id, result }` | 命令的结果 |
+| `result { id, result }` | 命令的结果：`ok`、新建的 `task`、错误码 `error`；`url` 是 `create_pr` 提的 PR 地址；`params` 是错误文案里要填的内容（`{base}`、`{files}`……，`UserError::params`），手机用它显示完整的句子 |
 | `accounts { at, autoSwitch, agents, request?, checked? }` | AI 账号和额度，回 `accounts` 各两次：先马上回已知的，查完再回一次（带 `checked`）；手机按 `at` 留新的，下拉刷新以带着自己 `request` 的 `checked` 那份为准（旧电脑不带这两项）。账号的 `id` 是电脑上账号目录的哈希（默认账号为空），手机用它发 `choose_account`，不知道路径。邮箱只在这里，不进推送 |
 | `changes { task, changes?, error? }` | 改了哪些文件，或者读不了的错误码（如 `needsGit`、`hostNotResponding`）。放不进一条消息的文件记在 `more` 里 |
 | `file_diff { task, path, to, diff?, error? }` | 一个文件的 diff。太长的从后面截掉、标 `truncated`，一行超过 1000 字节的截短；`path`、`to` 是手机问的，用来对上 |
@@ -224,6 +224,22 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - 代码：电脑端 `crates/duolo-pty/src/session.rs`（旁听和快照）、`crates/duolo-link/src/terminal.rs`（流、窗口、重发）、
   `crates/duolo-host/src/phone.rs`；手机端 `DuoloKit/Terminal/`、`SyncEngine+Terminal.swift`、`core/Terminal.kt`，
   界面 `TerminalView.swift`、`TerminalScreen.kt`，网页 `mobile/terminal/`。和 Orca 逐项对照见 `docs/design/mobile-terminal.md`。
+
+## 在手机上提 PR 和合并
+
+任务页输入框左边的四宫格（⊞）打开"这个任务"面板，里面有"推送并提 PR"和"提交并合并"；Agent 改完停下、有改动、不在审阅、
+你没在打字时，输入框上方多一行"改了 N 个文件 +a −d · 提 PR"（规则在 `behavior.json` 的 `nextStep`）。点 ✕ 收起后，
+改动不变就不再出现，四宫格上留一个小绿点；从这台手机提过 PR 或合并过的也一样，直到改动又变了。
+
+- 命令（电脑带 `deliver` 功能才发，都是决定、不排队，等结果最多约 2 分钟）：
+  - `create_pr { task, draft }`：先提交没提交的改动，推送任务分支，用电脑上的 `gh` 提 PR 到远程的默认分支；标题和说明用任务的标题和需求
+    （从 issue 建的用 issue 标题、说明里写 `Fixes <issue>`，`changes::default_pr_text`），多仓库任务每个改了的仓库各提一个。结果的 `url` 是主仓库那个 PR。
+  - `merge_task { task, merge_commit, push }`：先提交，再把任务分支合并进它的基准分支，`push` 时接着推送任务分支和合并结果。
+    不能快进时回 `mergeNotFastForward`（`params.base` 是基准分支），手机问要不要建合并提交，确认后带 `merge_commit: true` 再发一次。
+  - 提交说明都用任务的标题，和桌面对话框不改时一样。插件不能发这两个命令（要用户自己决定）。
+- 代码：电脑端 `duolo_engine::ops::execute_from`（调用 `changes::pull_request`、`changes::merge_task`）；手机端 `TaskPanel.swift` / `TaskPanel.kt`
+  （面板、确认框、"下一步"那一行）、`AppModel` 的 `createPr`、`mergeTask`，规则 `ComposerHints.swift` / `ComposerHints.kt`。
+- 输入框空着时轮流提示四宫格里能做什么（`behavior.json` 的 `composerHints`）；点开过面板 3 次以后只显示"补充说明…"。
 
 ## 和电脑端保持一致
 

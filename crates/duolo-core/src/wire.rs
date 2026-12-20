@@ -55,6 +55,8 @@ pub mod feature {
     pub const RESTART_AGENT: &str = "restart_agent";
     /// [`crate::Command::SetSurface`].
     pub const SET_SURFACE: &str = "set_surface";
+    /// [`crate::Command::CreatePr`] and [`crate::Command::MergeTask`]: delivering a task's changes from a phone.
+    pub const DELIVER: &str = "deliver";
     /// A phone mirrors a task's terminal and types into it (`terminal_open` and the rest, docs/mobile.md
     /// "Terminal on the phone"). Turned off in the settings, an open is refused with `terminalOff`.
     pub const TERMINAL: &str = "terminal";
@@ -111,6 +113,7 @@ pub mod feature {
         PROJECT_SOURCES,
         SET_SURFACE,
         TERMINAL,
+        DELIVER,
     ];
 
     /// What phones say they can read (`PhoneMessage::Sync::features`).
@@ -1546,6 +1549,7 @@ impl Command {
             Self::CreateTask { account: Some(_), .. } | Self::SetTaskAccount { .. } => Some(feature::TASK_ACCOUNT),
             Self::RestartAgent { .. } => Some(feature::RESTART_AGENT),
             Self::SetSurface { .. } => Some(feature::SET_SURFACE),
+            Self::CreatePr { .. } | Self::MergeTask { .. } => Some(feature::DELIVER),
             Self::SendMessage { images, .. } | Self::CreateTask { images, .. } if !images.is_empty() => {
                 Some(feature::IMAGES)
             }

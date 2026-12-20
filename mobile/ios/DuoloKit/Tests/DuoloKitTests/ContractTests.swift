@@ -171,7 +171,11 @@ extension JSONValue {
                 #expect(task == 4 && at == 1_795_361_000_000 && output.hasPrefix("[ISSUES 2]"))
             case .result(let id, let result):
                 kinds.append("result")
-                #expect(result.ok ? (id == "c-1" && result.task == 9) : result.error == "promptChanged")
+                switch id {
+                case "c-1": #expect(result.ok && result.task == 9)
+                case "c-pr": #expect(result.ok && result.url == "https://github.com/acme/shop/pull/12")
+                default: #expect(!result.ok && result.error == "promptChanged")
+                }
             case .notify(let n):
                 kinds.append("notify")
                 switch n.reason {
@@ -266,7 +270,7 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain"])
+        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {

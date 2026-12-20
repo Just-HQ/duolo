@@ -31,6 +31,9 @@ object Feature {
     /** Switching the writer between its terminal and chat mode ([Command.SetSurface]). */
     const val SET_SURFACE = "set_surface"
 
+    /** Opening a pull request and merging from the phone ([Command.CreatePr], [Command.MergeTask]). */
+    const val DELIVER = "deliver"
+
     /** Mirroring a task's terminal and typing into it ([SyncEngine.openTerminal]). */
     const val TERMINAL = "terminal"
 

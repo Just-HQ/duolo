@@ -16,8 +16,16 @@ extension URLSession {
 /// 给用户看的错误：错误码，文案是 `error.<code>`。
 public struct AppError: Error, Hashable, Sendable {
     public let code: String
+    /// What its text names (`{base}`, `{files}`), as the computer said (`CommandResult.params`). Not part of what the error is.
+    public var params: [String: String] = [:]
 
-    public init(_ code: String) { self.code = code }
+    public init(_ code: String, params: [String: String] = [:]) {
+        self.code = code
+        self.params = params
+    }
+
+    public static func == (a: AppError, b: AppError) -> Bool { a.code == b.code }
+    public func hash(into hasher: inout Hasher) { hasher.combine(code) }
 
     public static let network = AppError("network")
     public static let server = AppError("server")

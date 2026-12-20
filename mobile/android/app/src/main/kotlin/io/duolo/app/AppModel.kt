@@ -14,6 +14,7 @@ import io.duolo.app.core.TokenReport
 import io.duolo.app.core.AppError
 import io.duolo.app.core.ChangesOverview
 import io.duolo.app.core.FileChangeOverview
+import io.duolo.app.core.DiffOverview
 import io.duolo.app.core.FileDiffOverview
 import io.duolo.app.core.HandoffMode
 import io.duolo.app.core.HandoffSeen
@@ -65,6 +66,8 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
@@ -1078,6 +1081,90 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         submit(Command.Handoff(task.id, to, mode, request.trim(), seen), done)
     }
 
+    // ---- Delivering ----
+
+    /** How merging from the phone went. */
+    sealed interface MergeOutcome {
+        data object Merged : MergeOutcome
+
+        /** The base moved on: merging needs a merge commit, asked for with the error's `base`. */
+        data class NeedsMergeCommit(val error: AppError) : MergeOutcome
+
+        data object Failed : MergeOutcome
+    }
+
+    /** Why the task's changes can't be put in a pull request or merged from here now, null when they can: the computer
+     *  must know how, and the task needs a branch with changes. */
+    fun deliverUnavailable(task: TaskOverview): String? = availability(Feature.DELIVER, task).explanation(t)
+        ?: if (task.inPlace) t("mobile.changes.inPlace") else if ((task.diff?.files ?: 0) == 0) t("mobile.deliver.nothing") else null
+
+    /** Commits, pushes the task's branch and opens a pull request ([Command.CreatePr]); [done] gets its address, null
+     *  when it couldn't (the problem says why). */
+    fun createPr(task: TaskOverview, draft: Boolean, done: (String?) -> Unit) {
+        val engine = engine ?: return done(null).also { problem = AppError.unauthorized }
+        Log.i(LOG, "command create_pr sent")
+        scope.launch {
+            val url = try {
+                engine.submit(Command.CreatePr(task.id, draft)).url.orEmpty().also { delivered(task) }
+            } catch (e: AppError) {
+                problem = e
+                null
+            }
+            done(url)
+        }
+    }
+
+    /** Commits and merges the task's branch into its base ([Command.MergeTask]). */
+    fun mergeTask(task: TaskOverview, mergeCommit: Boolean, push: Boolean, done: (MergeOutcome) -> Unit) {
+        val engine = engine ?: return done(MergeOutcome.Failed).also { problem = AppError.unauthorized }
+        Log.i(LOG, "command merge_task sent")
+        scope.launch {
+            val outcome = try {
+                engine.submit(Command.MergeTask(task.id, mergeCommit, push))
+                delivered(task)
+                MergeOutcome.Merged
+            } catch (e: AppError) {
+                if (e.code == "mergeNotFastForward") {
+                    MergeOutcome.NeedsMergeCommit(e)
+                } else {
+                    problem = e
+                    MergeOutcome.Failed
+                }
+            }
+            done(outcome)
+        }
+    }
+
+    /** The task's changes as they were when the next-step line was closed, or when they were delivered from here: it
+     *  stays away until they change ([io.duolo.app.core.NextStep]). */
+    private val nextStepClosed = mutableStateMapOf<Long, DiffOverview?>()
+    private val deliveredChanges = mutableStateMapOf<Long, DiffOverview?>()
+
+    fun closeNextStep(task: TaskOverview) {
+        nextStepClosed[task.id] = task.diff
+    }
+
+    private fun delivered(task: TaskOverview) {
+        deliveredChanges[task.id] = task.diff
+    }
+
+    fun nextStepDismissed(task: TaskOverview): Boolean =
+        task.diff != null && (nextStepClosed[task.id] == task.diff || deliveredChanges[task.id] == task.diff)
+
+    /** Closed by the user, not delivered: the apps button keeps a dot for what waits in its panel. */
+    fun nextStepWaiting(task: TaskOverview): Boolean = task.diff != null && nextStepClosed[task.id] == task.diff &&
+        deliveredChanges[task.id] != task.diff && deliverUnavailable(task) == null
+
+    /** How many times the task panel was opened: once it is known ([io.duolo.app.core.ComposerHint.LEARNED_AFTER]), the
+     *  input stops rotating through what it can do. */
+    var panelOpened by mutableIntStateOf(prefs.getInt("taskPanelOpened", 0))
+        private set
+
+    fun openedPanel() {
+        panelOpened++
+        prefs.edit { putInt("taskPanelOpened", panelOpened) }
+    }
+
     // ---- Accounts ----
 
     /** An account just switched to, to undo: the agent, the account chosen before, and the new one's name. */
@@ -1526,7 +1613,7 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** 错误给用户看的说明。 */
     fun message(problem: AppError): String = when (problem.code) {
         "voicePermission" -> t("mobile.voice.permission")
-        else -> t.error(problem.code)
+        else -> t.error(problem)
     }
 
     /** 扫到、粘贴的内容，或者点开的链接。 */

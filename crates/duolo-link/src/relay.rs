@@ -491,7 +491,41 @@ fn on_phone_message(
         PhoneMessage::PlanHistory { before, before_id, limit, request } => {
             link.send_to(phone, link.plan_history(phone, before.map(|at| (at, before_id)), limit, request))
         }
-        PhoneMessage::Branches { project } => link.send_to(phone, link.branches(project)),
+        PhoneMessage::Branches { project, repo: None } => link.send_to(phone, link.branches(project)),
+        // A repository's own: git runs, on a thread of its own.
+        PhoneMessage::Branches { project, repo: Some(repo) } => {
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                let (branch, branches) = host.repo_branches(&project, &repo).unwrap_or_default();
+                link.send_to(&phone, DesktopMessage::Branches { project, repo: Some(repo), branch, branches });
+            });
+        }
+        // Reading a folder may take a moment (a network drive): on a thread of its own.
+        PhoneMessage::Folders { path, request } => {
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                let message = match host.folders(path.as_deref()) {
+                    Ok((path, parent, folders)) => {
+                        DesktopMessage::Folders { path, parent, folders, error: None, request }
+                    }
+                    Err(error) => DesktopMessage::Folders {
+                        path: path.unwrap_or_default(),
+                        parent: None,
+                        folders: Vec::new(),
+                        error: Some(error),
+                        request,
+                    },
+                };
+                link.send_to(&phone, message);
+            });
+        }
+        PhoneMessage::Models { agent } => {
+            let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
+            thread::spawn(move || {
+                let models = host.models(&agent);
+                link.send_to(&phone, DesktopMessage::Models { agent, models });
+            });
+        }
         PhoneMessage::AgentIcon { kind, icon } => {
             let (link, phone, host) = (link.clone(), phone.to_string(), Arc::clone(&link.inner.host));
             thread::spawn(move || {

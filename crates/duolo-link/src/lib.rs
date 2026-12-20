@@ -873,7 +873,7 @@ impl Link {
     pub(crate) fn branches(&self, project: String) -> DesktopMessage {
         let whole = self.current_overview(None).unwrap_or_default();
         let (branch, branches) = window::branches(&whole, &project);
-        DesktopMessage::Branches { project, branch, branches }
+        DesktopMessage::Branches { project, repo: None, branch, branches }
     }
 
     /// Gives the overview its `rev`, a higher one only when it differs from the last (after a restart it goes on from
@@ -2628,6 +2628,9 @@ mod tests {
             writer: None,
             reviewer: None,
             images: Vec::new(),
+            repos: Vec::new(),
+            model: None,
+            bases: Default::default(),
         };
         let send = Command::SendMessage { task: TaskId(1), text: "go".into(), images: Vec::new() };
         let ok = CommandResult { ok: true, task: Some(TaskId(1)), error: None };

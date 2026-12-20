@@ -171,6 +171,8 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ url: string; existed: boolean } | null>(null);
+  // Remembered: whoever opens drafts usually keeps doing so.
+  const [draft, setDraft] = useState(() => localStorage.getItem("duolo.prDraft") === "1");
 
   useEffect(() => {
     let alive = true;
@@ -195,7 +197,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
     setRunning(true);
     setError(null);
     try {
-      setDone(await api.createPr(task.id, message.trim() || defaultMessage(task), title.trim(), body, base.trim()));
+      setDone(await api.createPr(task.id, message.trim() || defaultMessage(task), title.trim(), body, base.trim(), draft));
     } catch (err) {
       setError(errorMessage(t, err));
     } finally {
@@ -267,6 +269,18 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
         <textarea className="text-input" rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
       </label>
       {uncommitted && <CommitField value={message} onChange={setMessage} />}
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={draft}
+          onChange={(e) => {
+            setDraft(e.target.checked);
+            localStorage.setItem("duolo.prDraft", e.target.checked ? "1" : "0");
+          }}
+        />
+        <span>{t("changes.prDraft")}</span>
+      </label>
+      {(task.checkouts?.length ?? 0) > 1 && <p className="dim">{t("changes.prEachRepo", { count: task.checkouts!.length })}</p>}
       {error && <p className="changes-error selectable">{error}</p>}
       <div className="dialog-actions">
         <button className="btn" onClick={onDone}>

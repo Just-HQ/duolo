@@ -47,10 +47,109 @@ pub fn set_base(engine: &Mutex<Engine>, id: TaskId, base: &str) -> Result<()> {
     lock(engine).set_base(id, base)
 }
 
-/// 任务改了哪些文件（包括没提交的改动和新文件）。
+/// Marks the `from` of a multi-repo task's changes: what follows is each checkout's name, `from` and `to`, for
+/// [`task_file_diff`] to find the file's repository by its path. The UI hands it back as it got it.
+const MULTI: &str = "multi:";
+
+/// A task's checkouts as the changes view needs them: folder name (None for a task of one repository), worktree, base.
+fn task_checkouts(engine: &Mutex<Engine>, id: TaskId) -> Result<Vec<(Option<String>, PathBuf, String)>> {
+    let engine = lock(engine);
+    engine.check_open(id)?;
+    let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
+    if task.in_place {
+        return Err(UserError::NeedsGit.into());
+    }
+    if !task.spans_repos() {
+        return Ok(vec![(None, task.worktree.clone(), task.base.clone())]);
+    }
+    let checkouts = task.checkouts();
+    Ok(checkouts.iter().map(|c| (c.name.map(str::to_string), c.worktree.to_path_buf(), c.base.to_string())).collect())
+}
+
+/// One repository's pull request for a task, as [`task_pull_requests`] finds it.
+#[derive(Debug, Clone)]
+pub struct RepoPr {
+    /// The repository's folder in the task's (its name); empty for a single-repository task.
+    pub name: String,
+    pub branch: String,
+    pub pr: Option<duolo_git::PrStatus>,
+    /// Asking GitHub failed: why.
+    pub error: Option<String>,
+}
+
+/// Each of the task's repositories with its branch's pull request, the main one first. One `gh` call per repository,
+/// all at once, without the engine's lock: asked when the user looks, not polled.
+pub fn task_pull_requests(engine: &Mutex<Engine>, id: TaskId) -> Result<Vec<RepoPr>> {
+    let checkouts: Vec<(String, PathBuf, String)> = {
+        let engine = lock(engine);
+        let task = engine.state().task(id).ok_or(UserError::TaskNotFound)?;
+        if task.in_place {
+            return Err(UserError::NeedsGit.into());
+        }
+        task.checkouts()
+            .iter()
+            .map(|c| (c.name.unwrap_or_default().to_string(), c.worktree.to_path_buf(), c.branch.to_string()))
+            .collect()
+    };
+    let asked: Vec<_> = checkouts
+        .into_iter()
+        .map(|(name, worktree, branch)| {
+            let asking = branch.clone();
+            let thread = std::thread::spawn(move || duolo_git::pr_status(&worktree, &asking));
+            (name, branch, thread)
+        })
+        .collect();
+    Ok(asked
+        .into_iter()
+        .map(|(name, branch, thread)| {
+            let (pr, error) = match thread.join() {
+                Ok(Ok(pr)) => (pr, None),
+                Ok(Err(err)) => (None, Some(duolo_core::error::describe(&err))),
+                Err(_) => (None, Some(String::new())),
+            };
+            RepoPr { name, branch, pr, error }
+        })
+        .collect())
+}
+
+/// The files the task changed, uncommitted changes and new files included. A multi-repo task's are its checkouts'
+/// together, each file's path
+/// starting with its repository's folder name (`api/src/main.rs`): the path from the folder its agents run in.
 pub fn task_changes(engine: &Mutex<Engine>, id: TaskId) -> Result<Changes> {
-    let (worktree, base) = task_place(engine, id)?;
-    duolo_git::changed_files(&worktree, &base)
+    let checkouts = task_checkouts(engine, id)?;
+    if let [(None, worktree, base)] = checkouts.as_slice() {
+        return duolo_git::changed_files(worktree, base);
+    }
+    // Each repository at once: the wait is the slowest one's.
+    let parts: Vec<Result<Changes>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = checkouts
+            .iter()
+            .map(|(_, worktree, base)| scope.spawn(move || duolo_git::changed_files(worktree, base)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err(anyhow::anyhow!("listing changes panicked"))))
+            .collect()
+    });
+    let mut all =
+        Changes { from: String::new(), to: String::new(), files: Vec::new(), more: 0, uncommitted: false, commits: 0 };
+    let mut places = Vec::new();
+    for ((name, _, _), part) in checkouts.iter().zip(parts) {
+        let part = part?;
+        let name = name.clone().unwrap_or_default();
+        for mut file in part.files {
+            file.path = format!("{name}/{}", file.path);
+            file.old_path = file.old_path.map(|old| format!("{name}/{old}"));
+            all.files.push(file);
+        }
+        all.more += part.more;
+        all.uncommitted |= part.uncommitted;
+        all.commits += part.commits;
+        places.push((name, part.from, part.to));
+    }
+    all.from = format!("{MULTI}{}", serde_json::to_string(&places)?);
+    all.to = MULTI.to_string();
+    Ok(all)
 }
 
 /// 一个文件的 diff，`from` / `to` 是 [`task_changes`] 给的。
@@ -62,14 +161,39 @@ pub fn task_file_diff(
     path: &str,
     old_path: Option<&str>,
 ) -> Result<FileDiff> {
+    if let Some(places) = from.strip_prefix(MULTI) {
+        // A multi-repo task's file: in the repository its path starts with, from that repository's commits.
+        let places: Vec<(String, String, String)> = serde_json::from_str(places)?;
+        let checkouts = task_checkouts(engine, id)?;
+        let (name, rest) = path.split_once('/').ok_or(UserError::TaskNotFound)?;
+        let (_, from, to) = places.iter().find(|(n, _, _)| n == name).ok_or(UserError::TaskNotFound)?;
+        let (_, worktree, _) =
+            checkouts.iter().find(|(n, _, _)| n.as_deref() == Some(name)).ok_or(UserError::TaskNotFound)?;
+        let old = old_path.and_then(|old| old.strip_prefix(&format!("{name}/")).map(str::to_string));
+        return duolo_git::file_diff(worktree, from, to, rest, old.as_deref());
+    }
     let (worktree, _) = task_place(engine, id)?;
     duolo_git::file_diff(&worktree, from, to, path, old_path)
 }
 
 /// 任务相对基准分支的完整 diff（命令行用）。
 pub fn task_diff_text(engine: &Mutex<Engine>, id: TaskId) -> Result<String> {
-    let (worktree, base) = task_place(engine, id)?;
-    duolo_git::diff_text(&worktree, &base)
+    let checkouts = task_checkouts(engine, id)?;
+    if let [(None, worktree, base)] = checkouts.as_slice() {
+        return duolo_git::diff_text(worktree, base);
+    }
+    // A multi-repo task's: each repository's under a heading with its folder name.
+    let mut text = String::new();
+    for (name, worktree, base) in &checkouts {
+        let part = duolo_git::diff_text(worktree, base)?;
+        if !part.trim().is_empty() {
+            text.push_str(&format!("### {}\n{part}", name.as_deref().unwrap_or_default()));
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+    }
+    Ok(text)
 }
 
 /// The commit message when none is given: the task's title, in full where it was cut from the request.
@@ -101,12 +225,55 @@ pub fn merge_task(
     merge_commit: bool,
     confirmed: Option<&str>,
 ) -> Result<MergeResult> {
-    let (worktree, base) = task_place(engine, id)?;
+    let checkouts = task_checkouts(engine, id)?;
+    let (_, _, base) = &checkouts[0];
     if confirmed.is_some_and(|confirmed| confirmed != base) {
-        return Err(UserError::BaseChanged { base }.into());
+        return Err(UserError::BaseChanged { base: base.clone() }.into());
     }
-    let committed = duolo_git::commit_changes(&worktree, message)?;
-    let merged = duolo_git::merge_into_base(&worktree, &base, merge_commit)?;
+    if let [(None, worktree, base)] = checkouts.as_slice() {
+        let committed = duolo_git::commit_changes(worktree, message)?;
+        let merged = duolo_git::merge_into_base(worktree, base, merge_commit)?;
+        return Ok(MergeResult { merged, committed });
+    }
+    // A multi-repo task: every repository's changes are committed (on the task's branch, nothing lost), then every
+    // merge is checked, and only when all can go is any made. A repository with nothing to merge is left as it is.
+    let mut committed = false;
+    for (_, worktree, _) in &checkouts {
+        committed |= duolo_git::commit_changes(worktree, message)?;
+    }
+    let mut ready = Vec::new();
+    for (name, worktree, base) in &checkouts {
+        match duolo_git::check_merge(worktree, base, merge_commit) {
+            Ok(()) => ready.push((name, worktree, base)),
+            Err(err) if matches!(err.downcast_ref(), Some(UserError::NothingToMerge { .. })) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    // Something can still change between the check and the merge (a base moved): the merges made by then stay, and
+    // the user is told which went and which didn't, to merge again once it is fixed.
+    let named = |name: &Option<String>, worktree: &PathBuf| {
+        name.clone()
+            .unwrap_or_else(|| worktree.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+    };
+    let mut first = None;
+    let mut done: Vec<String> = Vec::new();
+    for (name, worktree, base) in ready {
+        match duolo_git::merge_into_base(worktree, base, merge_commit) {
+            Ok(merged) => {
+                first.get_or_insert(merged);
+                done.push(named(name, worktree));
+            }
+            Err(err) if done.is_empty() => return Err(err),
+            Err(err) => {
+                let detail = err.downcast_ref::<UserError>().map_or_else(|| format!("{err:#}"), UserError::localized);
+                // The message goes on after it: its own full stop left out.
+                let detail = detail.trim_end().trim_end_matches(['.', '。', '．']).to_string();
+                let repo = named(name, worktree);
+                return Err(UserError::MergedPartly { merged: done.join(", "), repo, detail }.into());
+            }
+        }
+    }
+    let merged = first.ok_or_else(|| UserError::NothingToMerge { base: checkouts[0].2.clone() })?;
     Ok(MergeResult { merged, committed })
 }
 
@@ -127,8 +294,36 @@ pub fn default_pr_text(engine: &Mutex<Engine>, id: TaskId) -> Result<(String, St
     })
 }
 
-/// 先用 `message` 提交没提交的改动，推送任务的分支，用 `gh` 创建合并到远程 `base` 分支的 PR；
-/// `base` 为 None 时用 [`pr_target`] 默认的。
+/// `body` as another repository's pull request has it: the task's issue is part of it, not closed by it. Only a closing
+/// keyword right before the issue's link (`Fixes <link>`, as [`default_pr_text`] writes it, or `closes`, `resolved:`
+/// ...) becomes "Part of"; the rest of what the user wrote stays as it is.
+fn part_of_issue(body: &str, issue: Option<&str>) -> String {
+    const CLOSING: [&str; 9] =
+        ["close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved"];
+    let Some(issue) = issue.filter(|i| !i.is_empty()) else { return body.to_string() };
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find(issue) {
+        let before = &rest[..at];
+        let head = before.trim_end();
+        let word_at = head.char_indices().rfind(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+        let word = head[word_at..].trim_end_matches(':');
+        if before.len() > head.len() && CLOSING.iter().any(|k| word.eq_ignore_ascii_case(k)) {
+            out.push_str(&before[..word_at]);
+            out.push_str("Part of ");
+        } else {
+            out.push_str(before);
+        }
+        out.push_str(issue);
+        rest = &rest[at + issue.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Commits what is uncommitted with `message`, pushes the task's branch and opens a pull request into the remote's
+/// `base` with `gh` (None: [`pr_target`]'s). A task across repositories opens one in each that changed: all of them,
+/// the main repository's first.
 pub fn pull_request(
     engine: &Mutex<Engine>,
     id: TaskId,
@@ -136,15 +331,110 @@ pub fn pull_request(
     title: &str,
     body: &str,
     base: Option<&str>,
-) -> Result<PullRequest> {
-    let (worktree, task_base) = task_place(engine, id)?;
-    let base = match base {
-        Some(base) => base.to_string(),
-        None => duolo_git::pr_target(&worktree, &task_base)?.base,
-    };
-    duolo_git::commit_changes(&worktree, message)?;
-    let draft = PullRequestDraft { title: title.to_string(), body: body.to_string(), base };
-    duolo_git::create_pull_request(&worktree, &draft)
+    draft: bool,
+) -> Result<Vec<PullRequest>> {
+    let checkouts = task_checkouts(engine, id)?;
+    if let [(None, worktree, task_base)] = checkouts.as_slice() {
+        let base = match base {
+            Some(base) => base.to_string(),
+            None => duolo_git::pr_target(worktree, task_base)?.base,
+        };
+        duolo_git::commit_changes(worktree, message)?;
+        let draft = PullRequestDraft { title: title.to_string(), body: body.to_string(), base, draft };
+        return Ok(vec![duolo_git::create_pull_request(worktree, &draft)?]);
+    }
+    // A multi-repo task: a pull request in each repository that changed, all linking each other. The base chosen is
+    // the main repository's (picked from its branches); the others go to their own default. Only one closes the
+    // task's issue: the others are part of it.
+    let issue = lock(engine).state().task(id).and_then(|t| t.issue.as_ref().map(|i| i.url.clone()));
+    let mut opened: Vec<(&PathBuf, String, PullRequest)> = Vec::new();
+    let mut failed = None;
+    for (i, (name, worktree, task_base)) in checkouts.iter().enumerate() {
+        // The first one opened closes the issue (the main repository's, unless it had nothing to bring).
+        let own = if opened.is_empty() { body.to_string() } else { part_of_issue(body, issue.as_deref()) };
+        let before: Vec<&str> = opened.iter().map(|(_, _, pr)| pr.url.as_str()).collect();
+        let open = || -> Result<Option<PullRequest>> {
+            duolo_git::commit_changes(worktree, message)?;
+            let changes = duolo_git::changed_files(worktree, task_base)?;
+            if changes.files.is_empty() && changes.commits == 0 {
+                return Ok(None);
+            }
+            let base = match base.filter(|_| i == 0) {
+                Some(base) => base.to_string(),
+                None => duolo_git::pr_target(worktree, task_base)?.base,
+            };
+            let draft = PullRequestDraft { title: title.to_string(), body: with_related(&own, &before), base, draft };
+            match duolo_git::create_pull_request(worktree, &draft) {
+                // Changed from its own base, but the remote's already has all of it: nothing to bring there.
+                Err(err) if matches!(err.downcast_ref(), Some(UserError::PrNoCommits { .. })) => Ok(None),
+                other => other.map(Some),
+            }
+        };
+        match open() {
+            Ok(Some(pr)) => opened.push((worktree, own, pr)),
+            Ok(None) => {}
+            Err(err) if opened.is_empty() => return Err(err),
+            // The ones open stay open: linked below, and the user told which, to open the rest once it is fixed.
+            Err(err) => {
+                let repo = name.clone().unwrap_or_else(|| {
+                    worktree.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                });
+                failed = Some((repo, err));
+                break;
+            }
+        }
+    }
+    if opened.is_empty() {
+        return Err(UserError::NothingToMerge { base: checkouts[0].2.clone() }.into());
+    }
+    // The ones opened first couldn't name those after them: their descriptions now link all the others. One the
+    // branch already had keeps its description unless it is still what Duolo wrote (opened by an earlier try that
+    // stopped part way): it may be someone's own words. The pull requests are open either way, so a failure here
+    // only leaves a link out.
+    let urls: Vec<&str> = opened.iter().map(|(_, _, pr)| pr.url.as_str()).collect();
+    for (i, (worktree, own, pr)) in opened.iter().enumerate() {
+        let others: Vec<&str> = urls.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, url)| *url).collect();
+        let wanted = with_related(own, &others);
+        let rewrite = match pr.existed {
+            false => i + 1 < opened.len(),
+            true => duolo_git::pull_request_body(worktree, &pr.url)
+                .is_ok_and(|now| written_by_us(&now, own) && now.trim() != wanted.trim()),
+        };
+        if !rewrite {
+            continue;
+        }
+        if let Err(err) = duolo_git::set_pull_request_body(worktree, &pr.url, &wanted) {
+            eprintln!("linking pull request {}: {err:#}", pr.url);
+        }
+    }
+    if let Some((repo, err)) = failed {
+        let detail = err.downcast_ref::<UserError>().map_or_else(|| format!("{err:#}"), UserError::localized);
+        // The message goes on after it: its own full stop left out.
+        let detail = detail.trim_end().trim_end_matches(['.', '。', '．']).to_string();
+        return Err(UserError::PrOpenedPartly { opened: urls.join(", "), repo, detail }.into());
+    }
+    Ok(opened.into_iter().map(|(_, _, pr)| pr).collect())
+}
+
+/// Whether a pull request's description `now` is what Duolo wrote for it (`own`, perhaps with related pull requests
+/// listed under it) rather than someone's own words.
+fn written_by_us(now: &str, own: &str) -> bool {
+    // Saved from GitHub's page, a description has `\r\n` line ends.
+    let (now, own) = (now.replace("\r\n", "\n"), own.replace("\r\n", "\n"));
+    let (now, own) = (now.trim(), own.trim());
+    now == own || now.strip_prefix(own).is_some_and(|rest| rest.trim_start().starts_with("Related pull requests:"))
+}
+
+/// A pull request's description with the task's other pull requests listed under it.
+fn with_related(own: &str, others: &[&str]) -> String {
+    if others.is_empty() {
+        return own.to_string();
+    }
+    let mut body = format!("{own}\n\nRelated pull requests:\n");
+    for url in others {
+        body.push_str(&format!("- {url}\n"));
+    }
+    body
 }
 
 /// diff 上的一条留言：哪个文件的哪几行，那几行的代码，说了什么。
@@ -211,7 +501,38 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_issue_closing_line_becomes_part_of() {
+        let url = "https://github.com/o/r/issues/5";
+        let body = format!("Fixes a crash when exporting\n\nFixes {url}\nSee also {url}, closes: {url}");
+        assert_eq!(
+            super::part_of_issue(&body, Some(url)),
+            format!("Fixes a crash when exporting\n\nPart of {url}\nSee also {url}, Part of {url}")
+        );
+        assert_eq!(super::part_of_issue("Fixes the build", None), "Fixes the build");
+        assert_eq!(super::part_of_issue(&format!("修复\u{3000}{url}"), Some(url)), format!("修复\u{3000}{url}"));
+    }
+
     use super::*;
+
+    #[test]
+    fn a_pull_request_lists_the_tasks_others() {
+        assert_eq!(with_related("Orders as CSV", &[]), "Orders as CSV");
+        assert_eq!(
+            with_related("Orders as CSV", &["https://github.com/o/api/pull/1", "https://github.com/o/web/pull/2"]),
+            "Orders as CSV\n\nRelated pull requests:\n- https://github.com/o/api/pull/1\n- https://github.com/o/web/pull/2\n"
+        );
+    }
+
+    #[test]
+    fn only_a_description_duolo_wrote_is_relinked() {
+        let ours = with_related("Orders as CSV", &["https://github.com/o/api/pull/1"]);
+        assert!(written_by_us("Orders as CSV\n", "Orders as CSV"));
+        assert!(written_by_us(&ours, "Orders as CSV"));
+        assert!(written_by_us(&ours.replace('\n', "\r\n"), "Orders as CSV"));
+        assert!(!written_by_us("Orders as CSV, reviewed by Ana", "Orders as CSV"));
+        assert!(!written_by_us("My own words", "Orders as CSV"));
+    }
 
     #[test]
     fn comments_become_one_message_with_paths_lines_and_code() {

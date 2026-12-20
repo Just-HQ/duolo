@@ -1,5 +1,6 @@
 package io.duolo.app
 
+import io.duolo.app.core.ModelOverview
 import io.duolo.app.core.Account
 import io.duolo.app.core.AccountOverview
 import io.duolo.app.core.AgentOption
@@ -19,6 +20,7 @@ import io.duolo.app.core.HandoffSeen
 import io.duolo.app.core.UsageWindowOverview
 import io.duolo.app.core.Availability
 import io.duolo.app.core.Feature
+import io.duolo.app.core.FolderEntry
 import io.duolo.app.core.FindingOverview
 import io.duolo.app.core.FindingRevision
 import io.duolo.app.core.ReviewOverview
@@ -277,9 +279,26 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** The request history was read for this computer: read again when the pages start over. */
     private var historyAsked = false
 
-    /** Each project's branches, read for a new task's base. */
+    /** Each project's branches, read for a new task's base (a repository's under [branchKey]). */
     var branchLists by mutableStateOf<Map<String, List<String>>>(emptyMap())
         private set
+
+    /** The models each agent offers, read for a new task's. */
+    var modelLists by mutableStateOf<Map<String, List<ModelOverview>>>(emptyMap())
+        private set
+
+    /** A folder of the computer and the folders in it ([io.duolo.app.core.DesktopMessage.Folders]); [error] the error
+     *  code it couldn't be read with. */
+    data class FolderListing(val path: String, val parent: String?, val folders: List<FolderEntry>, val error: String?)
+
+    /** The folder of the computer being browsed to add one as a project, as it came; null before it does. */
+    var folderListing by mutableStateOf<FolderListing?>(null)
+        private set
+
+    /** The folder asked for last (null: the home folder, whatever its path). */
+    private var folderAsked: String? = null
+
+    private fun branchKey(project: String, repo: String?) = if (repo == null) project else "$project\u001f$repo"
 
     init {
         computers = store.computers()
@@ -443,7 +462,12 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
                 if (change.more && oldest != null) engine?.let { scope.launch { it.requestPlanHistory(oldest) } }
             }
             is SyncEngine.Change.PlanStates -> historyStates = change.states
-            is SyncEngine.Change.Branches -> branchLists = branchLists + (change.project to change.branches)
+            is SyncEngine.Change.Branches -> branchLists = branchLists + (branchKey(change.project, change.repo) to change.branches)
+            is SyncEngine.Change.Models -> modelLists = modelLists + (change.agent to change.models)
+            // Only the folder asked for last: an answer overtaken by another browse is dropped.
+            is SyncEngine.Change.Folders -> if (change.path == folderAsked || folderAsked == null && folderListing == null) {
+                folderListing = FolderListing(change.path, change.parent, change.folders, change.error)
+            }
             is SyncEngine.Change.AgentIconCame -> {
                 missingIcons.remove(change.icon)
                 iconsCame += 1
@@ -514,14 +538,56 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
     /** The oldest of [plans], by when they were made and then their ids, as the computer pages them. */
     private fun oldest(plans: List<PlanOverview>): PlanOverview? = plans.minWithOrNull(compareBy({ it.createdAt }, { it.id }))
 
-    /** Reads a project's branches; the overview of a window doesn't carry them. */
-    fun loadBranches(project: String) {
+    /** Reads a project's branches (its repository [repo]'s when given); the overview of a window doesn't carry them. */
+    fun loadBranches(project: String, repo: String? = null) {
         val engine = engine ?: return
-        scope.launch { engine.requestBranches(project) }
+        if (repo != null && !availability(Feature.MULTI_REPO).isAvailable) return
+        scope.launch { engine.requestBranches(project, repo) }
     }
 
-    /** A project's branches: as read, else as the overview has them (a whole one does). */
-    fun branches(of: ProjectOverview): List<String> = branchLists[of.id] ?: of.branches
+    /** A project's branches: as read, else as the overview has them (a whole one does). A repository's: as read. */
+    fun branches(of: ProjectOverview, repo: String? = null): List<String> =
+        if (repo == null) branchLists[of.id] ?: of.branches else branchLists[branchKey(of.id, repo)].orEmpty()
+
+    /** Reads the models an agent offers, when the computer can say. */
+    fun loadModels(agent: String) {
+        val engine = engine ?: return
+        if (agent.isEmpty() || !availability(Feature.TASK_MODEL).isAvailable) return
+        scope.launch { engine.requestModels(agent) }
+    }
+
+    /** The models an agent offers, as read; null before they are. */
+    fun models(of: String): List<ModelOverview>? = modelLists[of]
+
+    /** Browses the computer's folder [path] (its home folder when null) to add one as a project. */
+    /**
+     * The repositories the last task in [project] changed, the first one first (as the desktop remembers them): a
+     * multi-repo project's tasks often change the same ones. Null when none was started there from this phone.
+     */
+    fun lastRepos(project: String): List<String>? {
+        val id = current?.id ?: return null
+        return prefs.getString("lastRepos/$id/$project", null)?.split('\n')?.filter { it.isNotEmpty() }
+    }
+
+    fun rememberRepos(project: String, repos: List<String>) {
+        val id = current?.id ?: return
+        if (repos.isNotEmpty()) prefs.edit { putString("lastRepos/$id/$project", repos.joinToString("\n")) }
+    }
+
+    fun browseFolders(path: String? = null) {
+        val engine = engine ?: return
+        if (!availability(Feature.PROJECT_SOURCES).isAvailable) return
+        folderAsked = path
+        if (path == null) folderListing = null
+        scope.launch { engine.requestFolders(path) }
+    }
+
+    /** A project's name as the lists show it: quick tasks' in the phone's language, a remote one's with its host. */
+    fun label(project: ProjectOverview): String = when {
+        !project.quick -> project.label
+        // A host's quick tasks too: told apart by the host, as its other projects are.
+        else -> project.host?.let { "${t("quick.project")} · $it" } ?: t("quick.project")
+    }
 
     /** Throws `signInRequired` when the link's server wants this phone signed in first. */
     suspend fun pair(link: PairingLink) {

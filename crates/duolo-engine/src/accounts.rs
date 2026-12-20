@@ -512,7 +512,7 @@ impl Engine {
         let task = self.state.task(key.task)?;
         let agent = task.agent(key.agent).filter(|a| a.role == AgentRole::Writer)?;
         let session = agent.session.as_deref()?;
-        let context = self.plugin_of(key).ok()?.context(&task.worktree, &self.home_of(key), session)?;
+        let context = self.plugin_of(key).ok()?.context(task.folder(), &self.home_of(key), session)?;
         large_enough(context).then_some(context)
     }
 }

@@ -137,6 +137,12 @@ extension JSONValue {
                 // A task on a WSL host: numbered by the computer, labelled with the host.
                 #expect(o.projects[0].host == nil && o.projects[0].label == "shop")
                 #expect(o.projects[1].host == "Ubuntu" && o.projects[1].label == "shop · Ubuntu")
+                // A project of several repositories, quick tasks, and projects being added from a phone.
+                #expect(o.projects[0].repos == ["api", "web"] && !o.projects[0].quick && o.projects[1].repos.isEmpty)
+                #expect(o.projects[0].repoBases == ["web": "release"] && o.projects[1].repoBases.isEmpty)
+                #expect(o.projects[2].quick && o.projects[2].id == "@quick")
+                #expect(o.adding.map(\.name) == ["docs", "private", "notes"] && o.adding[0].percent == 42 && o.adding[1].error != nil)
+                #expect(o.adding[2].url == nil && o.adding[2].percent == nil)
                 #expect(o.features.isEmpty && o.projects[1].missing == [Feature.reviewRounds] && o.agents[0].reviews == nil)
                 #expect(o.tasks[3].id == 737_561_848_840_199 && o.tasks[3].host == "Ubuntu" && o.tasks[3].project == o.projects[1].id)
                 #expect(o.tasks[0].screen == nil && o.tasks[2].screen == "Pick one\n❯ Red\n  Blue")
@@ -230,9 +236,25 @@ extension JSONValue {
                 #expect(Set(tasks.map(\.id) + states.keys) == Set(plans[0].items.compactMap(\.created)))
                 let rows = PlanProgress(plans[0], tasks: tasks, states: states).rows
                 #expect(rows.map(\.state) == ["needs_you", "issues"] && rows.map(\.issues) == [0, 3])
-            case .branches(let project, let branch, let branches):
+            case .branches(let project, let repo, let branch, let branches):
                 kinds.append("branches")
-                #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])
+                if let repo {
+                    #expect(project == "shop" && repo == "web" && branch == "main" && branches == ["main", "next"])
+                } else {
+                    #expect(project == "shop" && branch == "main" && branches == ["main", "develop", "release/1.2"])
+                }
+            case .folders(let path, let parent, let folders, let error, let request):
+                kinds.append("folders")
+                if let error {
+                    #expect(path == "/gone" && error == "notAFolder" && parent == nil && folders.isEmpty && request == nil)
+                } else {
+                    #expect(path == "/Users/me/code" && parent == "/Users/me" && request == "f2")
+                    #expect(folders.map(\.name) == ["notes", "shop"] && folders.map(\.repo) == [false, true] && folders[1].path == "/Users/me/code/shop")
+                }
+            case .models(let agent, let models):
+                kinds.append("models")
+                #expect(agent == "claude" && models.map(\.id) == ["opus", "sonnet"] && models[0].default && models[0].label == "Opus")
+                #expect(models[1].label == "sonnet" && !models[1].default)
             case .agentIcon(let icon):
                 kinds.append("agentIcon")
                 #expect(icon.kind == "my-agent" && icon.icon == "3f2a9c0b1d4e5f60" && icon.width == 24.5 && icon.height == 16.5)
@@ -244,7 +266,7 @@ extension JSONValue {
                 Issue.record("\(c["name"].string) was not understood")
             }
         }
-        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "agentIcon", "syncAgain"])
+        #expect(kinds == ["overviewPatch", "overviewPatch", "overview", "window", "images", "events", "review", "result", "result", "notify", "notify", "notify", "notify", "reviewRound", "reviewRound", "reviewRound", "accounts", "accounts", "accounts", "tokenUsage", "tokenUsage", "changes", "changes", "fileDiff", "fileDiff", "fileDiff", "taskPage", "taskPage", "planHistory", "branches", "folders", "folders", "branches", "models", "agentIcon", "syncAgain"])
     }
 
     @Test func newerDesktopsDoNotBreakOldPhones() throws {
@@ -608,6 +630,7 @@ extension JSONValue {
             #expect(t.error("pluginUnavailable") == t("error.pluginUnavailableUnnamed") && !t.error("pluginUnavailable").contains("{"), "\(code)")
             #expect(t.error("hostTooOld") == t("error.hostTooOldUnnamed") && !t.error("hostTooOld").contains("{"), "\(code)")
             #expect(t.error("findingNotFound") == t("error.findingNotFoundUnnamed") && !t.error("findingNotFound").contains("{"), "\(code)")
+            #expect(t.error("pathExists") == t("error.pathExistsUnnamed") && !t.error("pathExists").contains("{"), "\(code)")
         }
     }
 }

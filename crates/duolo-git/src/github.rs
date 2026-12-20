@@ -25,6 +25,8 @@ pub struct PullRequestDraft {
     pub body: String,
     /// 合并到远程上的哪个分支（见 [`pr_target`]）。
     pub base: String,
+    /// Opened as a draft: not ready for review yet.
+    pub draft: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +53,151 @@ pub struct PrTarget {
 /// 推送 `worktree` 当前的分支，创建 PR（已经有开着的就用它）。没提交的改动不会推送，先提交。
 pub fn create_pull_request(worktree: &Path, draft: &PullRequestDraft) -> Result<PullRequest> {
     create_with(&Gh::find()?, worktree, draft)
+}
+
+/// Replaces the description of the pull request at `url`, from a checkout of its repository (`gh pr edit`).
+pub fn set_pull_request_body(worktree: &Path, url: &str, body: &str) -> Result<()> {
+    set_body_with(&Gh::find()?, worktree, url, body)
+}
+
+/// One of the signed-in user's repositories on GitHub, offered to clone when adding a project.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountRepo {
+    /// `owner/name`.
+    pub name: String,
+    pub url: String,
+    pub description: String,
+    pub private: bool,
+}
+
+/// How many of the user's repositories are listed: `gh` asks GitHub for them a page at a time.
+const ACCOUNT_REPOS: &str = "200";
+
+/// The signed-in user's GitHub repositories, those pushed to most recently first (`ghMissing` / `ghSignedOut` when
+/// `gh` can't tell). Asks GitHub: takes a moment.
+pub fn account_repos() -> Result<Vec<AccountRepo>> {
+    account_repos_with(&Gh::find()?, &duolo_core::process::home_dir())
+}
+
+fn account_repos_with(gh: &Gh, dir: &Path) -> Result<Vec<AccountRepo>> {
+    let out = gh.run(
+        dir,
+        &["repo", "list", "--limit", ACCOUNT_REPOS, "--json", "nameWithOwner,url,description,isPrivate,pushedAt"],
+    )?;
+    Ok(parse_account_repos(&out))
+}
+
+fn parse_account_repos(json: &str) -> Vec<AccountRepo> {
+    let mut list: Vec<(String, AccountRepo)> = serde_json::from_str::<Vec<serde_json::Value>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|repo| {
+            let text = |key: &str| repo.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+            let found = AccountRepo {
+                name: text("nameWithOwner"),
+                url: text("url"),
+                description: text("description"),
+                private: repo.get("isPrivate").and_then(|v| v.as_bool()).unwrap_or(false),
+            };
+            (!found.name.is_empty() && !found.url.is_empty()).then(|| (text("pushedAt"), found))
+        })
+        .collect();
+    // ISO 8601 times sort as text.
+    list.sort_by(|a, b| b.0.cmp(&a.0));
+    list.into_iter().map(|(_, repo)| repo).collect()
+}
+
+/// The description of the pull request at `url`, from a checkout of its repository.
+pub fn pull_request_body(worktree: &Path, url: &str) -> Result<String> {
+    body_with(&Gh::find()?, worktree, url)
+}
+
+fn body_with(gh: &Gh, worktree: &Path, url: &str) -> Result<String> {
+    gh.run(worktree, &["pr", "view", url, "--json", "body", "--jq", ".body"])
+}
+
+fn set_body_with(gh: &Gh, worktree: &Path, url: &str, body: &str) -> Result<()> {
+    // `--body=…`: a description starting with `-` is not taken for an option.
+    let body = format!("--body={}", body.trim());
+    gh.run(worktree, &["pr", "edit", url, &body])?;
+    Ok(())
+}
+
+/// How a pull request's checks went, worst first (as Orca rolls a task's pull requests up).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Checks {
+    Failure,
+    Pending,
+    Success,
+    /// None ran, or none that pass or fail.
+    Neutral,
+}
+
+impl Checks {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Failure => "failure",
+            Self::Pending => "pending",
+            Self::Success => "success",
+            Self::Neutral => "neutral",
+        }
+    }
+}
+
+/// The pull request of a branch, as GitHub has it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrStatus {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    /// `open`, `merged` or `closed`.
+    pub state: String,
+    pub draft: bool,
+    pub checks: Checks,
+}
+
+/// The latest pull request from `branch` of the repository at `worktree`, None when it has none. One `gh` call.
+pub fn pr_status(worktree: &Path, branch: &str) -> Result<Option<PrStatus>> {
+    pr_status_with(&Gh::find()?, worktree, branch)
+}
+
+fn pr_status_with(gh: &Gh, worktree: &Path, branch: &str) -> Result<Option<PrStatus>> {
+    let fields = "number,url,title,state,isDraft,statusCheckRollup";
+    let out =
+        gh.run(worktree, &["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", fields])?;
+    let list: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_default();
+    let Some(pr) = list.as_array().and_then(|l| l.first()) else { return Ok(None) };
+    Ok(Some(PrStatus {
+        number: pr["number"].as_u64().unwrap_or_default(),
+        url: pr["url"].as_str().unwrap_or_default().to_string(),
+        title: pr["title"].as_str().unwrap_or_default().to_string(),
+        state: pr["state"].as_str().unwrap_or("open").to_lowercase(),
+        draft: pr["isDraft"].as_bool().unwrap_or(false),
+        checks: rollup(pr["statusCheckRollup"].as_array().map(Vec::as_slice).unwrap_or_default()),
+    }))
+}
+
+/// The worst of a pull request's checks: check runs (`status`, `conclusion`) and commit statuses (`state`).
+fn rollup(checks: &[serde_json::Value]) -> Checks {
+    checks
+        .iter()
+        .map(|c| {
+            let field = |k: &str| c[k].as_str().unwrap_or_default().to_uppercase();
+            match (field("status").as_str(), field("conclusion").as_str(), field("state").as_str()) {
+                (_, _, "FAILURE" | "ERROR") => Checks::Failure,
+                (_, _, "PENDING" | "EXPECTED") => Checks::Pending,
+                (_, _, "SUCCESS") => Checks::Success,
+                (s, _, _) if !s.is_empty() && s != "COMPLETED" => Checks::Pending,
+                (_, "FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE", _) => {
+                    Checks::Failure
+                }
+                (_, "SUCCESS", _) => Checks::Success,
+                _ => Checks::Neutral,
+            }
+        })
+        .min()
+        .unwrap_or(Checks::Neutral)
 }
 
 /// 推送、问远程时不让 git 提问（没有终端，会一直等着）。
@@ -145,7 +292,11 @@ fn create_with(gh: &Gh, worktree: &Path, draft: &PullRequestDraft) -> Result<Pul
     let title = if draft.title.trim().is_empty() { branch.as_str() } else { draft.title.trim() };
     // 标题、说明用 `--title=…` 的写法：用户写的以 `-` 开头时不会被当成别的参数。
     let (title, body) = (format!("--title={title}"), format!("--body={}", draft.body.trim()));
-    let out = gh.run(worktree, &["pr", "create", "--head", &branch, "--base", base, &title, &body])?;
+    let mut args = vec!["pr", "create", "--head", &branch, "--base", base, &title, &body];
+    if draft.draft {
+        args.push("--draft");
+    }
+    let out = gh.run(worktree, &args)?;
     // 最后一行是 PR 的地址，前面可能有提示。
     let url = out.lines().rev().map(str::trim).find(|l| l.starts_with("http")).unwrap_or_default().to_string();
     Ok(PullRequest { url, existed: false })
@@ -153,6 +304,20 @@ fn create_with(gh: &Gh, worktree: &Path, draft: &PullRequestDraft) -> Result<Pul
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn account_repositories_come_most_recently_pushed_first() {
+        let json = r#"[
+            {"nameWithOwner":"me/old","url":"https://github.com/me/old","description":"","isPrivate":false,"pushedAt":"2025-01-02T00:00:00Z"},
+            {"nameWithOwner":"me/new","url":"https://github.com/me/new","description":"The app","isPrivate":true,"pushedAt":"2026-12-01T00:00:00Z"},
+            {"nameWithOwner":"","url":"","pushedAt":"2026-12-02T00:00:00Z"}
+        ]"#;
+        let repos = parse_account_repos(json);
+        assert_eq!(repos.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["me/new", "me/old"]);
+        assert!(repos[0].private);
+        assert_eq!(repos[0].description, "The app");
+        assert!(parse_account_repos("not json").is_empty());
+    }
+
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     #[cfg(unix)]
@@ -184,6 +349,37 @@ mod tests {
         script
     }
 
+    #[test]
+    fn checks_roll_up_to_the_worst() {
+        let v = |s: &str| serde_json::from_str::<Vec<serde_json::Value>>(s).unwrap();
+        assert_eq!(rollup(&[]), Checks::Neutral);
+        let passed = v(r#"[{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"SUCCESS"}]"#);
+        assert_eq!(rollup(&passed), Checks::Success);
+        let running = v(r#"[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS","conclusion":""}]"#);
+        assert_eq!(rollup(&running), Checks::Pending);
+        let failed = v(r#"[{"status":"IN_PROGRESS"},{"status":"COMPLETED","conclusion":"FAILURE"}]"#);
+        assert_eq!(rollup(&failed), Checks::Failure);
+        assert_eq!(rollup(&v(r#"[{"status":"COMPLETED","conclusion":"SKIPPED"}]"#)), Checks::Neutral);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_a_branchs_pull_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = Gh::at(&fake_gh(dir.path()));
+        assert_eq!(pr_status_with(&gh, dir.path(), "feat/x").unwrap(), None, "none yet");
+        std::fs::write(
+            dir.path().join("existing"),
+            r#"[{"number":7,"url":"https://github.com/o/r/pull/7","title":"Add x","state":"OPEN","isDraft":true,
+                "statusCheckRollup":[{"status":"COMPLETED","conclusion":"FAILURE"}]}]"#,
+        )
+        .unwrap();
+        let pr = pr_status_with(&gh, dir.path(), "feat/x").unwrap().unwrap();
+        assert_eq!((pr.number, pr.state.as_str(), pr.draft, pr.checks), (7, "open", true, Checks::Failure));
+        let log = std::fs::read_to_string(dir.path().join("gh.log")).unwrap();
+        assert!(log.contains("--head|feat/x|--state|all|"), "{log}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn pushes_the_branch_and_creates_a_pull_request() {
@@ -198,7 +394,12 @@ mod tests {
         std::fs::write(wt.join("b.txt"), "b\n").unwrap();
         commit_all(&wt, "Task").unwrap();
         let gh = Gh::at(&fake_gh(dir.path()));
-        let draft = PullRequestDraft { title: "Export CSV".into(), body: "Orders as CSV".into(), base: base.clone() };
+        let draft = PullRequestDraft {
+            title: "Export CSV".into(),
+            body: "Orders as CSV".into(),
+            base: base.clone(),
+            draft: false,
+        };
 
         let err = create_with(&gh, &wt, &draft).unwrap_err();
         assert!(matches!(err.downcast_ref(), Some(UserError::NoRemote)), "{err:#}");
@@ -219,6 +420,10 @@ mod tests {
         let log = std::fs::read_to_string(dir.path().join("gh.log")).unwrap();
         let expected = format!("pr|create|--head|duolo/1-csv|--base|{base}|--title=Export CSV|--body=Orders as CSV|");
         assert!(log.contains(&expected), "{log}");
+
+        set_body_with(&gh, &wt, "https://github.com/o/r/pull/7", "Orders as CSV\n").unwrap();
+        let log = std::fs::read_to_string(dir.path().join("gh.log")).unwrap();
+        assert!(log.contains("pr|edit|https://github.com/o/r/pull/7|--body=Orders as CSV|"), "{log}");
 
         // gh 没登录：照 gh 自己的退出码说没登录。
         std::fs::write(dir.path().join("signed-out"), "").unwrap();

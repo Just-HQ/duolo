@@ -119,7 +119,11 @@ class SyncEngine(
          *  patches have them, a task gone dropped. */
         data class PlanStates(val states: Map<Long, PlanTaskState>) : Change
         /** A project's branches ([requestBranches]). */
-        data class Branches(val project: String, val branch: String, val branches: List<String>) : Change
+        data class Branches(val project: String, val branch: String, val branches: List<String>, val repo: String? = null) : Change
+        /** The models an agent offers ([requestModels]). */
+        data class Models(val agent: String, val models: List<ModelOverview>) : Change
+        /** The folders in a folder of the computer ([requestFolders]), or the error code it couldn't be read with. */
+        data class Folders(val path: String, val parent: String?, val folders: List<FolderEntry>, val error: String?) : Change
 
         /** An agent's icon came and is kept under its hash [icon] ([requestAgentIcon]). */
         data class AgentIconCame(val icon: String) : Change
@@ -208,6 +212,8 @@ class SyncEngine(
      *  before the pages started over. */
     private val pagesAsked = mutableSetOf<String>()
     private var pagesCount = 0
+    /** The last folder listing asked for, by its `request`: an answer to an earlier one is dropped. */
+    private var foldersAsked: String? = null
 
     /** Images sealed onto the server already (their ids) and when, so a message sent again doesn't send them again while
      *  the server still keeps them ([UPLOAD_KEPT_MS]). */
@@ -704,7 +710,12 @@ class SyncEngine(
                 if (message.states.isNotEmpty()) emit(Change.PlanStates(planStates.toMap()))
                 if (message.tasks.isNotEmpty() || newer.isNotEmpty()) emit(Change.Overview)
             }
-            is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches))
+            is DesktopMessage.Branches -> emit(Change.Branches(message.project, message.branch, message.branches, message.repo))
+            is DesktopMessage.Models -> emit(Change.Models(message.agent, message.models))
+            // An answer to an earlier ask (one that took longer) would show the wrong folder.
+            is DesktopMessage.Folders -> if (message.request == null || message.request == foldersAsked) {
+                emit(Change.Folders(message.path, message.parent, message.folders, message.error))
+            }
             is DesktopMessage.AgentIconCame -> {
                 store.saveAgentIcon(message.icon)
                 emit(Change.AgentIconCame(message.icon.icon))
@@ -786,9 +797,25 @@ class SyncEngine(
     }
 
     /** Asks for a project's branches (they arrive as [Change.Branches]). False while the computer is away. */
-    suspend fun requestBranches(project: String): Boolean = withContext(confined) {
+    suspend fun requestBranches(project: String, repo: String? = null): Boolean = withContext(confined) {
         if (linkState.value != Link.Connected(true)) return@withContext false
-        request(PhoneMessage.Branches(project))
+        request(PhoneMessage.Branches(project, repo))
+        true
+    }
+
+    /** Asks for the models an agent offers (they arrive as [Change.Models]). False while the computer is away. */
+    suspend fun requestModels(agent: String): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        request(PhoneMessage.Models(agent))
+        true
+    }
+
+    /** Asks for the folders in [path] on the computer, its home folder when null (they arrive as [Change.Folders]). False
+     *  while the computer is away. */
+    suspend fun requestFolders(path: String? = null): Boolean = withContext(confined) {
+        if (linkState.value != Link.Connected(true)) return@withContext false
+        foldersAsked = "f${++pagesCount}"
+        request(PhoneMessage.Folders(path, foldersAsked))
         true
     }
 

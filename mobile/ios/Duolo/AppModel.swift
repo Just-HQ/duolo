@@ -317,8 +317,15 @@ final class AppModel {
             if more, let oldest = Self.oldest(plans), let engine { Task { await engine.requestPlanHistory(before: oldest) } }
         case .planStates(let states):
             historyStates = states
-        case .branches(let project, _, let list):
-            branchLists[project] = list
+        case .branches(let project, let repo, _, let list):
+            branchLists[Self.branchKey(project, repo)] = list
+        case .models(let agent, let models):
+            modelLists[agent] = models
+        case .folders(let path, let parent, let folders, let error):
+            // Only the folder asked for last: an answer overtaken by another browse is dropped.
+            if path == folderAsked || folderAsked == nil && folderListing == nil {
+                folderListing = FolderListing(path: path, parent: parent, folders: folders, error: error)
+            }
         case .agentIcon(let hash):
             missingIcons.remove(hash)
             iconsCame += 1
@@ -364,8 +371,19 @@ final class AppModel {
     private(set) var historyStates: [Int64: PlanTaskState] = [:]
     /// The request history was read for this computer: read again when the pages start over.
     private var historyAsked = false
-    /// Each project's branches, read for a new task's base.
+    /// Each project's branches, read for a new task's base (a repository's under `branchKey`).
     private(set) var branchLists: [String: [String]] = [:]
+    /// The models each agent offers, read for a new task's.
+    private(set) var modelLists: [String: [ModelOverview]] = [:]
+
+    /// The folder of the computer being browsed to add one as a project, as it came; nil before it does.
+    private(set) var folderListing: FolderListing?
+    /// The folder asked for last (nil: the home folder, whatever its path).
+    private var folderAsked: String?
+
+    private static func branchKey(_ project: String, _ repo: String?) -> String {
+        repo.map { "\(project)\u{1f}\($0)" } ?? project
+    }
 
     /// The list can go further back: the computer left tasks of the project picked (or of all) out of the window.
     var hasOlderTasks: Bool {
@@ -402,14 +420,47 @@ final class AppModel {
         plans.min { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
     }
 
-    /// Reads a project's branches; the overview of a window doesn't carry them.
-    func loadBranches(_ project: String) async {
-        await engine?.requestBranches(project: project)
+    /// Reads a project's branches (its repository `repo`'s when given); the overview of a window doesn't carry them.
+    func loadBranches(_ project: String, repo: String? = nil) async {
+        guard repo == nil || availability(Feature.multiRepo).isAvailable else { return }
+        await engine?.requestBranches(project: project, repo: repo)
     }
 
-    /// A project's branches: as read, else as the overview has them (a whole one does).
-    func branches(of project: ProjectOverview) -> [String] {
-        branchLists[project.id] ?? project.branches
+    /// A project's branches: as read, else as the overview has them (a whole one does). A repository's: as read.
+    func branches(of project: ProjectOverview, repo: String? = nil) -> [String] {
+        guard let repo else { return branchLists[project.id] ?? project.branches }
+        return branchLists[Self.branchKey(project.id, repo)] ?? []
+    }
+
+    /// Reads the models an agent offers, when the computer can say.
+    func loadModels(_ agent: String) async {
+        guard !agent.isEmpty, availability(Feature.taskModel).isAvailable else { return }
+        await engine?.requestModels(agent: agent)
+    }
+
+    /// The models an agent offers, as read; nil before they are.
+    func models(of agent: String) -> [ModelOverview]? { modelLists[agent] }
+
+    /// Browses the computer's folder `path` (its home folder when nil) to add one as a project.
+    func browseFolders(_ path: String? = nil) async {
+        guard availability(Feature.projectSources).isAvailable else { return }
+        folderAsked = path
+        if path == nil { folderListing = nil }
+        await engine?.requestFolders(path: path)
+    }
+
+    /// The repositories the last task in `project` changed, the first one first (as the desktop remembers them): a
+    /// multi-repo project's tasks often change the same ones. Nil when none was started there from this phone.
+    func lastRepos(_ project: String) -> [String]? {
+        guard let id = current?.id else { return nil }
+        return (defaults.dictionary(forKey: "lastRepos") as? [String: [String]])?["\(id)/\(project)"]
+    }
+
+    func rememberRepos(_ project: String, _ repos: [String]) {
+        guard let id = current?.id, !repos.isEmpty else { return }
+        var all = defaults.dictionary(forKey: "lastRepos") as? [String: [String]] ?? [:]
+        all["\(id)/\(project)"] = repos
+        defaults.set(all, forKey: "lastRepos")
     }
 
     /// Throws `signInRequired` when the link's server wants this phone signed in first.
@@ -671,6 +722,13 @@ final class AppModel {
         return item.status(computerOnline: link == .connected(computerOnline: true), now: now).map { t($0) }.joined(separator: " · ")
     }
 
+    /// A project's name as the lists show it: quick tasks' in the phone's language, a remote one's with its host.
+    func label(_ project: ProjectOverview) -> String {
+        guard project.quick else { return project.label }
+        // A host's quick tasks too: told apart by the host, as its other projects are.
+        return project.host.map { "\(t("quick.project")) · \($0)" } ?? t("quick.project")
+    }
+
     /// 首页正在看的项目；看全部时为空。
     var currentProject: ProjectOverview? { project.flatMap { id in overview?.projects.first { $0.id == id } } }
 
@@ -864,6 +922,15 @@ final class AppModel {
         case failed(String)
 
         var value: T? { if case .loaded(let value) = self { value } else { nil } }
+    }
+
+    /// A folder of the computer and the folders in it (`DesktopMessage.folders`).
+    struct FolderListing: Equatable {
+        let path: String
+        let parent: String?
+        let folders: [FolderEntry]
+        /// The error code it couldn't be read with.
+        let error: String?
     }
 
     /// A file's diff, by the task, the file and what it's counted to (`ChangesOverview.to`).

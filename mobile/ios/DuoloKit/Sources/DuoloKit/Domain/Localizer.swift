@@ -64,7 +64,7 @@ public struct Localizer: Sendable {
     /// instead (same as Android).
     private static let unnamed = [
         "pluginUnavailable": "pluginUnavailableUnnamed", "hostTooOld": "hostTooOldUnnamed",
-        "findingNotFound": "findingNotFoundUnnamed",
+        "findingNotFound": "findingNotFoundUnnamed", "pathExists": "pathExistsUnnamed",
     ]
 
     /// 错误码对应的说明。Only the code reaches the phone, so a text that would name a plugin uses its unnamed version.

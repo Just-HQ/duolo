@@ -158,6 +158,29 @@ fn check_target(target: &Path, old: &str, head: &str) -> Result<()> {
 /// 先用 [`commit_changes`] 提交。不能快进时，`merge_commit` 为 true 才建合并提交，否则报 `mergeNotFastForward`。
 /// 任何检查没通过都不改任何东西。
 pub fn merge_into_base(worktree: &Path, base: &str, merge_commit: bool) -> Result<Merged> {
+    let plan = plan_merge(worktree, base, merge_commit)?;
+    run_merge(worktree, base, plan)
+}
+
+/// Checks everything [`merge_into_base`] checks, changing nothing: a task of several repositories checks them all
+/// before merging any.
+pub fn check_merge(worktree: &Path, base: &str, merge_commit: bool) -> Result<()> {
+    plan_merge(worktree, base, merge_commit).map(|_| ())
+}
+
+/// What [`merge_into_base`] found it can do.
+struct MergePlan {
+    old: String,
+    head: String,
+    name: String,
+    fast_forward: bool,
+    /// The merged tree when it is not a fast-forward.
+    tree: Option<String>,
+    /// The worktree the base is checked out in, checked.
+    target: Option<PathBuf>,
+}
+
+fn plan_merge(worktree: &Path, base: &str, merge_commit: bool) -> Result<MergePlan> {
     if !git_raw(worktree, &["status", "--porcelain", "-z", "--untracked-files=normal"], &[])?.is_empty() {
         return Err(UserError::MergeUncommitted.into());
     }
@@ -188,11 +211,18 @@ pub fn merge_into_base(worktree: &Path, base: &str, merge_commit: bool) -> Resul
         }
         tree = Some(written);
     }
-    let message = format!("Merge branch '{name}' into {base}");
     let target = checked_out_at(worktree, base)?;
+    if let Some(target) = &target {
+        check_target(target, &old, &head)?;
+    }
+    Ok(MergePlan { old, head, name, fast_forward, tree, target })
+}
+
+fn run_merge(worktree: &Path, base: &str, plan: MergePlan) -> Result<Merged> {
+    let MergePlan { old, head, name, fast_forward, tree, target } = plan;
+    let message = format!("Merge branch '{name}' into {base}");
     let commit = match &target {
         Some(target) => {
-            check_target(target, &old, &head)?;
             let mut args = identity(target);
             if fast_forward {
                 args.extend(["merge", "--ff-only", "--no-overwrite-ignore", "--no-edit", "-q", &head]);

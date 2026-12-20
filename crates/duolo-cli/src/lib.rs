@@ -55,10 +55,16 @@ enum Cmd {
     New {
         #[arg(required_unless_present = "issue")]
         prompt: Vec<String>,
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with = "no_project")]
         project: Option<String>,
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with = "no_project")]
         issue: Option<String>,
+        #[arg(long, conflicts_with = "repos")]
+        no_project: bool,
+        #[arg(long, requires = "no_project")]
+        dir: Option<PathBuf>,
+        #[arg(long = "repo")]
+        repos: Vec<String>,
         #[arg(short, long)]
         writer: Option<String>,
         #[arg(short, long)]
@@ -165,6 +171,8 @@ enum Cmd {
         message: Option<String>,
         #[arg(long)]
         base: Option<String>,
+        #[arg(long)]
+        draft: bool,
     },
     #[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true, disable_help_flag = true)]
     Review {
@@ -430,6 +438,9 @@ fn localized_command() -> clap::Command {
                 .mut_arg("prompt", |a| a.help(t("cli.help.prompt")))
                 .mut_arg("project", |a| a.help(t("cli.help.project")))
                 .mut_arg("issue", |a| a.help(t("cli.help.issue")))
+                .mut_arg("no_project", |a| a.help(t("cli.help.newNoProject")))
+                .mut_arg("dir", |a| a.help(t("cli.help.newDir")))
+                .mut_arg("repos", |a| a.help(t("cli.help.newRepo")))
                 .mut_arg("writer", |a| a.help(t("cli.help.writer")))
                 .mut_arg("reviewer", |a| a.help(t("cli.help.reviewer")))
                 .mut_arg("account", |a| a.help(t("cli.help.account")))
@@ -519,6 +530,7 @@ fn localized_command() -> clap::Command {
                 .mut_arg("body", |a| a.help(t("cli.help.prBody")))
                 .mut_arg("message", |a| a.help(t("cli.help.commitMessage")))
                 .mut_arg("base", |a| a.help(t("cli.help.prBase")))
+                .mut_arg("draft", |a| a.help(t("cli.help.prDraft")))
         })
         .mut_subcommand("review", |c| {
             c.about(t("cli.help.review"))
@@ -623,6 +635,29 @@ fn account_named(engine: &Engine, agent: Option<&AgentKind>, given: &str) -> Res
     Ok(found.ok_or(UserError::AccountNotFound)?)
 }
 
+/// The project's repositories named on the command line (`--repo`), by folder name or path, in the order given.
+fn repos_named(engine: &Engine, project: &ProjectId, names: &[String]) -> Result<Vec<PathBuf>> {
+    let repos = engine.repos_of(project)?;
+    let root = engine.state().project(project).map(|p| p.root.clone()).unwrap_or_default();
+    names
+        .iter()
+        .map(|name| {
+            let wanted = Path::new(name);
+            // As `duolo status --json` names it (its folder in the project), by its own name, or a path to it.
+            let named = name.trim().trim_end_matches(['/', '\\']);
+            repos
+                .iter()
+                .find(|r| {
+                    duolo_engine::repo_name(&root, r) == named
+                        || r.file_name().is_some_and(|f| f == wanted.as_os_str())
+                        || wanted.canonicalize().ok().zip(r.canonicalize().ok()).is_some_and(|(a, b)| a == b)
+                })
+                .cloned()
+                .ok_or_else(|| UserError::NoRepository.into())
+        })
+        .collect()
+}
+
 /// The project the user gave by its number; an error when there is no such project.
 fn known_project(engine: &Engine, id: String) -> Result<ProjectId> {
     let id = ProjectId(id);
@@ -644,7 +679,7 @@ pub(crate) fn current_task(engine: &Engine, cwd: &Path) -> Option<TaskId> {
         .filter(|&id| state.task(id).is_some())
         .or_else(|| {
             let own = |t: &&duolo_core::Task| !t.in_place || state.bot == Some(t.id);
-            state.tasks.iter().filter(own).find(|t| duolo_core::paths::is_within(cwd, &t.worktree)).map(|t| t.id)
+            state.tasks.iter().filter(own).find(|t| duolo_core::paths::is_within(cwd, t.folder())).map(|t| t.id)
         })
 }
 
@@ -812,16 +847,24 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", tf("cli.projectAdded", &[("id", &id)]));
             Ok(())
         }
-        Some(Cmd::New { prompt, project, issue, writer, reviewer, account, model }) => {
+        Some(Cmd::New { prompt, project, issue, no_project, dir, repos, writer, reviewer, account, model }) => {
             let mut engine = open_engine(paths)?;
             let project = match project {
+                _ if no_project => engine.scratch_project()?,
                 Some(id) => known_project(&engine, id)?,
                 None => current_project(&mut engine, &cwd)?,
             };
             let writer = writer.map(AgentKind);
             let account = account.map(|given| account_named(&engine, writer.as_ref(), &given)).transpose()?;
+            let dir = dir.map(|d| if d.is_absolute() { d } else { cwd.join(d) });
             let mut opts =
-                TaskOptions { writer, reviewer: reviewer.map(AgentKind), account, model, ..Default::default() };
+                TaskOptions { writer, reviewer: reviewer.map(AgentKind), account, model, dir, ..Default::default() };
+            if !repos.is_empty() {
+                // `--repo` names repositories of the project: by folder name or path. The first is the main one.
+                let mut chosen = repos_named(&engine, &project, &repos)?.into_iter();
+                opts.repo = chosen.next();
+                opts.repos = chosen.collect();
+            }
             let mut prompt = prompt.join(" ");
             if let Some(input) = issue {
                 // 从 issue 建：issue 的内容是需求，命令行上另外写的话接在后面。
@@ -1146,7 +1189,7 @@ fn run(cli: Cli) -> Result<()> {
             println!("  {}", tf("cli.mergedHint", &[("id", &id)]));
             Ok(())
         }
-        Some(Cmd::Pr { task, title, body, message, base }) => {
+        Some(Cmd::Pr { task, title, body, message, base, draft }) => {
             let engine = open_engine(paths)?;
             let id = task_arg(&engine, &cwd, task)?;
             let engine = Mutex::new(engine);
@@ -1155,16 +1198,20 @@ fn run(cli: Cli) -> Result<()> {
                 Some(m) => m,
                 None => duolo_engine::changes::default_commit_message(&engine, id)?,
             };
-            let pr = duolo_engine::ops::pull_request(
+            let prs = duolo_engine::ops::pull_request(
                 &engine,
                 id,
                 &message,
                 &title.unwrap_or(default_title),
                 &body.unwrap_or(default_body),
                 base.as_deref(),
+                draft,
             )?;
-            let key = if pr.existed { "cli.prExisted" } else { "cli.prCreated" };
-            println!("{}", tf(key, &[("url", &pr.url)]));
+            // One line for each repository's pull request, the main one's first.
+            for pr in prs {
+                let key = if pr.existed { "cli.prExisted" } else { "cli.prCreated" };
+                println!("{}", tf(key, &[("url", &pr.url)]));
+            }
             Ok(())
         }
         Some(Cmd::Review { action: None, task, reviewer, reason }) => {
@@ -1508,5 +1555,42 @@ mod tests {
         assert!(cut.ends_with('…') && cut.width() <= 30, "{cut}");
         assert_eq!(pad(&cut, 31).width(), 31);
         assert_eq!(pad(&clip("New task", 30), 31).width(), 31);
+    }
+
+    /// A repository is named as `duolo status --json` names it: by its folder in the project (wherever the command
+    /// runs), the project's own by its name, one from elsewhere by its name.
+    #[test]
+    fn repositories_are_named_as_status_names_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |repo: &std::path::Path| {
+            std::fs::create_dir_all(repo).unwrap();
+            for args in [
+                &["init", "-q"][..],
+                &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"],
+            ] {
+                assert!(std::process::Command::new("git").arg("-C").arg(repo).args(args).status().unwrap().success());
+            }
+        };
+        let (api, web) = (dir.path().join("api"), dir.path().join("web"));
+        let plain = dir.path().join("plain");
+        for repo in [&api, &web, &plain.join("services/pay"), &plain.join("docs")] {
+            git(repo);
+        }
+        let mut engine = duolo_engine::Engine::open(duolo_core::Paths::at(dir.path().join(".duolo"))).unwrap();
+        // A project that is a repository, one added from elsewhere; a folder with one in a folder of its own.
+        let own = engine.add_project(&api).unwrap();
+        engine.add_existing_repo(&own, &web).unwrap();
+        let folder = engine.add_project(&plain).unwrap();
+        let status = super::status::json(&engine, None);
+        for (project, root, wanted) in [(&own, &api, ["api", "web"]), (&folder, &plain, ["docs", "services/pay"])] {
+            let found = status["projects"].as_array().unwrap().iter().find(|p| p["id"] == project.0.as_str()).unwrap();
+            let mut names: Vec<String> = serde_json::from_value(found["repos"].clone()).unwrap();
+            names.sort();
+            assert_eq!(names, wanted.map(String::from).to_vec());
+            for name in &names {
+                let picked = super::repos_named(&engine, project, std::slice::from_ref(name)).unwrap();
+                assert_eq!(duolo_engine::repo_name(root, &picked[0]), *name);
+            }
+        }
     }
 }

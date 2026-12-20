@@ -30,6 +30,19 @@ public enum Feature {
     public static let syncAgain = "sync_again"
     /// The tokens the agents used (`PhoneMessage.tokenUsage`); only while the computer's token usage plugin is on.
     public static let tokenUsage = "token_usage"
+    /// A project's repositories (`ProjectOverview.repos`): a new task in one or across several, each one's branches, and
+    /// a new task's branch name (`Command.createTask`'s `repo`, `repos`, `branch`).
+    public static let multiRepo = "multi_repo"
+    /// The models an agent offers (`PhoneMessage.models`) and a new task's (`Command.createTask`'s `model`).
+    public static let taskModel = "task_model"
+    /// A project added from the phone (`Command.createProject`, `Overview.adding`).
+    public static let createProject = "create_project"
+    /// The branch each repository of a new task starts from (`Command.createTask`'s `bases`), and each repository's
+    /// default (`ProjectOverview.repoBases`).
+    public static let repoBases = "repo_bases"
+    /// More ways to add a project: several repositories cloned as one (`Command.createProject`'s `urls`), or a folder on
+    /// the computer (`path`), found by browsing it (`PhoneMessage.folders`).
+    public static let projectSources = "project_sources"
 }
 
 /// What this phone can read beyond the first version, told to the computer with every sync.

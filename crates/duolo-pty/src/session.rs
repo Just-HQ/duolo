@@ -284,8 +284,9 @@ impl Session {
     }
 
     /// Everything written so far has reached the terminal (a big paste waits there while the agent reads slowly).
+    /// Also once the writer has stopped (the agent exited, or the session is stopping): nothing more will be written.
     pub fn written(&self) -> bool {
-        self.writer.unwritten.load(Ordering::Relaxed) == 0
+        self.writer.closed.load(Ordering::Relaxed) || self.writer.unwritten.load(Ordering::Relaxed) == 0
     }
 
     /// How many times it has reported working (OSC 7501): a change since a message was sent means it took it.
@@ -538,6 +539,8 @@ fn process_tree(child: &(dyn Child + Send + Sync)) -> ProcessTree {
 struct Input {
     sender: Sender<Vec<u8>>,
     unwritten: Arc<AtomicU64>,
+    /// The writer thread has stopped: bytes still counted in `unwritten` will never be written.
+    closed: Arc<AtomicBool>,
 }
 
 impl Input {
@@ -550,10 +553,19 @@ impl Input {
 fn spawn_writer(mut writer: Box<dyn Write + Send>, stopping: Arc<AtomicBool>) -> Input {
     let (sender, receiver) = mpsc::channel::<Vec<u8>>();
     let unwritten = Arc::new(AtomicU64::new(0));
-    let input = Input { sender, unwritten: Arc::clone(&unwritten) };
+    let closed = Arc::new(AtomicBool::new(false));
+    let input = Input { sender, unwritten: Arc::clone(&unwritten), closed: Arc::clone(&closed) };
     thread::Builder::new()
         .name("duolo-pty-writer".into())
         .spawn(move || {
+            /// Marks the writer closed however the thread ends.
+            struct Closed(Arc<AtomicBool>);
+            impl Drop for Closed {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let _closed = Closed(closed);
             for bytes in receiver {
                 for chunk in bytes.chunks(WRITE_CHUNK) {
                     if stopping.load(Ordering::Relaxed) || writer.write_all(chunk).is_err() {
@@ -984,6 +996,8 @@ mod tests {
         s.stop();
         assert!(s.poll_exit().is_some());
         assert!(started.elapsed() < Duration::from_secs(1), "took {:?}", started.elapsed());
+        // Nothing more will be written: a caller waiting for the paste to go in doesn't wait for it.
+        wait_until(|| s.written());
     }
 
     #[test]

@@ -478,11 +478,21 @@ pub struct Keys {
     /// Milliseconds to wait after a paste before pressing Enter: some agents take an Enter that arrives together
     /// with the pasted text as a new line in the input box. 0 presses it right away.
     pub submit_delay_ms: u64,
+    /// It takes a message typed while it works (keeps it for the turn, or after it), so Duolo types messages and
+    /// dictation into it while it works rather than waiting for the turn to end (as Orca waits for an idle agent).
+    /// Only for agents checked to keep such input: one that drops it would lose the message.
+    pub takes_messages_while_working: bool,
 }
 
 impl Default for Keys {
     fn default() -> Self {
-        Self { interrupt: "\x1b".into(), newline: "\x1b\r".into(), submit_retry: None, submit_delay_ms: 0 }
+        Self {
+            interrupt: "\x1b".into(),
+            newline: "\x1b\r".into(),
+            submit_retry: None,
+            submit_delay_ms: 0,
+            takes_messages_while_working: false,
+        }
     }
 }
 

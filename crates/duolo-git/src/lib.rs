@@ -17,9 +17,10 @@ pub use changes::{
     changed_files, diff_text, file_diff, ChangeKind, Changes, DiffLine, FileChange, FileDiff, Hunk, LineKind,
 };
 pub use github::{
-    create_pull_request, github_repo, pr_target, Gh, GitHubRepo, PrTarget, PullRequest, PullRequestDraft,
+    create_pull_request, github_repo, pr_target, push_check, push_merged, Gh, GitHubRepo, PrTarget, PullRequest,
+    PullRequestDraft,
 };
-pub use merge::{commit_changes, merge_into_base, Merged};
+pub use merge::{commit_changes, merge_check, merge_into_base, MergeCheck, Merged};
 
 use duolo_core::github::REPO_VARS;
 

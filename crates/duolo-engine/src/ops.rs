@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use duolo_core::{
@@ -21,8 +22,8 @@ pub use history::{
 
 // 看改动、合并、提 PR：同样不拿着锁做，见 `changes.rs`。
 pub use crate::changes::{
-    merge_task, pr_target, pull_request, set_base, task_branches, task_changes, task_diff_text, task_file_diff,
-    MergeResult,
+    merge_check, merge_task, pr_target, pull_request, push_merge, set_base, task_branches, task_changes,
+    task_diff_text, task_file_diff, MergeResult,
 };
 
 #[track_caller]
@@ -421,6 +422,29 @@ pub fn submit(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<()> {
     let transform = crate::hooks::transform(hooks.as_deref(), key, text);
     lock(engine).send_transformed(key, text, transform, |engine, sent| engine.submit(key, sent))
 }
+
+/// Words the user dictated, sent as if typed ([`Engine::dictate`]): after the prompt hooks and in order with the
+/// other messages to the agent, like [`submit`]. Its Enter is pressed once the paste has reached the terminal and
+/// the agent's paste delay is up, without the engine lock held meanwhile; false when a dialog on screen kept the
+/// words in the input box ([`Engine::press_enter_for_user`]).
+pub fn send_dictated(engine: &Mutex<Engine>, key: AgentKey, text: &str) -> Result<bool> {
+    let turn = agent_turn(key);
+    let _in_order = turn.lock().unwrap_or_else(|p| p.into_inner());
+    let hooks = lock(engine).prompt_hooks();
+    let transform = crate::hooks::transform(hooks.as_deref(), key, text);
+    let Some(delay) = lock(engine).dictate(key, text, transform)? else { return Ok(true) };
+    let deadline = Instant::now() + DICTATION_WRITE_WAIT;
+    while !lock(engine).dictation_written(key) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !delay.is_zero() {
+        std::thread::sleep(delay);
+    }
+    lock(engine).press_enter_for_user(key)
+}
+
+/// The longest a dictated paste is waited for to reach a slow agent's terminal before its Enter is pressed anyway.
+const DICTATION_WRITE_WAIT: Duration = Duration::from_secs(10);
 
 /// Sends comments on the diff to the task's writer (see [`Engine::send_comments`]). A running agent gets them
 /// after the prompt hooks, like any message; one that has to be started first gets them as it starts.

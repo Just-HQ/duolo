@@ -3626,8 +3626,11 @@ fi"#;
         crate::ops::set_base(&engine, id, "dev").unwrap();
 
         // A merge confirmed for the old base (in another window) merges nothing.
-        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main")).unwrap_err();
+        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("main"), None, false).unwrap_err();
         assert!(matches!(err.downcast_ref(), Some(UserError::BaseChanged { base }) if base == "dev"), "{err}");
+        // A branch picked to merge into is checked before anything is committed.
+        let err = crate::ops::merge_task(&engine, id, "Export", false, Some("dev"), Some("gone"), false).unwrap_err();
+        assert!(matches!(err.downcast_ref(), Some(UserError::MergeBaseMissing { base }) if base == "gone"), "{err}");
     }
 
     /// Another Duolo changed the base and saved a review for it: setting the same base from a stale state keeps it.

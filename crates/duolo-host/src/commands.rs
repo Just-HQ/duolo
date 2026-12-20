@@ -774,6 +774,12 @@ host_commands! {
         }
     }
 
+    /// Dictated words sent with ↵ at this computer: typed into the input box and Enter pressed, as if the user typed
+    /// them (see `Engine::type_for_user`). False when a dialog is on screen: the words stay unsent in the box.
+    fn send_dictated(host, task: u64, agent: u32, text: String) -> bool {
+        ops::send_dictated(&host.engine, key(task, agent), &text)
+    }
+
     /// The size of one agent's terminal: in a split, each pane has its own.
     fn resize(host, task: u64, agent: u32, rows: u16, cols: u16) -> () {
         host.engine().set_agent_size(key(task, agent), Size::new(rows, cols));
@@ -812,15 +818,45 @@ host_commands! {
     }
 
     /// Commits uncommitted changes and merges the task's branch into its base. When it can't fast-forward, creates
-    /// a merge commit only with `merge_commit`. `base` is the branch the user confirmed merging into.
-    fn merge_task(host, task: u64, message: String, merge_commit: bool, base: Option<String>) -> view::MergedView {
-        let result = ops::merge_task(&host.engine, TaskId(task), &message, merge_commit, base.as_deref())?;
+    /// a merge commit only with `merge_commit`. `base` is the task's base the user confirmed; `into`, a local branch
+    /// they picked to merge into instead, this once. `push` then pushes the task's branch and the merge (an older
+    /// window doesn't send it: no push).
+    fn merge_task(
+        host,
+        task: u64,
+        message: String,
+        merge_commit: bool,
+        base: Option<String>,
+        into: Option<String>,
+        push: Option<bool>,
+    ) -> view::MergedView {
+        let (base, into, push) = (base.as_deref(), into.as_deref(), push.unwrap_or(false));
+        let result = ops::merge_task(&host.engine, TaskId(task), &message, merge_commit, base, into, push)?;
         Ok(view::MergedView {
             base: result.merged.base,
             commit: result.merged.commit,
             fast_forward: result.merged.fast_forward,
             committed: result.committed,
             worktree: result.merged.worktree.map(|p| p.display().to_string()),
+            pushed: result.pushed,
+        })
+    }
+
+    /// Pushes a merge whose push failed: the task's branch, then `into` (the task's base when absent). Returns the
+    /// remote.
+    fn push_merge(host, task: u64, into: Option<String>) -> String {
+        ops::push_merge(&host.engine, TaskId(task), into.as_deref())
+    }
+
+    /// What merging the task into its base would do now: anything to merge, and the files that would conflict.
+    fn merge_check(host, task: u64) -> view::MergeCheckView {
+        let (base, check) = ops::merge_check(&host.engine, TaskId(task))?;
+        Ok(view::MergeCheckView {
+            base,
+            ahead: check.ahead,
+            uncommitted: check.uncommitted,
+            conflicts: check.conflicts,
+            has_remote: check.has_remote,
         })
     }
 

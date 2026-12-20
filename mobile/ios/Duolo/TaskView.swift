@@ -344,7 +344,7 @@ struct TaskView: View {
                 .id(entry.id)
             }
             // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
-            ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name) }
+            ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name, asks: row.task.status == "needs_input") }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
             Color.clear.frame(height: 1).id(Self.end)
                 .background {
@@ -675,18 +675,20 @@ struct Bubble: View {
 }
 
 /// A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with
-/// a turn, it gets it once the turn ends), and it says so.
+/// a turn, it gets it once the turn ends), and it says so; while the agent `asks` the user something, the computer
+/// keeps it until they answer (an Enter would answer for them), which it says instead.
 private struct EchoBubble: View {
     @Environment(AppModel.self) private var model
     let echo: AppModel.Echo
     let agent: String
+    let asks: Bool
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             Bubble(text: echo.text, images: echo.images)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if context.date.timeIntervalSince(echo.at) >= 5 {
-                    Text(model.t("mobile.sentWaiting", ["agent": agent])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    Text(model.t(asks ? "mobile.sentAfterAnswer" : "mobile.sentWaiting", ["agent": agent])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
                 }
             }
         }

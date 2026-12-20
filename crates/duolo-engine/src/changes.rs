@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 use duolo_core::{TaskId, UserError};
-use duolo_git::{Changes, FileDiff, Merged, PrTarget, PullRequest, PullRequestDraft};
+use duolo_git::{Changes, FileDiff, MergeCheck, Merged, PrTarget, PullRequest, PullRequestDraft};
 
 use crate::engine::Engine;
 
@@ -88,26 +88,68 @@ pub fn default_commit_message(engine: &Mutex<Engine>, id: TaskId) -> Result<Stri
 pub struct MergeResult {
     pub merged: Merged,
     pub committed: bool,
+    /// The remote the task's branch and the merge were pushed to, when asked to push.
+    pub pushed: Option<String>,
 }
 
-/// 先用 `message` 提交没提交的改动，再把任务的分支合并进基准分支（见 [`duolo_git::merge_into_base`]）。
-/// 不能快进时 `merge_commit` 为 true 才建合并提交。
+/// Commits uncommitted changes with `message`, then merges the task's branch into its base (see
+/// [`duolo_git::merge_into_base`]). When it can't fast-forward, creates a merge commit only with `merge_commit`.
 /// `confirmed` is the base the user saw when confirming the merge: when the task's base has changed since (from
 /// another window), nothing is merged and the user is asked again.
+/// `into` is a local branch the user picked to merge into instead of the base, this once (the task's base stays);
+/// it is checked before anything is committed.
+/// `push` then pushes the task's branch and the merge (see [`duolo_git::push_merged`]). The remote is checked first
+/// (see [`duolo_git::push_check`]), so a refused push stops everything before anything changes. Asks the network:
+/// never under the lock.
 pub fn merge_task(
     engine: &Mutex<Engine>,
     id: TaskId,
     message: &str,
     merge_commit: bool,
     confirmed: Option<&str>,
+    into: Option<&str>,
+    push: bool,
 ) -> Result<MergeResult> {
     let (worktree, base) = task_place(engine, id)?;
-    if confirmed.is_some_and(|confirmed| confirmed != base) {
-        return Err(UserError::BaseChanged { base }.into());
-    }
+    let target = match into.map(str::trim).filter(|b| !b.is_empty()) {
+        Some(into) => {
+            if !duolo_git::branch_exists(&worktree, into) {
+                return Err(UserError::MergeBaseMissing { base: into.to_string() }.into());
+            }
+            into.to_string()
+        }
+        None => {
+            if confirmed.is_some_and(|confirmed| confirmed != base) {
+                return Err(UserError::BaseChanged { base }.into());
+            }
+            base
+        }
+    };
+    let remote = if push { Some(duolo_git::push_check(&worktree, &target)?) } else { None };
     let committed = duolo_git::commit_changes(&worktree, message)?;
-    let merged = duolo_git::merge_into_base(&worktree, &base, merge_commit)?;
-    Ok(MergeResult { merged, committed })
+    let merged = duolo_git::merge_into_base(&worktree, &target, merge_commit)?;
+    if let Some(remote) = &remote {
+        duolo_git::push_merged(&worktree, &target, remote)?;
+    }
+    Ok(MergeResult { merged, committed, pushed: remote })
+}
+
+/// Pushes a merge made earlier whose push failed: the task's branch, then `into` (the task's base when None). Checks
+/// the remote first, as [`merge_task`] does. Returns the remote. Asks the network: never under the lock.
+pub fn push_merge(engine: &Mutex<Engine>, id: TaskId, into: Option<&str>) -> Result<String> {
+    let (worktree, base) = task_place(engine, id)?;
+    let target = into.map(str::trim).filter(|b| !b.is_empty()).map_or(base, str::to_string);
+    let remote = duolo_git::push_check(&worktree, &target)?;
+    duolo_git::push_merged(&worktree, &target, &remote)?;
+    Ok(remote)
+}
+
+/// What merging the task into its base would do now (see [`duolo_git::merge_check`]), with the base it checked:
+/// local git only, without the lock.
+pub fn merge_check(engine: &Mutex<Engine>, id: TaskId) -> Result<(String, MergeCheck)> {
+    let (worktree, base) = task_place(engine, id)?;
+    let check = duolo_git::merge_check(&worktree, &base)?;
+    Ok((base, check))
 }
 
 /// PR 能合并到远程的哪些分支、默认哪个（要问远程，几秒）。

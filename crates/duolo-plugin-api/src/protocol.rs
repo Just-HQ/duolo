@@ -836,6 +836,7 @@ pub fn command_capability(command: &Command) -> Option<Capability> {
         | Command::SetAutoSwitchAccount { .. }
         | Command::SetTaskAccount { .. }
         | Command::RestartAgent { .. }
+        | Command::SetSurface { .. }
         | Command::ResetUsageLimit { .. } => None,
     }
 }

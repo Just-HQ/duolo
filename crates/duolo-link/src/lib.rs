@@ -20,11 +20,12 @@ pub mod notify;
 mod outbox;
 mod relay;
 mod saved;
+pub mod terminal;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -132,6 +133,8 @@ struct Inner {
     localhost: Arc<localhost::Gate>,
     /// 最近处理过的网页请求编号，拒绝重放。
     recent: localhost::Recent,
+    /// The terminals phones mirror, made on the first `terminal_open`.
+    terminals: OnceLock<Option<Arc<terminal::Streams>>>,
     /// Even while connected or connecting, odd while paused. A transition invalidates queued pushes.
     remote_generation: AtomicUsize,
     log: log::Log,
@@ -314,6 +317,7 @@ impl Link {
                 shared: Mutex::new(shared),
                 localhost: Arc::default(),
                 recent: localhost::Recent::default(),
+                terminals: OnceLock::new(),
                 remote_generation: AtomicUsize::new(0),
                 lanes: Arc::default(),
                 outbox: Outbox::default(),
@@ -406,6 +410,7 @@ impl Link {
             shared.online.remove(phone);
             drop(shared);
             self.inner.outbox.forget_pushes(phone);
+            self.forget_terminals(Some(phone));
         }
     }
 
@@ -416,6 +421,7 @@ impl Link {
         if !connected {
             shared.online.clear();
             drop(shared);
+            self.forget_terminals(None);
             self.inner.outbox.clear();
         }
     }
@@ -944,6 +950,51 @@ impl Link {
         self.seal_and_send(phone, &desk::encode(message), lane != Lane::Urgent, lane);
     }
 
+    /// The phones' terminal streams, made on first use; None when the host has no terminals.
+    pub(crate) fn terminals(&self) -> Option<Arc<terminal::Streams>> {
+        self.inner
+            .terminals
+            .get_or_init(|| {
+                let host = self.inner.host.terminals()?;
+                let inner = Arc::downgrade(&self.inner);
+                let send: terminal::Sender = Arc::new(move |phone: &str, plaintext: Vec<u8>| {
+                    if let Some(inner) = inner.upgrade() {
+                        Link { inner }.send_transient(phone, plaintext);
+                    }
+                });
+                Some(terminal::Streams::new(host, send))
+            })
+            .clone()
+    }
+
+    /// A message about a terminal from `phone`.
+    pub(crate) fn on_terminal(&self, phone: &str, message: terminal::PhoneTerminal) {
+        match self.terminals() {
+            Some(streams) => streams.post(phone, message, now_ms()),
+            None => {
+                if let terminal::PhoneTerminal::TerminalOpen { id, .. } = message {
+                    let end = terminal::DesktopTerminal::TerminalEnd {
+                        id,
+                        error: Some(duolo_core::UserError::ComputerTooOld.code().into()),
+                    };
+                    self.send_transient(phone, terminal::encode(end));
+                }
+            }
+        }
+    }
+
+    /// Ends the terminal streams of `phone` (None: of every phone), if any were made.
+    fn forget_terminals(&self, phone: Option<&str>) {
+        if let Some(Some(streams)) = self.inner.terminals.get() {
+            streams.forget(phone);
+        }
+    }
+
+    /// Whether a phone mirrors `task`'s terminal now.
+    pub fn phone_watches_terminal(&self, task: duolo_core::TaskId) -> bool {
+        matches!(self.inner.terminals.get(), Some(Some(streams)) if streams.watching(task))
+    }
+
     /// 只给在线的手机、服务器不存进离线信箱的（网页隧道的响应：晚到了也没用）。
     pub(crate) fn send_transient(&self, phone: &str, plaintext: Vec<u8>) {
         self.seal_and_send(phone, &plaintext, true, Lane::Urgent);
@@ -1327,6 +1378,7 @@ impl Link {
         }
         for id in ids {
             self.inner.outbox.forget_pushes(id);
+            self.forget_terminals(Some(id));
         }
         self.save()
     }

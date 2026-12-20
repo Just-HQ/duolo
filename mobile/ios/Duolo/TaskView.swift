@@ -30,6 +30,7 @@ struct TaskView: View {
     @State private var answering = false
     @State private var pickLocalhost = false
     @State private var localhost: LocalhostTarget?
+    @State private var terminalOpen = false
     @FocusState private var composing: Bool
     /// 显示最近多少段对话，更早的点了再加（见 `messages`）。
     @State private var shown = TaskView.page
@@ -151,6 +152,9 @@ struct TaskView: View {
             .environment(model).presentationDetents([.medium, .large])
         }
         .fullScreenCover(item: $localhost) { LocalhostView(target: $0).showsProblems().environment(model) }
+        .fullScreenCover(isPresented: $terminalOpen) {
+            TerminalView(task: id, title: row.map { model.title($0.task) } ?? "").showsProblems().environment(model)
+        }
         .sheet(isPresented: $pendingOpen) {
             PendingSheet(start: pendingStart) { text in
                 draft = text
@@ -202,6 +206,7 @@ struct TaskView: View {
             if isBot && DebugLaunch.value("duoloScreen") == "crew" { crewOpen = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "handoff" { handingOff = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "changes" { showChanges = true }
+            if !isBot && DebugLaunch.value("duoloScreen") == "terminal" { terminalOpen = true }
             if !isBot && DebugLaunch.value("duoloScreen") == "review" { reviewPage = true }
             if !isBot, let file = DebugLaunch.value("duoloImage"), let data = FileManager.default.contents(atPath: file),
                 let image = await model.addImage(data)
@@ -239,6 +244,14 @@ struct TaskView: View {
                 }
                 Button(t("mobile.steps.title")) { showSteps = true }
                 Button(t("mobile.localhost.open")) { pickLocalhost = true }
+                if let row, !isBot {
+                    let terminal = model.availability(Feature.terminal, task: row.task)
+                    Button { terminalOpen = true } label: {
+                        Text(t("mobile.terminal.open"))
+                        if let why = terminal.explanation(t) { Text(why) }
+                    }
+                    .disabled(!terminal.isAvailable)
+                }
                 if let row, !row.task.inPlace, row.task.reviewingSince == nil, model.overview?.reviewsDisabled != true {
                     Button(t(ReviewSheet.title(row.task))) { reviewing = true }
                 }
@@ -337,6 +350,7 @@ struct TaskView: View {
                             tryNow: tryNow ? { Task { await model.submit(.restartAgent(task: id)) } } : nil,
                             useOthers: others ? { Task { await model.submit(.setTaskAccount(task: id, account: nil, restart: true)) } } : nil)
                     case .said(.notices(let group)): noticesLine(group)
+                    case .said(.error(_, let text)): AgentErrorLine(agent: row.task.writer.name, text: text)
                     // Only inside a group.
                     case .said(.notice): EmptyView()
                     }
@@ -344,7 +358,7 @@ struct TaskView: View {
                 .id(entry.id)
             }
             // Delivered, not in the conversation yet: shown anyway, so it doesn't flash away once sent.
-            ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name) }
+            ForEach(sent) { EchoBubble(echo: $0, agent: row.task.writer.name, asks: row.task.status == "needs_input") }
             ForEach(model.pending(for: id)) { PendingBubble(item: $0) }
             Color.clear.frame(height: 1).id(Self.end)
                 .background {
@@ -675,18 +689,20 @@ struct Bubble: View {
 }
 
 /// A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with
-/// a turn, it gets it once the turn ends), and it says so.
+/// a turn, it gets it once the turn ends), and it says so; while the agent `asks` the user something, the computer
+/// keeps it until they answer (an Enter would answer for them), which it says instead.
 private struct EchoBubble: View {
     @Environment(AppModel.self) private var model
     let echo: AppModel.Echo
     let agent: String
+    let asks: Bool
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             Bubble(text: echo.text, images: echo.images)
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if context.date.timeIntervalSince(echo.at) >= 5 {
-                    Text(model.t("mobile.sentWaiting", ["agent": agent])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    Text(model.t(asks ? "mobile.sentAfterAnswer" : "mobile.sentWaiting", ["agent": agent])).font(.app(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
                 }
             }
         }
@@ -835,6 +851,26 @@ struct AccountLine: View {
             }
         }
         .font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.muted)
+    }
+}
+
+/// The agent couldn't do the user's turn: who, then why in its own words (not translated), selectable to copy.
+struct AgentErrorLine: View {
+    @Environment(AppModel.self) private var model
+    let agent: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Icon("alert", size: 14).accessibilityHidden(true)
+                Text(model.t("mobile.agentError", ["agent": agent])).font(.app(14, .medium, relativeTo: .subheadline))
+            }
+            .foregroundStyle(Palette.bad)
+            Text(text).font(.app(14, relativeTo: .subheadline)).foregroundStyle(Palette.text).textSelection(.enabled)
+                .multilineTextAlignment(.leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

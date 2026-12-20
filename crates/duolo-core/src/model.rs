@@ -130,6 +130,7 @@ impl AgentRole {
 
 /// Agent 在哪里运行。同一次会话可以来回切换。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Surface {
     /// 在终端里运行它自己的命令行界面。

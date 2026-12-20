@@ -261,6 +261,13 @@ private fun MainScreens(debugRoute: String?) {
                 id, back = { nav.popBackStack() },
                 openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
                 openChanges = { nav.navigate("changes/$id") { launchSingleTop = true } },
+                openTerminal = { nav.navigate("terminal/$id") { launchSingleTop = true } },
+            )
+        }
+        composable("terminal/{id}", listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            TerminalScreen(
+                entry.arguments!!.getLong("id"), close = { nav.popBackStack() },
+                openLocalhost = { nav.navigate("localhost?url=${android.net.Uri.encode(it.url)}") },
             )
         }
         composable(

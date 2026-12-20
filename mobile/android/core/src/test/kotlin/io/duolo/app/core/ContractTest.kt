@@ -669,6 +669,10 @@ class BehaviorContractTest {
                             put("kind", "notice")
                             put("text", item.text)
                         }
+                        is Timeline.Item.Error -> {
+                            put("kind", "error")
+                            put("text", item.text)
+                        }
                         is Timeline.Item.Account -> {
                             put("kind", "account")
                             put("note", item.note)

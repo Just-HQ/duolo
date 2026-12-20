@@ -1371,6 +1371,9 @@ class AppModel(private val app: Application) : DefaultLifecycleObserver {
         return engine.load(target, method, headers, followRedirects = followRedirects)
     }
 
+    /** Mirrors [task]'s terminal ([TerminalScreen]); null while there is no connection to the computer. */
+    suspend fun openTerminal(task: Long): io.duolo.app.core.TerminalSession? = engine?.openTerminal(task)
+
     // ---- Duolo account (docs/design/mobile-sign-in.md) ----
     //
     // A server may want phones signed in before they pair. The phone keeps one account a server; each computer still has

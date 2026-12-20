@@ -404,6 +404,8 @@ impl Engine {
     }
 
     fn chat_updates(&mut self, key: AgentKey, updates: Vec<Update>) {
+        // The turn ran out of usage (said by `agent_failed`): its failure isn't said again as an error.
+        let mut limited = false;
         for update in updates {
             match update {
                 Update::Session(id) => self.chat_session(key, id),
@@ -421,7 +423,13 @@ impl Engine {
                 Update::Entry(entry) => {
                     self.record(key.task, event_of(key, entry));
                 }
-                Update::Failed(error) => self.agent_failed(key, &error),
+                Update::Failed(error) => limited |= self.agent_failed(key, &error),
+                // Running out of usage is said by switching accounts or waiting (`agent_failed`), not again as an error:
+                // switched at once (above), or reported while it already waits.
+                Update::TurnFailed(text) if !limited && !self.accounts.waits.busy(key) => {
+                    self.record(key.task, EventKind::AgentError { agent: key.agent, text });
+                }
+                Update::TurnFailed(_) => {}
                 Update::Models(models) => self.chat_models(key, models),
                 Update::ModelRefused(model) => self.model_unavailable(key, model),
             }
@@ -846,6 +854,14 @@ submit_delay_ms = 400
         assert!(send(prompt.seq).ok);
         assert!(!send(prompt.seq).ok);
         wait_for(&engine, "the reply", |events| message(events, Speaker::Agent, "Picked Blue."));
+        // The next turn is refused: its reason is recorded where phones see it, and is the last thing said.
+        let key = engine.lock().unwrap().writer_key(task).unwrap();
+        engine.lock().unwrap().queue_message(key, "Again");
+        let failed = |events: &[duolo_core::TaskEvent]| {
+            events.iter().any(|e| e.kind == EventKind::AgentError { agent: key.agent, text: "Offline".into() })
+        };
+        wait_for(&engine, "the error", failed);
+        assert_eq!(engine.lock().unwrap().digest(task).last, "Offline");
         engine.into_inner().unwrap().shutdown();
     }
 

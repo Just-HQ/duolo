@@ -10,6 +10,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -243,6 +247,17 @@ class SyncEngine(
 
     /** 打开电脑本机网页时在等的请求（见 [load]）。 */
     private val localhost = LocalhostTunnel()
+
+    /** The terminals mirrored on this phone (see Terminal.kt): messages for them go through one queue, in order. */
+    internal val terminals = TerminalHub()
+    private val terminalInbox = Channel<TerminalIncoming>(Channel.UNLIMITED)
+
+    init {
+        scope.launch { for (message in terminalInbox) terminals.receive(message) }
+        scope.launch {
+            linkState.map { it == Link.Connected(true) }.distinctUntilChanged().drop(1).collect { terminals.linkChanged(it) }
+        }
+    }
 
     /** The outbox going out ([pump]): one pass at a time, in the order queued. */
     private var pumping: Job? = null
@@ -587,6 +602,10 @@ class SyncEngine(
     private fun apply(plaintext: ByteArray) {
         val json = runCatching { WireJson.parseToJsonElement(plaintext.decodeToString()).jsonObject }.getOrNull() ?: return
         LocalhostFrame.parse(json)?.let { return localhost.receive(it) }
+        TerminalIncoming.parse(json)?.let {
+            terminalInbox.trySend(it)
+            return
+        }
         // 读不懂的（更新的格式）当作没有，不能卡住后面的消息。
         val message = runCatching { DesktopMessage.parse(json) }.getOrNull() ?: return
         when (message) {
@@ -1265,6 +1284,14 @@ class SyncEngine(
     }
 
     /** [ttl]: how long the server may keep it for a computer that is away. */
+    /** Sends a message that is no use later (the terminal's): only while the computer is online, never to its mailbox. */
+    internal suspend fun sendTransient(json: JsonObject): Boolean = withContext(confined) {
+        linkState.value == Link.Connected(true) && sendPlain(json, UUID.randomUUID().toString(), transient = true)
+    }
+
+    /** Mirrors [task]'s terminal: its writer's, as the computer shows it. The computer must have [Feature.TERMINAL]. */
+    suspend fun openTerminal(task: Long): TerminalSession = TerminalSession(task, this, scope, now).also { it.reopen() }
+
     private fun sendPlain(json: JsonObject, id: String, transient: Boolean = false, ttl: Long? = null): Boolean {
         val connection = connection ?: return false
         val body = channel.seal(json.toString().toByteArray(), id, computer.deviceId, computer.id)

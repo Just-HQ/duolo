@@ -743,7 +743,7 @@ function overview() {
     // What this simulated computer can do beyond the first version (wire.rs `feature`).
     features: [
       "review_with", "cancel_review", "send_findings", "review_rounds", "handoff", "accounts", "decide_seen", "changes", "images", "token_usage",
-      "multi_repo", "task_model", "create_project", "repo_bases", "project_sources",
+      "multi_repo", "task_model", "create_project", "repo_bases", "project_sources", "terminal", "set_surface",
     ],
     writer: "claude",
     reviewer: "codex",
@@ -862,6 +862,8 @@ function execute(command: Record<string, unknown>): { ok: boolean; task?: number
     addProject(given);
     return { ok: true };
   }
+  // The made-up terminal is always there: switching to it has nothing to do.
+  if (command.type === "set_surface") return { ok: true, task: Number(command.task) };
   if (command.type === "open_bot") {
     const had = bot != null;
     const task = openBot();
@@ -1103,9 +1105,74 @@ function sampleDiff(path: string) {
   };
 }
 
+/** The terminals phones mirror (docs/mobile.md, "Terminal on the phone"): a made-up shell that echoes what's typed. */
+const terminals = new Map<string, { seq: number; input: number; line: string }>();
+const ESC = "\x1b";
+const PROMPT = `${ESC}[32mshop${ESC}[0m ${ESC}[34m~/shop${ESC}[0m $ `;
+
+function terminalFrame(phone: Phone, id: string, data: string, extra: Record<string, unknown> = {}) {
+  const stream = terminals.get(id);
+  if (!stream) return;
+  stream.seq += 1;
+  sendTo(phone, { v: 1, type: "terminal_output", id, seq: stream.seq, data: Buffer.from(data).toString("base64"), input: stream.input, ...extra });
+}
+
+function onTerminal(phone: Phone, message: Record<string, any>) {
+  const id = String(message.id);
+  switch (message.type) {
+    case "terminal_open": {
+      const task = tasks.find((t) => t.id === message.task);
+      if (!task) return sendTo(phone, { v: 1, type: "terminal_end", id, error: "taskNotFound" });
+      terminals.set(id, { seq: 0, input: 0, line: "" });
+      const lines = [
+        `${ESC}[1mClaude Code${ESC}[0m — ${task.title}`,
+        "",
+        `${ESC}[2m> Reading src/orders/export.ts${ESC}[0m`,
+        `${ESC}[33m●${ESC}[0m Streaming the CSV export instead of building it in memory.`,
+        `  ${ESC}[32m+ export async function* exportOrders(since?: Date)${ESC}[0m`,
+        `  ${ESC}[31m- export async function exportOrders(since?: Date): Promise<string>${ESC}[0m`,
+        "",
+        "中文和 emoji 🙂 占两格，对齐要和电脑上一样。",
+        "",
+        PROMPT,
+      ];
+      return terminalFrame(phone, id, lines.join("\r\n"), { reset: true, cols: 80, rows: 24 });
+    }
+    case "terminal_input": {
+      const stream = terminals.get(id);
+      if (!stream || message.seq <= stream.input) return;
+      stream.input = message.seq;
+      let echo = "";
+      for (const ch of String(message.data)) {
+        if (ch === "\r") {
+          const line = stream.line.trim();
+          stream.line = "";
+          echo += "\r\n" + (line ? `${ESC}[2mran: ${line}${ESC}[0m\r\n` : "") + PROMPT;
+        } else if (ch === "\x7f") {
+          if (stream.line) {
+            stream.line = stream.line.slice(0, -1);
+            echo += "\b \b";
+          }
+        } else if (ch === "\x03") {
+          stream.line = "";
+          echo += "^C\r\n" + PROMPT;
+        } else if (ch >= " ") {
+          stream.line += ch;
+          echo += ch;
+        }
+      }
+      return terminalFrame(phone, id, echo);
+    }
+    case "terminal_close":
+      terminals.delete(id);
+      return;
+  }
+}
+
 function onPhoneMessage(phone: Phone, text: string) {
   const message = JSON.parse(text);
   received.push(message);
+  if (String(message.type).startsWith("terminal_")) return onTerminal(phone, message);
   // Like the computer: an answer gives back the name of the request it answers.
   const named = typeof message.request === "string" ? { request: message.request } : {};
   switch (message.type) {

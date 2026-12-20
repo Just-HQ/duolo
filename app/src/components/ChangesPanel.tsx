@@ -245,11 +245,11 @@ export function ChangesPanel({
         <span className="grow" />
         <button className="btn" disabled={nothing} onClick={() => setDialog("pr")} title={t("changes.prHint")}>
           <GitPullRequest size={13} strokeWidth={1.75} />
-          {t("changes.pr")}
+          {t("merge.prButton")}
         </button>
-        <button className="btn" disabled={nothing} onClick={() => setDialog("merge")} title={t("changes.mergeHint", { base: task.base })}>
+        <button className="btn" disabled={nothing} onClick={() => setDialog("merge")} title={t("merge.hint", { base: task.base })}>
           <GitMerge size={13} strokeWidth={1.75} />
-          {t("changes.merge", { base: task.base })}
+          {t("merge.button")}
         </button>
       </div>
       {dialog === "merge" && (

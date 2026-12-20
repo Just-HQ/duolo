@@ -76,6 +76,9 @@ public enum Command: Codable, Hashable, Sendable {
     /// The task's agent waiting for usage, or that couldn't start after switching accounts, goes on now. Needs
     /// `Feature.restartAgent`.
     case restartAgent(task: Int64)
+    /// Runs the task's writer in its terminal (`terminal`) or its chat mode (`chat`), going on with the same conversation.
+    /// Needs `Feature.setSurface`: the terminal on the phone switches a chat over to mirror it.
+    case setSurface(task: Int64, surface: String)
 
     /// A decision on what the user sees now (docs/design/mobile-architecture-rules.md, rule 1): sent only while the
     /// computer is online, waiting for its result, never queued; a late "allow" could approve something else. The rest
@@ -102,7 +105,7 @@ public enum Command: Codable, Hashable, Sendable {
             nil
         case .sendMessage(let task, _, _), .answer(let task, _, _), .answerForm(let task, _, _), .pressKeys(let task, _, _), .interrupt(let task), .startReview(let task),
             .closeTask(let task), .resumeSession(let task), .decideFinding(let task, _, _), .decideFindingSeen(let task, _, _, _, _), .reviewWith(let task, _, _),
-            .findingsLooked(let task, _, _), .setTaskAccount(let task, _, _), .restartAgent(let task),
+            .findingsLooked(let task, _, _), .setTaskAccount(let task, _, _), .restartAgent(let task), .setSurface(let task, _),
             .setReviewer(let task, _), .cancelReview(let task, _), .sendFindings(let task, _, _, _), .handoff(let task, _, _, _, _):
             task
         }
@@ -121,6 +124,7 @@ public enum Command: Codable, Hashable, Sendable {
         case .findingsLooked: Feature.findingsLooked
         case .setTaskAccount, .createTask(_, _, _, _, _, _, .some, _, _, _, _, _): Feature.taskAccount
         case .restartAgent: Feature.restartAgent
+        case .setSurface: Feature.setSurface
         case .sendMessage(_, _, let images) where !images.isEmpty: Feature.images
         case .createTask(_, _, _, _, _, let images, _, _, _, _, _, _) where !images.isEmpty: Feature.images
         case .createTask(_, _, _, _, _, _, _, _, _, _, _, let bases) where !bases.isEmpty: Feature.repoBases
@@ -143,7 +147,7 @@ public enum Command: Codable, Hashable, Sendable {
     private enum Keys: String, CodingKey {
         case type, project, prompt, repo, base, branch, writer, reviewer, task, text, option, keys, screen, plan, item, decision
         case automation, enabled, items, wake, focus, agent, run, round, to, mode, request, seen, account, on, revision, previous, version, expected, fixer
-        case images, restart, answers, repos, model, name, url, bases, urls, path
+        case images, restart, answers, repos, model, name, url, bases, urls, path, surface
     }
 
     public init(from decoder: Decoder) throws {
@@ -221,6 +225,7 @@ public enum Command: Codable, Hashable, Sendable {
                 task: try task(), account: try c.decodeIfPresent(String.self, forKey: .account),
                 restart: try c.decodeIfPresent(Bool.self, forKey: .restart) ?? false)
         case "restart_agent": self = .restartAgent(task: try task())
+        case "set_surface": self = .setSurface(task: try task(), surface: try c.decode(String.self, forKey: .surface))
         case let type:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown command \(type)")
         }
@@ -367,6 +372,10 @@ public enum Command: Codable, Hashable, Sendable {
         case .restartAgent(let task):
             try c.encode("restart_agent", forKey: .type)
             try c.encode(task, forKey: .task)
+        case .setSurface(let task, let surface):
+            try c.encode("set_surface", forKey: .type)
+            try c.encode(task, forKey: .task)
+            try c.encode(surface, forKey: .surface)
         case .findingsLooked(let task, let round, let items):
             try c.encode("findings_looked", forKey: .type)
             try c.encode(task, forKey: .task)

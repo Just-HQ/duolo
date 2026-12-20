@@ -515,9 +515,12 @@ pub struct AgentView {
     /// How many messages are queued in Duolo waiting to be delivered to this agent. Left out when zero.
     #[serde(skip_serializing_if = "is_zero")]
     pub queued_messages: usize,
-    /// Queued messages are held back because the terminal input box may hold an unsent draft. Left out when false.
+    /// The terminal input box may hold something Duolo didn't send (the next message goes after it). Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub input_held: bool,
+    /// A paired phone shows this terminal and may type into it. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub phone_watching: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1286,6 +1289,7 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             early_exit: engine.early_exit(task.key(agent.id)),
             queued_messages: engine.queued_messages(task.key(agent.id)),
             input_held: engine.input_held(task.key(agent.id)),
+            phone_watching: engine.terminal_watched(task.key(agent.id)),
         })
         .collect();
     let state = {
@@ -1777,6 +1781,21 @@ pub struct MergedView {
     pub committed: bool,
     /// 基准分支检出在哪个文件夹（文件跟着更新了）；没检出时为 null。
     pub worktree: Option<String>,
+    /// The remote the branch and the merge were pushed to; null when not pushed.
+    pub pushed: Option<String>,
+}
+
+/// What merging a task into its base would do now (see `duolo_git::MergeCheck`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeCheckView {
+    /// The base branch it checked against.
+    pub base: String,
+    pub ahead: bool,
+    pub uncommitted: bool,
+    pub conflicts: Vec<String>,
+    /// The repository has a remote to push the merge to.
+    pub has_remote: bool,
 }
 
 /// PR 能合并到哪些分支（见 `duolo_git::PrTarget`）。

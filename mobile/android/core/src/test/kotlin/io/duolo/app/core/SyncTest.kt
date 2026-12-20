@@ -1480,3 +1480,88 @@ class LocalhostSyncTest {
         assertEquals(AppError.computerOffline, errorOf { rig.engine.load(LocalhostTarget(3000, "/")) })
     }
 }
+
+/** The terminal on the phone: opened without a mailbox, drawn frames acknowledged, typing numbered, reopened after a reconnect. */
+class TerminalSyncTest {
+    private fun test(body: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { body() }
+
+    private fun Rig.sent(type: String) = received.filter { it.text("type") == type }
+
+    @Test
+    fun mirrorsTheTerminalAndTypesIntoIt() = test {
+        val rig = Rig()
+        rig.online()
+        val session = rig.engine.openTerminal(7)
+        val seen = CopyOnWriteArrayList<TerminalEvent>()
+        val reader = launch { session.events.collect { seen += it } }
+        until("open") { rig.sent("terminal_open").isNotEmpty() }
+        val open = rig.sent("terminal_open")[0]
+        assertEquals(7L, open.getValue("task").jsonPrimitive.long)
+        assertEquals(1000L, open.getValue("at").jsonPrimitive.long)
+        val id = open.text("id")
+        assertTrue(rig.relay.sent.any { it.text("type") == "send" && it["transient"]?.jsonPrimitive?.contentOrNull == "true" })
+
+        rig.desktop("""{"v":1,"type":"terminal_output","id":"$id","seq":1,"reset":true,"cols":80,"rows":24,"data":"JCA=","input":0}""")
+        until("snapshot") { TerminalEvent.Step(TerminalStep.Reset(80, 24, "$ ".toByteArray()), 1) in seen }
+        assertTrue(TerminalEvent.State(TerminalSession.State.Live) in seen)
+        session.drawn(1)
+        until("ack") { rig.sent("terminal_ack").any { it.getValue("seq").jsonPrimitive.long == 1L } }
+
+        session.type("ls")
+        session.key("enter")
+        session.type("\u001b[?1;2c") // the phone's own answer: not typed
+        until("input") { rig.sent("terminal_input").size == 2 }
+        assertEquals(listOf("ls", "\r"), rig.sent("terminal_input").map { it.text("data") })
+        assertEquals(listOf(1L, 2L), rig.sent("terminal_input").map { it.getValue("seq").jsonPrimitive.long })
+
+        // A gap asks for a fresh snapshot.
+        rig.desktop("""{"v":1,"type":"terminal_output","id":"$id","seq":3,"data":"","input":2}""")
+        until("resync") { rig.sent("terminal_ack").any { it["resync"]?.jsonPrimitive?.contentOrNull == "true" } }
+
+        rig.desktop("""{"v":1,"type":"terminal_end","id":"$id","error":"terminalEnded"}""")
+        until("ended") { TerminalEvent.Ended(AppError("terminalEnded")) in seen }
+        session.close()
+        reader.cancel()
+    }
+
+    /** Opened while the computer is away: offline, not connecting, until it is back; live only once it has a snapshot. */
+    @Test
+    fun openedWhileTheComputerIsAwayItWaitsOffline() = test {
+        val rig = Rig()
+        rig.online()
+        rig.relay.push("""{"type":"presence","device":"mac","online":false}""")
+        until("away") { rig.engine.link.value == SyncEngine.Link.Connected(false) }
+        val session = rig.engine.openTerminal(7)
+        val seen = CopyOnWriteArrayList<TerminalEvent>()
+        val reader = launch { session.events.collect { seen += it } }
+        until("offline") { TerminalEvent.State(TerminalSession.State.Offline) in seen }
+        assertTrue(rig.sent("terminal_open").isEmpty())
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("opened") { rig.sent("terminal_open").size == 1 }
+        val id = rig.sent("terminal_open")[0].text("id")
+
+        rig.desktop("""{"v":1,"type":"terminal_output","id":"$id","seq":2,"data":"bHM="}""")
+        kotlinx.coroutines.delay(200)
+        assertTrue("nothing to show yet", TerminalEvent.State(TerminalSession.State.Live) !in seen)
+        rig.desktop("""{"v":1,"type":"terminal_output","id":"$id","seq":3,"reset":true,"cols":80,"rows":24,"data":"JCA="}""")
+        until("live") { TerminalEvent.State(TerminalSession.State.Live) in seen }
+        session.close()
+        reader.cancel()
+    }
+
+    @Test
+    fun aReconnectOpensANewStream() = test {
+        val rig = Rig()
+        rig.online()
+        val session = rig.engine.openTerminal(7)
+        until("open") { rig.sent("terminal_open").size == 1 }
+        val first = rig.sent("terminal_open")[0].text("id")
+        rig.relay.push("""{"type":"presence","device":"mac","online":false}""")
+        until("offline") { rig.engine.link.value == SyncEngine.Link.Connected(false) }
+        rig.relay.push("""{"type":"presence","device":"mac","online":true}""")
+        until("reopened") { rig.sent("terminal_open").size == 2 }
+        assertTrue(rig.sent("terminal_open")[1].text("id") != first)
+        session.close()
+        until("closed") { rig.sent("terminal_close").isNotEmpty() }
+    }
+}

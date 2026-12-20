@@ -134,6 +134,8 @@ choosing = ["enter to confirm"]
 [keys]
 interrupt = "\u001B"
 newline = "\u001B\r"
+# A message typed while it works is kept and read at its next step (seen on 2.1.x: "queued_command" in its record).
+takes_messages_while_working = true
 
 [transcript]
 format = "claude"

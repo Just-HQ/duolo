@@ -154,6 +154,53 @@ fn check_target(target: &Path, old: &str, head: &str) -> Result<()> {
     Ok(())
 }
 
+/// What merging the task's branch into `base` would do now, for the merge button: whether there is anything to
+/// merge, and which files would conflict. Changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeCheck {
+    /// Commits on the task's branch that `base` doesn't have.
+    pub ahead: bool,
+    /// Changes not committed yet; merging commits them first.
+    pub uncommitted: bool,
+    /// Files both sides changed in ways git can't combine (at most [`CONFLICTS_SHOWN`]). Uncommitted changes are
+    /// not part of this: they are committed only when the user merges.
+    pub conflicts: Vec<String>,
+    /// The repository has a remote to push the merge to (`git remote` lists one).
+    pub has_remote: bool,
+}
+
+/// How many conflicting files a check lists.
+pub const CONFLICTS_SHOWN: usize = 20;
+
+/// See [`MergeCheck`]. A few local git commands, no network; run it without the engine's lock.
+pub fn merge_check(worktree: &Path, base: &str) -> Result<MergeCheck> {
+    let uncommitted = !git_raw(worktree, &["status", "--porcelain", "-z", "--untracked-files=normal"], &[])?.is_empty();
+    let Ok(old) = git(worktree, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{base}^{{commit}}")]) else {
+        return Err(UserError::MergeBaseMissing { base: base.to_string() }.into());
+    };
+    let head = git(worktree, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    let is_ancestor = |a: &str, b: &str| git(worktree, &["merge-base", "--is-ancestor", a, b]).is_ok();
+    let ahead = !is_ancestor(&head, &old);
+    let mut conflicts = Vec::new();
+    if ahead && !is_ancestor(&old, &head) {
+        let (code, out) =
+            git_status(worktree, &["merge-tree", "--write-tree", "--name-only", "--no-messages", &old, &head])?;
+        if code != Some(0) {
+            // The first line is the tree written; the conflicting files follow.
+            conflicts = out
+                .lines()
+                .skip(1)
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .take(CONFLICTS_SHOWN)
+                .map(String::from)
+                .collect();
+        }
+    }
+    let has_remote = !git(worktree, &["remote"])?.trim().is_empty();
+    Ok(MergeCheck { ahead, uncommitted, conflicts, has_remote })
+}
+
 /// 把 `worktree` 当前的提交合并进基准分支 `base`（本地分支）。worktree 里还有没提交的改动时报错，
 /// 先用 [`commit_changes`] 提交。不能快进时，`merge_commit` 为 true 才建合并提交，否则报 `mergeNotFastForward`。
 /// 任何检查没通过都不改任何东西。
@@ -378,6 +425,31 @@ mod tests {
         assert_eq!(git(&repo, &["rev-parse", "HEAD"]).unwrap(), before);
         assert_eq!(git(&repo, &["status", "--porcelain"]).unwrap(), "");
         assert!(!repo.join(".git/MERGE_HEAD").exists());
+    }
+
+    #[test]
+    fn checks_what_a_merge_would_do_without_changing_anything() {
+        let (_dir, repo, wt, base) = setup();
+        let check = merge_check(&wt, &base).unwrap();
+        let nothing = MergeCheck { ahead: false, uncommitted: false, conflicts: vec![], has_remote: false };
+        assert_eq!(check, nothing, "no remote: nothing to push the merge to");
+
+        std::fs::write(wt.join("a.txt"), "task\n").unwrap();
+        assert!(merge_check(&wt, &base).unwrap().uncommitted);
+        commit_changes(&wt, "Task a").unwrap();
+        assert_eq!(merge_check(&wt, &base).unwrap(), MergeCheck { ahead: true, ..nothing.clone() });
+        git(&repo, &["remote", "add", "origin", "https://example.com/shop.git"]).unwrap();
+        assert!(merge_check(&wt, &base).unwrap().has_remote);
+
+        // The same line changed on the base: a conflict, and the base is left as it was.
+        std::fs::write(repo.join("a.txt"), "user\n").unwrap();
+        commit_all(&repo, "User a").unwrap();
+        let before = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(merge_check(&wt, &base).unwrap().conflicts, vec!["a.txt".to_string()]);
+        assert_eq!(git(&repo, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert_eq!(git(&repo, &["status", "--porcelain"]).unwrap(), "");
+
+        assert_eq!(code(&merge_check(&wt, "missing").unwrap_err()), "mergeBaseMissing");
     }
 
     #[test]

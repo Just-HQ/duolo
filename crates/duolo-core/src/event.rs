@@ -265,6 +265,12 @@ pub enum EventKind {
         agent: u32,
         model: String,
     },
+    /// Agent `agent` couldn't do the user's turn in chat mode, in its own words (`text`, not translated): a missing API
+    /// key, a refused request. Shown where the conversation is, so a phone sees why nothing came back.
+    AgentError {
+        agent: u32,
+        text: String,
+    },
     /// 换了审阅的 Agent（插件 id）。
     ReviewerChanged {
         reviewer: String,
@@ -534,6 +540,12 @@ pub enum Command {
     RestartAgent {
         task: TaskId,
     },
+    /// Runs the task's writer in its terminal or its chat mode, going on with the same conversation
+    /// ([`crate::wire::feature::SET_SURFACE`]): a phone switches a chat to the terminal to mirror it.
+    SetSurface {
+        task: TaskId,
+        surface: crate::Surface,
+    },
     /// Spends one of the account's usage-limit resets (`AccountOverview::id`); needs
     /// [`crate::wire::feature::RESET_LIMITS`]. Nothing to reset now and none left come back as their errors
     /// (`usageResetNothing`, `usageResetNoCredit`): no reset was spent.
@@ -628,6 +640,27 @@ mod tests {
             assert_eq!(answer.fits(&question), case["out"], "{}", case["name"]);
         }
         assert!(cases.len() > 5);
+    }
+
+    /// The agent errors in the phones' timeline cases read here and write back as they are: what this computer sends
+    /// is what the phones were tested with.
+    #[test]
+    fn agent_errors_match_the_contract() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mobile/contract/behavior.json");
+        let contract: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let samples: Vec<&serde_json::Value> = contract["timeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|case| case["events"].as_array().unwrap())
+            .filter(|e| e["type"] == "agent_error")
+            .collect();
+        assert!(!samples.is_empty(), "the contract has an agent error");
+        for sample in samples {
+            let event: TaskEvent = serde_json::from_value(sample.clone()).unwrap();
+            assert!(matches!(event.kind, EventKind::AgentError { .. }));
+            assert_eq!(&serde_json::to_value(&event).unwrap(), sample);
+        }
     }
 
     #[test]

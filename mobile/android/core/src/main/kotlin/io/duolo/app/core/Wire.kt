@@ -756,6 +756,9 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
         /** Something Duolo told Duolo Bot on its own (a task stopped, a summary, a patrol), not the user. */
         data class Notice(val text: String) : Kind
 
+        /** The agent couldn't do the user's turn, in its own words (a missing API key, a refused request). */
+        data class AgentError(val text: String) : Kind
+
         /** 更新版本的电脑发来的、这个版本还不认识的事件，或者字段对不上的。 */
         data object Unknown : Kind
     }
@@ -790,6 +793,7 @@ data class TaskEvent(val task: Long, val seq: Long, val at: Long, val kind: Kind
                     o["fresh"]?.jsonPrimitive?.booleanOrNull ?: false,
                     o["resumed"]?.jsonPrimitive?.booleanOrNull ?: true,
                 )
+                "agent_error" -> Kind.AgentError(text("text"))
                 "no_account_left" -> Kind.NoAccountLeft(o["resets_at"]?.takeIf { it != JsonNull }?.jsonPrimitive?.long)
                 "review_finished" -> Kind.ReviewFinished(
                     o.getValue("ok").jsonPrimitive.content.toBooleanStrict(),
@@ -1064,6 +1068,12 @@ sealed interface Command {
     @SerialName("restart_agent")
     data class RestartAgent(override val task: Long) : Command
 
+    /** Runs the task's writer in its terminal (`terminal`) or its chat mode (`chat`), going on with the same
+     *  conversation. Needs [Feature.SET_SURFACE]: the terminal on the phone switches a chat over to mirror it. */
+    @Serializable
+    @SerialName("set_surface")
+    data class SetSurface(override val task: Long, val surface: String) : Command
+
     val task: Long? get() = null
 
     /** The computer feature it needs ([Overview.features]); null for what every computer knows. */
@@ -1079,6 +1089,7 @@ sealed interface Command {
             is FindingsLooked -> Feature.FINDINGS_LOOKED
             is SetTaskAccount -> Feature.TASK_ACCOUNT
             is RestartAgent -> Feature.RESTART_AGENT
+            is SetSurface -> Feature.SET_SURFACE
             is SendMessage -> Feature.IMAGES.takeIf { images.isNotEmpty() }
             is CreateTask -> when {
                 account != null -> Feature.TASK_ACCOUNT

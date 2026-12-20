@@ -24,6 +24,10 @@ public enum Feature {
     public static let taskAccount = "task_account"
     /// Going on now after running out of usage (`Command.restartAgent`).
     public static let restartAgent = "restart_agent"
+    /// Switching the writer between its terminal and chat mode (`Command.setSurface`).
+    public static let setSurface = "set_surface"
+    /// Mirroring a task's terminal and typing into it (`SyncEngine.openTerminal`).
+    public static let terminal = "terminal"
     /// Waits for `PhoneMessage.overviewAck` before the next overview.
     public static let overviewAck = "overview_ack"
     /// Answers a heartbeat's `sync` with only the rev with `DesktopMessage.syncAgain` when it isn't the one last sent.

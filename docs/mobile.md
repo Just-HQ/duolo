@@ -5,7 +5,8 @@ iOS（Swift / SwiftUI）和 Android（Kotlin / Compose）各用原生语言写�
 ```
 mobile/
   contract/          三端共用的样例：wire.json（消息格式）、crypto.json（加密）、behavior.json（列表、时间线、配对链接、语言匹配、Agent 的话怎么分块显示）、
-                     localhost.json（打开电脑本机的网页）
+                     localhost.json（打开电脑本机的网页）、terminal.json（手机上的终端）
+  terminal/          手机上画终端的网页（xterm.js 和桥接脚本），iOS 和 Android 打包同一份
   ios/DuoloKit/      核心（Swift 包，不依赖界面和第三方库）
   ios/Duolo/         界面（SwiftUI，iOS 17+）；工程由 XcodeGen 从 project.yml 生成
   ios/DuoloPush/     通知扩展：解开加密的推送再显示
@@ -197,6 +198,46 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
 - 代码：电脑端 `crates/duolo-link/src/localhost.rs`，手机端 `DuoloKit/Localhost/`、`SyncEngine+Localhost.swift`、`core/Localhost.kt`，
   界面 `LocalhostView.swift`、`LocalhostScreen.kt`。规则和样例在 `contract/localhost.json`，三端的测试都读它。
 
+## 手机上的终端
+
+任务菜单里的"终端"在手机上实时显示这个任务的终端，和电脑上看到的一样，所有 Agent 都能用。点右上角的笔进入输入：
+手机键盘和按键栏打的字直接进这个终端。做法参照 Orca 的手机终端，没有改动现有架构：电脑的终端会话多挂一个旁听者，
+画面经同一条端到端加密的连接传给手机，手机用 xterm.js 画出来。
+
+| `type` | 方向 | 用途 |
+|---|---|---|
+| `terminal_open { id, at, task }` | 手机 → 电脑 | 打开一条流，`id` 由手机生成；`at` 是发出的时间（Unix 毫秒） |
+| `terminal_input { id, seq, data, scroll? }` | 手机 → 电脑 | 打的字，`seq` 从 1 开始连续编号，一条最多 32 KB；`scroll` 表示是滑动发出的 |
+| `terminal_ack { id, seq, resync? }` | 手机 → 电脑 | 画完了哪一帧，也是心跳（至少 15 秒一次）；`resync` 要一份新的快照 |
+| `terminal_close { id }` | 手机 → 电脑 | 关掉这条流 |
+| `terminal_output { id, seq, reset?, cols?, rows?, data, input }` | 电脑 → 手机 | 一帧输出（base64）；`reset` 的帧是快照，带终端的大小；`input` 是已经打进去的最后一条输入 |
+| `terminal_end { id, error? }` | 电脑 → 手机 | 流结束了，`error` 是错误码（`error.terminal*`） |
+
+- **先快照再直播**：打开时电脑先发当前画面（含最近 192 KB 的回滚和光标、模式等状态），之后的输出按顺序编号发。
+  帧号断了（重连过）手机就带 `resync` 要新快照，在新的 `reset` 帧到之前不画别的帧。
+- **跟着手机的速度发**：没确认的输出最多 192 KB，一帧最多 48 KB，16 毫秒攒一次；积压超过 1 MB 就丢掉积压、等窗口空了
+  重新发快照，不会越积越多。
+- **大小跟电脑走**：第一版不改终端大小，手机按电脑的列数排版、缩放到屏幕宽，两指缩放（Orca 的"桌面宽度"模式）；
+  电脑那边改了大小，下一帧带新的 `cols` / `rows`。
+- **输入**：按编号去重，只接下一条、按顺序写进终端（中间丢了一条，后面的等手机一起重发）；3 秒没确认的会重发。手机打的字和在电脑上打的一样，算你接管了 Agent。
+  手机上的 xterm 自己回答程序的查询（光标位置、颜色、焦点等），这些回答不发给电脑，由电脑上的终端回答（`replies`）。
+  按键栏有 Esc、Tab、可以按住不放的 Ctrl / Alt、长按连发的方向键、常用 Ctrl 组合、粘贴、更多按键（Home/End/PgUp/PgDn、F1–F12）；
+  程序打开了应用光标模式时方向键发 SS3 形式。键码表在 `keys`，三端的测试都核对。
+- **滑动**：一指上下滑翻看手机这边的回滚记录；程序开了全屏界面或鼠标滚轮上报时（比如 Pi 的全屏界面），没有回滚可翻，
+  滑动和电脑上滚滚轮一样发给程序（SGR 或传统格式的滚轮事件，否则发 ↑ ↓），由程序自己翻页。这是看，不是打字，没点笔也能滑（同 Orca）；
+  这些输入带 `scroll`，电脑按滚轮处理（`write_scroll`），不算你在输入框里打字。
+- **只在需要时**：只有手机开着终端时电脑才旁听这个会话，电脑端任务页显示"手机正在显示这个终端"。手机 45 秒没有消息
+  （心跳）就关掉这条流，并告诉手机（`terminal_end`，不带错误码），手机还在的话可以重开；一台手机最多 4 条、总共最多 12 条（再多回 `terminalBusy`）。手机断线或离线时电脑忘掉它的流，
+  重新连上后手机自动开一条新的。
+- **聊天模式没有终端**：任务在聊天模式下运行时回 `terminalInChat`，手机提供"切换到终端"（`set_surface` 命令，同一个对话接着来）。
+  WSL 里的任务暂时不支持（`terminalRemoteHost`）。
+- **开关和安全**：电脑设置 → 手机里可以关掉，**默认开着**，理由和打开本机网页一样：配好对的手机本来就能让 Agent 在这台电脑上
+  运行命令。关掉后正在开的流立刻结束（`terminalOff`），输入也不再写入。`at` 和电脑时间相差 10 分钟以上的打开请求不处理
+  （`terminalStale`）。这几种消息都带 `transient: true`，不进离线信箱。
+- 代码：电脑端 `crates/duolo-pty/src/session.rs`（旁听和快照）、`crates/duolo-link/src/terminal.rs`（流、窗口、重发）、
+  `crates/duolo-host/src/phone.rs`；手机端 `DuoloKit/Terminal/`、`SyncEngine+Terminal.swift`、`core/Terminal.kt`，
+  界面 `TerminalView.swift`、`TerminalScreen.kt`，网页 `mobile/terminal/`。和 Orca 逐项对照见 `docs/design/mobile-terminal.md`。
+
 ## 和电脑端保持一致
 
 - **任务状态只算一次**：`duolo-core/src/wire.rs` 的 `TaskState::of` 把写代码的 Agent 的状态和审阅结论合成一个状态，
@@ -213,6 +254,10 @@ Agent 起的开发服务器（`http://localhost:3000`）在手机上也能看：
   两端用同名的颜色替换自带的；设置里"跟随电脑的主题"关掉就用自带的。规则见 [plugin-p0.md](plugin-p0.md) 五.6，
   样例在 `contract/wire.json` 第一个 `overview`；不是对象的 `theme`（`3`、`"x"`）当作没有主题，颜色的读法和这些情况在同一文件的 `theme` 里，
   两端的测试都读它。主题变了只重画用到颜色的地方，不重建界面（iOS 的 `ThemeColors`、Android 的 Compose），导航和草稿不丢。
+- **Agent 没能回复时说清楚**：聊天模式下一轮对话失败（例如没配 API key、请求被拒），电脑记一条 `agent_error { agent, text }`，
+  `text` 是 Agent 自己的话，不翻译。手机在对话里显示"某某没能回复，它报的错："加原文（可以选中复制）；它也算这个任务最后说的话，
+  之后"写完了"的通知正文就是这句。额度用完的不重复说（由换账号、等额度的提示说）。电脑上照旧在输入框上方显示这条错误。
+  样例在 `contract/behavior.json` 的 `timeline`，Rust 的测试核对格式。
 - **文案相同**：状态名都是 `state.<code>`，"N 个任务在等你确认"都是 `sidebar.waiting`，都叫"项目"。
 - **项目和排序**：项目的顺序以电脑为准：默认是你在侧边栏拖好的顺序（新加的在最前），设置里可以改成按你最近动过的排；
   电脑排好了发给手机，手机的项目下拉照这个顺序，不自己重排。任务都按状态分组（要处理 → 进行中 → 完成），组内的顺序两边不同：

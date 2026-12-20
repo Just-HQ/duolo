@@ -28,6 +28,12 @@ object Feature {
     /** Going on now after running out of usage ([Command.RestartAgent]). */
     const val RESTART_AGENT = "restart_agent"
 
+    /** Switching the writer between its terminal and chat mode ([Command.SetSurface]). */
+    const val SET_SURFACE = "set_surface"
+
+    /** Mirroring a task's terminal and typing into it ([SyncEngine.openTerminal]). */
+    const val TERMINAL = "terminal"
+
     /** Waits for [PhoneMessage.OverviewAck] before the next overview. */
     const val OVERVIEW_ACK = "overview_ack"
 

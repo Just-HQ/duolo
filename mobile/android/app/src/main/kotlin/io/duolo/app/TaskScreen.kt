@@ -124,7 +124,7 @@ class BotHome(val open: (Long) -> Unit, val tasks: () -> Unit)
 @Composable
 fun TaskScreen(
     id: Long, back: () -> Unit, openLocalhost: (LocalhostTarget) -> Unit = {}, home: BotHome? = null,
-    openChanges: () -> Unit = {},
+    openChanges: () -> Unit = {}, openTerminal: () -> Unit = {},
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -208,7 +208,8 @@ fun TaskScreen(
             }), crew = { crewOpen = true })
         } else {
             TaskHeader(row, back, showSteps = { steps = true }, close = { confirmClose = true }, pickLocalhost = { pickLocalhost = true },
-                review = { reviewing = true }, handoff = { handingOff = true }, openReview = { reviewPage = true }, openChanges = openChanges)
+                review = { reviewing = true }, handoff = { handingOff = true }, openReview = { reviewPage = true }, openChanges = openChanges,
+                openTerminal = openTerminal)
         }
         if (row == null) {
             Box(Modifier.fillMaxSize(), Alignment.Center) { Label(t("error.taskNotFound"), color = palette.muted) }
@@ -373,7 +374,7 @@ fun TaskScreen(
 @Composable
 private fun TaskHeader(
     row: TaskRow?, back: () -> Unit, showSteps: () -> Unit, close: () -> Unit, pickLocalhost: () -> Unit, review: () -> Unit,
-    handoff: () -> Unit, openReview: () -> Unit, openChanges: () -> Unit,
+    handoff: () -> Unit, openReview: () -> Unit, openChanges: () -> Unit, openTerminal: () -> Unit,
 ) {
     val model = LocalModel.current
     val t = model.t
@@ -415,6 +416,23 @@ private fun TaskHeader(
                 }
                 item(t("mobile.steps.title"), action = showSteps)
                 item(t("mobile.localhost.open"), action = pickLocalhost)
+                if (row != null) {
+                    // The task's terminal, mirrored: greyed out with why on an older computer.
+                    val why = model.availability(Feature.TERMINAL, row.task).explanation(t)
+                    DropdownMenuItem(
+                        {
+                            Column {
+                                Label(t("mobile.terminal.open"), color = if (why == null) palette.text else palette.dim)
+                                why?.let { Label(it, size = 13.sp, color = palette.muted) }
+                            }
+                        },
+                        {
+                            menu = false
+                            openTerminal()
+                        },
+                        enabled = why == null,
+                    )
+                }
                 if (row != null && !row.task.inPlace && row.task.reviewingSince == null && model.overview?.reviewsDisabled != true) {
                     item(t(reviewTitle(row.task)), action = review)
                 }
@@ -514,9 +532,10 @@ private fun Conversation(
                 is Timeline.Item.Notices -> NoticesLine(item, showSteps)
                 // Only inside a group.
                 is Timeline.Item.Notice -> {}
+                is Timeline.Item.Error -> AgentErrorLine(row.task.writer.name, item.text)
             }
         }
-        items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name) }
+        items(sent, { "sent:" + it.id }) { EchoBubble(it, row.task.writer.name, asks = row.task.status == "needs_input") }
         items(pending, { it.id }) { PendingBubble(it) }
     }
 }
@@ -597,6 +616,19 @@ private fun FreshSessionLine(item: Timeline.Item.Fresh, resume: (() -> Unit)?) {
 }
 
 /** How the agent went on after running out of usage (docs/design/task-accounts.md); the same words as iOS's. */
+/** The agent couldn't do the user's turn: who, then why in its own words (not translated), selectable to copy. */
+@Composable
+private fun AgentErrorLine(agent: String, text: String) {
+    val t = LocalModel.current.t
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(R.drawable.ic_alert, Modifier.padding(top = 3.dp), size = 14.dp, tint = palette.bad)
+            Label(t("mobile.agentError", "agent" to agent), size = 14.sp, color = palette.bad, weight = FontWeight.Medium)
+        }
+        androidx.compose.foundation.text.selection.SelectionContainer { Label(text, size = 14.sp) }
+    }
+}
+
 @Composable
 private fun AccountLine(item: Timeline.Item.Account, tryNow: (() -> Unit)?, useOthers: (() -> Unit)?) {
     val t = LocalModel.current.t
@@ -661,15 +693,17 @@ fun Bubble(text: String, images: List<MessageImage> = emptyList()) = Column(Modi
 }
 
 /** A delivered message the conversation doesn't have yet. Past a few seconds the agent hasn't taken it (busy with a
- *  turn, it gets it once the turn ends), and it says so. */
+ *  turn, it gets it once the turn ends), and it says so; while the agent [asks] the user something, the computer keeps
+ *  it until they answer (an Enter would answer for them), which it says instead. As on iOS. */
 @Composable
-private fun EchoBubble(echo: AppModel.Echo, agent: String) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.End) {
+private fun EchoBubble(echo: AppModel.Echo, agent: String, asks: Boolean) = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.End) {
     Bubble(echo.text, echo.images)
     val waiting by produceState(System.currentTimeMillis() - echo.at >= ECHO_WAIT_MS, echo.at) {
         delay((ECHO_WAIT_MS - (System.currentTimeMillis() - echo.at)).coerceAtLeast(0))
         value = true
     }
-    if (waiting) Label(LocalModel.current.t("mobile.sentWaiting", "agent" to agent), size = 13.sp, color = palette.muted, align = TextAlign.End)
+    val line = if (asks) "mobile.sentAfterAnswer" else "mobile.sentWaiting"
+    if (waiting) Label(LocalModel.current.t(line, "agent" to agent), size = 13.sp, color = palette.muted, align = TextAlign.End)
 }
 
 /** How long a delivered message waits before it says the agent hasn't taken it yet (ms). As on iOS. */

@@ -165,6 +165,15 @@ export interface Task {
   account: string | null;
   /** A model explicitly selected for the task, even before its writer starts. */
   model?: string;
+  /** Present when the host supports changing the writer's model on this surface. */
+  modelControls?: {
+    account: string | null;
+    live: boolean;
+    supportsEffort: boolean;
+    effort: string | null;
+    defaultModel?: string | null;
+    defaultEffort?: string | null;
+  };
   /** The writer was last started without the model chosen for the task, on its own default: said at the top until closed. */
   modelNote: ModelNote | null;
 }
@@ -1100,6 +1109,8 @@ export interface ModelInfo {
   default?: boolean;
   /** Valid for a manually entered id, omitted from suggestions. */
   hidden?: boolean;
+  efforts?: string[];
+  defaultEffort?: string;
 }
 
 /** The models an agent offers with an account (`view.rs` `ModelsView`). */
@@ -1115,6 +1126,8 @@ export interface AgentModels {
   canList: boolean;
   /** Missing or perhaps out of date: ask again with `stale`. */
   stale: boolean;
+  modelOverridden?: boolean;
+  effortOverridden?: boolean;
 }
 
 /** An agent of the user's own, as filled in under Settings → Agents. */
@@ -1654,6 +1667,8 @@ export const api = {
   /** `restart`：在终端里运行的马上接着同一次会话重新启动（否则下次启动生效）。 */
   setTaskPermission: (task: number, permission: Permission | null, restart = false) =>
     invoke<void>("set_task_permission", { task, permission, restart }),
+  setTaskModel: (task: number, agent: number, model: string | null, effort: string | null, restart: boolean) =>
+    invoke<void>("set_task_model", { task, agent, model, effort, restart }),
   launchSettings: () => invoke<LaunchSettings>("launch_settings"),
   setLaunchSettings: (settings: LaunchSettings) => invoke<void>("set_launch_settings", { settings }),
   setReviewer: (task: number, kind: string) => invoke<void>("set_reviewer", { task, kind }),
@@ -1857,8 +1872,8 @@ export const api = {
   /** An agent's accounts; with a remote `task`, those on its host (a WSL distro has its own sign-ins). */
   agentAccounts: (agent: string, task?: number) => onHostOf<AgentAccount[]>(task, "agent_accounts", { agent }),
   /** The models an agent offers with an account; `refresh` other than `never` may list them again (seconds). */
-  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now") =>
-    invoke<AgentModels>("agent_models", { agent, account, refresh }),
+  agentModels: (agent: string, account: string | null, refresh: "never" | "stale" | "now", task?: number) =>
+    onHostOf<AgentModels>(task, "agent_models", { agent, account, refresh }),
   chooseAccount: (agent: string, id: string, task?: number) => onHostOf<void>(task, "choose_account", { agent, id }),
   removeAccount: (agent: string, id: string) => invoke<void>("remove_account", { agent, id }),
   /** Spends one of the account's usage-limit resets (Codex's); what it did. */

@@ -11,8 +11,8 @@ use duolo_core::text::{is_older, version_in};
 use crate::accounts::{self, Account};
 use crate::hooks::{self, HookEvent};
 use crate::manifest::{
-    AskSpec, HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, INSTRUCTIONS, INSTRUCTIONS_JSON,
-    SESSION, SETTINGS,
+    AskSpec, ChatEffort, HeadlessSpec, Keys, Manifest, PromptVia, Screen, TrustScope, TrustSpec, EFFORT, INSTRUCTIONS,
+    INSTRUCTIONS_JSON, SESSION, SETTINGS,
 };
 use crate::transcript::{self, Home, Sessions, Watch};
 use crate::trust;
@@ -488,10 +488,7 @@ impl Plugin {
     /// does not know it. A setting passed through a general option (Codex's `-c developer_instructions=…`) is named
     /// by its key: the general option is refused for other reasons too.
     pub fn instructions_option(&self) -> Option<&str> {
-        let args = &self.manifest.start.instructions_args;
-        let at = args.iter().position(|a| a.contains("{instructions"))?;
-        let name = args[at].split_once('=').map(|(name, _)| name).filter(|name| !name.contains('{'));
-        name.or_else(|| args[..at].iter().rev().find(|a| a.starts_with('-')).map(String::as_str))
+        option_name(&self.manifest.start.instructions_args, "{instructions")
     }
 
     /// 本机找得到它的命令（不保证能运行）。
@@ -646,6 +643,50 @@ impl Plugin {
         let known: Vec<&str> =
             spec.args.iter().chain(&spec.flags).map(String::as_str).filter(|a| a.starts_with('-')).collect();
         args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
+    }
+
+    /// The selected surface can use the effort levels listed for a model.
+    pub fn picks_effort(&self, chat: bool) -> bool {
+        let Some(spec) = &self.manifest.models else { return false };
+        if chat {
+            spec.chat_effort.is_some()
+        } else {
+            !spec.effort_args.is_empty()
+        }
+    }
+
+    /// An explicit level wins. For a general configuration flag, match only the key it sets.
+    pub fn sets_effort(&self, args: &[String]) -> bool {
+        let Some(spec) = &self.manifest.models else { return false };
+        let Some(name) = option_name(&spec.effort_args, EFFORT) else { return false };
+        if name.starts_with('-') {
+            return args.iter().any(|a| a.split('=').next() == Some(name));
+        }
+        let short = spec.effort_args.iter().find(|a| a.starts_with('-') && a.len() == 2);
+        args.iter().any(|a| {
+            // Accept a separate key=value, --option=key=value and -okey=value.
+            let value = match a.split_once('=') {
+                Some((flag, rest)) if flag.starts_with('-') && rest.contains('=') => rest,
+                _ => short.and_then(|flag| a.strip_prefix(flag)).unwrap_or(a),
+            };
+            value.split_once('=').is_some_and(|(key, _)| key.trim() == name)
+        })
+    }
+
+    /// Arguments to add before the prompt or resume subcommand. Some chat protocols take effort per turn.
+    pub fn effort_args(&self, effort: &str, extra_args: &[String], chat: bool) -> Vec<String> {
+        let Some(spec) = &self.manifest.models else { return Vec::new() };
+        if (chat && spec.chat_effort != Some(ChatEffort::Args)) || self.sets_effort(extra_args) {
+            return Vec::new();
+        }
+        // A catalog token must never become an extra option or a structured configuration value.
+        if effort.is_empty()
+            || effort.starts_with('-')
+            || !effort.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        {
+            return Vec::new();
+        }
+        spec.effort_args.iter().map(|arg| arg.replace(EFFORT, effort)).collect()
     }
 
     /// The ids its chat protocol reports can be passed in the terminal too (`[models].chat_ids`). An agent without
@@ -1160,6 +1201,13 @@ pub enum InstructionsVia {
     Message,
 }
 
+/// The flag or configuration key carrying a placeholder in a launch template.
+fn option_name<'a>(args: &'a [String], placeholder: &str) -> Option<&'a str> {
+    let at = args.iter().position(|a| a.contains(placeholder))?;
+    let name = args[at].split_once('=').map(|(name, _)| name).filter(|name| !name.contains('{'));
+    name.or_else(|| args[..at].iter().rev().find(|a| a.starts_with('-')).map(String::as_str))
+}
+
 /// `args` with the instructions in place of `{instructions}`, and quoted as a JSON string in place of
 /// `{instructions_json}`. Each arg is read once, so a placeholder in the text itself stays as it is.
 fn fill_instructions(args: &[String], text: &str) -> Vec<String> {
@@ -1526,6 +1574,35 @@ mod tests {
     }
 
     #[test]
+    fn effort_follows_the_surface_and_respects_explicit_options() {
+        let registry = crate::Registry::builtin();
+        let claude = registry.get(&AgentKind("claude".into())).unwrap();
+        let codex = registry.get(&AgentKind("codex".into())).unwrap();
+        let other = plugin("[models]\nargs = [\"--model\", \"{model}\"]");
+        for chat in [false, true] {
+            assert!(claude.picks_effort(chat));
+            assert!(codex.picks_effort(chat));
+            assert!(!other.picks_effort(chat));
+            assert!(other.effort_args("high", &[], chat).is_empty());
+            assert_eq!(claude.effort_args("high", &[], chat), ["--effort", "high"]);
+            assert!(claude.effort_args("high", &["--effort=low".into()], chat).is_empty());
+            assert!(claude.effort_args("high", &["--effort".into(), "low".into()], chat).is_empty());
+            assert!(claude.effort_args("--help", &[], chat).is_empty());
+        }
+        assert!(codex.effort_args("high", &[], true).is_empty(), "sent by the chat protocol");
+        let own = ["-c".into(), "something_else=false".into()];
+        assert_eq!(codex.effort_args("xhigh", &own, false), ["-c", "model_reasoning_effort=xhigh"]);
+        for args in [
+            vec!["-c".into(), "model_reasoning_effort=low".into()],
+            vec!["--config".into(), "model_reasoning_effort = low".into()],
+            vec!["--config=model_reasoning_effort=low".into()],
+            vec!["-cmodel_reasoning_effort=low".into()],
+        ] {
+            assert!(codex.effort_args("high", &args, false).is_empty());
+        }
+    }
+
+    #[test]
     fn structured_listings_keep_the_launch_id_and_ignore_unrelated_rows() {
         use crate::manifest::{parse_models, ListFormat};
         let kiro = parse_models(
@@ -1567,6 +1644,10 @@ mod tests {
         assert!(manifest("[models]\nargs = [\"--model\"]").is_err(), "args without {{model}}");
         assert!(manifest("[models]\nargs = [\"--model\", \"{model}\"]\nlist = [\"models\"]\nformat = \"tsv\"").is_ok());
         assert!(manifest("[models]\nargs = [\"--model\", \"{model}\"]\nformat = \"csv\"").is_err());
+        let with_effort = |s: &str| manifest(&format!("[models]\nargs = [\"--model\", \"{{model}}\"]\n{s}"));
+        assert!(with_effort("effort_args = [\"--effort\"]").is_err());
+        assert!(with_effort("chat_effort = \"protocol\"").is_err());
+        assert!(with_effort("chat_effort = \"args\"\n[chat]\nprotocol = \"claude\"").is_err());
     }
 
     /// A variable naming the trust file itself is followed, in both directions: the user's distrust there stays,

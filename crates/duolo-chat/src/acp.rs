@@ -268,7 +268,7 @@ fn session_models(session: &Value) -> Vec<ModelInfo> {
             name: name.as_str().unwrap_or_default().to_string(),
             description: description.as_str().unwrap_or_default().to_string(),
             default: !current.is_null() && id == current,
-            hidden: false,
+            ..ModelInfo::default()
         })
     };
     let models = &session["models"];

@@ -915,8 +915,71 @@ fn claude_lists_its_models_and_refuses_one_it_does_not_have() {
     let updates = until(&mut c, "the refusal", |_, u| !refused(u).is_empty());
     // Its own "default" entry is left out: the one it stands for is marked.
     assert_eq!(models_of(&updates), [("opus".into(), true), ("haiku".into(), false)]);
+    assert!(!c.can_set_model());
+    assert!(updates.iter().any(|u| matches!(u, Update::Models(list) if list[0].efforts == ["low", "high", "max"])));
     assert_eq!(refused(&updates), ["nope"]);
     c.stop();
+}
+
+#[test]
+fn codex_changes_models_between_turns_and_restores_defaults() {
+    let spec = Spec {
+        protocol: Protocol::Codex,
+        prompt: Some("List the files".into()),
+        model: Some("gpt-a".into()),
+        effort: Some("high".into()),
+        ..Spec::default()
+    };
+    let mut c = chat("models-codex-turns.txt", spec);
+    let updates = until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    assert!(c.can_set_model());
+    assert!(updates.iter().any(|u| matches!(u, Update::Models(list)
+        if list[0].efforts == ["medium", "high"] && list[0].default_effort.as_deref() == Some("medium"))));
+    let ask = c.ask().unwrap();
+    // The next prompt is already queued. The first turn and its approval must be left alone.
+    c.send("Now summarize");
+    c.set_model(Some("gpt-b".into()), Some("high".into()));
+    assert!(c.answer(ask.id, 0));
+    let updates = until(&mut c, "both replies", |c, u| {
+        c.status() == Status::Idle && u.iter().filter(|u| matches!(u, Update::Entry(Entry::Agent(_)))).count() == 2
+    });
+    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-a high".into()))), "{updates:?}");
+    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-b high".into()))), "{updates:?}");
+    assert_eq!(models_of(&updates), [("gpt-a".into(), true), ("gpt-b".into(), false)]);
+
+    for (model, expected) in [(Some("gpt-b".into()), "gpt-b low"), (None, "gpt-a medium")] {
+        c.set_model(model, None);
+        c.send("Summarize again");
+        let updates = until(&mut c, "the next turn", |c, u| {
+            c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+        });
+        assert!(updates.contains(&Update::Entry(Entry::Agent(expected.into()))), "{updates:?}");
+    }
+    c.set_model(Some("unknown".into()), Some("high".into()));
+    let updates = until(&mut c, "the refusal", |_, u| !refused(u).is_empty());
+    assert_eq!(refused(&updates), ["unknown"]);
+}
+
+#[test]
+fn codex_restores_the_resumed_threads_configured_model_and_effort() {
+    let spec =
+        Spec { protocol: Protocol::Codex, session: Some("thread".into()), require_session: true, ..Spec::default() };
+    let mut c = chat("models-codex-turns.txt", spec);
+    let updates = until(&mut c, "the thread", |c, u| c.status() == Status::Idle && !u.is_empty());
+    assert!(models_of(&updates).is_empty(), "An unchanged session skips the catalog lookup");
+    assert_eq!(c.model_defaults(), (Some("personal".into()), Some("high".into())));
+    c.set_model(Some("gpt-a".into()), Some("medium".into()));
+    c.send("List the files");
+    until(&mut c, "the question", |c, _| c.status() == Status::Asking);
+    let ask = c.ask().unwrap();
+    c.set_model(None, None);
+    c.send("Now summarize");
+    assert!(c.answer(ask.id, 0));
+    let updates = until(&mut c, "both replies", |c, u| {
+        c.status() == Status::Idle && u.iter().filter(|u| matches!(u, Update::Entry(Entry::Agent(_)))).count() == 2
+    });
+    assert!(updates.contains(&Update::Entry(Entry::Agent("gpt-a medium".into()))), "{updates:?}");
+    assert!(updates.contains(&Update::Entry(Entry::Agent("personal high".into()))), "{updates:?}");
 }
 
 #[test]

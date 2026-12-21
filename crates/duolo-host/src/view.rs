@@ -257,9 +257,24 @@ pub struct TaskView {
     /// A launch override, even on an untitled task that has not received its first prompt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Available to task footers on hosts that support changing the writer's model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_controls: Option<ModelControlsView>,
     /// The writer was last started without the model chosen for the task, on its own default (said at the top of the
     /// task, until closed).
     pub model_note: Option<ModelNoteView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelControlsView {
+    /// A change in place uses the running account. Otherwise the menu follows the next launch.
+    pub account: Option<String>,
+    pub live: bool,
+    pub supports_effort: bool,
+    pub effort: Option<String>,
+    pub default_model: Option<String>,
+    pub default_effort: Option<String>,
 }
 
 /// An agent started without the model chosen for its task: the event's number (closing the note remembers it), the
@@ -903,6 +918,9 @@ pub struct ModelsView {
     pub can_list: bool,
     /// Missing or perhaps out of date, and can be listed: the menu asks again with `refresh`.
     pub stale: bool,
+    /// Terminal preferences set by the user's own launch arguments.
+    pub model_overridden: bool,
+    pub effort_overridden: bool,
 }
 
 /// 设置里的权限，和每种 Agent（插件 id）多带的参数、环境变量。
@@ -1325,6 +1343,27 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
     };
     let digest = engine.digest(task.id);
     let account_note = account_note(engine, task, &digest);
+    let writer = task.agent_with_role(AgentRole::Writer);
+    let selected = task.model.as_ref().filter(|m| writer.is_some_and(|a| a.kind == m.agent));
+    let model = selected.filter(|m| !m.id.is_empty()).map(|m| m.id.clone());
+    let model_controls = writer.and_then(|a| {
+        let key = task.key(a.id);
+        let chat = engine.surface_of(key) == Surface::Chat;
+        let plugin = engine.agents().get(&a.kind).ok()?;
+        if !chat && !plugin.picks_model() {
+            return None;
+        }
+        let live = engine.can_set_model_live(key);
+        let (default_model, default_effort) = engine.model_defaults(key);
+        Some(ModelControlsView {
+            default_model,
+            default_effort,
+            supports_effort: plugin.picks_effort(chat),
+            live,
+            account: if live { engine.started_account(key) } else { None },
+            effort: selected.and_then(|m| m.effort.clone()),
+        })
+    });
     TaskView {
         id: task.id.0,
         title: task.title.clone(),
@@ -1392,11 +1431,14 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             .map(|f| FreshSessionView { seq: f.seq, tokens: f.tokens, window: f.window }),
         account_note,
         account: engine.chosen_task_account(task.id),
-        model: task.model.as_ref().map(|model| model.id.clone()),
-        model_note: digest.model_unavailable.as_ref().and_then(|(seq, agent, model)| {
-            let agent = task.agent(*agent).filter(|a| a.role == AgentRole::Writer)?;
-            Some(ModelNoteView { seq: *seq, agent: agent.kind.0.clone(), model: model.clone() })
-        }),
+        model_controls,
+        model_note: digest.model_unavailable.as_ref().filter(|(_, _, id)| model.as_ref() == Some(id)).and_then(
+            |(seq, agent, model)| {
+                let agent = task.agent(*agent).filter(|a| a.role == AgentRole::Writer)?;
+                Some(ModelNoteView { seq: *seq, agent: agent.kind.0.clone(), model: model.clone() })
+            },
+        ),
+        model,
         grants: engine.grant_counts(task.id),
         review: task.review.as_ref().map(|r| review_view(engine, task.id, r, &task.base)),
         earlier_reviews: task

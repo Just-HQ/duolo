@@ -134,7 +134,14 @@ fn serve(fixture: &str, input: impl BufRead, output: &mut impl Write) {
                 }
             }
             let encoded = json!(answer).to_string();
-            let text = message.to_string().replace("{answer}", &encoded[1..encoded.len() - 1]);
+            let mut text = message.to_string().replace("{answer}", &encoded[1..encoded.len() - 1]);
+            // Let a recorded response echo the model and effort sent with this turn.
+            if kind == "turn/start" {
+                for field in ["model", "effort"] {
+                    let encoded = json!(received["params"][field].as_str().unwrap_or_default()).to_string();
+                    text = text.replace(&format!("{{{field}}}"), &encoded[1..encoded.len() - 1]);
+                }
+            }
             let message: Value = serde_json::from_str(&text).expect("still JSON");
             send(&message);
             // Agent 问了问题：等回答。

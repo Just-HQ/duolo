@@ -885,6 +885,18 @@ pub async fn set_task_permission(
     Ok(host::set_task_permission(&state.host, task, permission, restart)?)
 }
 
+#[tauri::command]
+pub async fn set_task_model(
+    app: AppHandle,
+    task: u64,
+    agent: u32,
+    model: Option<String>,
+    effort: Option<String>,
+    restart: bool,
+) -> Res<()> {
+    blocking(app, move |state| host::set_task_model(state, task, agent, model, effort, restart)).await
+}
+
 /// 设置里的权限和每种 Agent 多带的参数、环境变量。
 #[tauri::command]
 pub fn launch_settings(state: State<'_, AppState>) -> view::LaunchSettingsView {

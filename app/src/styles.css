@@ -7141,6 +7141,144 @@ html[data-page-hidden] :is(
 .task-footer .menu { color: var(--text); font-size: 13px; }
 /* Room for all the permission levels above the footer; it scrolls only in a short window. */
 .task-footer .permission-anchor .menu-list { max-height: min(420px, calc(100vh - 160px)); }
+/* The task's model and effort share a compact picker. */
+.task-models { display: flex; min-width: 0; }
+.foot-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  min-width: 0;
+  max-width: 260px;
+  background: rgba(var(--tint-rgb), .035);
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.foot-model .effort-name { color: var(--muted); max-width: 112px; }
+.foot-model > svg { display: none; flex: none; }
+.foot-model:is(:hover, [aria-expanded="true"]):enabled {
+  color: var(--text-strong);
+  background: rgba(var(--tint-rgb), .055);
+}
+.foot-model:disabled { color: var(--dim); }
+.task-models button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.task-models .dropdown {
+  --menu-width: min(330px, 100% - 20px);
+  width: var(--menu-width);
+  top: auto;
+  bottom: calc(100% + 4px);
+  max-height: min(450px, 100vh - 130px);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.task-models .model-title, .task-models .menu-search { flex: none; }
+.task-models .menu-title, .task-models .menu-hint { color: var(--muted); }
+.task-models .menu-item .check { flex: none; margin-left: auto; order: 1; color: var(--text); }
+.task-models .menu-item[aria-pressed="true"] { font-weight: 500; }
+.task-models .menu-item:not(:hover)[aria-pressed="true"] { background: var(--chip-hover); }
+.task-models .dropdown:has(.effort-panel) {
+  --menu-width: min(256px, 100% - 20px);
+  border: 1px solid rgba(var(--tint-rgb), .14);
+  border-radius: 17px;
+  background: var(--popover);
+  box-shadow: 0 6px 16px rgba(var(--shadow-rgb), .11), 0 1px 3px rgba(var(--shadow-rgb), .04);
+  padding: 0;
+}
+.effort-panel { padding: 9px 12px 10px; }
+.effort-heading {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 28px;
+  align-items: start;
+  margin-inline: -6px;
+}
+.effort-center { min-width: 0; text-align: center; }
+.effort-value { color: color-mix(in srgb, var(--link) 78%, var(--text)); font-size: 14px; font-weight: 430; line-height: 20px; }
+.effort-model {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  color: var(--muted);
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  border-radius: 5px;
+  padding-inline: 4px;
+  vertical-align: top;
+}
+.effort-model svg { flex: none; color: var(--dim); }
+.effort-lowest, .effort-reset, .effort-persistent {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--dim);
+  border-radius: 50%;
+}
+.effort-lowest, .effort-reset { margin-top: -4px; }
+.effort-panel button:enabled:hover { color: var(--text); background: rgba(var(--tint-rgb), .06); }
+.effort-controls { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.effort-persistent { color: var(--muted); border: 1px solid rgba(var(--tint-rgb), .13); }
+.effort-only, .effort-done {
+  flex: 1;
+  height: 28px;
+  border-radius: 14px;
+  background: var(--control);
+}
+.effort-panel button[aria-pressed="true"], .effort-panel button[aria-pressed="true"]:hover {
+  background: var(--accent-strong);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+.effort-done { width: 100%; margin-top: 8px; color: var(--link); }
+/* Align the end stops to the center of the native 28px thumb. */
+.effort-track { position: relative; height: 28px; flex: 1; min-width: 0; }
+.effort-rail {
+  position: absolute;
+  inset: 2px 0;
+  border-radius: 12px;
+  background: rgba(var(--tint-rgb), .09);
+  box-shadow: inset 0 0 0 .5px rgba(var(--tint-rgb), .08);
+  overflow: hidden;
+}
+.effort-fill { display: block; height: 100%; background: var(--accent-strong); filter: brightness(1.17); }
+.effort-dots {
+  position: absolute;
+  inset: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.effort-dots i { width: 4px; height: 4px; border-radius: 50%; background: rgba(var(--tint-rgb), .22); }
+.effort-dots .filled { background: var(--on-accent); opacity: .38; }
+.effort-track input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 14px;
+  cursor: pointer;
+  touch-action: none;
+}
+.effort-track input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.effort-panel[data-keyboard="false"] input:focus { outline: none; }
+.effort-track input::-webkit-slider-thumb {
+  appearance: none;
+  height: 28px;
+  width: 28px;
+  border-radius: 50%;
+  background: var(--on-accent);
+  box-shadow: 0 1px 3px rgba(var(--shadow-rgb), .14), 0 0 0 .5px rgba(var(--shadow-rgb), .08);
+}
+.effort-track[data-selected="false"] input::-webkit-slider-thumb { opacity: 0; }
 /* Merging, at the right end: a pull request, and merging into the base (or handing its conflicts to the agent). */
 .foot-merge { position: relative; flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; }
 .foot-merge .btn { min-width: 0; white-space: nowrap; }
@@ -7153,16 +7291,47 @@ html[data-page-hidden] :is(
 }
 .ctx-search input { width: 0; flex: 1; border: 0; padding: 0; outline: 0; color: var(--text); background: transparent; }
 .ctx-search kbd { font-size: 11px; }
+@container (max-width: 820px) {
+  .task-footer:has(.task-models) .foot-merge .btn > span { display: none; }
+  .task-footer:has(.task-models) .ctx-trigger span { display: none; }
+}
 @container (max-width: 640px) {
-  .task-footer .foot-agent > span { display: none; }
+  .task-footer .foot-agent > .ellipsis { display: none; }
+  .task-models .foot-model { max-width: 195px; }
+  /* With references and activity in a split pane, let the left controls scroll under their menus. */
+  .task-footer:has(.task-models) .task-footer-main {
+    height: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .task-footer:has(.task-models) .permission-anchor { position: static; }
+  .task-footer:has(.task-models) .permission-anchor.is-up > .dropdown {
+    bottom: calc(100% + 3px);
+    left: 10px;
+    max-width: calc(100% - 20px);
+  }
+  .task-footer:has(.task-models) .ctx-bar:has(.ctx-chips) { min-width: 88px; }
+  .task-footer:has(.task-models) .ctx-insert span { display: none; }
 }
 @container (max-width: 475px) {
+  .task-footer:has(.task-models) .task-footer-main { gap: 2px; }
+  .task-models .foot-model { max-width: 134px; padding-inline: 6px; font-size: 12px; }
   .task-footer .ctx-trigger span { display: none; }
   .foot-merge .btn > span { display: none; }
-  .task-footer:has(.ctx-chips) .ctx-activity :is(span, svg:last-child) { display: none; }
-  .task-footer:has(.ctx-chips) .ctx-activity svg:first-child { display: block; }
+  .task-footer:has(.ctx-chips, .task-models) .ctx-activity :is(span, svg:last-child) { display: none; }
+  .task-footer:has(.ctx-chips, .task-models) .ctx-activity svg:first-child { display: block; }
 }
 @container (max-width: 340px) {
+  .task-footer:has(.task-models) .task-footer-main { margin-left: -5px; gap: 1px; }
+  .task-footer:has(.task-models) .foot-agent { flex: none; padding-inline: 5px; }
+  .task-footer:has(.task-models) .foot-agent > svg:last-child { display: none; }
+  .task-footer:has(.task-models) .segmented .icon-btn { width: 20px; }
+  .task-footer:has(.task-models) .ctx-trigger { padding-inline: 3px; }
+  .task-models { flex: none; }
+  .task-models .foot-model > svg { display: block; }
+  .task-models .foot-model span { display: none; }
+  .task-footer:has(.task-models) .foot-merge { gap: 2px; margin-right: -6px; }
+  .task-footer:has(.task-models) .foot-merge .btn { padding-inline: 5px; }
   .task-footer .ctx-ref-list button { padding-inline: 4px; max-width: 100%; gap: 2px; }
   .task-footer .ctx-ref-list svg:first-child, .task-footer .ctx-insert span { display: none; }
   .task-footer .ctx-preview-toggle { padding-inline: 4px; gap: 2px; }

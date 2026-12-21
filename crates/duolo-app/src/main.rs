@@ -408,6 +408,7 @@ fn main() {
             commands::close_shell,
             commands::set_surface,
             commands::set_task_permission,
+            commands::set_task_model,
             commands::launch_settings,
             commands::set_launch_settings,
             commands::set_reviewer,

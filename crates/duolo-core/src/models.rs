@@ -19,6 +19,11 @@ pub struct ModelInfo {
     /// A known id that the agent omits from its interactive picker.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Reasoning levels in the order advertised by this model. An empty list offers no selector.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
 }
 
 impl ModelInfo {

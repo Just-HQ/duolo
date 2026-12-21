@@ -81,11 +81,16 @@ impl Protocol {
         }
     }
 
+    /// The protocol can change model and reasoning effort without replacing the session.
+    pub fn can_set_model(self) -> bool {
+        self == Self::Codex
+    }
+
     fn driver(self) -> Arc<dyn Driver> {
         match self {
             Self::Acp => Arc::new(acp::Acp::default()),
             Self::Claude => Arc::<claude::Claude>::default(),
-            Self::Codex => Arc::new(codex::Codex),
+            Self::Codex => Arc::<codex::Codex>::default(),
             Self::Pi => Arc::<pi::Pi>::default(),
         }
     }
@@ -141,10 +146,31 @@ pub struct Spec {
     /// The model to work on, set through the protocol once it is open; None: the agent's own default. One the agent
     /// refuses or doesn't offer leaves it on its default, with [`Update::ModelRefused`].
     pub model: Option<String>,
+    /// Reasoning effort requested for this model, where supported.
+    pub effort: Option<String>,
     /// Optional ACP extension for session-free model discovery.
     pub acp_model_list: Option<String>,
     /// The selected provider may accept models outside its advertised catalog.
     pub allow_unlisted_model: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct ModelSelection {
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+/// Effort ids are protocol values. Keep the agent's order and ignore empty and duplicate entries.
+fn efforts(list: &Value, id: impl Fn(&Value) -> Option<&str>) -> Vec<String> {
+    let mut levels = Vec::new();
+    for entry in list.as_array().into_iter().flatten() {
+        if let Some(level) = id(entry).filter(|s| !s.trim().is_empty()) {
+            if !levels.iter().any(|seen| seen == level) {
+                levels.push(level.to_string());
+            }
+        }
+    }
+    levels
 }
 
 /// A way the agent offers to sign in, when it refused to work until the user does (ACP's `authMethods`).
@@ -352,6 +378,7 @@ pub struct Draft {
 /// 一个在聊天模式下运行的 Agent。丢掉就结束它（在后台）。
 pub struct Chat {
     link: Arc<Link>,
+    protocol: Protocol,
     driver: Arc<dyn Driver>,
     child: Option<Child>,
     tree: ProcessTree,
@@ -395,6 +422,10 @@ struct Inner {
     failed: Option<String>,
     /// 现在的权限：[`Permission::Full`] 时 Agent 问能不能做，直接回答允许。
     permission: Permission,
+    /// Applied by the driver between turns. A later choice supersedes one still waiting.
+    pending_model: Option<ModelSelection>,
+    /// The session may use different defaults from the account's model catalog.
+    model_defaults: ModelSelection,
     /// 最近一次出错（一轮对话失败）时 Agent 说的原因。
     error: Option<String>,
     /// It refused to work until the user signs in: the ways it offers.
@@ -513,7 +544,8 @@ impl Chat {
             inner.permission = spec.permission;
         }
         let link = Arc::new(Link { shared: shared.clone(), rpc, deliver });
-        let driver = spec.protocol.driver();
+        let protocol = spec.protocol;
+        let driver = protocol.driver();
         let record = Recorder::open(&spec);
 
         let writer_record = record.clone();
@@ -553,7 +585,7 @@ impl Chat {
             false => drive(&driver_link, driver_driver.as_ref(), &spec),
         })?;
 
-        Ok(Self { link, driver, child: Some(child), tree, exit: None, started: Instant::now() })
+        Ok(Self { link, protocol, driver, child: Some(child), tree, exit: None, started: Instant::now() })
     }
 
     /// 发一句话。正在干活时排在后面，这一轮结束再发。
@@ -622,6 +654,25 @@ impl Chat {
         }
         drop(inner);
         self.driver.set_permission(&self.link, permission);
+    }
+
+    /// Whether [`Chat::set_model`] can apply a choice to the next turn in this session.
+    pub fn can_set_model(&self) -> bool {
+        self.protocol.can_set_model()
+    }
+
+    /// Defaults reported when opening this conversation without a model override.
+    pub fn model_defaults(&self) -> (Option<String>, Option<String>) {
+        let defaults = &self.link.inner().model_defaults;
+        (defaults.model.clone(), defaults.effort.clone())
+    }
+
+    /// Schedule a model change without interrupting a turn or waiting for protocol requests.
+    pub fn set_model(&self, model: Option<String>, effort: Option<String>) {
+        if self.can_set_model() {
+            self.link.inner().pending_model = Some(ModelSelection { model, effort });
+            self.link.shared.wake.notify_all();
+        }
     }
 
     /// 在等用户回答的问题。
@@ -855,6 +906,14 @@ fn drive(link: &Link, driver: &dyn Driver, spec: &Spec) {
                     return;
                 }
                 if !inner.signing_in {
+                    if let Some(choice) = inner.pending_model.take() {
+                        // Leave queued prompts cancellable while the driver checks the choice.
+                        drop(inner);
+                        driver.set_model(link, choice);
+                        link.changed();
+                        inner = link.inner();
+                        continue;
+                    }
                     if let Some(message) = inner.queue.pop_front() {
                         break message;
                     }
@@ -907,6 +966,8 @@ trait Driver: Send + Sync {
     fn interrupt(&self, link: &Link);
     /// 权限换了（[`Link::permission`] 已经是新的）：协议能改的告诉 Agent。改不了的只靠直接回答允许。
     fn set_permission(&self, _link: &Link, _permission: Permission) {}
+    /// Applies a change before the next message on protocols that support it.
+    fn set_model(&self, _link: &Link, _choice: ModelSelection) {}
     /// Signs in with the agent's method `method` on this connection, waiting for it (ACP's `authenticate`).
     fn authenticate(&self, _link: &Link, _method: &str) -> Result<(), Failure> {
         Ok(())

@@ -23,6 +23,7 @@ import type { ConfirmSpec } from "./Confirm";
 import { PermissionMenu, useLaunchSettings } from "./PermissionMenu";
 import { MergeDialog, PrDialog } from "./PublishDialogs";
 import { useReferences, useTaskContext } from "./TaskContext";
+import { TaskModelMenu } from "./TaskModelMenu";
 
 /** The same task-local activities appear beside the chat composer and in the terminal footer. */
 export function TaskActivity() {
@@ -136,6 +137,16 @@ export function TaskFooter(props: FooterProps) {
           <span className="ellipsis">{agent.name}</span>
           <ChevronDown size={12} strokeWidth={1.75} className="dim" />
         </button>
+        {agent.role === "writer" && task.modelControls && (
+          <TaskModelMenu
+            key={JSON.stringify([task.id, agent.id, agent.surface, task.modelControls.account ?? task.account])}
+            task={task}
+            agent={agent}
+            controls={task.modelControls}
+            onConfirm={props.onConfirm}
+            onError={onError}
+          />
+        )}
         {agent.kind !== "shell" && agent.role === "writer" && (
           <FooterPermission task={task} agent={agent} onConfirm={props.onConfirm} onError={onError} />
         )}

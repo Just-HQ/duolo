@@ -156,6 +156,8 @@ env = { TOY_CONFIG = "{}" }      # 运行时设置的环境变量（例如临时
 files = { "settings.json" = '{"disableAllHooks": true}' }  # 要指给它的小文件（文件名 → 内容），运行前写进
                            # Duolo 数据目录下的 agent-files/，env 的值和 args 里 {files} 是那个文件夹（例如 Qwen Code 关掉钩子、
                            # Kimi Code 的只读 agent 文件）
+settings_env = "settings.json"  # 账号配置文件夹里这个 JSON 文件的 `env` 设成运行时的环境变量：参数不读用户设置时（Claude 的
+                           # `--restricted`），第三方中转的地址和密钥（cc-switch 写在这里）照样带上，不然报没登录
 stream = "claude"          # 它边做边往 stdout 写一行一个 JSON（例如 Claude 的 --output-format stream-json）：按这种会话记录
                            # 格式读（见 [transcript]），显示它说的话和读的文件，结论取最后一行，出错时读出它报告的错误类型
 may_write = true           # 它没有只读模式：和没有 [review] 的一样，提示词要求不改、收紧环境、事后检查（见「审阅」）。只用于 [review]

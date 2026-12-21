@@ -2141,8 +2141,12 @@ impl Engine {
                 match command {
                     Some(command) => {
                         let mut command = self.agents.clean(command);
-                        command.env.extend(self.vars_for(&reviewer, &account));
                         let may_write = plugin.review_may_write();
+                        // The user's settings come first: what the review and the account set wins.
+                        let settings = plugin.review_settings_env(&self.live.home, &account, &task.worktree);
+                        let settings = crate::reviewer::settings_vars(settings, &command.env_remove, may_write);
+                        command.env.splice(0..0, settings);
+                        command.env.extend(self.vars_for(&reviewer, &account));
                         if may_write {
                             crate::reviewer::withhold(&mut command.env, &mut command.env_remove);
                         }

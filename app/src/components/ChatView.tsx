@@ -38,22 +38,36 @@ interface Props {
 
 /** One thing on the timeline: words said, a tool used, a question asked, or what Duolo told the bot on its own. */
 type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" | "notice" }>;
+type Tool = Extract<Item, { type: "tool" }>;
 
-/** What's drawn: an item, or notices back to back with the bot's answers until the user speaks, folded into one
- *  line (as on phones, mobile/contract/behavior.json `timeline`). */
-type Entry = Item | { type: "notices"; seq: number; items: Item[] };
+const commandTools = new Set(["bash", "shell", "exec_command", "local_shell", "unified_exec", "run_command", "run_shell_command"]);
+
+/** A run of tools keeps its first event's key as more calls arrive, including inside bot notices. */
+type ToolGroup = { type: "tools"; seq: number; items: Tool[]; commandsOnly: boolean };
+type NoticeGroup = { type: "notices"; seq: number; items: (Item | ToolGroup)[] };
+type Entry = Item | ToolGroup | NoticeGroup;
 
 function fold(items: Item[]): Entry[] {
   const out: Entry[] = [];
   for (const item of items) {
     const last = out[out.length - 1];
-    const group = last?.type === "notices" ? last : null;
-    if (item.type === "notice" && !group) {
+    if (item.type === "notice" && last?.type !== "notices") {
       out.push({ type: "notices", seq: item.seq, items: [item] });
-    } else if (group && !(item.type === "message" && item.speaker === "user")) {
-      group.items.push(item);
+      continue;
+    }
+    // Notices include the bot's answers until the user speaks (mobile/contract/behavior.json `timeline`).
+    const rows = last?.type === "notices" && !(item.type === "message" && item.speaker === "user") ? last.items : out;
+    if (item.type !== "tool") {
+      rows.push(item);
+      continue;
+    }
+    const previous = rows[rows.length - 1];
+    const command = commandTools.has(item.tool.toLowerCase());
+    if (previous?.type === "tools" && previous.items[0].agent === item.agent) {
+      previous.items.push(item);
+      previous.commandsOnly &&= command;
     } else {
-      out.push(item);
+      rows.push({ type: "tools", seq: item.seq, items: [item], commandsOnly: command });
     }
   }
   return out;
@@ -68,7 +82,6 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   const talkKey = useTalkKey();
   const { items, earlier } = useTimeline(task.id);
   const entries = useMemo(() => fold(items), [items]);
-  const earlierEntries = useMemo(() => fold(earlier), [earlier]);
   // Duolo Bot's earlier conversations stay out of sight until asked for.
   const [showEarlier, setShowEarlier] = useState(false);
   const workspace = useTaskContext();
@@ -198,6 +211,14 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
     const el = scroller.current;
     if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
+  // Expanding a tall group should reveal its first rows, even when following the end of the chat.
+  const onGroupToggle = (group: HTMLElement) => {
+    stick.current = false;
+    requestAnimationFrame(() => {
+      group.scrollIntoView({ block: "nearest" });
+      onScroll();
+    });
+  };
   // 内容渲染完又变高了（长代码块、Markdown 折行、字体加载完），窗口大小变了：在底部时照样停在最新的地方。
   useEffect(() => {
     const el = scroller.current;
@@ -324,7 +345,9 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
               {t("bot.earlierConversations")}
             </button>
           )}
-          {showEarlier && earlierEntries.map((entry) => <ChatEntry key={entry.seq} entry={entry} open={null} bot={!!bot} />)}
+          {showEarlier && earlier.map((entry) => (
+            <ChatEntry key={entry.seq} entry={entry} open={null} bot={!!bot} onToggle={onGroupToggle} />
+          ))}
           {showEarlier && earlier.length > 0 && <div className="chat-divider">{t("bot.newConversation")}</div>}
           {bot && welcome && !showEarlier && (
             <BotHome bot={bot} onSend={(value) => void sendText(value)} onPrefill={prefill} onError={onError} />
@@ -339,7 +362,7 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
             </p>
           )}
           {entries.map((entry) => (
-            <ChatEntry key={entry.seq} entry={entry} open={asking} bot={!!bot} />
+            <ChatEntry key={entry.seq} entry={entry} open={asking} bot={!!bot} onToggle={onGroupToggle} />
           ))}
           {asking && (
             <div className="chat-ask">
@@ -541,37 +564,49 @@ export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, o
   );
 }
 
-/** `open`: the question still waiting, drawn on its own below. */
-function ChatEntry({ entry, open, bot }: { entry: Entry; open: Item | null; bot: boolean }) {
-  if (entry.type === "notices") return <Notices group={entry} open={open} bot={bot} />;
-  return <ChatItem item={entry} open={entry === open} bot={bot} />;
+interface EntryProps {
+  /** The question still waiting, drawn on its own below. */
+  open: Item | null;
+  bot: boolean;
+  onToggle(group: HTMLElement): void;
 }
 
-/** What Duolo told the bot on its own, and the bot's answers, in one line; opened to read them. */
-function Notices({ group, open, bot }: { group: Extract<Entry, { type: "notices" }>; open: Item | null; bot: boolean }) {
+function ChatEntry({ entry, ...props }: EntryProps & { entry: Entry }) {
+  if (entry.type === "tools" && !entry.commandsOnly && entry.items.length === 1) {
+    return <ChatItem item={entry.items[0]} open={false} bot={props.bot} />;
+  }
+  if (entry.type === "tools" || entry.type === "notices") return <ChatGroup group={entry} {...props} />;
+  return <ChatItem item={entry} open={entry === props.open} bot={props.bot} />;
+}
+
+function ChatGroup({ group, ...props }: EntryProps & { group: ToolGroup | NoticeGroup }) {
   const t = useT();
   const [shown, setShown] = useState(false);
-  const notices = group.items.filter((item) => item.type === "notice");
-  const latest = notices[notices.length - 1].text.split("\n")[0];
+  const root = useRef<HTMLDivElement>(null);
+  const notices = group.type === "notices" ? group.items.filter((item) => item.type === "notice") : null;
+  const commands = group.type === "tools" && group.commandsOnly;
+  const Icon = notices ? RefreshCw : commands ? SquareTerminal : Wrench;
+  const label = notices
+    ? t("bot.notices", { n: notices.length })
+    : t(commands ? "chat.commandCount" : "chat.toolCount", { count: group.items.length });
   return (
-    <div className="chat-notices">
-      <button className="chat-notices-head" aria-expanded={shown} onClick={() => setShown((s) => !s)}>
-        <RefreshCw size={13} strokeWidth={1.75} className="chat-tool-icon" />
-        <span className="chat-notices-count">{t("bot.notices", { n: notices.length })}</span>
-        <span className="chat-notices-latest">{latest}</span>
+    <div className={`chat-group chat-${group.type}`} ref={root}>
+      <button
+        className="chat-group-head"
+        aria-expanded={shown}
+        onClick={() => {
+          setShown((s) => !s);
+          if (root.current) props.onToggle(root.current);
+        }}
+      >
+        <Icon size={13} strokeWidth={1.75} className="chat-tool-icon" />
+        <span className="chat-group-count">{label}</span>
+        {notices && <span className="chat-notices-latest">{notices[notices.length - 1].text.split("\n")[0]}</span>}
         {shown ? <ChevronDown size={13} strokeWidth={1.75} /> : <ChevronRight size={13} strokeWidth={1.75} />}
       </button>
       {shown && (
-        <div className="chat-notices-body">
-          {group.items.map((item) =>
-            item.type === "notice" ? (
-              <div key={item.seq} className="chat-notice">
-                {item.text}
-              </div>
-            ) : (
-              <ChatItem key={item.seq} item={item} open={item === open} bot={bot} />
-            ),
-          )}
+        <div className="chat-group-body">
+          {group.items.map((item) => <ChatEntry key={item.seq} entry={item} {...props} />)}
         </div>
       )}
     </div>
@@ -580,7 +615,7 @@ function Notices({ group, open, bot }: { group: Extract<Entry, { type: "notices"
 
 /** `bot`: in Duolo Bot's chat its options line is dropped; the question waits in its panel. */
 function ChatItem({ item, open, bot }: { item: Item; open: boolean; bot: boolean }) {
-  if (item.type === "notice") return null;
+  if (item.type === "notice") return <div className="chat-notice">{item.text}</div>;
   if (item.type === "message") {
     return item.speaker === "user" ? (
       <div className="chat-user">
@@ -611,7 +646,7 @@ function ToolIcon({ tool }: { tool: string }) {
   const name = tool.toLowerCase();
   if (name === "read") return <FileText {...props} />;
   if (name === "edit" || name === "write" || name === "move") return <FilePen {...props} />;
-  if (name === "bash" || name === "shell") return <SquareTerminal {...props} />;
+  if (commandTools.has(name)) return <SquareTerminal {...props} />;
   if (name === "search" || name === "grep" || name === "glob") return <Search {...props} />;
   if (name === "fetch" || name === "websearch" || name === "webfetch") return <Globe {...props} />;
   if (name === "delete") return <Trash2 {...props} />;
@@ -621,7 +656,7 @@ function ToolIcon({ tool }: { tool: string }) {
 /** 任务的对话：先取已有的事件，之后跟着后端推送的新事件。`items` is the current conversation; when Duolo Bot
  *  starts over (`conversation_started`), what came before moves to `earlier`. */
 function useTimeline(task: number) {
-  const [timeline, setTimeline] = useState<{ items: Item[]; earlier: Item[] }>({ items: [], earlier: [] });
+  const [timeline, setTimeline] = useState<{ items: Item[]; earlier: Entry[] }>({ items: [], earlier: [] });
   useEffect(() => {
     let alive = true;
     let last = 0;
@@ -635,7 +670,8 @@ function useTimeline(task: number) {
         let { items, earlier } = old;
         for (const e of fresh) {
           if (e.type === "conversation_started") {
-            earlier = [...earlier, ...items];
+            // Fold each previous conversation separately so a group never crosses a session boundary.
+            earlier = [...earlier, ...fold(items)];
             items = [];
           } else if (e.type === "message" || e.type === "tool" || e.type === "prompt" || e.type === "notice") {
             items = [...items, e];

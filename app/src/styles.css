@@ -4724,17 +4724,20 @@ body.is-dragging-pane * {
   white-space: nowrap;
   font: 11.5px var(--mono);
 }
-/* What Duolo told Duolo Bot on its own, folded into one line; opened, the notices and the bot's answers. */
-.chat-notices {
+/* Consecutive tools and Duolo Bot's notices share a disclosure row. */
+.chat-group {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  scroll-margin-block: 12px;
 }
-.chat-notices-head {
+.chat-group-head {
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
+  min-height: 24px;
+  margin-block: -3px;
   padding: 0;
   border: 0;
   background: none;
@@ -4743,12 +4746,20 @@ body.is-dragging-pane * {
   text-align: left;
   cursor: pointer;
 }
-.chat-notices-head:hover {
+.chat-group-head:hover {
   color: var(--muted);
 }
-.chat-notices-count {
+.chat-group-head:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.chat-group-count {
   flex: none;
   color: var(--muted);
+}
+.chat-group-head:hover .chat-group-count {
+  color: var(--text);
 }
 .chat-notices-latest {
   min-width: 0;
@@ -4756,12 +4767,31 @@ body.is-dragging-pane * {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-notices-body {
+.chat-group-body {
   display: flex;
   flex-direction: column;
   gap: 14px;
   padding-left: 12px;
   border-left: 2px solid var(--line);
+}
+.chat-tools > .chat-group-head {
+  align-self: flex-start;
+  max-width: 100%;
+}
+.chat-tools .chat-tool {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+.chat-tools .chat-tool .chat-tool-icon {
+  margin-top: 2px;
+}
+.chat-tools .chat-tool-name {
+  max-width: 40%;
+}
+.chat-tools .chat-tool-target {
+  color: var(--muted);
+  line-height: 18px;
+  white-space: pre-wrap;
 }
 .chat-notice {
   color: var(--muted);

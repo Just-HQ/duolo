@@ -781,6 +781,8 @@
   "chat.openImage": "Xem lớn hơn",
   "chat.thinking": "Đang suy nghĩ…",
   "chat.working": "Đang làm…",
+  "chat.commandCount": "{count} lệnh",
+  "chat.toolCount": "{count} lần gọi công cụ",
   "chat.empty": "Hãy cho {agent} biết cần làm gì.",
   "chat.asks": "{agent} cần bạn xác nhận",
   "chat.form.title": "{agent} hỏi bạn",

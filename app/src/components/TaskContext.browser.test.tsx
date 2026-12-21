@@ -2,8 +2,8 @@ import { emit } from "@tauri-apps/api/event";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api, type Agent, type Task, type TaskAction } from "../lib/api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, type Agent, type Task, type TaskAction, type TaskEvent } from "../lib/api";
 import { onSetupRequest, type SetupRequest } from "../lib/setup";
 import { remoteTask } from "../lib/hosts";
 import { isMac } from "../lib/platform";
@@ -160,6 +160,87 @@ const type = async (value: string, selector = ".chat-input textarea") =>
     Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+
+describe("chat timeline", () => {
+  const event = (seq: number) => ({ task: task.id, seq, at: seq, agent: agent.id });
+  const tool = (seq: number, target: string, name = "Bash"): Extract<TaskEvent, { type: "tool" }> => ({
+    ...event(seq), type: "tool", tool: name, target,
+  });
+  const message = (seq: number, text: string, speaker: "agent" | "user" = "agent"): TaskEvent => ({
+    ...event(seq), type: "message", text, speaker,
+  });
+  const groups = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".chat-tools > button"));
+  const targets = () => Array.from(document.querySelectorAll(".chat-tool .chat-tool-target"), (el) => el.textContent);
+  const toggle = (button: HTMLElement) => act(async () => button.click());
+  const frame = () => new Promise<number>(requestAnimationFrame);
+
+  async function renderTimeline(events: TaskEvent[], overrides: Partial<Agent> = {}) {
+    vi.mocked(api.taskEvents).mockResolvedValue(events);
+    await render(true, overrides.status, { ...agent, ...overrides });
+  }
+
+  it("folds command runs independently and keeps an open run in order as more tools arrive", async () => {
+    await renderTimeline([
+      message(1, "Checking"), tool(2, "pwd"), tool(3, "ls", "shell"), message(4, "Testing"), tool(5, "pnpm test"),
+    ], { status: "running", draft: { text: "", thinking: false, tool: "Bash", target: "pnpm build" } });
+    expect(groups().map((el) => el.textContent)).toEqual(["2 commands", "1 command"]);
+    expect(targets()).toEqual([]);
+    expect(document.querySelector(".chat-working")?.textContent).toContain("pnpm build");
+    const [first, second] = groups();
+    await toggle(second);
+    await act(async () => emit("task-events", [tool(6, "src/main.ts", "Read")]));
+    expect(second.textContent).toBe("2 tool calls");
+    expect(second.getAttribute("aria-expanded")).toBe("true");
+    expect(targets()).toEqual(["pnpm test", "src/main.ts"]);
+    await toggle(first);
+    expect(targets()).toEqual(["pwd", "ls", "pnpm test", "src/main.ts"]);
+    await toggle(second);
+    expect(second.getAttribute("aria-expanded")).toBe("false");
+    expect(targets()).toEqual(["pwd", "ls"]);
+  });
+
+  it("keeps prompts, messages and agent changes separate from tools, including earlier bot notices", async () => {
+    const prompt = (seq: number, detail: string): TaskEvent => ({
+      ...event(seq), type: "prompt", question: "Bash", detail, options: ["Allow"],
+    });
+    await renderTimeline([
+      { ...event(1), type: "notice", text: "Review ready" },
+      tool(2, "pwd"), tool(3, "ls"), message(4, "Reviewed"),
+      message(5, "Next", "user"), tool(6, "README.md", "Read"),
+      { ...event(7), type: "conversation_started" },
+      tool(8, "Makefile", "Edit"), { ...event(9), type: "conversation_started" },
+      tool(10, "first"), prompt(11, "Check"), tool(12, "second"),
+      { ...tool(13, "third"), agent: 2 }, prompt(14, "Confirm this"),
+    ], { status: "needs_input" });
+    expect(groups()).toHaveLength(3);
+    expect(document.querySelector(".chat-ask")?.textContent).toContain("Confirm this");
+    expect(targets()).toEqual(["Check"]);
+    await click(".chat-earlier");
+    expect(targets()).toEqual(["README.md", "Makefile", "Check"]);
+    await click(".chat-notices > button");
+    expect(groups()[0].textContent).toBe("2 commands");
+    expect(document.querySelector(".chat-notices .chat-agent")?.textContent).toBe("Reviewed");
+    await toggle(groups()[0]);
+    expect(targets()).toEqual(["pwd", "ls", "README.md", "Makefile", "Check"]);
+  });
+
+  it("wraps long commands in a narrow pane and keeps the start of a tall group in view", async () => {
+    const command = "cat " + "a".repeat(145);
+    await renderTimeline([message(1, "Inspecting"), ...Array.from({ length: 24 }, (_, i) => tool(i + 2, command)), message(26, "Done")]);
+    Object.assign(one(".task-body").style, { width: "340px", height: "420px" });
+    const scroll = one(".chat-scroll");
+    const [button] = groups();
+    await toggle(button);
+    await frame();
+    await frame();
+    const first = one(".chat-tool-target");
+    expect(first.scrollWidth).toBeLessThanOrEqual(first.clientWidth);
+    expect(first.clientHeight).toBeGreaterThan(18);
+    expect(scroll.scrollWidth).toBeLessThanOrEqual(scroll.clientWidth);
+    expect(button.getBoundingClientRect().top).toBeGreaterThanOrEqual(scroll.getBoundingClientRect().top - 1);
+    expect(first.getBoundingClientRect().bottom).toBeLessThan(scroll.getBoundingClientRect().bottom);
+  });
+});
 
 it("offers the agent's ways to sign in when its chat was refused for that", async () => {
   const signIn = vi.spyOn(api, "chatSignIn").mockResolvedValue();

@@ -781,6 +781,8 @@
   "chat.openImage": "Agrandir",
   "chat.thinking": "Réflexion…",
   "chat.working": "En cours…",
+  "chat.commandCount": "{count} {count|commande|commandes}",
+  "chat.toolCount": "{count} {count|appel d'outil|appels d'outils}",
   "chat.empty": "Dites à {agent} quoi faire.",
   "chat.asks": "{agent} attend votre accord",
   "chat.form.title": "{agent} te pose une question",

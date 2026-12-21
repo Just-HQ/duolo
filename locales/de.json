@@ -764,6 +764,8 @@
   "chat.openImage": "Größer anzeigen",
   "chat.thinking": "Denkt nach…",
   "chat.working": "Arbeitet…",
+  "chat.commandCount": "{count} {count|Befehl|Befehle}",
+  "chat.toolCount": "{count} {count|Tool-Aufruf|Tool-Aufrufe}",
   "chat.empty": "Sag {agent}, was zu tun ist.",
   "chat.asks": "{agent} braucht deine Zustimmung",
   "chat.form.title": "{agent} fragt dich",

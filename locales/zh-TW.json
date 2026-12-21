@@ -764,6 +764,8 @@
   "chat.openImage": "檢視大圖",
   "chat.thinking": "思考中…",
   "chat.working": "處理中…",
+  "chat.commandCount": "{count} 個指令",
+  "chat.toolCount": "{count} 次工具呼叫",
   "chat.empty": "告訴 {agent} 要做什麼。",
   "chat.asks": "{agent} 需要你確認",
   "chat.form.title": "{agent} 想問你",

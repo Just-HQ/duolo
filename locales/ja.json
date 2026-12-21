@@ -764,6 +764,8 @@
   "chat.openImage": "拡大して表示",
   "chat.thinking": "考え中…",
   "chat.working": "作業中…",
+  "chat.commandCount": "コマンド {count} 件",
+  "chat.toolCount": "ツール呼び出し {count} 回",
   "chat.empty": "{agent} にやることを伝えてください。",
   "chat.asks": "{agent} が確認を求めています",
   "chat.form.title": "{agent} からの質問",

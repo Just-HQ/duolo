@@ -764,6 +764,8 @@
   "chat.openImage": "Lihat lebih besar",
   "chat.thinking": "Berpikir…",
   "chat.working": "Sedang bekerja…",
+  "chat.commandCount": "{count} perintah",
+  "chat.toolCount": "{count} panggilan alat",
   "chat.empty": "Beri tahu {agent} apa yang harus dilakukan.",
   "chat.asks": "{agent} perlu persetujuan Anda",
   "chat.form.title": "{agent} bertanya",

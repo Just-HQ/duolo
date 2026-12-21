@@ -88,7 +88,7 @@ cargo install --path ../crates/duolo-cli        # 可选：单独的命令行 du
 ### Agent
 
 - **原生 CLI 嵌入**：右侧就是 Agent 本身（Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Grok 等四十多种），Duolo 不改变它们的任何行为，每个任务都可以换。
-- **终端或聊天**：Claude Code、Codex、Pi 和支持 ACP 协议的 Agent（OpenCode、Grok、Antigravity、Gemini CLI、GitHub Copilot、Qwen Code、DeepSeek Harness、Hermes、Kimi Code、Kilo Code、goose、CodeBuddy、Cline、Cursor CLI、Droid、Kiro、Qoder CLI 和 Auggie）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。在任务底栏的图标上切换（旁边的 ⚡ 是这个任务的权限），接着同一个会话；新任务沿用上次的选择。
+- **终端或聊天**：Claude Code、Codex、Pi 和支持 ACP 协议的 Agent（OpenCode、Grok、Antigravity、Gemini CLI、GitHub Copilot、Qwen Code、DeepSeek Harness、Hermes、Kimi Code、Kilo Code、goose、CodeBuddy、Cline、Cursor CLI、Droid、Kiro、Qoder CLI 和 Auggie）也可以在聊天模式下运行：对话、工具调用和确认按钮由 Duolo 自己画，回复边写边显示。命令和连续的工具调用默认收成一行，点击数量可以展开或收起明细。在任务底栏的图标上切换（旁边的 ⚡ 是这个任务的权限），接着同一个会话；新任务沿用上次的选择。
 - **交给另一个 Agent**：点任务底栏最左边的 Agent 名字（或者在侧边栏右键任务），选择由谁在同一个文件夹里接力，或者分出新任务接着做。分出的新任务把现在的代码（包括没提交的改动）复制到自己的分支，原来的 Agent 继续做原任务，两边并行。不管哪种，新的 Agent 都会拿到需求、最近的对话和你补充的一句话，并先看一遍现在的改动。一天之内换回原来的 Agent，它会接着自己原来的会话，并被告知这期间发生了什么。命令行用 `duolo handoff <任务> --to codex [--fork] [补充的话]`。终端界面里按 `t`。
 - **启动时不停下来问**：在任务里启动 Agent 之前，Duolo 先在 Claude Code（`~/.claude.json`）和 Codex（`~/.codex/config.toml`，按仓库记）里把这个文件夹记为已信任，并关掉它们启动时的升级提示，它们就不会停下来问。Claude 的那一项在任务关闭时删掉。
 - **导入历史会话**：在桌面端侧边栏项目的「⋯」菜单或 ⌘K 里打开。列表按时间从新到旧列出所有已安装 Agent 的会话，每个 Agent 读完就先显示。「这个项目」显示项目及其中任何文件夹里的会话；「所有文件夹」显示这台电脑（或选中的已连接主机）上所有文件夹里的会话，Duolo 自己的工作树和审阅副本除外。按标题、文件夹、Agent 或会话 ID 搜索，选中后点「导入并继续」（或按回车、双击）。建议先关掉原客户端，避免两边同时写入。Duolo 在终端里按原 ID 接着聊，直接使用原文件夹和当前分支，跳过项目初始化，不新建工作树。关闭任务会保留原文件夹和会话记录。

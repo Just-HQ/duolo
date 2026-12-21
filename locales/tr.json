@@ -764,6 +764,8 @@
   "chat.openImage": "Büyük görüntüle",
   "chat.thinking": "Düşünüyor…",
   "chat.working": "Çalışıyor…",
+  "chat.commandCount": "{count} komut",
+  "chat.toolCount": "{count} araç çağrısı",
   "chat.empty": "{agent} ajanına ne yapacağını söyleyin.",
   "chat.asks": "{agent} onayınızı bekliyor",
   "chat.form.title": "{agent} soruyor",

@@ -764,6 +764,8 @@
   "chat.openImage": "Открыть крупнее",
   "chat.thinking": "Думает…",
   "chat.working": "Работает…",
+  "chat.commandCount": "{count} {count|команда|команды|команд}",
+  "chat.toolCount": "{count} {count|вызов инструмента|вызова инструментов|вызовов инструментов}",
   "chat.empty": "Скажите {agent}, что сделать.",
   "chat.asks": "{agent} ждёт вашего подтверждения",
   "chat.form.title": "{agent} спрашивает",

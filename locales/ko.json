@@ -764,6 +764,8 @@
   "chat.openImage": "크게 보기",
   "chat.thinking": "생각 중…",
   "chat.working": "작업 중…",
+  "chat.commandCount": "명령 {count}개",
+  "chat.toolCount": "도구 호출 {count}회",
   "chat.empty": "{agent}에게 할 일을 알려 주세요.",
   "chat.asks": "{agent}가 확인을 요청합니다",
   "chat.form.title": "{agent}의 질문",

@@ -98,17 +98,16 @@ args = ["--model", "{model}"]
 flags = ["-m"]
 list = ["models"]
 
-# Hooks, as Orca reports them: OpenCode has no hook commands, so a plugin of Duolo's (duolo-hooks.js, see the
-# `script` hooks module) in its own plugins folder reports the same events, as files in Duolo's hook folder; it does
-# nothing outside Duolo, and the user's plugins are left alone. session.created (not a subagent's) → SessionStart,
-# permission.asked → PermissionRequest, session.error → StopFailure (the error's name), and the question tool's
-# tool.execute.before / after. Checked live on 1.19.6; on a version without one of its events, that one never comes.
+# The same plugin handles V2 (setup) and V1 (server). The shared V2 service cannot inherit each task's
+# DUOLO_HOOK_DIR, so start a private server for terminal hooks unless the user chose a server.
 [hooks]
 format = "opencode"
 file = ".config/opencode/plugins/duolo-hooks.js"
 env = "XDG_CONFIG_HOME"
 env_file = "opencode/plugins/duolo-hooks.js"
-events = { SessionStart = "1.0.0", PermissionRequest = "1.0.0", StopFailure = "1.0.0", PreToolUse = "1.0.0", PostToolUse = "1.0.0" }
+private_server = { flag = "--standalone", since = "2.0.0", server_flag = "--server" }
+# OpenCode documents the default object entrypoint for V1 starting at 1.18.29.
+events = { SessionStart = "1.18.29", PermissionRequest = "1.18.29", StopFailure = "1.18.29", PreToolUse = "1.18.29", PostToolUse = "1.18.29" }
 matchers = { PreToolUse = "^question$", PostToolUse = "^question$" }
 
 # Its question tool's form, answered a step at a time (checked live on 1.19.6). A number picks an option (the only

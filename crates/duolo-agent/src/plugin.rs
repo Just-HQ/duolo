@@ -565,6 +565,15 @@ impl Plugin {
         }
         if let (Some(file), Some(spec)) = (start.hooks, &self.manifest.hooks) {
             args.extend(spec.args.iter().map(|a| a.replace(SETTINGS, file)));
+            if let Some(server) = &spec.private_server {
+                let selected = args.iter().any(|arg| {
+                    let flag = arg.split('=').next().unwrap_or(arg);
+                    flag == server.flag || flag == server.server_flag
+                });
+                if !selected && self.version().is_some_and(|v| !is_older(&v, &server.since)) {
+                    args.push(server.flag.clone());
+                }
+            }
         }
         if start.resume {
             match start.session.filter(|_| !spec.resume_session_args.is_empty()) {
@@ -2066,6 +2075,33 @@ minimum_version = "0.80.4"
         assert!(p.minimum_version().is_none());
         process::remember(p.command(), &args, "0.80.4");
         assert!(p.chat().is_some());
+    }
+
+    #[test]
+    fn opencode_uses_a_private_server_only_for_v2_terminal_hooks() {
+        let registry = crate::Registry::builtin();
+        let plugin = registry
+            .get(&AgentKind("opencode".into()))
+            .unwrap()
+            .clone()
+            .with(&AgentOverride { command: Some("duolo-test-opencode-hooks".into()), ..Default::default() });
+        let version = |v| process::remember(plugin.command(), &["--version".into()], v);
+        let start = Start { hooks: Some("events"), ..write("go") };
+        version("1.19.6");
+        assert_eq!(plugin.launch(start).args, ["--prompt=go"]);
+        version("opencode v2.6.6");
+        assert_eq!(plugin.launch(start).args, ["--standalone", "--prompt=go"]);
+        assert_eq!(plugin.launch(write("go")).args, ["--prompt=go"]);
+        let resume = Start { resume: true, session: Some("s"), ..start };
+        assert_eq!(plugin.launch(resume).args, ["--standalone", "--session", "s"]);
+        for arg in ["--standalone", "--server=http://localhost:4096"] {
+            assert_eq!(plugin.launch(Start { args: &[arg.into()], ..start }).args, [arg, "--prompt=go"]);
+        }
+        let args = ["--server".into(), "http://localhost:4096".into()];
+        assert_eq!(
+            plugin.launch(Start { args: &args, ..start }).args,
+            ["--server", "http://localhost:4096", "--prompt=go"]
+        );
     }
 
     #[test]

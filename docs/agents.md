@@ -228,6 +228,8 @@ args = ["--settings", "{settings}"]   # Pass settings at launch, or use file bel
 # env = "TOY_HOME"          # When set, use env_file relative to this account's home.
 # env_file = "hooks.json"
 # approve = "codex"         # Record approval of Duolo's own hooks (codex or hermes, see Approval).
+# private_server = { flag = "--standalone", since = "2.0.0", server_flag = "--server" }
+# Use a per-task server for terminal hooks from this version on, unless the user chose a server.
 # Minimum versions per event. Skip events on older or unknown versions.
 # StopFailure carries the error type for account switching (see [account].limit_errors).
 events = { SessionStart = "1.0.62", PreToolUse = "1.0.23", PostToolUse = "1.0.23" }

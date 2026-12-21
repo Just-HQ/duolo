@@ -28,9 +28,7 @@ pub(crate) struct Script {
     body: &'static str,
 }
 
-/// OpenCode's plugin: `session.created` (not a subagent's) → SessionStart, `permission.asked` → PermissionRequest
-/// (the permission as the tool, its metadata and patterns as the input), `session.error` → StopFailure (the error's
-/// name), `tool.execute.before` / `after` → PreToolUse / PostToolUse.
+/// OpenCode's plugin: V2's `setup` and V1's `server` report the same session, permission, failure and tool events.
 pub(crate) const OPENCODE: Script = Script { body: include_str!("opencode.js") };
 
 /// Pi's extension: `session_start` → SessionStart (its session id), `tool_execution_start` / `end` → PreToolUse /
@@ -105,7 +103,51 @@ mod tests {
         assert!(script.contains(r#"const DUOLO_EVENTS = {"SessionStart":null,"PreToolUse":"^ask$"};"#));
         assert!(!script.contains(EVENTS));
         assert!(script.ends_with(PI.body));
-        assert!(OPENCODE.settings("", &[]).contains("export const DuoloHooks"));
+    }
+
+    #[test]
+    fn opencode_upgrades_its_plugin_and_reports_the_same_hooks_on_both_apis() {
+        use duolo_core::{hook, process, AgentKind};
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".config/opencode/plugins/duolo-hooks.js");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let legacy = format!("{}\nexport const DuoloHooks = async () => ({{}});\n", PRELUDE.lines().next().unwrap());
+        std::fs::write(&file, legacy).unwrap();
+        let registry = crate::Registry::builtin();
+        let plugin = registry.get(&AgentKind("opencode".into())).unwrap();
+        let home = crate::Home::At(dir.path().into());
+        let install = |version| plugin.install_hooks(Path::new("duolo"), Some(version), &home, dir.path()).unwrap();
+        assert!(!install("1.18.28"));
+        assert!(install("2.6.6"));
+        let installed = std::fs::read_to_string(&file).unwrap();
+        assert!(installed.contains("export default"));
+        assert!(installed.contains("async setup(ctx)"));
+        assert!(!installed.contains("export const DuoloHooks"));
+        assert!(install("1.19.6"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), installed);
+
+        let Some(node) = process::find("node") else { return };
+        std::fs::rename(file, dir.path().join("duolo-hooks.mjs")).unwrap();
+        let output = process::command(node)
+            .current_dir(dir.path())
+            .env(hook::HOOK_DIR_ENV, dir.path())
+            .env_remove("DUOLO_HOOK_PID")
+            .args(["--input-type=module", "-e", include_str!("opencode-test.mjs")])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let expected = [
+            json!({"hook_event_name":"SessionStart", "session_id":"s"}),
+            json!({"hook_event_name":"PermissionRequest", "session_id":"s", "tool_name":"edit",
+                   "tool_input":{"filepath":"src/a.rs", "patterns":["src/*"]}}),
+            json!({"hook_event_name":"StopFailure", "session_id":"s", "error":"provider.auth"}),
+            json!({"hook_event_name":"PreToolUse", "session_id":"s", "tool_name":"question", "tool_use_id":"t",
+                   "tool_input":{"questions":[]}}),
+            json!({"hook_event_name":"PostToolUse", "session_id":"s", "tool_name":"question", "tool_use_id":"t"}),
+        ];
+        let events = hook::take_events(dir.path());
+        assert_eq!(events, [expected.as_slice(), expected.as_slice()].concat());
     }
 
     #[test]

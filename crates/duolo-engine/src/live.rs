@@ -154,6 +154,22 @@ pub(crate) struct Typing {
     process: Option<u64>,
 }
 
+impl LiveState {
+    /// Agent keys with live watchers, pending/in-flight messages, or prompt rewrites that must be handed over when
+    /// retired.
+    pub(crate) fn tracked_keys(&self) -> impl Iterator<Item = AgentKey> + '_ {
+        self.watchers
+            .keys()
+            .chain(self.pending.keys())
+            .chain(self.pending_findings.keys())
+            .chain(self.start_prompt.keys())
+            .chain(self.submitting.keys())
+            .chain(self.held.keys())
+            .chain(self.rewrites.keys())
+            .copied()
+    }
+}
+
 /// A message pasted into an agent whose Enter Duolo still presses: a moment after the paste
 /// ([`duolo_agent::Keys::submit_delay_ms`]), or again while the agent has not reported working since
 /// ([`duolo_agent::Keys::submit_retry`]). Nothing is read off the screen to tell whether it went: the agent's own
@@ -598,7 +614,8 @@ impl Engine {
     pub fn busy(&self) -> bool {
         // Only an agent still there settles: one stopped without being forgotten never does.
         let live = |key: &AgentKey| self.sessions.contains_key(key) || self.chats.contains_key(key);
-        self.live.settling.keys().any(live)
+        self.live.log.has_deferred()
+            || self.live.settling.keys().any(live)
             || !self.live.submitting.is_empty()
             // Messages waiting out the time after an Enter (`accepts_message`): looked at again when it is up.
             || self.live.enters.iter().any(|(key, turns)| {
@@ -621,7 +638,27 @@ impl Engine {
     /// 别的进程（命令行、调度 bot 叫的审阅）记的事件：更新摘要，和这里记的一样交给界面。
     fn poll_foreign_events(&mut self) {
         let tasks: Vec<TaskId> = self.state.tasks.iter().map(|t| t.id).collect();
-        for event in self.live.log.foreign(&tasks) {
+        let written = self.live.log.flush(false);
+        // The lock covers the entire batch for a task. The last prompt, review or wait has the current ID.
+        for event in &written {
+            match event.kind {
+                EventKind::Prompt { agent, .. } => {
+                    if let Some(prompt) = self.live.prompt.get_mut(&AgentKey { task: event.task, agent }) {
+                        prompt.seq = Some(event.seq);
+                    }
+                }
+                EventKind::ReviewStarted { .. } => self.set_review_run(event.task, event.seq),
+                EventKind::NoAccountLeft { .. } | EventKind::AccountSwitched { .. } => {
+                    self.accounts.waits.recorded(event);
+                }
+                _ => {}
+            }
+        }
+        // Writers that went first were read under the lock. A later writer may already have appended again.
+        let mut events = self.live.log.foreign(&[]);
+        events.extend(written);
+        events.extend(self.live.log.foreign(&tasks));
+        for event in events {
             if let Some(digest) = self.live.digests.get_mut(&event.task) {
                 digest.apply(&event);
             }
@@ -749,7 +786,17 @@ impl Engine {
                 }
             }
         }
-        let event = self.live.log.append(task, kind).ok()?;
+        let event = match self.live.log.record(task, kind) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                self.changes.raise();
+                return None;
+            }
+            Err(err) => {
+                eprintln!("cannot record event for task {}: {err:#}", task.0);
+                return None;
+            }
+        };
         let seq = event.seq;
         if let Some(digest) = self.live.digests.get_mut(&task) {
             digest.apply(&event);
@@ -1508,6 +1555,15 @@ impl Engine {
         }
     }
 
+    /// Restore the queue before releasing the old process. Its cleanup keeps the delivery records only for
+    /// findings that are still in the queue, including when the replacement fails to start.
+    pub(crate) fn preserve_unsent(&mut self, key: AgentKey) {
+        let queued = self.take_unsent(key);
+        if !queued.is_empty() {
+            self.live.pending.insert(key, queued);
+        }
+    }
+
     /// Duolo's message known not to be sent from this process (pasted, its Enter never pressed), taken off: it goes
     /// first to the process taking over. One whose Enter was pressed may have gone, so it is not sent twice.
     /// Review findings riding on the messages taken are queued again with them (see [`Engine::requeue_findings`]).
@@ -2003,7 +2059,7 @@ impl Engine {
         // 聊天模式下没有对话框会被回车选中：正在干活时排在后面，这一轮结束再发。
         if let Some(chat) = self.chats.get_mut(&key) {
             let status = chat.status();
-            if matches!(status, duolo_chat::Status::Exited { .. }) {
+            if chat.is_closed() || matches!(status, duolo_chat::Status::Exited { .. }) {
                 return Err(UserError::AgentNotRunning.into());
             }
             // Spoken to: it no longer goes on by itself after a usage limit. Not when the message can't get there.
@@ -2438,10 +2494,9 @@ impl Engine {
         self.note_turn(key);
         // 聊天模式下由它自己排队：准备好、上一轮结束再发。Until it is ready, here: a chat that fails to start would
         // lose them.
-        let ready = self
-            .chats
-            .get_mut(&key)
-            .is_some_and(|c| !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. }));
+        let ready = self.chats.get_mut(&key).is_some_and(|c| {
+            !c.is_closed() && !matches!(c.status(), duolo_chat::Status::Starting | duolo_chat::Status::Exited { .. })
+        });
         if ready && self.chat_ready(key) {
             let delivery = message.delivery;
             if let Some(chat) = self.chats.get(&key) {
@@ -2806,6 +2861,24 @@ mod tests {
         let key = AgentKey { task, agent: 0 };
         engine.live.settling.insert(key, ("running".into(), Instant::now()));
         assert!(!engine.busy());
+    }
+
+    #[test]
+    fn a_deferred_quota_event_gets_its_real_sequence_on_the_next_poll() {
+        let (_dir, mut engine, project) = engine("sleep 30");
+        let task = engine.create_task(&project, "").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let lock = duolo_core::Store::new(engine.paths.events().join(format!("{}.jsonl", task.0))).lock().unwrap();
+        let kind = engine.state.task(task).unwrap().agent(key.agent).unwrap().kind.clone();
+        engine.wait_for_quota(key, &kind, "", None);
+        assert!(engine.busy());
+        assert!(engine.poll_events().iter().all(|e| !matches!(e.kind, EventKind::NoAccountLeft { .. })));
+        drop(lock);
+        let events = engine.poll_events();
+        let seq = events.iter().find(|e| matches!(e.kind, EventKind::NoAccountLeft { .. })).unwrap().seq;
+        assert!(seq > 0);
+        assert_eq!(engine.quota_wait(task).unwrap().seq, seq);
+        assert!(!engine.live.log.has_deferred());
     }
 
     #[test]

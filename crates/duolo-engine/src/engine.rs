@@ -1173,17 +1173,16 @@ impl Engine {
             self.tools.forget(id);
             self.forget_task(id);
         }
-        // Also one replaced without a process (it failed to start): what waits for it goes too.
-        let gone: HashSet<AgentKey> = self
+        let mut gone: Vec<AgentKey> = self
             .sessions
             .keys()
             .chain(self.chats.keys())
-            .chain(self.live.pending.keys())
-            .chain(self.live.pending_findings.keys())
-            .chain(self.live.start_prompt.keys())
-            .filter(|key| self.state.task(key.task).is_some_and(|t| t.agent(key.agent).is_none()))
             .copied()
+            .chain(self.live.tracked_keys())
+            .filter(|key| self.state.task(key.task).is_some_and(|t| t.agent(key.agent).is_none()))
             .collect();
+        gone.sort_unstable();
+        gone.dedup();
         for key in gone {
             // Hand over before dropping the chat so messages still queued inside it are not lost.
             let successor = self.writer_key(key.task).ok();
@@ -2192,11 +2191,16 @@ impl Engine {
         self.reviews.insert(id, job);
         // Running: whoever polls looks often from now on (see `Engine::busy`), the event recorded or not.
         self.changes.raise();
-        let run = self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 });
-        if let Some(job) = self.reviews.get_mut(&id) {
-            job.run = run;
+        if let Some(run) = self.record(id, EventKind::ReviewStarted { reviewer: reviewer.0 }) {
+            self.set_review_run(id, run);
         }
         Ok(())
+    }
+
+    pub(crate) fn set_review_run(&mut self, id: TaskId, run: u64) {
+        if let Some(job) = self.reviews.get_mut(&id) {
+            job.run = Some(run);
+        }
     }
 
     /// 写代码的 Agent 回应最近一次审阅的第 `item` 条：改了，或者不改（`note` 说明怎么改的、为什么不改）。
@@ -2769,7 +2773,7 @@ impl Engine {
     pub(crate) fn is_running(&mut self, key: AgentKey) -> bool {
         match (self.sessions.get_mut(&key), self.chats.get_mut(&key)) {
             (Some(session), _) => session.poll_exit().is_none(),
-            (_, Some(chat)) => !matches!(chat.status(), duolo_chat::Status::Exited { .. }),
+            (_, Some(chat)) => !chat.is_closed() && !matches!(chat.status(), duolo_chat::Status::Exited { .. }),
             _ => false,
         }
     }
@@ -2997,7 +3001,11 @@ impl Engine {
         let sessions = self.sessions.drain().map(|(_, session)| session).collect();
         let chats = self.chats.drain().map(|(_, chat)| chat).collect();
         let reviews = self.reviews.drain().map(|(_, review)| review).collect::<Vec<_>>();
-        move || stop_all(sessions, chats, reviews)
+        let flush = self.live.log.take_flush();
+        move || {
+            stop_all(sessions, chats, reviews);
+            flush();
+        }
     }
 
     /// 启动 Agent 的命令。第二项是要等 Agent 准备好后再粘贴过去的第一句话（见下面的说明），一般是 None。

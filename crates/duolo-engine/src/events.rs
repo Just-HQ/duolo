@@ -9,8 +9,8 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
-use duolo_core::{EventKind, TaskEvent, TaskId};
+use anyhow::Result;
+use duolo_core::{EventKind, Store, TaskEvent, TaskId};
 
 fn written_marker(dir: &Path) -> PathBuf {
     dir.join(".written")
@@ -23,6 +23,8 @@ pub struct EventLog {
     known: HashMap<TaskId, Known>,
     /// 别的进程记的、还没交出去的事件。
     foreign: Vec<TaskEvent>,
+    /// Writers in other processes may have the lock. Keep each task in order without stalling other tasks.
+    deferred: HashMap<TaskId, Vec<TaskEvent>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -41,75 +43,142 @@ impl EventLog {
     }
 
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, known: HashMap::new(), foreign: Vec::new() }
+        Self { dir, known: HashMap::new(), foreign: Vec::new(), deferred: HashMap::new() }
     }
 
     fn file(&self, task: TaskId) -> PathBuf {
         file(&self.dir, task)
     }
 
-    /// 记一条事件，返回带编号的事件。
-    pub fn append(&mut self, task: TaskId, kind: EventKind) -> Result<TaskEvent> {
-        let known = self.catch_up(task);
-        let event = TaskEvent { task, seq: known.next, at: now_millis(), kind };
-        fs::create_dir_all(&self.dir).with_context(|| format!("cannot create {}", self.dir.display()))?;
+    /// During an engine call, never wait for another process. A queued event gets its real sequence on flush.
+    pub fn record(&mut self, task: TaskId, kind: EventKind) -> Result<Option<TaskEvent>> {
+        let mut event = TaskEvent { task, seq: 0, at: now_millis(), kind };
+        if let Some(queue) = self.deferred.get_mut(&task) {
+            queue.push(event);
+            return Ok(None);
+        }
+        let Some(lock) = Store::new(self.file(task)).try_lock()? else {
+            self.deferred.insert(task, vec![event]);
+            return Ok(None);
+        };
+        self.append_locked(task, std::slice::from_mut(&mut event), lock)?;
+        Ok(Some(event))
+    }
+
+    pub fn has_deferred(&self) -> bool {
+        !self.deferred.is_empty()
+    }
+
+    /// One attempt per waiting task and poll. Only the shutdown path can wait, outside the engine lock.
+    pub fn flush(&mut self, wait: bool) -> Vec<TaskEvent> {
+        let mut written = Vec::new();
+        for (task, mut queue) in std::mem::take(&mut self.deferred) {
+            let store = Store::new(self.file(task));
+            let lock = if wait { store.lock().map(Some) } else { store.try_lock() };
+            let result = match lock {
+                Ok(None) => {
+                    self.deferred.insert(task, queue);
+                    continue;
+                }
+                Ok(Some(lock)) => self.append_locked(task, &mut queue, lock),
+                Err(err) => Err(err),
+            };
+            match result {
+                Ok(()) => written.append(&mut queue),
+                Err(err) => eprintln!("cannot write {} events for task {}: {err:#}", queue.len(), task.0),
+            }
+        }
+        written
+    }
+
+    pub fn take_flush(&mut self) -> impl FnOnce() + Send + 'static + use<> {
+        let mut log = Self::new(self.dir.clone());
+        log.deferred = std::mem::take(&mut self.deferred);
+        move || {
+            log.flush(true);
+        }
+    }
+
+    fn append_locked(
+        &mut self,
+        task: TaskId,
+        events: &mut [TaskEvent],
+        lock: duolo_core::store::StoreLock,
+    ) -> Result<()> {
+        let known = self.catch_up(task)?;
+        let mut bytes = Vec::new();
+        // A crashed writer can leave a partial JSON line. Preserve it without joining our first event to it.
+        if self.file(task).metadata().is_ok_and(|meta| meta.len() != known.len) {
+            bytes.push(b'\n');
+        }
+        let mut next = known.next;
+        for event in events {
+            event.seq = next;
+            next += 1;
+            serde_json::to_writer(&mut bytes, event)?;
+            bytes.push(b'\n');
+        }
         let mut file = OpenOptions::new().create(true).append(true).open(self.file(task))?;
-        let line = format!("{}\n", serde_json::to_string(&event)?);
-        file.write_all(line.as_bytes())?;
-        self.known.insert(task, Known { next: event.seq + 1, len: known.len + line.len() as u64 });
-        // Appending changes nothing a `stat` of the folder sees: this file's time tells other processes to read.
+        file.write_all(&bytes)?;
+        let len = file.metadata().map(|m| m.len()).unwrap_or(known.len + bytes.len() as u64);
+        self.known.insert(task, Known { next, len });
+        drop(lock);
+        // The directory timestamp does not change on append. Touch a marker for readers in other processes.
         let _ = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .open(written_marker(&self.dir))
             .and_then(|f| f.set_modified(SystemTime::now()));
-        Ok(event)
+        Ok(())
     }
 
     /// 最后一条事件的编号，还没有事件时为 0。
     pub fn last_seq(&mut self, task: TaskId) -> u64 {
-        self.catch_up(task).next - 1
+        self.catch_up(task).map_or(0, |known| known.next - 1)
     }
 
     /// 别的进程给这些任务记的新事件（第一次看的任务只记下读到哪里）。
     pub fn foreign(&mut self, tasks: &[TaskId]) -> Vec<TaskEvent> {
         for task in tasks {
-            self.catch_up(*task);
+            let _ = self.catch_up(*task);
         }
         std::mem::take(&mut self.foreign)
     }
 
-    /// 读进文件里别的进程新记的事件，返回读到哪里。第一次读这个任务时不算新记的。
-    fn catch_up(&mut self, task: TaskId) -> Known {
-        let len = fs::metadata(self.file(task)).map_or(0, |m| m.len());
-        let known = match self.known.get(&task) {
-            Some(known) if known.len == len => return *known,
-            Some(known) if known.len < len => *known,
-            // 第一次读，或者文件变短了（不该发生）：从头读。
-            _ => {
-                let events = self.read(task).unwrap_or_default();
-                let known = Known { next: events.last().map_or(1, |e| e.seq + 1), len };
-                self.known.insert(task, known);
-                return known;
-            }
+    /// Consume complete records up to one snapshot of the file length. Never assign a sequence after a failed read.
+    fn catch_up(&mut self, task: TaskId) -> Result<Known> {
+        let path = self.file(task);
+        let len = match fs::metadata(&path) {
+            Ok(meta) => meta.len(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(err) => return Err(err.into()),
         };
-        let mut tail = Vec::new();
-        if let Ok(mut file) = fs::File::open(self.file(task)) {
-            let _ = file.seek(SeekFrom::Start(known.len)).and_then(|_| file.read_to_end(&mut tail));
-        }
-        // 只要写完了的行，写到一半的下次再读。
-        let complete = tail.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-        let mut next = known.next;
-        for line in tail[..complete].split(|b| *b == b'\n') {
-            if let Ok(event) = serde_json::from_slice::<TaskEvent>(line) {
-                next = next.max(event.seq + 1);
-                self.foreign.push(event);
+        let previous = self.known.get(&task).filter(|k| k.len <= len);
+        let mut known = previous.copied().unwrap_or(Known { next: 1, len: 0 });
+        if known.len < len {
+            let mut file = fs::File::open(path)?;
+            file.seek(SeekFrom::Start(known.len))?;
+            let mut reader = BufReader::new(file.take(len - known.len));
+            let mut line = Vec::new();
+            let mut foreign = Vec::new();
+            while reader.read_until(b'\n', &mut line)? != 0 {
+                if line.last() != Some(&b'\n') {
+                    break;
+                }
+                if let Ok(event) = serde_json::from_slice::<TaskEvent>(&line) {
+                    known.next = known.next.max(event.seq + 1);
+                    if previous.is_some() {
+                        foreign.push(event);
+                    }
+                }
+                known.len += line.len() as u64;
+                line.clear();
             }
+            self.foreign.extend(foreign);
         }
-        let known = Known { next, len: known.len + complete as u64 };
         self.known.insert(task, known);
-        known
+        Ok(known)
     }
 
     /// 第 `after` 条之后的事件（`after` 为 0 时是全部）。
@@ -117,22 +186,21 @@ impl EventLog {
         read_since(&self.dir, task, after)
     }
 
-    /// 删掉已经不存在的任务的事件（关闭了的任务，应用启动时清理）。
+    /// Removes event logs (and their lock files) for tasks that no longer exist.
     pub fn prune(&mut self, keep: &[TaskId]) {
         let Ok(entries) = fs::read_dir(&self.dir) else { return };
         for entry in entries.flatten() {
             let path = entry.path();
-            let id = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse().ok()).map(TaskId);
+            let id = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(|n| n.strip_suffix(".jsonl.lock").or_else(|| n.strip_suffix(".jsonl")))
+                .and_then(|s| s.parse().ok())
+                .map(TaskId);
             if id.is_some_and(|id| !keep.contains(&id)) {
                 let _ = fs::remove_file(path);
             }
         }
-    }
-
-    fn read(&self, task: TaskId) -> Result<Vec<TaskEvent>> {
-        let Ok(file) = fs::File::open(self.file(task)) else { return Ok(Vec::new()) };
-        // 写到一半的最后一行（应用被强制退出时）跳过。
-        Ok(BufReader::new(file).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str(&l).ok()).collect())
     }
 }
 
@@ -197,8 +265,9 @@ mod tests {
             let text = "x".repeat(n % 97);
             let kind =
                 EventKind::Message { transform: None, images: Vec::new(), speaker: Speaker::Agent, agent: 0, text };
-            log.append(task, kind).unwrap();
+            log.record(task, kind).unwrap();
         }
+        log.flush(true);
         // A line written halfway at the end.
         fs::OpenOptions::new()
             .append(true)
@@ -210,6 +279,9 @@ mod tests {
         let last: Vec<u64> = read_since(dir.path(), task, 2990).unwrap().iter().map(|e| e.seq).collect();
         assert_eq!(last, (2991..=3000).collect::<Vec<_>>());
         assert!(read_since(dir.path(), task, 3000).unwrap().is_empty());
+        log.record(task, EventKind::TaskClosed).unwrap();
+        log.flush(true);
+        assert_eq!(log.since(task, 3000).unwrap()[0].seq, 3001);
     }
 
     #[test]
@@ -224,12 +296,12 @@ mod tests {
             agent: 0,
             text: text.into(),
         };
-        assert_eq!(log.append(task, msg("a")).unwrap().seq, 1);
-        assert_eq!(log.append(task, msg("b")).unwrap().seq, 2);
-        assert_eq!(log.append(TaskId(5), msg("other")).unwrap().seq, 1);
+        assert_eq!(log.record(task, msg("a")).unwrap().unwrap().seq, 1);
+        assert_eq!(log.record(task, msg("b")).unwrap().unwrap().seq, 2);
+        assert_eq!(log.record(TaskId(5), msg("other")).unwrap().unwrap().seq, 1);
 
         let mut log = EventLog::new(dir.path().to_path_buf());
-        assert_eq!(log.append(task, msg("c")).unwrap().seq, 3, "重启后接着编号");
+        assert_eq!(log.record(task, msg("c")).unwrap().unwrap().seq, 3, "continue numbering after a restart");
         let after_one: Vec<u64> = log.since(task, 1).unwrap().iter().map(|e| e.seq).collect();
         assert_eq!(after_one, [2, 3]);
         let last: Vec<u64> = read_since(dir.path(), task, 2).unwrap().iter().map(|e| e.seq).collect();
@@ -237,8 +309,8 @@ mod tests {
 
         // 别的进程（命令行）记的：编号接着排，交给界面一次。
         let mut cli = EventLog::new(dir.path().to_path_buf());
-        assert_eq!(cli.append(task, msg("from cli")).unwrap().seq, 4);
-        assert_eq!(log.append(task, msg("d")).unwrap().seq, 5, "不和别的进程记的重号");
+        assert_eq!(cli.record(task, msg("from cli")).unwrap().unwrap().seq, 4);
+        assert_eq!(log.record(task, msg("d")).unwrap().unwrap().seq, 5, "do not reuse another writer’s sequence");
         let seen: Vec<u64> = log.foreign(&[task]).iter().map(|e| e.seq).collect();
         assert_eq!(seen, [4]);
         assert!(log.foreign(&[task]).is_empty());
@@ -246,6 +318,82 @@ mod tests {
 
         log.prune(&[task]);
         assert!(log.since(TaskId(5), 0).unwrap().is_empty(), "不存在的任务的事件被清理");
+        assert!(!dir.path().join("5.jsonl.lock").exists(), "lock file for pruned task is also removed");
         assert_eq!(log.since(task, 0).unwrap().len(), 5, "还在的任务不动");
+    }
+
+    #[test]
+    fn lock_contention_preserves_order_and_does_not_block_other_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = EventLog::new(dir.path().to_path_buf());
+        let task = TaskId(1);
+        let lock = Store::new(log.file(task)).lock().unwrap();
+        assert!(log.record(task, EventKind::ConversationStarted).unwrap().is_none());
+        assert!(log.flush(false).is_empty());
+        assert_eq!(log.record(TaskId(2), EventKind::TaskClosed).unwrap().unwrap().seq, 1);
+        drop(lock);
+        let mut other = EventLog::new(dir.path().to_path_buf());
+        other.record(task, EventKind::ConversationStarted).unwrap().unwrap();
+        assert!(log.record(task, EventKind::TaskClosed).unwrap().is_none());
+        let written = log.flush(false);
+        assert_eq!(written.len(), 2);
+        assert_eq!(written[0].seq, 2);
+        assert_eq!(written[1].seq, 3);
+        assert!(matches!(written[1].kind, EventKind::TaskClosed));
+        assert_eq!(log.since(task, 1).unwrap(), written);
+        assert!(!log.has_deferred());
+    }
+
+    #[test]
+    fn shutdown_flushes_a_contended_task_after_releasing_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = EventLog::new(dir.path().to_path_buf());
+        let task = TaskId(1);
+        let lock = Store::new(log.file(task)).lock().unwrap();
+        assert!(log.record(task, EventKind::TaskClosed).unwrap().is_none());
+        let finish = log.take_flush();
+        assert!(!log.has_deferred());
+        drop(lock);
+        finish();
+        assert_eq!(log.since(task, 0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn concurrent_appends_never_duplicate_seq_or_skip_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let task = TaskId(9);
+        let threads = 4usize;
+        let per_thread = 25usize;
+        let mut seqs: Vec<u64> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|worker| {
+                    let path = dir.path().to_path_buf();
+                    scope.spawn(move || {
+                        let mut log = EventLog::new(path);
+                        let mut seqs = Vec::new();
+                        for i in 0..per_thread {
+                            let kind = EventKind::Message {
+                                transform: None,
+                                images: Vec::new(),
+                                speaker: Speaker::User,
+                                agent: 0,
+                                text: format!("w{worker}-{i}"),
+                            };
+                            if let Some(event) = log.record(task, kind).unwrap() {
+                                seqs.push(event.seq);
+                            }
+                        }
+                        seqs.extend(log.flush(true).into_iter().map(|e| e.seq));
+                        seqs
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        seqs.sort_unstable();
+        let expected: Vec<u64> = (1..=(threads * per_thread) as u64).collect();
+        assert_eq!(seqs, expected);
+        let stored: Vec<u64> = read_since(dir.path(), task, 0).unwrap().into_iter().map(|e| e.seq).collect();
+        assert_eq!(stored, expected);
     }
 }

@@ -33,6 +33,24 @@ pub(crate) struct Waits {
 }
 
 impl Waits {
+    /// Replace the unassigned sequence once a contended log has caught up. A cancelled wait stays cancelled.
+    pub(crate) fn recorded(&mut self, event: &duolo_core::TaskEvent) {
+        let task = event.task;
+        match event.kind {
+            EventKind::NoAccountLeft { agent, .. } => {
+                if let Some(wait) = self.waiting.get_mut(&AgentKey { task, agent }) {
+                    wait.seq = event.seq;
+                }
+            }
+            EventKind::AccountSwitched { agent, resumed: false, .. } => {
+                if let Some(seq) = self.failed.get_mut(&AgentKey { task, agent }) {
+                    *seq = event.seq;
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// It started: whatever it waited for is over.
     pub(crate) fn started(&mut self, key: AgentKey) {
         self.waiting.remove(&key);
@@ -98,7 +116,7 @@ impl Engine {
         };
         let until = accounts.iter().filter_map(|a| self.exhausted_until(kind, &a.id())).min();
         let event = EventKind::NoAccountLeft { agent: key.agent, resets_at: until.map(|s| s * 1000) };
-        let Some(seq) = self.record(key.task, event) else { return };
+        let seq = self.record(key.task, event).unwrap_or_default();
         let tries = match self.accounts.waits.tries.get(&key) {
             Some(&(tries, at)) if at.elapsed() < TRIES_FOR => tries,
             _ => 0,
@@ -202,8 +220,8 @@ impl Engine {
             resumed,
         };
         let seq = self.record(key.task, event);
-        if let (false, Some(seq)) = (resumed, seq) {
-            self.accounts.waits.failed.insert(key, seq);
+        if !resumed {
+            self.accounts.waits.failed.insert(key, seq.unwrap_or_default());
         }
     }
 
@@ -224,6 +242,7 @@ impl Engine {
         let wait = self.accounts.waits.waiting.remove(&key);
         let failed = self.accounts.waits.failed.remove(&key);
         let limit = wait.is_some() || failed.is_some();
+        self.preserve_unsent(key);
         self.stop_agent(key);
         let to = self.account_to_use(key).map(|a| a.id()).unwrap_or_default();
         if let Err(err) = self.spawn(key, false) {

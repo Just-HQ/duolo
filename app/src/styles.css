@@ -1486,6 +1486,9 @@ body.is-resizing * {
   flex-direction: column;
   gap: 10px;
 }
+.settings-pane > * {
+  flex: none;
+}
 .settings-card {
   display: flex;
   flex-direction: column;

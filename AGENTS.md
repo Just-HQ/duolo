@@ -34,6 +34,13 @@
 - 文案说清楚发生了什么、怎么处理；能用图标的不加文字说明，图标按钮要有翻译过的悬停提示。
 - 桌面界面在 `app/`，只通过 `src/lib/api.ts` 调用后端；后端命令在 `crates/duolo-app/src/commands.rs`，只做参数转换。
   发给界面的数据结构在 `crates/duolo-host/src/view.rs`，与 `api.ts` 的类型保持一致。
+- **界面布局/样式修复要有回归测试**：改 `app/` 的布局或样式（尤其是短窗口、内容溢出、重叠）时，在对应组件旁新增或补充
+  `*.browser.test.tsx`（Vitest browser + WebKit，`import "../styles.css"`，用 `vi.spyOn(api, ...)` 模拟接口），
+  用真实布局断言（如 `getBoundingClientRect()`、`scrollHeight`/`clientHeight`）覆盖问题；先确认去掉修复时测试失败，
+  再加修复验证通过。测试名、注释和数据用英文，测试文件随修复保留。临时测试、失败截图 `__screenshots__/`、`dist/`
+  等验证产物在提交前清理，不提交。
+- 运行浏览器测试：`cd app && NODE_ENV=test pnpm exec vitest run --project browser <测试文件>`。在 Duolo 任务环境里
+  `NODE_ENV` 可能是 `production`，不显式设为 `test` 时 React 的 `act` 会报错。
 - 提交前运行：`cd app && pnpm build`（类型检查），以及 `cargo fmt --all && cargo clippy --all-targets -- -D warnings && cargo test --workspace`。
 - **在 Duolo 的任务里运行时（环境变量里有 `DUOLO_TASK_ID`），不要自己退出或重启 Duolo**：你是 Duolo 的子进程，
   Duolo 一退出你就跟着结束，对话接不回来，新打开的 Duolo 也可能缺 PATH。构建好之后告诉用户，让用户自己重启。

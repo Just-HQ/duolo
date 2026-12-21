@@ -978,7 +978,7 @@ host_commands! {
             ops::pull_request(&host.engine, TaskId(task), &message, &title, &body, Some(&base), draft.unwrap_or(false))?;
         // The main repository's: the others show in the task's pull requests.
         let pr = prs.into_iter().next().ok_or(duolo_core::UserError::TaskNotFound)?;
-        Ok(view::PullRequestView { url: pr.url, existed: pr.existed })
+        Ok(view::PullRequestView { url: pr.url, existed: pr.existed, pushed_only: pr.pushed_only })
     }
 }
 

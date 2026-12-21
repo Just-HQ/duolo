@@ -1818,6 +1818,8 @@ pub struct PullRequestView {
     pub url: String,
     /// 这个分支本来就有开着的 PR，只推送了新提交。
     pub existed: bool,
+    /// The remote's host when it isn't on GitHub: the branch was only pushed (`url`: the server's link, or empty).
+    pub pushed_only: Option<String>,
 }
 
 /// A task's repository and its branch's pull request (see `changes::task_pull_requests`).

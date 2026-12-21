@@ -1256,6 +1256,8 @@ export interface PullRequest {
   url: string;
   /** 本来就有开着的 PR，只推送了新提交。 */
   existed: boolean;
+  /** The remote's host when it isn't on GitHub: only the branch was pushed, `url` is its server's link or empty. */
+  pushedOnly?: string | null;
 }
 
 /** 一个 git 仓库。在项目里时 `name` 是相对项目文件夹的路径（项目本身就是仓库时为空）。 */

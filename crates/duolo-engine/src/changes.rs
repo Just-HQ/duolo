@@ -477,7 +477,7 @@ pub fn pull_request(
     for (i, (name, worktree, task_base)) in checkouts.iter().enumerate() {
         // The first one opened closes the issue (the main repository's, unless it had nothing to bring).
         let own = if opened.is_empty() { body.to_string() } else { part_of_issue(body, issue.as_deref()) };
-        let before: Vec<&str> = opened.iter().map(|(_, _, pr)| pr.url.as_str()).collect();
+        let before: Vec<&str> = opened.iter().map(|(_, _, pr)| pr.url.as_str()).filter(|u| !u.is_empty()).collect();
         let open = || -> Result<Option<PullRequest>> {
             duolo_git::commit_changes(worktree, message)?;
             let changes = duolo_git::changed_files(worktree, task_base)?;
@@ -518,7 +518,12 @@ pub fn pull_request(
     // only leaves a link out.
     let urls: Vec<&str> = opened.iter().map(|(_, _, pr)| pr.url.as_str()).collect();
     for (i, (worktree, own, pr)) in opened.iter().enumerate() {
-        let others: Vec<&str> = urls.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, url)| *url).collect();
+        // Only pushed (not on GitHub): there is no description of Duolo's to link from.
+        if pr.pushed_only.is_some() {
+            continue;
+        }
+        let others: Vec<&str> =
+            urls.iter().enumerate().filter(|&(j, url)| j != i && !url.is_empty()).map(|(_, url)| *url).collect();
         let wanted = with_related(own, &others);
         let rewrite = match pr.existed {
             false => i + 1 < opened.len(),

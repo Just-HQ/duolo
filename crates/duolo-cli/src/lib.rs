@@ -1216,8 +1216,14 @@ fn run(cli: Cli) -> Result<()> {
             )?;
             // One line for each repository's pull request, the main one's first.
             for pr in prs {
-                let key = if pr.existed { "cli.prExisted" } else { "cli.prCreated" };
-                println!("{}", tf(key, &[("url", &pr.url)]));
+                let key = match &pr.pushed_only {
+                    Some(_) if pr.url.is_empty() => "cli.prPushedNoLink",
+                    Some(_) => "cli.prPushed",
+                    None if pr.existed => "cli.prExisted",
+                    None => "cli.prCreated",
+                };
+                let host = pr.pushed_only.as_deref().unwrap_or_default();
+                println!("{}", tf(key, &[("url", &pr.url), ("host", &host)]));
             }
             Ok(())
         }

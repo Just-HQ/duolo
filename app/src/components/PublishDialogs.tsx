@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, GitBranch } from "lucide-react";
 import { errorMessage, useT } from "../i18n";
-import { api, type PrTarget, type Task } from "../lib/api";
+import { api, type PrTarget, type PullRequest, type Task } from "../lib/api";
 import { useModalFocus } from "../lib/modal";
 import { composing } from "../lib/platform";
 import { BranchMenu } from "./BranchMenu";
@@ -291,7 +291,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
   const [picking, setPicking] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ url: string; existed: boolean } | null>(null);
+  const [done, setDone] = useState<PullRequest | null>(null);
   // Remembered: whoever opens drafts usually keeps doing so.
   const [draft, setDraft] = useState(() => localStorage.getItem("duolo.prDraft") === "1");
 
@@ -326,9 +326,23 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
     }
   };
 
-  if (done) {
+  if (done?.pushedOnly && !done.url) {
     return (
-      <Dialog title={t(done.existed ? "changes.prExisted" : "changes.prCreated")} onDone={onDone}>
+      <Dialog title={t("changes.prPushed")} onDone={onDone}>
+        <p>{t("changes.prPushedNoLink", { host: done.pushedOnly })}</p>
+        <div className="dialog-actions">
+          <button className="btn primary" onClick={onDone}>
+            {t("common.done")}
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+  if (done) {
+    const title = done.pushedOnly ? "changes.prPushed" : done.existed ? "changes.prExisted" : "changes.prCreated";
+    return (
+      <Dialog title={t(title)} onDone={onDone}>
+        {done.pushedOnly && <p>{t("changes.prPushedBody", { host: done.pushedOnly })}</p>}
         <p className="selectable">
           <a
             href={done.url}

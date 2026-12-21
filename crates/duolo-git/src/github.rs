@@ -34,6 +34,9 @@ pub struct PullRequest {
     pub url: String,
     /// 这个分支本来就有开着的 PR：推送了新提交，没有再建一个。
     pub existed: bool,
+    /// The remote's host when it isn't on a GitHub host `gh` knows (a GitLab server, say): only the branch was
+    /// pushed, and `url` is the link the server printed for creating a merge request (empty when it printed none).
+    pub pushed_only: Option<String>,
 }
 
 /// PR 能合并到哪些分支。
@@ -52,7 +55,70 @@ pub struct PrTarget {
 
 /// 推送 `worktree` 当前的分支，创建 PR（已经有开着的就用它）。没提交的改动不会推送，先提交。
 pub fn create_pull_request(worktree: &Path, draft: &PullRequestDraft) -> Result<PullRequest> {
-    create_with(&Gh::find()?, worktree, draft)
+    let remote = pick_remote(worktree, &draft.base)?;
+    match not_github(worktree, &remote) {
+        Some(host) => push_only(worktree, draft, &remote, host),
+        None => create_with(&Gh::find()?, worktree, draft),
+    }
+}
+
+/// The host of `remote` when it isn't on GitHub: not a GitHub address, and not a host `gh` is signed in to (a GitHub
+/// Enterprise server under another name). None when it is, or can't be told.
+fn not_github(worktree: &Path, remote: &str) -> Option<String> {
+    let url = crate::remote_url(worktree, remote)?;
+    if GitHubRepo::from_remote(&url).is_some() {
+        return None;
+    }
+    let host = remote_host(&url)?;
+    let known = Gh::find().is_ok_and(|gh| gh.run(worktree, &["auth", "status", "--hostname", &host]).is_ok());
+    (!known).then_some(host)
+}
+
+/// `https://host[:port]/a/b`, `ssh://user@host/a/b` or scp-style `user@host:a/b` → `host`.
+fn remote_host(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = match url.split_once("://") {
+        Some((_, rest)) => rest.split('/').next()?,
+        None => url.split_once(':')?.0,
+    };
+    let host = rest.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
+    (!host.is_empty() && !url.starts_with("file:") && !url.starts_with('/')).then_some(host)
+}
+
+/// Pushes the branch to a remote that isn't on GitHub, keeping the link its server prints for opening a merge request
+/// (GitLab, Gitea and Bitbucket print one on a push).
+fn push_only(worktree: &Path, draft: &PullRequestDraft, remote: &str, host: String) -> Result<PullRequest> {
+    let branch = git(worktree, &["symbolic-ref", "--quiet", "--short", "HEAD"]).map_err(|_| UserError::NotOnBranch)?;
+    let base = draft.base.trim();
+    let tracking = format!("refs/remotes/{remote}/{base}");
+    let fetched = git_with(
+        worktree,
+        &["fetch", "--quiet", "--no-tags", remote, &format!("+refs/heads/{base}:{tracking}")],
+        &quiet(),
+    );
+    if fetched.is_ok() && git(worktree, &["rev-list", "--count", &format!("{tracking}..HEAD")])? == "0" {
+        return Err(UserError::PrNoCommits { base: base.to_string() }.into());
+    }
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    let args = ["push", "--set-upstream", remote, refspec.as_str()];
+    let mut cmd = super::git_command();
+    cmd.arg("-C").arg(worktree).args(args).envs(quiet()).stdin(std::process::Stdio::null());
+    let output = cmd.output().map_err(|_| UserError::GitMissing)?;
+    let said = String::from_utf8_lossy(&output.stderr).to_string();
+    if !output.status.success() {
+        return Err(UserError::GitFailed { command: args.join(" "), detail: said.trim().to_string() }.into());
+    }
+    let link = merge_request_link(&said).unwrap_or_default();
+    Ok(PullRequest { url: link, existed: false, pushed_only: Some(host) })
+}
+
+/// The first web link in the server's messages on a push (`remote:   https://…/merge_requests/new?…`).
+fn merge_request_link(said: &str) -> Option<String> {
+    said.lines()
+        .filter_map(|line| line.trim().strip_prefix("remote:"))
+        .flat_map(str::split_whitespace)
+        .find(|word| word.starts_with("https://") || word.starts_with("http://"))
+        .map(String::from)
 }
 
 /// Replaces the description of the pull request at `url`, from a checkout of its repository (`gh pr edit`).
@@ -377,7 +443,7 @@ fn create_with(gh: &Gh, worktree: &Path, draft: &PullRequestDraft) -> Result<Pul
     let open =
         gh.run(worktree, &["pr", "list", "--head", &branch, "--state", "open", "--json", "url", "--jq", ".[0].url"])?;
     if open.starts_with("http") {
-        return Ok(PullRequest { url: open, existed: true });
+        return Ok(PullRequest { url: open, existed: true, pushed_only: None });
     }
     let title = if draft.title.trim().is_empty() { branch.as_str() } else { draft.title.trim() };
     // 标题、说明用 `--title=…` 的写法：用户写的以 `-` 开头时不会被当成别的参数。
@@ -389,7 +455,7 @@ fn create_with(gh: &Gh, worktree: &Path, draft: &PullRequestDraft) -> Result<Pul
     let out = gh.run(worktree, &args)?;
     // 最后一行是 PR 的地址，前面可能有提示。
     let url = out.lines().rev().map(str::trim).find(|l| l.starts_with("http")).unwrap_or_default().to_string();
-    Ok(PullRequest { url, existed: false })
+    Ok(PullRequest { url, existed: false, pushed_only: None })
 }
 
 #[cfg(test)]
@@ -414,6 +480,41 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[test]
+    fn a_remote_not_on_github_is_only_pushed_with_the_link_its_server_printed() {
+        assert_eq!(remote_host("http://10.1.160.67/zhsf/ga/bmj-api.git").as_deref(), Some("10.1.160.67"));
+        assert_eq!(remote_host("ssh://git@gitlab.example.com:2222/a/b.git").as_deref(), Some("gitlab.example.com"));
+        assert_eq!(remote_host("git@gitlab.example.com:a/b.git").as_deref(), Some("gitlab.example.com"));
+        assert_eq!(remote_host("/srv/git/b.git"), None);
+        let said = "remote: \nremote: To create a merge request for feat, visit:\nremote:   \
+                    http://10.1.160.67/zhsf/ga/bmj-api/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat\n\
+                    To http://10.1.160.67/zhsf/ga/bmj-api.git\n * [new branch]      feat -> feat\n";
+        assert_eq!(
+            merge_request_link(said).as_deref(),
+            Some("http://10.1.160.67/zhsf/ga/bmj-api/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat")
+        );
+        assert_eq!(merge_request_link("To http://host/a.git\n"), None, "only the server's own messages");
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+        crate::init_repo(&repo).unwrap();
+        let base = crate::current_branch(&repo).unwrap();
+        let remote = dir.path().join("remote.git");
+        git(dir.path(), &["clone", "--bare", "-q", repo.to_str().unwrap(), remote.to_str().unwrap()]).unwrap();
+        git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]).unwrap();
+        git(&repo, &["checkout", "-q", "-b", "feat"]).unwrap();
+        let draft = PullRequestDraft { title: "T".into(), body: String::new(), base: base.clone(), draft: false };
+        let nothing = push_only(&repo, &draft, "origin", "host".into()).unwrap_err();
+        assert!(matches!(nothing.downcast_ref(), Some(UserError::PrNoCommits { .. })));
+        std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+        crate::commit_all(&repo, "Add b").unwrap();
+        let pr = push_only(&repo, &draft, "origin", "host".into()).unwrap();
+        assert_eq!(pr, PullRequest { url: String::new(), existed: false, pushed_only: Some("host".into()) });
+        assert_eq!(git(&remote, &["rev-parse", "feat"]).unwrap(), git(&repo, &["rev-parse", "HEAD"]).unwrap());
+    }
     use crate::{add_worktree, commit_all, current_branch, init_repo};
 
     /// 假的 `gh`：参数记进 `gh.log`；`pr list` 回答 `existing` 文件的内容；有 `signed-out` 文件时什么命令都按没登录退出。
@@ -611,7 +712,7 @@ mod tests {
         assert_eq!((target.base.as_str(), target.head.as_str()), (base.as_str(), "duolo/1-csv"));
         assert_eq!(target.branches, vec![base.clone()]);
         let pr = create_with(&gh, &wt, &draft).unwrap();
-        assert_eq!(pr, PullRequest { url: "https://github.com/o/r/pull/7".into(), existed: false });
+        assert_eq!(pr, PullRequest { url: "https://github.com/o/r/pull/7".into(), existed: false, pushed_only: None });
         assert_eq!(git(&remote, &["rev-parse", "duolo/1-csv"]).unwrap(), git(&wt, &["rev-parse", "HEAD"]).unwrap());
         let log = std::fs::read_to_string(dir.path().join("gh.log")).unwrap();
         let expected = format!("pr|create|--head|duolo/1-csv|--base|{base}|--title=Export CSV|--body=Orders as CSV|");

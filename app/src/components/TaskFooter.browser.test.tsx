@@ -7,7 +7,7 @@ import "../styles.css";
 import type { Agent, MergeCheck, Task } from "../lib/api";
 import { TaskContext } from "./TaskContext";
 import { TaskFooter } from "./TaskFooter";
-import { MergeDialog } from "./PublishDialogs";
+import { MergeDialog, PrDialog } from "./PublishDialogs";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -309,4 +309,25 @@ it("merges each repository of a multi-repo task into its own base, and pushes th
   expect(dialog().querySelector<HTMLInputElement>(".merge-push input")!.checked).toBe(true);
   await act(async () => dialog().querySelector<HTMLButtonElement>(".btn.primary")!.click());
   expect(calls.find((c) => c.cmd === "merge_task")?.args).toEqual(expect.objectContaining({ into: null, push: true }));
+});
+
+it("says the branch was only pushed when the remote isn't on GitHub, with its server's link", async () => {
+  const link = "http://10.1.160.67/g/r/-/merge_requests/new?merge_request%5Bsource_branch%5D=duolo%2F7-x";
+  for (const url of [link, ""]) {
+    mockIPC((cmd) => {
+      if (cmd === "pr_target") return { remote: "origin", head: "duolo/7-x", branches: ["main"], base: "main" };
+      if (cmd === "create_pr") return { url, existed: false, pushedOnly: "10.1.160.67" };
+      return null;
+    }, { shouldMockEvents: true });
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root.render(<PrDialog task={task} uncommitted={false} onDone={vi.fn()} />));
+    await act(async () => document.querySelector<HTMLButtonElement>(".dialog .btn.primary")!.click());
+    const dialog = document.querySelector<HTMLElement>(".dialog")!;
+    expect(dialog.textContent).toContain("Branch pushed");
+    expect(dialog.textContent).toContain("10.1.160.67 isn't GitHub");
+    expect(dialog.querySelector("a")?.getAttribute("href") ?? "").toBe(url);
+    act(() => root.unmount());
+    document.body.innerHTML = "";
+  }
+  root = createRoot(document.body.appendChild(document.createElement("div")));
 });

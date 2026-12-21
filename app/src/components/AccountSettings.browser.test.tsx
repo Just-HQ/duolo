@@ -4,12 +4,9 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { api, type AccountUsage } from "../lib/api";
+import { loadPlugins } from "../lib/plugins";
 import { AccountSettings } from "./AccountSettings";
 
-vi.mock("../lib/plugins", async (original) => ({
-  ...await original<typeof import("../lib/plugins")>(),
-  allPlugins: () => [{ id: "toy", name: "Toy", accounts: true }],
-}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -31,6 +28,11 @@ it.each([
   [true, null, 100, 0, false],
 ] as const)("login %s, usage error %s, usage %s%%", async (signedIn, problem, percent, available, signIn) => {
   mockIPC(() => undefined, { shouldMockEvents: true });
+  // Loaded as the app does: a module mock is unreliable in browser mode once many files share the run.
+  vi.spyOn(api, "agentPlugins").mockResolvedValue([
+    { id: "toy", name: "Toy", accounts: true } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+  ]);
+  await loadPlugins();
   vi.spyOn(api, "autoSwitchAccount").mockResolvedValue(false);
   vi.spyOn(api, "freshSessionOnSwitch").mockResolvedValue(false);
   vi.spyOn(api, "agentAccounts").mockResolvedValue([{ id: "", source: "default", email: "", signedIn, chosen: true }]);

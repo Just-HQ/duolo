@@ -1,6 +1,4 @@
-• See an agent's terminal on your phone at a size that fits the screen, and type into it directly.
-• A new two-row key bar keeps every key in sight, with a green Enter key to send what you typed.
-• When an agent asks a question in its terminal, tap an option to answer.
-• Open pull requests and merge tasks from your phone. Task actions are now behind one button.
-• Get a prompt when a new version of the app is available.
-• Fixed: opening a notification could close the app or keep loading.
+Update Duolo on your computer to v0.2.47 to get these improvements when working from your phone.
+• Messages waiting to be sent stay queued when an agent restarts or switches accounts.
+• Task history stays in order when the desktop app and command line record updates at the same time.
+• OpenCode 2 can start in a terminal without an unsupported model option.

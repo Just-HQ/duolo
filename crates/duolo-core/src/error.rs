@@ -99,6 +99,10 @@ pub enum UserError {
     AgentFilesFailed { path: String, detail: String },
     #[error("the account is gone")]
     AccountNotFound,
+    #[error("the model does not support that reasoning effort")]
+    UnsupportedEffort,
+    #[error("cannot safely resume this session after changing model settings")]
+    ModelRestartUnsafe,
     #[error("this agent's provider has no usage-limit resets")]
     UsageResetNotOffered,
     #[error("the account isn't signed in, so its usage limit can't be reset")]
@@ -399,6 +403,8 @@ impl UserError {
             Self::SessionUnknown => "sessionUnknown",
             Self::AgentFilesFailed { .. } => "agentFilesFailed",
             Self::AccountNotFound => "accountNotFound",
+            Self::UnsupportedEffort => "unsupportedEffort",
+            Self::ModelRestartUnsafe => "modelRestartUnsafe",
             Self::UsageResetNotOffered => "usageResetNotOffered",
             Self::UsageResetSignedOut => "usageResetSignedOut",
             Self::UsageResetFailed => "usageResetFailed",
@@ -790,6 +796,8 @@ mod tests {
             UserError::SessionUnavailable,
             UserError::AgentFilesFailed { path: "p".into(), detail: "d".into() },
             UserError::AccountNotFound,
+            UserError::UnsupportedEffort,
+            UserError::ModelRestartUnsafe,
             UserError::UsageResetNotOffered,
             UserError::UsageResetSignedOut,
             UserError::UsageResetFailed,

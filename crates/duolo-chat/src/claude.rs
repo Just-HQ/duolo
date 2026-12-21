@@ -175,7 +175,8 @@ fn models(list: &Value) -> Vec<ModelInfo> {
                 name: m["displayName"].as_str().unwrap_or_default().to_string(),
                 description: m["description"].as_str().unwrap_or_default().to_string(),
                 default: is_default,
-                hidden: false,
+                efforts: crate::efforts(&m["supportedEffortLevels"], Value::as_str),
+                ..ModelInfo::default()
             })
         })
         .collect()

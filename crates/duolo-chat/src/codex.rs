@@ -6,15 +6,91 @@
 //! Its questions to the user (`item/tool/requestUserInput`, from its request_user_input tool) are asked as a
 //! form; the answers go back by question id.
 
+use std::sync::Mutex;
+
 use duolo_core::models::ModelInfo;
 use duolo_core::{t, FormAnswer, Permission, Question, QuestionOption};
 use serde_json::{json, Value};
 
 use crate::conversation::Conversation;
-use crate::rpc::{wait, Failure, Incoming, RpcError};
-use crate::{Driver, Entry, Link, Outgoing, Spec, SETUP_TIMEOUT};
+use crate::rpc::{lock, wait, Failure, Incoming, RpcError};
+use crate::{Driver, Entry, Link, ModelSelection, Outgoing, Spec, SETUP_TIMEOUT};
 
-pub(crate) struct Codex;
+#[derive(Default)]
+pub(crate) struct Codex {
+    /// Only the driver thread accesses this state, never the reader or engine.
+    models: Mutex<Models>,
+}
+
+#[derive(Default)]
+struct Models {
+    allow_unlisted: bool,
+    offered: Vec<ModelInfo>,
+    /// The thread's configured defaults, if opened without an explicit model.
+    defaults: ModelSelection,
+    selected: ModelSelection,
+}
+
+impl Models {
+    fn find(&self, id: Option<&str>) -> Option<&ModelInfo> {
+        match id.or(self.defaults.model.as_deref()) {
+            Some(id) => self.offered.iter().find(|m| m.id == id),
+            None => self.offered.iter().find(|m| m.default),
+        }
+    }
+
+    fn supports(&self, choice: &ModelSelection) -> bool {
+        self.find(choice.model.as_deref())
+            .is_some_and(|m| choice.effort.as_ref().is_none_or(|effort| m.efforts.contains(effort)))
+    }
+
+    fn select(&mut self, link: &Link, mut choice: ModelSelection, opening: bool) {
+        if opening && choice.model.is_none() && choice.effort.is_none() {
+            return;
+        }
+        // The menu may have refreshed since this session opened. Recheck an unfamiliar choice.
+        if !self.supports(&choice) {
+            if let Ok(offered) = models_of(link) {
+                if !offered.is_empty() {
+                    link.models(offered.clone());
+                    self.offered = offered;
+                }
+            }
+        }
+        // The server accepts even a nonexistent model. Only a complete, authoritative list rules it out.
+        if let Some(id) = &choice.model {
+            if !self.allow_unlisted && !self.offered.is_empty() && self.find(Some(id)).is_none() {
+                link.model_refused(id);
+                choice = ModelSelection::default();
+            }
+        }
+        if !opening {
+            if !self.offered.is_empty() && !self.supports(&choice) {
+                choice.effort = None;
+            }
+            let info = self.find(choice.model.as_deref());
+            // turn/start overrides persist across turns. Omitting either field would keep its old value.
+            if choice.model.is_none() {
+                choice.model = self.defaults.model.clone().or_else(|| info.map(|m| m.id.clone()));
+                choice.effort = choice.effort.or_else(|| self.defaults.effort.clone());
+            }
+            choice.effort = choice.effort.or_else(|| info.and_then(|m| m.default_effort.clone()));
+        }
+        self.selected = choice;
+    }
+
+    fn opened(&mut self, link: &Link, reply: &Value) {
+        if self.selected.model.is_none() {
+            self.defaults.model = reply["model"].as_str().map(str::to_owned);
+            self.defaults.effort = reply["reasoningEffort"].as_str().map(str::to_owned);
+            link.inner().model_defaults = self.defaults.clone();
+        }
+        // A configured or resumed model can differ from the catalog default.
+        if !self.offered.is_empty() && !self.supports(&self.selected) {
+            self.selected.effort = None;
+        }
+    }
+}
 
 impl Driver for Codex {
     fn incoming(&self, link: &Link, message: Incoming) {
@@ -89,20 +165,9 @@ impl Driver for Codex {
         let init = json!({"clientInfo": {"name": "duolo", "title": "Duolo", "version": env!("CARGO_PKG_VERSION")}});
         wait(&link.rpc.request("initialize", init), Some(SETUP_TIMEOUT))?;
         link.rpc.notify("initialized", Value::Null);
-        // It takes any model it is given, also one it doesn't have: only one it lists is asked for. Without a list
-        // (an older version, or the lookup failed) the model is asked for as it is.
-        let model = spec.model.as_ref().and_then(|model| {
-            let offered = match models_of(link) {
-                Ok(offered) if !offered.is_empty() => offered,
-                _ => return Some(model.clone()),
-            };
-            let known = spec.allow_unlisted_model || offered.iter().any(|m| &m.id == model);
-            link.models(offered);
-            if !known {
-                link.model_refused(model);
-            }
-            known.then(|| model.clone())
-        });
+        let mut models = lock(&self.models);
+        models.allow_unlisted = spec.allow_unlisted_model;
+        models.select(link, ModelSelection { model: spec.model.clone(), effort: spec.effort.clone() }, true);
         let cwd = spec.cwd.display().to_string();
         let earlier = match &spec.session {
             Some(id) => Some(id.clone()),
@@ -114,6 +179,9 @@ impl Driver for Codex {
             None => None,
         };
         let policy = |mut params: Value| {
+            if let Some(model) = &models.selected.model {
+                params["model"] = json!(model);
+            }
             if let Some((approval, sandbox, reviewer)) = policy(link.permission()) {
                 params["approvalPolicy"] = json!(approval);
                 params["sandbox"] = json!(sandbox);
@@ -122,13 +190,11 @@ impl Driver for Codex {
             params
         };
         if let Some(id) = earlier {
-            let mut resume = policy(json!({"threadId": id, "cwd": cwd}));
-            if let Some(model) = &model {
-                resume["model"] = json!(model);
-            }
+            let resume = policy(json!({"threadId": id, "cwd": cwd}));
             let resumed = wait(&link.rpc.request("thread/resume", resume), Some(SETUP_TIMEOUT)).ok();
             // Only that thread counts as picked up: an answer without its id does not say which one it took.
             if let Some(resumed) = resumed.filter(|r| r["thread"]["id"].as_str() == Some(id.as_str())) {
+                models.opened(link, &resumed);
                 link.history(history(&resumed["thread"]));
                 link.set_session(&id);
                 return Ok(());
@@ -137,11 +203,9 @@ impl Driver for Codex {
         if spec.require_session {
             return Err(crate::not_picked_up());
         }
-        let mut start = policy(json!({"cwd": cwd}));
-        if let Some(model) = &model {
-            start["model"] = json!(model);
-        }
+        let start = policy(json!({"cwd": cwd}));
         let started = wait(&link.rpc.request("thread/start", start), Some(SETUP_TIMEOUT))?;
+        models.opened(link, &started);
         let id = started["thread"]["id"]
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no thread id".into() }))?;
@@ -152,6 +216,15 @@ impl Driver for Codex {
 
     fn prompt(&self, link: &Link, message: &Outgoing) -> Result<(), String> {
         let mut start = json!({"threadId": link.session(), "input": input(message)});
+        {
+            let models = lock(&self.models);
+            if let Some(model) = &models.selected.model {
+                start["model"] = json!(model);
+            }
+            if let Some(effort) = &models.selected.effort {
+                start["effort"] = json!(effort);
+            }
+        }
         if let Some((approval, sandbox, reviewer)) = policy(link.permission()) {
             start["approvalPolicy"] = json!(approval);
             start["sandboxPolicy"] = json!({"type": sandbox_policy(sandbox)});
@@ -164,6 +237,10 @@ impl Driver for Codex {
             Err(_) => return Ok(()),
         }
         link.wait_turn()
+    }
+
+    fn set_model(&self, link: &Link, choice: ModelSelection) {
+        lock(&self.models).select(link, choice, false);
     }
 
     fn list_models(&self, link: &Link, _spec: &Spec) -> Result<Vec<ModelInfo>, Failure> {
@@ -204,6 +281,8 @@ fn models_of(link: &Link) -> Result<Vec<ModelInfo>, Failure> {
                 description: m["description"].as_str().unwrap_or_default().to_string(),
                 default: m["isDefault"] == true,
                 hidden: m["hidden"] == true,
+                efforts: crate::efforts(&m["supportedReasoningEfforts"], |entry| entry["reasoningEffort"].as_str()),
+                default_effort: m["defaultReasoningEffort"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
             });
         }
         cursor = page["nextCursor"].clone();

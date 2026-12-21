@@ -11,6 +11,8 @@ it("only reuses a blank task if neither side has launch overrides", () => {
   const project = { root: "/work", tasks: [blank] } as Project;
   const opts = { repo: "/work/repo", writer: "demo", surface: "chat" } as const;
   expect(reusableTask(project, "", opts)).toBe(blank);
+  const tuned = { ...blank, modelControls: { live: false, account: null, supportsEffort: true, effort: "high" } };
+  expect(reusableTask({ ...project, tasks: [tuned] }, "", opts)).toBeUndefined();
   expect(reusableTask(project, "", { ...opts, surface: "terminal" })).toBeUndefined();
   for (const override of [{ model: "custom" }, { account: "" }, { account: "second" }, { permission: "full" }] as const) {
     expect(reusableTask(project, "", { ...opts, ...override })).toBeUndefined();

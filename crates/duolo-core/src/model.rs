@@ -362,8 +362,11 @@ pub struct TaskAccount {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskModel {
     pub agent: AgentKind,
-    /// As the user picked or typed it, passed to the agent as is (an alias such as `opus` follows the agent's updates).
+    /// The chosen id or alias. Empty when only the effort was set, leaving the model up to the agent.
     pub id: String,
+    /// A level advertised by this model. None keeps the agent's own setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// An option (from 0) picked for one prompt (its event number).

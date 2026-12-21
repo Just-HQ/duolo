@@ -15,7 +15,7 @@ use duolo_agent::{Account, Plugin};
 use duolo_chat::{Chat, Protocol};
 use duolo_core::models::ModelInfo;
 use duolo_core::process::{output_within, OneShot, Prompted};
-use duolo_core::{AgentKey, AgentKind, AgentRole, Settings};
+use duolo_core::{AgentKey, AgentKind, AgentRole, Settings, TaskModel, UserError};
 use serde::{Deserialize, Serialize};
 
 use crate::engine::Engine;
@@ -54,17 +54,27 @@ pub struct ModelList {
     pub source: ListSource,
     /// The ids can be given in the terminal (`[models].args`); otherwise the list is for chat mode only.
     pub terminal: bool,
+    /// Lists saved before effort discovery need one refresh even if the agent version is unchanged.
+    #[serde(default)]
+    pub includes_efforts: bool,
 }
 
 impl ModelList {
     /// It may be out of date: listed by another version of the agent, or a day ago.
     pub fn stale(&self, version: Option<&str>, now: u64) -> bool {
         let other_version = matches!((self.version.as_deref(), version), (Some(then), Some(now)) if then != now);
-        other_version || now.saturating_sub(self.checked_at) >= FRESH_FOR.as_secs()
+        !self.includes_efforts || other_version || now.saturating_sub(self.checked_at) >= FRESH_FOR.as_secs()
     }
 
     pub fn has(&self, model: &str) -> bool {
         self.models.iter().any(|m| m.id == model)
+    }
+
+    fn supports_effort(&self, model: Option<&str>, effort: &str) -> bool {
+        self.models
+            .iter()
+            .find(|m| model.map_or(m.default, |id| m.id == id))
+            .is_some_and(|m| m.efforts.iter().any(|level| level == effort))
     }
 }
 
@@ -132,6 +142,9 @@ pub struct ModelTarget {
     env: Vec<(String, String)>,
     env_remove: Vec<String>,
     version: Option<String>,
+    /// User-supplied terminal arguments take precedence over both task controls.
+    pub model_overridden: bool,
+    pub effort_overridden: bool,
 }
 
 impl ModelTarget {
@@ -194,7 +207,14 @@ impl ModelTarget {
         if models.is_empty() {
             bail!("no models listed");
         }
-        Ok(ModelList { models, checked_at: unix_now(), version: self.version.clone(), source, terminal })
+        Ok(ModelList {
+            models,
+            checked_at: unix_now(),
+            version: self.version.clone(),
+            source,
+            terminal,
+            includes_efforts: true,
+        })
     }
 }
 
@@ -368,15 +388,146 @@ impl Engine {
         let settings = Settings::load(&self.paths.settings_file()).unwrap_or_default();
         let env = settings.env_for(&kind.0).into_iter().chain(plugin.account_vars(&account)).collect();
         let version = plugin.version();
-        Ok(ModelTarget { plugin, account, env, env_remove: self.agents.env_remove(), version })
+        let args = settings.args_for(&kind.0);
+        Ok(ModelTarget {
+            model_overridden: plugin.sets_model(&args),
+            effort_overridden: plugin.sets_effort(&args),
+            plugin,
+            account,
+            env,
+            env_remove: self.agents.env_remove(),
+            version,
+        })
     }
 
     /// The model chosen for the agent's task, when it is the task's writer of the kind it was chosen for.
-    pub(crate) fn chosen_model(&self, key: AgentKey) -> Option<String> {
+    fn model_settings(&self, key: AgentKey) -> Option<&TaskModel> {
         let task = self.state.task(key.task)?;
         let chosen = task.model.as_ref()?;
         task.agent(key.agent).filter(|a| a.role == AgentRole::Writer && a.kind == chosen.agent)?;
-        Some(chosen.id.clone())
+        Some(chosen)
+    }
+
+    pub(crate) fn chosen_model(&self, key: AgentKey) -> Option<String> {
+        self.model_settings(key).filter(|m| !m.id.is_empty()).map(|m| m.id.clone())
+    }
+
+    /// A subsequent start may use a different account, catalog or surface.
+    pub(crate) fn chosen_effort(&self, key: AgentKey) -> Option<String> {
+        let settings = self.model_settings(key)?;
+        let effort = settings.effort.as_deref()?;
+        if !self.plugin_of(key).ok()?.picks_effort(self.runs_in_chat(key)) {
+            return None;
+        }
+        let account = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
+        let model = (!settings.id.is_empty()).then_some(settings.id.as_str());
+        // In chat a resumed thread's default may differ from the catalog. The driver checks it on open.
+        if model.is_none() && self.runs_in_chat(key) {
+            return Some(effort.to_owned());
+        }
+        if let Some(list) = self.models.lock().lists().get(&key_of(&settings.agent, &account)) {
+            if list.includes_efforts && !list.supports_effort(model, effort) {
+                return None;
+            }
+        }
+        Some(effort.to_owned())
+    }
+
+    /// Never apply a level to a different model when an override or a fallback replaced the selection.
+    pub(crate) fn terminal_effort_args(&self, key: AgentKey, model: Option<&str>, extra: &[String]) -> Vec<String> {
+        let Some(effort) = self.chosen_effort(key) else { return Vec::new() };
+        let Ok(plugin) = self.plugin_of(key) else { return Vec::new() };
+        if plugin.sets_model(extra) || self.chosen_model(key).as_deref() != model {
+            return Vec::new();
+        }
+        plugin.effort_args(&effort, extra, false)
+    }
+
+    /// Whether the running chat takes new model settings at the next turn boundary.
+    pub fn can_set_model_live(&self, key: AgentKey) -> bool {
+        self.chats.get(&key).is_some_and(Chat::can_set_model)
+    }
+
+    pub fn model_defaults(&self, key: AgentKey) -> (Option<String>, Option<String>) {
+        self.chats.get(&key).map(Chat::model_defaults).unwrap_or_default()
+    }
+
+    /// Apply both choices together, only to the writer the menu was opened for. An active process that
+    /// cannot change in place must have a confirmed restart, even if it started while the menu was open.
+    pub fn set_task_model(
+        &mut self,
+        key: AgentKey,
+        model: Option<String>,
+        effort: Option<String>,
+        restart: bool,
+    ) -> Result<()> {
+        self.check_open(key.task)?;
+        if self.writer_key(key.task)? != key {
+            return Err(UserError::TaskChanged.into());
+        }
+        let running = self.is_running(key);
+        let relaunch = running && !self.can_set_model_live(key);
+        if relaunch && !restart {
+            return Err(UserError::TaskChanged.into());
+        }
+        let plugin = self.plugin_of(key)?;
+        let kind = plugin.kind();
+        let chat = self.runs_in_chat(key);
+        if !chat && !plugin.picks_model() {
+            return Err(UserError::TaskChanged.into());
+        }
+        let model = model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        if let Some(level) = &effort {
+            let account =
+                if running && !relaunch { self.accounts.used.get(&key).cloned() } else { self.account_to_use(key) };
+            let account = account.as_ref().map(Account::id).unwrap_or_default();
+            let (default_model, _) = self.model_defaults(key);
+            let effective = model.as_deref().or(default_model.as_deref());
+            if !plugin.picks_effort(chat)
+                || !self
+                    .models
+                    .lock()
+                    .lists()
+                    .get(&key_of(&kind, &account))
+                    .is_some_and(|l| (chat || l.terminal) && l.supports_effort(effective, level))
+            {
+                return Err(UserError::UnsupportedEffort.into());
+            }
+        }
+        if relaunch {
+            self.available_agent(&kind)?;
+            // A normal start can replay the original prompt when the session is unknown. Never do that
+            // for a model change, or ask for the latest session in a folder shared with another task.
+            let agent = self.state.task(key.task).and_then(|t| t.agent(key.agent)).ok_or(UserError::TaskChanged)?;
+            if agent.launched
+                && ((!chat && !plugin.can_resume(agent.session.as_deref()))
+                    || (agent.session.is_none() && crate::live::shares_folder(&self.state, key)))
+            {
+                return Err(UserError::ModelRestartUnsafe.into());
+            }
+        }
+        let changed = self.update(|state| {
+            let task = state.task_mut(key.task).ok_or(UserError::TaskNotFound)?;
+            if !task.agent(key.agent).is_some_and(|a| a.role == AgentRole::Writer && a.kind == kind) {
+                return Err(UserError::TaskChanged.into());
+            }
+            let next = (model.is_some() || effort.is_some()).then(|| TaskModel {
+                agent: kind,
+                id: model.clone().unwrap_or_default(),
+                effort: effort.clone(),
+            });
+            let changed = task.model != next;
+            task.model = next;
+            Ok(changed)
+        })?;
+        if changed && relaunch {
+            self.relaunch(key)?;
+        } else if changed && running {
+            if let Some(chat) = self.chats.get(&key) {
+                chat.set_model(model, effort);
+            }
+        }
+        Ok(())
     }
 
     /// The model the agent starts on in the terminal: the one chosen, unless the agent's list (for the account it
@@ -427,6 +578,7 @@ impl Engine {
             version: plugin.version(),
             source: ListSource::Session,
             terminal: plugin.chat_model_ids(),
+            includes_efforts: true,
         };
         self.models.put(&plugin.kind(), &account, list);
     }
@@ -448,6 +600,7 @@ mod tests {
             version: version.map(String::from),
             source: ListSource::Command,
             terminal: true,
+            includes_efforts: true,
         }
     }
 
@@ -459,6 +612,95 @@ mod tests {
         assert!(fresh.stale(Some("1.1.0"), now), "updated agents may offer other models");
         assert!(!fresh.stale(None, now), "a version not known yet says nothing");
         assert!(list(&["a"], now - FRESH_FOR.as_secs(), Some("1.0.0")).stale(Some("1.0.0"), now));
+        let old: ModelList = serde_json::from_value(serde_json::json!({
+            "models": [{"id":"a"}], "checked_at": now, "terminal": true, "source": "handshake"
+        }))
+        .unwrap();
+        assert!(old.stale(None, now), "refresh a pre-effort catalog once");
+        let previous: TaskModel = serde_json::from_str(r#"{"agent":"demo","id":"a"}"#).unwrap();
+        assert_eq!(previous.effort, None);
+    }
+
+    #[test]
+    fn changing_both_settings_is_atomic_and_only_changes_the_selected_writer() {
+        let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let kind = AgentKind("codex".into());
+        let opts = crate::TaskOptions { writer: Some(kind.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "x", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        let mut catalog = list(&["base", "fast"], unix_now(), None);
+        catalog.models[0].default = true;
+        catalog.models[0].efforts = vec!["medium".into(), "high".into()];
+        catalog.models[1].efforts = vec!["low".into()];
+        engine.models.put(&kind, "", catalog);
+        let args = |engine: &Engine| engine.session_spec(key, false, None).unwrap().0.args;
+
+        engine.set_task_model(key, None, Some("high".into()), false).unwrap();
+        assert_eq!(engine.chosen_model(key), None, "effort alone does not pin the default model");
+        assert!(args(&engine).contains(&"model_reasoning_effort=high".to_string()));
+        let refused = engine.set_task_model(key, Some("fast".into()), Some("high".into()), false).unwrap_err();
+        assert_eq!(refused.downcast_ref::<UserError>(), Some(&UserError::UnsupportedEffort));
+        assert_eq!(engine.chosen_model(key), None);
+        assert_eq!(engine.chosen_effort(key).as_deref(), Some("high"));
+
+        engine.set_task_model(key, Some(" fast ".into()), Some("low".into()), false).unwrap();
+        let command = args(&engine);
+        assert!(command.windows(2).any(|pair| pair == ["--model", "fast"]));
+        assert!(command.windows(2).any(|pair| pair == ["-c", "model_reasoning_effort=low"]));
+        assert!(!engine.is_running(key), "changing an unstarted task must not start it");
+        let wrong = AgentKey { agent: key.agent + 1, ..key };
+        assert!(engine.set_task_model(wrong, None, None, false).is_err());
+        assert_eq!(engine.chosen_model(key).as_deref(), Some("fast"));
+        engine.models.put(&kind, "", list(&["base"], unix_now(), None));
+        assert!(!args(&engine).iter().any(|arg| arg.starts_with("model_reasoning_effort=")));
+        engine.set_task_model(key, None, None, false).unwrap();
+        assert_eq!(engine.state().task(task).unwrap().model, None);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn a_running_terminal_keeps_its_session_until_restart_is_confirmed() {
+        let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let task = engine.create_task(&project, "x").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let before = engine.session_id(key).unwrap();
+        assert!(engine.set_task_model(key, Some("fast".into()), None, false).is_err());
+        assert_eq!(engine.session_id(key), Some(before));
+        assert_eq!(engine.chosen_model(key), None);
+        engine.set_task_model(key, Some("fast".into()), None, true).unwrap();
+        assert_ne!(engine.session_id(key).unwrap(), before);
+        assert_eq!(engine.chosen_model(key).as_deref(), Some("fast"));
+        let after = engine.session_id(key);
+        engine.set_task_model(key, Some("fast".into()), None, true).unwrap();
+        assert_eq!(engine.session_id(key), after);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn switching_models_never_resumes_an_unidentified_session_in_a_shared_folder() {
+        let (_dir, mut engine, project) = crate::engine::tests::engine_with_repo();
+        let task = engine.create_task(&project, "x").unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        let before = engine.session_id(key).unwrap();
+        engine
+            .update(|state| {
+                let task = state.task_mut(task).unwrap();
+                let writer = task.agent_mut(key.agent).unwrap();
+                writer.session = None;
+                let mut reviewer = writer.clone();
+                reviewer.id += 1;
+                reviewer.role = AgentRole::Reviewer;
+                task.agents.push(reviewer);
+                Ok(())
+            })
+            .unwrap();
+        let err = engine.set_task_model(key, Some("fast".into()), None, true).unwrap_err();
+        assert_eq!(err.downcast_ref::<UserError>(), Some(&UserError::ModelRestartUnsafe));
+        assert_eq!(engine.session_id(key), Some(before));
+        assert_eq!(engine.chosen_model(key), None);
+        engine.shutdown();
     }
 
     #[test]
@@ -469,7 +711,7 @@ mod tests {
         let key = engine.writer_key(task).unwrap();
         let claude = AgentKind("claude".into());
         let chosen = engine.state().task(task).unwrap().model.clone();
-        assert_eq!(chosen, Some(duolo_core::TaskModel { agent: claude.clone(), id: "opus".into() }));
+        assert_eq!(chosen, Some(TaskModel { agent: claude.clone(), id: "opus".into(), effort: None }));
         let model_arg = |engine: &Engine| {
             let (spec, _) = engine.session_spec(key, true, None).unwrap();
             spec.args.windows(2).find(|w| w[0] == "--model").map(|w| w[1].clone())

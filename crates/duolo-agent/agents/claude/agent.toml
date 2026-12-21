@@ -202,3 +202,5 @@ env = { DISABLE_AUTOUPDATER = "1" }
 # Choosing the model a task runs on (docs/agents.md). The list comes from the chat protocol's handshake (`initialize`); its ids go to `--model` as they are.
 [models]
 args = ["--model", "{model}"]
+effort_args = ["--effort", "{effort}"]
+chat_effort = "args"

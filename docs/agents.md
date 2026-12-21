@@ -259,10 +259,12 @@ scope = "worktree"         # worktree：任务的目录（关任务、目录删�
 [env]
 remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变量
 
-[models]                   # 新建任务时能选模型（见下面"选模型"）。不写时在终端里不能选，聊天模式下照样能选
+[models]                   # Optional in chat mode. Required to choose a model in the terminal.
 args = ["--model", "{model}"]  # 在终端里启动写代码的 Agent 时加上，{model} 换成模型编号；接回会话时也带
 # until = "2.0.0"          # From this version on the terminal takes no args (OpenCode 2's TUI); it starts on its own default
 flags = ["-m"]             # 也是选模型的参数（别名）：用户在设置里多带的参数里有了 args 或 flags 里的，Duolo 就不加
+effort_args = ["--effort", "{effort}"]  # Optional. Use a level from the model catalog.
+chat_effort = "args"       # Optional. Reuse effort_args in chat, or use "protocol" for per-turn support.
 list = ["models"]          # 列出模型的命令，在一个空的临时目录里带着账号的环境变量运行；没有就不写
 format = "lines"           # lines, tsv, kiro (JSON), or pi (RPC response)
 strict = false             # Only a complete list can rule out a model.
@@ -305,7 +307,7 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
 
 选模型的规则（在 `crates/duolo-engine/src/models.rs`，设计见 docs/design/task-models.md）：
 
-- 新建任务时选的模型记在任务上（`Task.model`，带着 Agent 种类），只给写代码的 Agent 用；换成别的种类的 Agent 就不再用，
+- 新建任务时或在任务底部栏选的模型记在任务上（`Task.model`，带着 Agent 种类），只给写代码的 Agent 用；换成别的种类的 Agent 就不再用，
   分出的任务是同一种 Agent 时接着用。审阅者不受影响。没选时是「默认」：不传任何参数，用 Agent 自己的默认模型。
 - 按 Agent 和账号缓存列表，保存在 `~/.duolo/models.json`。支持 `[models].list` 命令和可选的 `list_stdin` 单行请求。
   Claude 和 Codex 用握手查列表。提供免会话查询的 ACP Agent 可声明 `acp_list` 方法，先读初始化返回的
@@ -315,6 +317,9 @@ Claude 可以逐段返回文本，Codex 普通审阅按消息返回。原生自�
   Codex 使用这个选项，配置自定义供应商时除外。列表过时、查询失败或仍在查询时，终端照传模型编号。
 - 聊天模式用协议选模型。Claude 发 `set_model`，Codex 在 `thread/start` 或 `thread/resume` 里带上模型，
   ACP 用 `session/set_config_option` 或 `session/set_model`。明确拒绝模型时使用默认模型并显示提示。
+- 思考强度的选项来自当前模型的列表。终端模式按 `effort_args` 添加参数。用户已用额外参数设置强度时沿用用户的值，
+  例如 `-c model_reasoning_effort=low` 会覆盖任务选择，其他 `-c` 配置不受影响。聊天模式下，Claude 使用相同的启动参数，
+  Codex 通过 `turn/start` 传入模型和强度，改动从下一轮生效。
 
 只有 `schema`、`id`、`name`、`command` 必填。写了不认识的字段会报错，免得拼错了没发现。
 图标是单色 SVG（16×16），当作遮罩用，颜色取 `icon_color`；没有图标时显示首字母。
@@ -485,5 +490,4 @@ id 不要用代码里常见的词（`cursor`、`continue` 这类会被 `only_plu
   `item/tool/requestUserInput` 已经当表单问（多选、自己填都行，一次交上去，见 docs/mobile.md）。
 - 聊天模式下的审阅者：在终端里打开的审阅者照旧在终端里。
 - 终端里没有编号的确认框、勾选框组成的多选表单，手机上只能照着画面按键回答（数字、方向键、空格、Tab、回车）。
-- 模型只能在新建任务时选（桌面、`duolo new --model`）：已有任务改模型、设置里每种 Agent 的默认模型、定时任务、
-  手机新建任务、推理强度、远程主机上的列表都还没做（docs/design/task-models.md 的第二阶段）。
+- 设置里每种 Agent 的默认模型、定时任务选模型和桌面端新建任务时读取远程主机的模型列表都还没做（docs/design/task-models.md 的第二阶段）。

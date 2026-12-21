@@ -21,6 +21,8 @@ pub(crate) const INSTRUCTIONS: &str = "{instructions}";
 pub(crate) const INSTRUCTIONS_JSON: &str = "{instructions_json}";
 /// Replaced by the model's id in `models.args`.
 pub(crate) const MODEL: &str = "{model}";
+/// Replaced by the chosen reasoning level in `models.effort_args`.
+pub(crate) const EFFORT: &str = "{effort}";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -307,6 +309,10 @@ pub struct ModelsSpec {
     /// from it on, the terminal starts on the agent's own default and offers no model. Kept when the version
     /// can't be read.
     pub until: Option<String>,
+    /// Optional terminal arguments for levels reported by the model catalog.
+    pub effort_args: Vec<String>,
+    /// How chat applies an effort level, if supported.
+    pub chat_effort: Option<ChatEffort>,
     /// The command listing the models, run with the account's environment in an empty folder; empty: none.
     pub list: Vec<String>,
     /// Optional single request sent on stdin, followed by a newline and EOF.
@@ -320,6 +326,15 @@ pub struct ModelsSpec {
     /// The ids the chat protocol reports can go in `args`. False when they are the protocol's own (Qwen Code's
     /// `$runtime|…`): that list is then for chat mode only.
     pub chat_ids: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatEffort {
+    /// Start the chat process with the same arguments as the terminal.
+    Args,
+    /// The chat driver sends it with the turn.
+    Protocol,
 }
 
 /// How a model list command prints its models.
@@ -1003,6 +1018,15 @@ impl Manifest {
             if let Some(until) = &models.until {
                 ensure!(duolo_core::text::parse_version(until).is_some(), "models.until must look like 1.2.3");
             }
+            ensure!(
+                models.effort_args.is_empty() || models.effort_args.iter().any(|a| a.contains(EFFORT)),
+                "models.effort_args must contain {EFFORT}"
+            );
+            ensure!(models.chat_effort.is_none() || self.chat.is_some(), "models.chat_effort requires chat");
+            ensure!(
+                models.chat_effort != Some(ChatEffort::Args) || !models.effort_args.is_empty(),
+                "models.chat_effort = args requires models.effort_args"
+            );
         }
         if let Some(chat) = &self.chat {
             if let Some(minimum) = &chat.minimum_version {

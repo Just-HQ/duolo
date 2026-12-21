@@ -206,6 +206,10 @@ impl Engine {
             && self.chat_never_started(key.task);
         let resumed = !fresh && agent.launched && !empty_session;
         let model = self.chosen_model(key);
+        let effort = self.chosen_effort(key);
+        if let Some(level) = &effort {
+            launch.args.extend(plugin.effort_args(level, &launch.args, true));
+        }
         let mut spec = Spec {
             tool_bridge: None,
             protocol,
@@ -229,9 +233,9 @@ impl Engine {
             changes: Some(self.changes()),
             authenticate: self.authenticate.remove(&key),
             acp_model_list: None,
-            allow_unlisted_model: model.is_some()
-                && self.accounts.used.get(&key).is_some_and(|account| !plugin.strict_models(account)),
+            allow_unlisted_model: self.accounts.used.get(&key).is_some_and(|account| !plugin.strict_models(account)),
             model,
+            effort,
         };
         let session_env = self.tool_session(key);
         if protocol == Protocol::Acp && !session_env.is_empty() {

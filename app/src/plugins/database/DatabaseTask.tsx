@@ -59,7 +59,7 @@ export function DatabaseTask(props: PluginTaskProps) {
       const ref = connectionRef(conn);
       choices.push({ ...ref, label: `${conn.name} · ${conn.target.kind} · ${name(t, access)}` });
       const page = async (search: string, offset = 0): Promise<ContextChoice[]> => {
-        const result = await db.run(project, conn.id, { action: "schema", search, offset });
+        const result = await db.run(conn.id, { action: "schema", search, offset });
         const items: ContextChoice[] = result.rows.map(([schema, table]) =>
           connectionRef(conn, { schema: schema ?? "", table: table ?? "" }),
         );
@@ -260,7 +260,6 @@ export function DatabaseTask(props: PluginTaskProps) {
             )}
             <QueryPane
               key={JSON.stringify([id, c.target, schemaVersion])}
-              project={project}
               connection={c}
               active={tab !== "report"}
               sql={editors[id] ?? ""}

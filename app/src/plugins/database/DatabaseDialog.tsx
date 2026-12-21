@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronRight, Copy, Database, Eye, EyeOff, FileSearch, Link2, Pencil, Play, Plus, Search, SquarePen, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Database, Eye, EyeOff, FileSearch, Link2, Pencil, Play, Plus, Search, SquarePen, TriangleAlert, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { errorMessage, useI18n, useT } from "../../i18n";
 import type { Project } from "../../lib/api";
@@ -15,6 +15,7 @@ import {
   type DatabaseDriver,
   type DatabaseFound,
   type DatabaseGrant,
+  type DatabaseLibraryEntry,
   type DatabaseRecord,
   type DatabaseResult,
   type DatabaseTarget,
@@ -45,52 +46,97 @@ function ago(at: number, locale: string) {
 /** What Esc undoes before it closes the window (a pending deletion, an open list). */
 type Back = MutableRefObject<(() => void) | null>;
 
-/** A project's database window: connections on the left; on the right one connection (query with its tables,
- *  agent access, history), or the form to add or edit one. Opened from a task (`initialTask`), it starts on
- *  access with that task first. Each connection keeps its SQL, results and tables while the window is open. */
+/** Which connections the app-wide window lists: all, those linked to one project, or those linked to none. */
+type Filter = { kind: "all" } | { kind: "none" } | { kind: "project"; id: string };
+
+/** The database window. For a project (from its menu or a task's toolbar): the connections linked to it, on the
+ *  right one of them (query with its tables, agent access, history) or the form to add, link or edit one.
+ *  Opened from a task (`initialTask`), it starts on access with that task first. For the whole app (from the top
+ *  of the sidebar): every saved connection, with which projects each is linked to. Each connection keeps its
+ *  SQL, results and tables while the window shows the same scope. */
 export function DatabaseDialog({
   ctx,
-  project,
+  project: openedFor,
+  projects: known,
   initialTask,
   onDone,
 }: {
   ctx: PanelContext;
-  project: Project;
+  project: Project | null;
+  /** The user's projects, to link connections to; defaults to the one the window was opened for. */
+  projects?: Project[];
   initialTask: number | null;
   onDone(): void;
 }) {
   const t = useT();
   const db = useMemo(() => databaseApi(ctx), [ctx]);
+  const projects = useMemo(() => known ?? (openedFor ? [openedFor] : []), [known, openedFor]);
+  /** Projects a connection can be linked to: Duolo keeps no grants for one on another host (WSL). */
+  const targets = useMemo(() => projects.filter((p) => !p.host), [projects]);
   const close = useRef<HTMLButtonElement>(null);
   useModalFocus(close);
   const [drivers, setDrivers] = useState<DatabaseDriver[]>([]);
-  const [entries, setEntries] = useState<DatabaseConnection[] | null>(null);
+  /** The project shown, or `null` for every connection. */
+  const [scope, setScope] = useState<string | null>(openedFor?.id ?? null);
+  /** Where "All connections" goes back to, after opening a project's task access from there. */
+  const [cameFrom, setCameFrom] = useState<{ filter: Filter; selected: string } | null>(null);
+  const [filter, setFilter] = useState<Filter>({ kind: "all" });
+  const project = scope === null ? null : (projects.find((p) => p.id === scope) ?? null);
+  const [library, setLibrary] = useState<DatabaseLibraryEntry[] | null>(null);
+  /** The project's connections, with its tasks' default; `null` while loading or for the whole app. */
+  const [linked, setLinked] = useState<DatabaseConnection[] | null>(null);
   const [selected, setSelected] = useState("");
-  /** Connections looked at in this window: they stay mounted (hidden) so nothing typed is lost. */
+  /** Connections looked at in this scope: they stay mounted (hidden) so nothing typed is lost. */
   const [opened, setOpened] = useState<string[]>([]);
   const [revision, refresh] = useState(0);
   const [mode, setMode] = useState<"view" | "add" | "edit">("view");
+  const [startTab, setStartTab] = useState<Tab | null>(initialTask !== null ? "access" : null);
   const [error, setError] = useState("");
   const back = useRef<(() => void) | null>(null);
   useEffect(() => {
     let live = true;
-    db.list(project.id, null).then(
-      (list) => {
+    Promise.all([db.library(), scope === null ? null : db.list(scope, null)]).then(
+      ([all, list]) => {
         if (!live) return;
-        const connections = list.map(([c]) => c);
-        setEntries(connections);
-        setSelected((id) => (connections.some((c) => c.id === id) ? id : (connections[0]?.id ?? "")));
+        setLibrary(all);
+        setLinked(list && list.map(([c]) => c));
       },
       (e) => live && setError(errorMessage(t, e)),
     );
     return () => {
       live = false;
     };
-  }, [project.id, revision, t]);
+  }, [scope, revision, t]);
+  /** Every connection of the scope; the filter only picks which are listed, so one filtered out keeps its SQL. */
+  const all = scope === null ? library : linked;
+  const shown = useMemo((): DatabaseConnection[] | null => {
+    if (scope !== null) return linked;
+    if (!library) return null;
+    if (filter.kind === "none") return library.filter((c) => c.projects.length === 0);
+    if (filter.kind === "project") return library.filter((c) => c.projects.includes(filter.id));
+    return library;
+  }, [scope, linked, library, filter]);
+  /** A connection just saved, until the scope's whole list has it: its form can't be sent again meanwhile, and it
+   *  is selected then rather than the first. Choosing another filter or connection gives that up. */
+  const [pending, setPending] = useState("");
+  useEffect(() => {
+    if (!shown || !all) return;
+    if (pending) {
+      if (!all.some((c) => c.id === pending)) return;
+      setPending("");
+      if (shown.some((c) => c.id === pending)) return setSelected(pending);
+    }
+    setSelected((id) => (shown.some((c) => c.id === id) ? id : (shown[0]?.id ?? "")));
+  }, [shown, all, pending]);
+  // A project filtered on went away: list every connection again, as the menu then shows.
+  useEffect(() => {
+    if (filter.kind === "project" && !projects.some((p) => p.id === filter.id)) setFilter({ kind: "all" });
+  }, [filter, projects]);
+  // Again on another scope: showing one unmounts the connections of the last, the selection often stays.
   useEffect(() => {
     if (selected) setOpened((ids) => (ids.includes(selected) ? ids : [...ids, selected]));
-  }, [selected]);
-  const canGoBack = mode !== "view" && !!entries?.length;
+  }, [selected, scope]);
+  const canGoBack = mode !== "view" && !!shown?.length;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       // Esc while composing with an input method only ends the composition.
@@ -114,21 +160,68 @@ export function DatabaseDialog({
       live = false;
     };
   }, [t]);
-  const entry = entries?.find((c) => c.id === selected);
+  const entry = shown?.find((c) => c.id === selected);
+  const libraryEntry = library?.find((c) => c.id === selected);
+  /** Saved connections the project could link: those not linked to it yet. */
+  const linkable = project && library ? library.filter((c) => !c.projects.includes(project.id)) : [];
   const driverName = (c: DatabaseConnection) => drivers.find((d) => d.kind === c.target.kind)?.name ?? c.target.kind;
+  const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? id;
   const form = mode !== "view" || !entry;
   const changed = () => {
     refresh((v) => v + 1);
-    window.dispatchEvent(new CustomEvent("duolo:connections-changed", { detail: project.id }));
+    window.dispatchEvent(new CustomEvent("duolo:connections-changed"));
   };
+  /** Shows another scope: the connections mounted for this one go, the selection stays when it's there too. */
+  const show = (next: string | null, tab: Tab | null) => {
+    setScope(next);
+    setLinked(null);
+    setOpened([]);
+    setMode("view");
+    setPending("");
+    setStartTab(tab);
+    setError("");
+  };
+  // The project went away (removed in another window): back to every connection, never acting on it as if global.
+  useEffect(() => {
+    if (scope !== null && !project) {
+      setScope(null);
+      setOpened([]);
+      setMode("view");
+      setCameFrom(null);
+    }
+  }, [scope, project]);
+  const filterValue = filter.kind === "project" ? `p:${filter.id}` : filter.kind;
   return createPortal(
     <Db.Provider value={db}>
       <div className="scrim">
         <section role="dialog" aria-modal="true" aria-labelledby="database-title" className="dialog db-dialog">
           <header>
-            <Database size={16} strokeWidth={1.75} />
+            {project && (cameFrom || openedFor === null) ? (
+              <button
+                className="db-crumb"
+                onClick={() => {
+                  show(null, "links");
+                  if (cameFrom) {
+                    setFilter(cameFrom.filter);
+                    setSelected(cameFrom.selected);
+                  }
+                  setCameFrom(null);
+                }}
+              >
+                <ChevronLeft size={14} />
+                {t("db.allConnections")}
+              </button>
+            ) : (
+              <Database size={16} strokeWidth={1.75} />
+            )}
             <h2 id="database-title">{t("db.title")}</h2>
-            <span className="db-project">{project.name}</span>
+            <span className="db-project">{project ? project.name : t("db.allConnections")}</span>
+            {project && !cameFrom && openedFor !== null && (
+              <button className="db-crumb" onClick={() => show(null, null)}>
+                {t("db.allConnections")}
+                <ChevronRight size={14} />
+              </button>
+            )}
             <button className="icon-btn" ref={close} onClick={onDone} aria-label={t("common.collapse")} title={t("common.collapse")}>
               <X size={16} />
             </button>
@@ -136,29 +229,78 @@ export function DatabaseDialog({
           <div className="db-layout">
             <nav aria-label={t("db.connections")}>
               <div className="db-nav-title">{t("db.connections")}</div>
-              {entries?.map((c) => (
-                <button
-                  key={c.id}
-                  className={`db-conn${mode !== "add" && selected === c.id ? " selected" : ""}`}
-                  onClick={() => {
+              {scope === null && (
+                <select
+                  className="db-nav-filter"
+                  aria-label={t("db.filterLabel")}
+                  value={filterValue}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setPending("");
                     setMode("view");
-                    setSelected(c.id);
+                    setFilter(v.startsWith("p:") ? { kind: "project", id: v.slice(2) } : { kind: v === "none" ? "none" : "all" });
                   }}
                 >
-                  <span
-                    className={`db-dot${c.ok === true ? " is-ok" : c.ok === false ? " is-bad" : ""}`}
-                    title={c.ok === true ? t("db.statusOk") : c.ok === false ? t("db.statusFailed") : undefined}
-                  />
-                  <span className="db-conn-text">
-                    <strong className="ellipsis">{c.name}</strong>
-                    <small className="ellipsis">
-                      {driverName(c)} ·{" "}
-                      {t(c.default_access === "write" ? "db.tasksWrite" : c.default_access === "ask" ? "db.ask" : c.default_access === "read" ? "db.tasksRead" : "db.tasksNone")}
-                    </small>
-                  </span>
-                </button>
-              ))}
-              <button className={`db-conn db-new${mode === "add" || entries?.length === 0 ? " selected" : ""}`} onClick={() => setMode("add")}>
+                  <option value="all">{t("db.filterAll")}</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={`p:${p.id}`}>
+                      {p.name}
+                    </option>
+                  ))}
+                  <option value="none">{t("db.notLinked")}</option>
+                </select>
+              )}
+              {shown?.map((c) => {
+                const others = (c.projects ?? []).filter((p) => p !== scope).length;
+                return (
+                  <button
+                    key={c.id}
+                    className={`db-conn${mode !== "add" && selected === c.id ? " selected" : ""}`}
+                    onClick={() => {
+                      setPending("");
+                      setMode("view");
+                      setSelected(c.id);
+                    }}
+                  >
+                    <span
+                      className={`db-dot${c.ok === true ? " is-ok" : c.ok === false ? " is-bad" : ""}`}
+                      title={c.ok === true ? t("db.statusOk") : c.ok === false ? t("db.statusFailed") : undefined}
+                    />
+                    <span className="db-conn-text">
+                      <strong className="ellipsis">{c.name}</strong>
+                      {scope !== null ? (
+                        <small className="ellipsis">
+                          {driverName(c)} ·{" "}
+                          {t(c.default_access === "write" ? "db.tasksWrite" : c.default_access === "ask" ? "db.ask" : c.default_access === "read" ? "db.tasksRead" : "db.tasksNone")}
+                          {others > 0 && ` · ${t("db.alsoIn", { count: others })}`}
+                        </small>
+                      ) : (
+                        <>
+                          <small className="ellipsis">{driverName(c)}</small>
+                          <span className="db-chips">
+                            {c.projects?.length ? (
+                              c.projects.map((p) => (
+                                <span key={p} className="db-chip">
+                                  {projectName(p)}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="db-chip is-off">{t("db.notLinked")}</span>
+                            )}
+                          </span>
+                        </>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                className={`db-conn db-new${mode === "add" || shown?.length === 0 ? " selected" : ""}`}
+                onClick={() => {
+                  setPending("");
+                  setMode("add");
+                }}
+              >
                 <Plus size={14} />
                 {t("db.add")}
               </button>
@@ -169,44 +311,58 @@ export function DatabaseDialog({
                   {error}
                 </p>
               )}
-              {!entries || !drivers.length
+              {!shown || !drivers.length || (scope !== null && !project) || pending
                 ? !error && <small className="db-hint db-wait">{t("common.pleaseWait")}</small>
                 : form && (
                     <Connect
                       drivers={drivers}
-                      key={mode === "edit" && entry ? entry.id : project.id}
+                      key={`${scope ?? ""}:${mode === "edit" && entry ? entry.id : ""}`}
                       project={project}
+                      projects={targets}
                       editing={mode === "edit" ? (entry ?? null) : null}
+                      linkable={mode === "edit" ? [] : linkable}
                       back={back}
-                      onCancel={entries.length > 0 ? () => setMode("view") : null}
+                      onCancel={shown.length > 0 ? () => setMode("view") : null}
                       onSaved={(id) => {
+                        // A new connection may not pass the filter (linked, under "Not linked"): list them all.
+                        if (scope === null) setFilter({ kind: "all" });
+                        setPending(id);
                         setSelected(id);
                         setMode("view");
+                        setStartTab(scope === null ? null : "access");
                         changed();
                       }}
                       onRemoved={() => {
                         setMode("view");
                         changed();
                       }}
+                      onChanged={changed}
                     />
                   )}
-              {entries &&
+              {all &&
                 drivers.length > 0 &&
                 opened.map((id) => {
-                  const c = entries.find((x) => x.id === id);
+                  const c = all.find((x) => x.id === id);
                   return (
                     c && (
                       <Workbench
-                        key={c.id}
+                        key={`${scope ?? ""}:${c.id}`}
                         active={!form && c.id === selected}
                         back={back}
                         project={project}
+                        projects={targets}
                         connection={c}
+                        links={libraryEntry?.id === c.id ? libraryEntry : null}
                         driver={driverName(c)}
                         revision={revision}
                         initialTask={initialTask}
+                        initialTab={c.id === selected ? startTab : null}
                         onEdit={() => setMode("edit")}
                         onChanged={changed}
+                        onOpenProject={(id) => {
+                          setCameFrom({ filter, selected: c.id });
+                          show(id, "access");
+                        }}
                       />
                     )
                   );
@@ -244,7 +400,9 @@ const SCHEMES: Record<string, Kind> = {
 
 const isLocal = (host: string) => ["localhost", "127.0.0.1", "::1", "[::1]", ""].includes(host.trim().toLowerCase());
 
-/** 把 `postgres://用户:密码@主机:端口/库名?sslmode=disable` 这样的地址拆成表单的各项；认不出时为 null。SQLite 的相对路径按项目目录算。 */
+/** Splits an address like `postgres://user:password@host:port/db?sslmode=disable` into the form's fields; `null`
+ *  when it can't be read. A relative SQLite path is taken from the project's folder (`root`); without one (the
+ *  window for every connection) it can't be read, never taken from the file system's root. */
 export function parseDatabaseUrl(text: string, root: string, drivers: DatabaseDriver[]): Partial<Fields> | null {
   const url = text.trim();
   const scheme = /^([a-z]+):/i.exec(url)?.[1]?.toLowerCase();
@@ -253,7 +411,10 @@ export function parseDatabaseUrl(text: string, root: string, drivers: DatabaseDr
   if (kind === "sqlite") {
     let path = decodeURIComponent(url.replace(/^sqlite:(\/\/)?/i, "").replace(/\?.*$/, ""));
     if (!path) return null;
-    if (!/^([/\\]|[a-z]:)/i.test(path)) path = `${root.replace(/[/\\]$/, "")}/${path.replace(/^\.[/\\]/, "")}`;
+    if (!/^([/\\]|[a-z]:)/i.test(path)) {
+      if (!root) return null;
+      path = `${root.replace(/[/\\]$/, "")}/${path.replace(/^\.[/\\]/, "")}`;
+    }
     return { kind, path };
   }
   let parsed: URL;
@@ -290,27 +451,49 @@ function fieldsOf(target: DatabaseTarget, drivers: DatabaseDriver[]): Fields {
   return { ...target, port, password: "", path: "" };
 }
 
-/** Adding a connection, or editing a saved one (`editing`): test it, save it, or delete it. */
+/** Adding a connection, or editing a saved one (`editing`): test it, save it, or take it away. In a project, a
+ *  new connection is linked to it, a saved one can be linked instead (`linkable`), and editing offers to take it
+ *  out of the project; for the whole app, a new one is linked to the projects picked, and editing offers to
+ *  delete it everywhere. */
 function Connect({
   project,
+  projects,
   drivers,
   editing,
+  linkable,
   back,
   onSaved,
   onCancel,
   onRemoved,
+  onChanged,
 }: {
-  project: Project;
+  project: Project | null;
+  projects: Project[];
   drivers: DatabaseDriver[];
   editing: DatabaseConnection | null;
+  linkable: DatabaseConnection[];
   back: Back;
   onSaved(id: string): void;
-  /** 已经有连接时可以取消，回到之前看的连接。 */
+  /** With connections already there, going back to the one shown before. */
   onCancel: (() => void) | null;
   onRemoved(): void;
+  /** A reply after the form is gone (the window moved on, to another project say): only the lists refresh. */
+  onChanged(): void;
 }) {
   const db = useDatabase();
   const t = useT();
+  const root = project?.root ?? "";
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+  const saved = (id: string) => (shown.current ? onSaved(id) : onChanged());
+  const removed = () => (shown.current ? onRemoved() : onChanged());
+  /** For the whole app: the projects a new connection is linked to. */
+  const [links, setLinks] = useState<string[]>([]);
   const [fields, setFields] = useState<Fields>(() =>
     editing
       ? fieldsOf(editing.target, drivers)
@@ -349,16 +532,16 @@ function Connect({
 
   useEffect(() => {
     first.current?.focus();
-    if (editing) return;
+    if (editing || !root) return;
     let live = true;
-    db.detect(project.root).then(
+    db.detect(root).then(
       (list) => live && setFound(list),
       () => {}, // 找不到就不列，照样手填。
     );
     return () => {
       live = false;
     };
-  }, [project.root]);
+  }, [root]);
   useEffect(() => {
     back.current = removing ? () => setRemoving(false) : null;
     return () => {
@@ -367,7 +550,7 @@ function Connect({
   }, [removing, back]);
 
   const fill = (text: string) => {
-    const parsed = parseDatabaseUrl(text, project.root, drivers);
+    const parsed = parseDatabaseUrl(text, root, drivers);
     setUrlBad(!!text.trim() && !parsed);
     if (!parsed) return;
     set(parsed);
@@ -383,7 +566,7 @@ function Connect({
       const file = await open({
         directory: false,
         multiple: false,
-        defaultPath: project.root,
+        defaultPath: root || undefined,
         filters: [{ name: t("db.file"), extensions: ["db", "sqlite", "sqlite3", "db3"] }, { name: "*", extensions: ["*"] }],
       });
       if (file) set({ path: file });
@@ -407,13 +590,19 @@ function Connect({
           tls: fields.tls,
         };
   const password = sqlite ? "" : fields.password;
+  /** What taking the connection away does: out of this project, or deleted from every project linked. */
+  const removeNote = () => {
+    if (project) return t("db.unlinkNote", { project: project.name, count: project.tasks.length });
+    const linkedTo = (editing?.projects ?? []).map((id) => projects.find((p) => p.id === id)?.name ?? id);
+    return linkedTo.length ? t("db.removeNoteLinked", { projects: linkedTo.join(", ") }) : t("db.removeNote");
+  };
   const work = async (kind: "test" | "save") => {
     setBusy(kind);
     setError("");
     try {
-      if (kind === "test") setChecked(await db.test(project.id, editing?.id ?? null, target(), password));
-      else if (editing) onSaved(await db.update(project.id, editing.id, name.trim(), target(), password));
-      else onSaved(await db.add(project.id, name.trim(), target(), password));
+      if (kind === "test") setChecked(await db.test(editing?.id ?? null, target(), password));
+      else if (editing) saved(await db.update(editing.id, name.trim(), target(), password));
+      else saved(await db.add(project ? [project.id] : links, name.trim(), target(), password));
     } catch (err) {
       setChecked(null);
       setError(errorMessage(t, err));
@@ -432,6 +621,26 @@ function Connect({
     >
       <div className="db-form-body">
         <h3>{editing ? t("db.editTitle", { name: editing.name }) : t("db.add")}</h3>
+
+        {project && linkable.length > 0 && (
+          <section className="db-field">
+            <span className="db-label">{t("db.linkExisting")}</span>
+            <div className="db-pick">
+              {linkable.map((c) => (
+                <button
+                  type="button"
+                  key={c.id}
+                  disabled={!!busy}
+                  title={targetAddress(c.target)}
+                  onClick={() => void db.link(project.id, c.id).then(() => saved(c.id), (e) => setError(errorMessage(t, e)))}
+                >
+                  <Link2 size={12} strokeWidth={1.75} />
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {!editing && (
           <section className="db-field">
@@ -512,7 +721,7 @@ function Connect({
                   className="text-input mono grow"
                   value={fields.path}
                   spellCheck={false}
-                  placeholder={`${project.root}/data.db`}
+                  placeholder={root ? `${root}/data.db` : undefined}
                   onChange={(e) => set({ path: e.target.value })}
                 />
                 <button type="button" className="btn" onClick={pick}>
@@ -619,6 +828,28 @@ function Connect({
             )}
           </div>
 
+          {!editing && !project && (
+            <div className="db-field">
+              <span className="db-label">{t("db.linkProjects")}</span>
+              {projects.length > 0 && (
+                <div className="db-pick" role="group" aria-label={t("db.linkProjects")}>
+                  {projects.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      aria-pressed={links.includes(p.id)}
+                      className={links.includes(p.id) ? "is-on" : ""}
+                      onClick={() => setLinks((l) => (l.includes(p.id) ? l.filter((x) => x !== p.id) : [...l, p.id]))}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <span className="db-hint">{t(links.length ? "db.linkProjectsHint" : "db.linkProjectsNone")}</span>
+            </div>
+          )}
+
           {error && (
             <p role="alert" className="db-error">
               {error}
@@ -631,21 +862,23 @@ function Connect({
         {editing &&
           (removing ? (
             <span className="db-remove">
-              <span>{t("db.removeNote")}</span>
+              <span>{removeNote()}</span>
               <button type="button" className="btn small" onClick={() => setRemoving(false)}>
                 {t("common.cancel")}
               </button>
               <button
                 type="button"
                 className="btn small primary danger"
-                onClick={() => void db.remove(project.id, editing.id).then(onRemoved, (e) => setError(errorMessage(t, e)))}
+                onClick={() =>
+                  void (project ? db.unlink(project.id, editing.id) : db.remove(editing.id)).then(removed, (e) => setError(errorMessage(t, e)))
+                }
               >
-                {t("project.removeAction")}
+                {t(project ? "db.unlink" : "project.removeAction")}
               </button>
             </span>
           ) : (
             <button type="button" className="link-btn db-danger-link" onClick={() => setRemoving(true)}>
-              {t("db.removeConnection")}
+              {t(project ? "db.removeFromProject" : "db.removeConnection")}
             </button>
           ))}
         {!removing && busy && <small className="db-hint">{t("db.connecting")}</small>}
@@ -680,39 +913,50 @@ function Connect({
   );
 }
 
-type Tab = "query" | "access" | "history";
+type Tab = "query" | "access" | "links" | "history";
 
-/** One connection: name and address, then query (with its tables), agent access and history. Stays mounted
- *  while the window is open, hidden when another connection is shown. */
+/** One connection: name and address, then query (with its tables), history, and in a project its agents'
+ *  access, for the whole app the projects it is linked to. Stays mounted while the window shows the same scope,
+ *  hidden when another connection is shown. */
 function Workbench({
   active,
   back,
   project,
+  projects,
   connection: c,
+  links,
   driver,
   revision,
   initialTask,
+  initialTab,
   onEdit,
   onChanged,
+  onOpenProject,
 }: {
   active: boolean;
   back: Back;
-  project: Project;
+  project: Project | null;
+  projects: Project[];
   connection: DatabaseConnection;
+  /** The connection as the library has it, with each linked project's default. */
+  links: DatabaseLibraryEntry | null;
   driver: string;
   revision: number;
   initialTask: number | null;
+  initialTab: Tab | null;
   onEdit(): void;
   onChanged(): void;
+  onOpenProject(id: string): void;
 }) {
   const db = useDatabase();
   const t = useT();
-  const [tab, setTab] = useState<Tab>(initialTask !== null ? "access" : "query");
+  const tabs: Tab[] = project ? ["query", "access", "history"] : ["query", "links", "history"];
+  const [tab, setTab] = useState<Tab>(initialTab && tabs.includes(initialTab) ? initialTab : "query");
   const [sql, setSql] = useState("");
   const [grants, setGrants] = useState<DatabaseGrant[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    if (!active) return;
+    if (!active || !project) return;
     let live = true;
     db.grants(project.id, c.id).then(
       (list) => live && setGrants(list),
@@ -721,14 +965,16 @@ function Workbench({
     return () => {
       live = false;
     };
-  }, [active, project.id, c.id, revision, t]);
+  }, [active, project?.id, c.id, revision, t]);
   const address = targetAddress(c.target);
   const allowed = grants?.filter((g) => g.access !== null).length ?? 0;
-  const tabs: [Tab, string, string | null][] = [
-    ["query", t("db.tabQuery"), null],
-    ["access", t("db.tabAccess"), grants ? t("db.tabAccessCount", { count: allowed }) : null],
-    ["history", t("db.history"), null],
-  ];
+  const label: Record<Tab, [string, string | null]> = {
+    query: [t("db.tabQuery"), null],
+    access: [t("db.tabAccess"), grants ? t("db.tabAccessCount", { count: allowed }) : null],
+    links: [t("db.tabLinks"), links ? String(links.projects.length) : null],
+    history: [t("db.history"), null],
+  };
+  const onError = (e: unknown) => setError(errorMessage(t, e));
   return (
     <div className="db-work" hidden={!active}>
       <div className="db-head">
@@ -744,10 +990,10 @@ function Workbench({
         </button>
       </div>
       <div className="db-tabs" role="tablist">
-        {tabs.map(([id, label, count]) => (
+        {tabs.map((id) => (
           <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "is-on" : ""} onClick={() => setTab(id)}>
-            {label}
-            {count && <small>{count}</small>}
+            {label[id][0]}
+            {label[id][1] && <small>{label[id][1]}</small>}
           </button>
         ))}
       </div>
@@ -756,8 +1002,8 @@ function Workbench({
           {error}
         </p>
       )}
-      <QueryPane project={project.id} connection={c} active={active && tab === "query"} sql={sql} setSql={setSql} />
-      {active && tab === "access" && (
+      <QueryPane connection={c} active={active && tab === "query"} sql={sql} setSql={setSql} />
+      {active && tab === "access" && project && (
         <Access
           project={project}
           connection={c}
@@ -768,12 +1014,24 @@ function Workbench({
             setError("");
             onChanged();
           }}
-          onError={(e) => setError(errorMessage(t, e))}
+          onError={onError}
+        />
+      )}
+      {active && tab === "links" && links && (
+        <Links
+          connection={links}
+          projects={projects}
+          back={back}
+          onOpenProject={onOpenProject}
+          onChanged={() => {
+            setError("");
+            onChanged();
+          }}
+          onError={onError}
         />
       )}
       {active && tab === "history" && (
         <HistoryList
-          project={project.id}
           connection={c.id}
           onPick={(text) => {
             setSql(text);
@@ -781,6 +1039,114 @@ function Workbench({
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** The projects a connection is linked to, for the whole app: check one to link it (its tasks get nothing until
+ *  allowed), pick the default for its tasks, or open its task access. Unchecking asks first: the project's tasks
+ *  lose the connection, their own settings too. */
+function Links({
+  connection: c,
+  projects,
+  back,
+  onOpenProject,
+  onChanged,
+  onError,
+}: {
+  connection: DatabaseLibraryEntry;
+  projects: Project[];
+  back: Back;
+  onOpenProject(id: string): void;
+  onChanged(): void;
+  onError(e: unknown): void;
+}) {
+  const db = useDatabase();
+  const t = useT();
+  /** The project whose unlinking waits for a second click. */
+  const [unlinking, setUnlinking] = useState<string | null>(null);
+  useEffect(() => {
+    back.current = unlinking ? () => setUnlinking(null) : null;
+    return () => {
+      back.current = null;
+    };
+  }, [unlinking, back]);
+  const change = (work: Promise<void>) => void work.then(onChanged, onError);
+  const writable = projects.some((p) => c.projects.includes(p.id) && c.defaults[p.id] === "write");
+  return (
+    <div className="db-pane db-access-pane">
+      <p className="db-note">{t("db.linksNote")}</p>
+      {projects.length === 0 ? (
+        <div className="db-empty">{t("db.noProjects")}</div>
+      ) : (
+        <div className="db-card">
+          {projects.map((p) => {
+            const linked = c.projects.includes(p.id);
+            return (
+              <div key={p.id} className="db-link-group">
+                <div className={`db-card-row${linked ? "" : " is-off"}`}>
+                  <input
+                    type="checkbox"
+                    className="db-check"
+                    checked={linked}
+                    aria-label={t("db.linkTo", { project: p.name })}
+                    onChange={() => (linked ? setUnlinking(p.id) : change(db.link(p.id, c.id)))}
+                  />
+                  <span className="grow db-task">
+                    <span className="ellipsis">{p.name}</span>
+                    <small className="db-hint">{t("db.tabAccessCount", { count: p.tasks.length })}</small>
+                  </span>
+                  {linked && (
+                    <select
+                      className="db-select"
+                      aria-label={`${p.name} · ${t("db.defaultAccess")}`}
+                      title={t("db.defaultAccess")}
+                      value={c.defaults[p.id] ?? ""}
+                      onChange={(e) => change(db.setDefault(p.id, c.id, (e.target.value || null) as DatabaseAccess))}
+                    >
+                      {LEVELS.map(([access, name]) => (
+                        <option key={name} value={access ?? ""}>
+                          {t(name)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {linked && (
+                    <button className="link-btn db-open-project" onClick={() => onOpenProject(p.id)}>
+                      {t("db.taskAccess")}
+                      <ChevronRight size={13} />
+                    </button>
+                  )}
+                </div>
+                {unlinking === p.id && (
+                  <div className="db-card-row db-unlink">
+                    <span className="grow">{t("db.unlinkNote", { project: p.name, count: p.tasks.length })}</span>
+                    <button className="btn small" onClick={() => setUnlinking(null)}>
+                      {t("common.cancel")}
+                    </button>
+                    <button
+                      className="btn small primary danger"
+                      onClick={() => {
+                        setUnlinking(null);
+                        change(db.unlink(p.id, c.id));
+                      }}
+                    >
+                      {t("db.unlink")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {writable && (
+        <p className="db-warn">
+          <TriangleAlert size={13} strokeWidth={2} />
+          {t("db.writeDefaultWarning")}
+        </p>
+      )}
+      {c.projects.length === 0 && projects.length > 0 && <p className="db-hint">{t("db.notLinkedNote")}</p>}
     </div>
   );
 }
@@ -950,13 +1316,11 @@ interface TableItem {
  *  selection runs. Stays mounted, so the SQL, results and tables survive switching tabs. */
 export function QueryPane({
   dock,
-  project,
   connection: c,
   active,
   sql,
   setSql,
 }: {
-  project: string;
   connection: DatabaseConnection;
   active: boolean;
   sql: string;
@@ -1006,7 +1370,7 @@ export function QueryPane({
     setTablesError("");
     setMore(false);
     const timer = window.setTimeout(() => {
-      db.run(project, c.id, { action: "schema", search: filter.trim(), offset }).then(
+      db.run(c.id, { action: "schema", search: filter.trim(), offset }).then(
         (r) => {
           if (!live) return;
           const page = r.rows.map((row) => ({ schema: row[0] ?? "", table: row[1] ?? "" }));
@@ -1020,7 +1384,7 @@ export function QueryPane({
       live = false;
       clearTimeout(timer);
     };
-  }, [db, showTables, project, c.id, t, filter, offset]);
+  }, [db, showTables, c.id, t, filter, offset]);
 
   const run = useCallback(
     async (action: "query" | "execute", text: string) => {
@@ -1029,7 +1393,7 @@ export function QueryPane({
       setBusy(true);
       setError("");
       try {
-        const data = await db.run(project, c.id, { action, sql: text });
+        const data = await db.run(c.id, { action, sql: text });
         if (!mounted.current) return;
         setResult(data);
         dock?.result(text, data, reveal.current);
@@ -1042,7 +1406,7 @@ export function QueryPane({
         setBusy(false);
       }
     },
-    [db, project, c.id, t, dock],
+    [db, c.id, t, dock],
   );
   /** The selected text, or all of it. */
   const statement = () => {
@@ -1062,7 +1426,7 @@ export function QueryPane({
     const describe = async () => {
       const fields: [string, string][] = [];
       while (mounted.current) {
-        const page = await db.run(project, c.id, { action: "schema", schema: p.schema, table: p.table, offset: fields.length });
+        const page = await db.run(c.id, { action: "schema", schema: p.schema, table: p.table, offset: fields.length });
         for (const row of page.rows) fields.push([row[0] ?? "", row[1] ?? ""]);
         if (!page.truncated || !page.rows.length) break;
       }
@@ -1287,19 +1651,19 @@ export function ResultTable({ result, selected, onPick }: {
 }
 
 /** 执行记录（只在这次打开 Duolo 期间）：谁执行的、成没成功，点一条放回查询页。 */
-function HistoryList({ project, connection, onPick }: { project: string; connection: string; onPick(sql: string): void }) {
+function HistoryList({ connection, onPick }: { connection: string; onPick(sql: string): void }) {
   const db = useDatabase();
   const t = useT();
   const [history, setHistory] = useState<DatabaseRecord[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
-    db.history(project, connection).then(
+    db.history(connection).then(
       (records) => { if (live) setHistory(records); },
       (e) => { if (live) setError(errorMessage(t, e)); },
     );
     return () => { live = false; };
-  }, [db, project, connection, t]);
+  }, [db, connection, t]);
   if (error)
     return (
       <p role="alert" className="db-error db-main-error">

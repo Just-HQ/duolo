@@ -20,13 +20,12 @@ export function useDatabaseActivity(
   const refresh = useCallback(() => setRevision((v) => v + 1), []);
   const targets = useRef(new Map<string, string>());
 
+  // Any change: a connection may be linked to several projects, and the window for every connection changes
+  // any of them. Only the user's own changes send it, so refreshing each time costs little.
   useEffect(() => {
-    const changed = (event: Event) => {
-      if (!(event instanceof CustomEvent) || event.detail === project) refresh();
-    };
-    window.addEventListener("duolo:connections-changed", changed);
-    return () => window.removeEventListener("duolo:connections-changed", changed);
-  }, [project, refresh]);
+    window.addEventListener("duolo:connections-changed", refresh);
+    return () => window.removeEventListener("duolo:connections-changed", refresh);
+  }, [refresh]);
   useEffect(() => {
     let live = true;
     db.list(project, task).then(

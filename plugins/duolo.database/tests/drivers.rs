@@ -49,7 +49,7 @@ fn sqlite_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data.sqlite");
     let c = Connection {
-        default_access: None,
+        projects: Vec::new(),
         id: "test".into(),
         name: "test".into(),
         target: Target::Sqlite { path: path.clone() },
@@ -87,7 +87,7 @@ fn sqlite_fixture() -> (tempfile::TempDir, Connection) {
     let path = dir.path().join("data.sqlite");
     rusqlite::Connection::open(&path).unwrap();
     let c =
-        Connection { default_access: None, id: "test".into(), name: "Test".into(), target: Target::Sqlite { path } };
+        Connection { projects: Vec::new(), id: "test".into(), name: "Test".into(), target: Target::Sqlite { path } };
     (dir, c)
 }
 
@@ -184,7 +184,7 @@ fn postgres_fixture() -> (Connection, String, u16) {
     let password = std::env::var("DUOLO_TEST_PG_PASSWORD").unwrap();
     (
         Connection {
-            default_access: None,
+            projects: Vec::new(),
             id: "test".into(),
             name: "test".into(),
             target: Target::Postgres {
@@ -337,7 +337,7 @@ fn mysql_family_server() {
     let password = std::env::var("DUOLO_TEST_MYSQL_PASSWORD").unwrap();
     let port = std::env::var("DUOLO_TEST_MYSQL_PORT").unwrap().parse::<u16>().unwrap();
     let make = |tls| Connection {
-        default_access: None,
+        projects: Vec::new(),
         id: "test".into(),
         name: kind.clone(),
         target: serde_json::from_value(

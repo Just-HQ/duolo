@@ -1,7 +1,7 @@
-//! The plugin's code: commands for its panel (the SQL editor), tools for agents, and moving the connections it
-//! had before it was a plugin (docs/plugin-database.md).
+//! The plugin's code: commands for its panel (the SQL editor) and tools for agents (docs/plugin-database.md).
 //!
-//! Connections live in the plugin's storage, one key per project. Passwords are secrets, keyed by the
+//! Connections live in the plugin's storage, in one library for the whole app; each names the projects it is
+//! linked to, and only their tasks may be granted it. Passwords are secrets, keyed by the
 //! connection and a hash of its target, so a hand-edited connection never sends a saved password to another
 //! server. Which tasks may use a connection are grants: `read`, `ask` or `write`, the project's default and each
 //! task's own setting, kept by Duolo.
@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use duolo_plugin_api::protocol::{
     method, CommandRunParams, ErrorCode, GrantInheritParams, GrantSetParams, GrantsGetParams, InitializeResult,
-    LegacySecretParams, ProjectGrants, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams,
-    StorageValue, ToolCallParams,
+    ProjectGrants, SecretSetParams, SecretValue, StorageKey, StorageKeys, StorageSetParams, StorageValue,
+    ToolCallParams,
 };
 use duolo_plugin_api::{HostApi, HostApiExt, Job, NativeEntry, NativePlugin, PluginError, TaskId};
 use serde::de::DeserializeOwned;
@@ -24,12 +24,10 @@ use crate::model::{Access, Action, Connection, Operation, Target, DRIVERS};
 
 pub const PLUGIN_ID: &str = "duolo.database";
 
-/// Where Duolo kept the passwords before the database was a plugin (read through `legacy/secret`).
-const OLD_SECRETS: &str = "io.duolo.database";
-
-/// Storage keys: a project's connections, and the mark that the old ones were moved.
+/// Storage keys: the library of connections, and a project's connections from before the library (read until the
+/// library is first saved, and left for older versions).
+const LIBRARY: &str = "library";
 const CONNECTIONS: &str = "connections/";
-const MOVED: &str = "moved-from-state";
 /// Statements kept in the history, across connections.
 const HISTORY: usize = 100;
 
@@ -63,6 +61,16 @@ struct ConnectionView {
     default_access: Option<Access>,
     /// Whether it connected the last time it was tried in this run of Duolo; `None` before that.
     ok: Option<bool>,
+}
+
+/// A connection in the library, as the app-wide window shows it: with each linked project's default for its
+/// tasks.
+#[derive(Debug, Serialize)]
+struct LibraryView {
+    #[serde(flatten)]
+    connection: Connection,
+    ok: Option<bool>,
+    defaults: BTreeMap<String, Option<Access>>,
 }
 
 /// A task of the project and what it may do with one connection; `overridden` when set on the task.
@@ -114,7 +122,8 @@ fn access(level: Option<&String>) -> Option<Access> {
     level.and_then(|l| serde_json::from_value(Value::String(l.clone())).ok())
 }
 
-/// What the old desktop code called the password's entry in the credential store (`io.duolo.database`).
+/// The password's entry in the credential store: the connection and a hash of its target, so a hand-edited
+/// connection never sends a saved password to another server.
 fn secret_key(c: &Connection) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(serde_json::to_vec(&c.target).unwrap_or_default());
@@ -136,14 +145,25 @@ struct ConnectionArgs {
     id: String,
 }
 
+/// A connection in the library, for the user's own window: linked to a project or not.
+#[derive(Deserialize)]
+struct IdArgs {
+    id: String,
+}
+
 impl Database {
     fn host(&self) -> Result<&Arc<dyn HostApi>, PluginError> {
         self.host.as_ref().ok_or_else(|| failed("not started"))
     }
 
+    /// A missing key reads as empty. A value that can't be read is an error, not empty: saving over it would lose
+    /// what it holds (every connection, for the library).
     fn storage_get<T: DeserializeOwned + Default>(&self, key: &str) -> Result<T, PluginError> {
         let value: StorageValue = self.host()?.call_as(method::STORAGE_GET, StorageKey { key: key.into() })?;
-        Ok(serde_json::from_value(value.value).unwrap_or_default())
+        if value.value.is_null() {
+            return Ok(T::default());
+        }
+        serde_json::from_value(value.value).map_err(|e| failed(format!("reading {key}: {e}")))
     }
 
     fn storage_set(&self, key: &str, value: impl Serialize) -> Result<(), PluginError> {
@@ -151,16 +171,65 @@ impl Database {
         self.host()?.call(method::STORAGE_SET, json!(StorageSetParams { key: key.into(), value })).map(|_| ())
     }
 
-    fn connections(&self, project: &str) -> Result<Vec<Connection>, PluginError> {
-        self.storage_get(&format!("{CONNECTIONS}{project}"))
+    /// Every connection the user saved, linked to projects or not.
+    ///
+    /// Before the library, each project's connections were under a key of its own. Until the library is first
+    /// saved, it is read from those, each linked to its project: the first save holds them all, so nothing is
+    /// moved in steps that could stop halfway, and a connection deleted after that never comes back from them.
+    /// A connection keeps its id, so its password, saved queries and grants stay its own.
+    fn library(&self) -> Result<Vec<Connection>, PluginError> {
+        match self.stored_library()? {
+            Some(library) => Ok(library),
+            None => self.old_library(),
+        }
     }
 
-    fn save_connections(&self, project: &str, connections: &[Connection]) -> Result<(), PluginError> {
-        let key = format!("{CONNECTIONS}{project}");
-        if connections.is_empty() {
-            return self.host()?.call(method::STORAGE_DELETE, json!(StorageKey { key })).map(|_| ());
+    /// The library as saved; `None` before its first save.
+    fn stored_library(&self) -> Result<Option<Vec<Connection>>, PluginError> {
+        let stored: StorageValue = self.host()?.call_as(method::STORAGE_GET, StorageKey { key: LIBRARY.into() })?;
+        if stored.value.is_null() {
+            return Ok(None);
         }
-        self.storage_set(&key, connections)
+        serde_json::from_value(stored.value).map(Some).map_err(|e| failed(format!("reading {LIBRARY}: {e}")))
+    }
+
+    /// The connections kept per project before the library, each linked to its project. A project's key that
+    /// can't be read is left as it is and skipped (logged), not keeping the other projects' from the library.
+    fn old_library(&self) -> Result<Vec<Connection>, PluginError> {
+        let keys: StorageKeys = self.host()?.call_as(method::STORAGE_KEYS, Value::Null)?;
+        let mut projects: Vec<&str> = keys.keys.iter().filter_map(|k| k.strip_prefix(CONNECTIONS)).collect();
+        projects.sort();
+        let mut library: Vec<Connection> = Vec::new();
+        for project in projects {
+            let old = match self.storage_get::<Vec<Connection>>(&format!("{CONNECTIONS}{project}")) {
+                Ok(old) => old,
+                Err(err) => {
+                    let message = format!("skipping the connections of {project}: {}", err.message);
+                    self.host()?.log(duolo_plugin_api::protocol::LogLevel::Warn, &message);
+                    continue;
+                }
+            };
+            for mut c in old {
+                match library.iter_mut().find(|saved| saved.id == c.id) {
+                    Some(saved) if saved.projects.iter().any(|p| p == project) => {}
+                    Some(saved) => saved.projects.push(project.into()),
+                    None => {
+                        c.projects = vec![project.into()];
+                        library.push(c);
+                    }
+                }
+            }
+        }
+        Ok(library)
+    }
+
+    fn save_library(&self, connections: &[Connection]) -> Result<(), PluginError> {
+        self.storage_set(LIBRARY, connections)
+    }
+
+    /// The connections linked to a project: those its tasks may be granted.
+    fn connections(&self, project: &str) -> Result<Vec<Connection>, PluginError> {
+        Ok(self.library()?.into_iter().filter(|c| c.projects.iter().any(|p| p == project)).collect())
     }
 
     fn connection(&self, project: &str, id: &str) -> Result<Connection, PluginError> {
@@ -168,10 +237,29 @@ impl Database {
         found.ok_or_else(|| refused(crate::Refusal::access()))
     }
 
-    /// The projects with connections.
-    fn projects(&self) -> Result<Vec<String>, PluginError> {
-        let keys: StorageKeys = self.host()?.call_as(method::STORAGE_KEYS, Value::Null)?;
-        Ok(keys.keys.into_iter().filter_map(|k| k.strip_prefix(CONNECTIONS).map(str::to_string)).collect())
+    /// A connection in the library, linked or not: for the user's own window, never for an agent.
+    fn saved(&self, id: &str) -> Result<Connection, PluginError> {
+        let found = self.library()?.into_iter().find(|c| c.id == id);
+        found.ok_or_else(|| refused(crate::Refusal::access()))
+    }
+
+    /// The project's tasks: a connection linked to several projects has requests from the tasks of each.
+    fn project_tasks(&self, project: &str) -> Result<Vec<TaskId>, PluginError> {
+        let overview = self.host()?.overview()?;
+        Ok(overview.tasks.iter().filter(|t| t.project == project).map(|t| t.id).collect())
+    }
+
+    /// Takes every grant of one project on a connection back: its default and its tasks' own settings.
+    fn revoke(&self, project: &str, id: &str) -> Result<(), PluginError> {
+        let grants = self.grants(project)?;
+        if grants.defaults.contains_key(id) {
+            self.set_grant(project, None, id, None)?;
+        }
+        for task in grants.tasks.iter().filter(|t| t.grants.contains_key(id)) {
+            let params = GrantInheritParams { task: task.task, resource: id.into() };
+            self.host()?.call(method::GRANTS_INHERIT, json!(params))?;
+        }
+        Ok(())
     }
 
     fn grants(&self, project: &str) -> Result<ProjectGrants, PluginError> {
@@ -198,13 +286,12 @@ impl Database {
     fn set_saved_query(&self, args: Value) -> Result<Value, PluginError> {
         #[derive(Deserialize)]
         struct Change {
-            project: String,
             id: String,
             sql: String,
             saved: bool,
         }
-        let Change { project, id, sql, saved } = parse(args)?;
-        self.connection(&project, &id)?;
+        let Change { id, sql, saved } = parse(args)?;
+        self.saved(&id)?;
         let key = format!("saved/{id}");
         let mut queries: Vec<String> = self.storage_get(&key)?;
         if queries.contains(&sql) != saved {
@@ -223,15 +310,10 @@ impl Database {
         self.host()?.call(method::STORAGE_DELETE, json!(StorageKey { key })).map(|_| ())
     }
 
-    /// Deletes the saved password. `old_too` also deletes the one saved before the database was a plugin, which
-    /// every Duolo data folder on this computer shares: only when the user removes the connection themselves.
-    fn forget_password(&self, c: &Connection, old_too: bool) -> Result<(), PluginError> {
+    /// Deletes the saved password.
+    fn forget_password(&self, c: &Connection) -> Result<(), PluginError> {
         if c.target.needs_password() {
             self.host()?.call(method::SECRETS_DELETE, json!(StorageKey { key: secret_key(c) }))?;
-            if old_too {
-                let old = LegacySecretParams { service: OLD_SECRETS.into(), key: secret_key(c), delete: true };
-                let _ = self.host()?.call(method::LEGACY_SECRET, json!(old));
-            }
         }
         Ok(())
     }
@@ -293,12 +375,11 @@ impl Database {
     fn run_statement(&self, args: Value) -> Result<Job, PluginError> {
         #[derive(Deserialize)]
         struct Run {
-            project: String,
             id: String,
             operation: Operation,
         }
-        let Run { project, id, operation } = parse(args)?;
-        let c = self.connection(&project, &id)?;
+        let Run { id, operation } = parse(args)?;
+        let c = self.saved(&id)?;
         self.execute(c, None, operation, Access::Write, uuid::Uuid::new_v4().to_string())
     }
 
@@ -336,45 +417,28 @@ impl Database {
         Some(prepared)
     }
 
-    /// Before it was a plugin, connections were kept with the projects in Duolo's state and the grants on the
-    /// connections and tasks. Moved once; the old fields stay for older versions. Connections of projects that
-    /// are gone are forgotten, passwords included. Nothing happens without the list of projects (Duolo could
-    /// not read its state): no list is not "no projects".
+    /// Saves the library the first time, from the connections kept per project before it (`library`), so they
+    /// aren't read from every project's key each time; should that fail, the next save holds them all the same.
+    /// Then drops the links to projects that are gone; the connections stay in the library, passwords included.
+    /// No links are dropped without the list of projects (Duolo could not read its state): no list is not "no
+    /// projects". Duolo hands its state to built-in plugins only (`legacy/state`), the one place with the list.
     fn tidy(&self) -> Result<(), PluginError> {
-        let state = self.host()?.call(method::LEGACY_STATE, Value::Null)?;
-        let Some(projects) = state.get("projects").and_then(Value::as_array) else {
-            return Ok(());
+        let stored = self.stored_library()?;
+        let first = stored.is_none();
+        let mut library = match stored {
+            Some(library) => library,
+            None => self.old_library()?,
         };
-        let empty = Vec::new();
-        if !self.storage_get::<bool>(MOVED)? {
-            for project in projects {
-                let Some(id) = project["id"].as_str() else { continue };
-                let old: Vec<Connection> = serde_json::from_value(project["databases"].clone()).unwrap_or_default();
-                if old.is_empty() || !self.connections(id)?.is_empty() {
-                    continue;
-                }
-                self.save_connections(id, &old)?;
-                for c in old.iter().filter(|c| c.default_access.is_some()) {
-                    self.set_grant(id, None, &c.id, c.default_access)?;
-                }
+        let before = library.clone();
+        let state = self.host()?.call(method::LEGACY_STATE, Value::Null)?;
+        if let Some(projects) = state.get("projects").and_then(Value::as_array) {
+            let known: Vec<&str> = projects.iter().filter_map(|p| p["id"].as_str()).collect();
+            for c in &mut library {
+                c.projects.retain(|p| known.contains(&p.as_str()));
             }
-            for task in state["tasks"].as_array().unwrap_or(&empty) {
-                let (Some(id), Some(project)) = (task["id"].as_u64(), task["project"].as_str()) else { continue };
-                let own: BTreeMap<String, Option<Access>> =
-                    serde_json::from_value(task["databases"].clone()).unwrap_or_default();
-                for (connection, access) in own {
-                    self.set_grant(project, Some(TaskId(id)), &connection, access)?;
-                }
-            }
-            self.storage_set(MOVED, true)?;
         }
-        let known: Vec<&str> = projects.iter().filter_map(|p| p["id"].as_str()).collect();
-        for project in self.projects()?.into_iter().filter(|p| !known.contains(&p.as_str())) {
-            for c in self.connections(&project)? {
-                self.forget_password(&c, false)?;
-                self.forget_queries(&c)?;
-            }
-            self.save_connections(&project, &[])?;
+        if first || library != before {
+            self.save_library(&library)?;
         }
         Ok(())
     }
@@ -382,27 +446,30 @@ impl Database {
     fn add(&self, args: Value) -> Result<Value, PluginError> {
         #[derive(Deserialize)]
         struct Add {
-            project: String,
+            /// The projects to link it to; none keeps it for the user's own queries.
+            #[serde(default)]
+            projects: Vec<String>,
             name: String,
             target: Target,
             password: String,
         }
-        let Add { project, name, target, password } = parse(args)?;
+        let Add { projects, name, target, password } = parse(args)?;
         let name = match name.trim() {
             "" => default_name(&target),
             name => name.to_owned(),
         };
-        let c = Connection { default_access: None, id: uuid::Uuid::new_v4().to_string(), name, target };
-        // Saved only after it connects; the password is taken back when saving the connection fails.
+        let c = Connection { id: uuid::Uuid::new_v4().to_string(), name, target, projects };
+        // Saved only after it connects; the password is taken back when saving the connection fails. The library is
+        // read first: failing to read it after saving the password would leave one no connection has.
         self.check(&c, &password)?;
+        let mut library = self.library()?;
         if c.target.needs_password() {
             let params = SecretSetParams { key: secret_key(&c), value: password };
             self.host()?.call(method::SECRETS_SET, json!(params))?;
         }
-        let mut connections = self.connections(&project)?;
-        connections.push(c.clone());
-        if let Err(err) = self.save_connections(&project, &connections) {
-            let _ = self.forget_password(&c, false);
+        library.push(c.clone());
+        if let Err(err) = self.save_library(&library) {
+            let _ = self.forget_password(&c);
             return Err(err);
         }
         Ok(json!(c.id))
@@ -413,41 +480,38 @@ impl Database {
     fn update(&mut self, args: Value) -> Result<Value, PluginError> {
         #[derive(Deserialize)]
         struct Update {
-            project: String,
             id: String,
             name: String,
             target: Target,
             #[serde(default)]
             password: String,
         }
-        let Update { project, id, name, target, password: typed } = parse(args)?;
-        let old = self.connection(&project, &id)?;
+        let Update { id, name, target, password: typed } = parse(args)?;
+        let old = self.saved(&id)?;
         let name = match name.trim() {
             "" => default_name(&target),
             name => name.to_owned(),
         };
         let moved = old.target != target;
         let id = if moved { uuid::Uuid::new_v4().to_string() } else { id };
-        let c = Connection { default_access: None, id, name, target };
+        let c = Connection { id, name, target, projects: old.projects.clone() };
         let password = self.resolve_password(Some(&old), &c.target, typed)?;
         self.check(&c, &password)?;
+        // Read before saving the password, as in `add`.
+        let library: Vec<Connection> =
+            self.library()?.into_iter().map(|saved| if saved.id == old.id { c.clone() } else { saved }).collect();
         if c.target.needs_password() {
             let params = SecretSetParams { key: secret_key(&c), value: password };
             self.host()?.call(method::SECRETS_SET, json!(params))?;
         }
-        let connections: Vec<Connection> = self
-            .connections(&project)?
-            .into_iter()
-            .map(|saved| if saved.id == old.id { c.clone() } else { saved })
-            .collect();
-        if let Err(err) = self.save_connections(&project, &connections) {
+        if let Err(err) = self.save_library(&library) {
             if moved {
-                let _ = self.forget_password(&c, false);
+                let _ = self.forget_password(&c);
             }
             return Err(err);
         }
         if moved {
-            self.retire(&project, &old, false)?;
+            self.retire(&old)?;
         }
         Ok(json!(c.id))
     }
@@ -486,18 +550,17 @@ impl Database {
     fn test(&self, args: Value) -> Result<Job, PluginError> {
         #[derive(Deserialize)]
         struct Test {
-            project: String,
             #[serde(default)]
             id: Option<String>,
             target: Target,
             #[serde(default)]
             password: String,
         }
-        let Test { project, id, target, password: typed } = parse(args)?;
-        let old = id.map(|id| self.connection(&project, &id)).transpose()?;
+        let Test { id, target, password: typed } = parse(args)?;
+        let old = id.map(|id| self.saved(&id)).transpose()?;
         let password = self.resolve_password(old.as_ref(), &target, typed)?;
-        let c =
-            Connection { default_access: None, id: old.map(|c| c.id).unwrap_or_default(), name: String::new(), target };
+        let id = old.map(|c| c.id).unwrap_or_default();
+        let c = Connection { id, name: String::new(), target, projects: Vec::new() };
         let status = self.status.clone();
         Ok(Box::new(move || {
             let result = check(&c, &password);
@@ -509,30 +572,86 @@ impl Database {
         }))
     }
 
-    fn remove(&mut self, project: &str, id: &str) -> Result<(), PluginError> {
-        let c = self.connection(project, id)?;
-        let left: Vec<Connection> = self.connections(project)?.into_iter().filter(|c| c.id != id).collect();
-        self.save_connections(project, &left)?;
-        if left.is_empty() {
-            self.requests.remove_unbound(project);
+    /// Deletes a connection from the library: its links, grants, password and saved queries with it.
+    fn delete(&mut self, id: &str) -> Result<(), PluginError> {
+        let c = self.saved(id)?;
+        let left: Vec<Connection> = self.library()?.into_iter().filter(|c| c.id != id).collect();
+        self.save_library(&left)?;
+        for project in &c.projects {
+            if !left.iter().any(|c| c.projects.contains(project)) {
+                self.requests.remove_unbound(project);
+            }
         }
-        self.retire(project, &c, true)
+        self.retire(&c)
     }
 
-    fn retire(&mut self, project: &str, c: &Connection, removed: bool) -> Result<(), PluginError> {
+    /// Links a connection in the library to a project. Its tasks get nothing until granted, as with a new
+    /// connection.
+    fn link(&self, project: &str, id: &str) -> Result<(), PluginError> {
+        self.saved(id)?;
+        let mut library = self.library()?;
+        if let Some(c) = library.iter_mut().find(|c| c.id == id && !c.projects.iter().any(|p| p == project)) {
+            // Also refuses a project Duolo can't keep grants for (gone, or on another host). A grant left from an
+            // earlier link that failed halfway goes: linking again starts from no access.
+            self.revoke(project, id)?;
+            c.projects.push(project.into());
+            self.save_library(&library)?;
+        }
+        Ok(())
+    }
+
+    /// Takes a connection out of a project: its tasks lose it, grants and pending requests included. The
+    /// connection stays in the library, and in the other projects.
+    fn unlink(&mut self, project: &str, id: &str) -> Result<(), PluginError> {
+        self.connection(project, id)?;
+        let mut library = self.library()?;
+        for c in library.iter_mut().filter(|c| c.id == id) {
+            c.projects.retain(|p| p != project);
+        }
+        // The link goes first: should saving fail, the grants are still there with it. Clearing them after is
+        // only logged: a grant left over gives nothing, as agents reach only connections linked to their project
+        // and linking again starts from no access.
+        self.save_library(&library)?;
+        match self.project_tasks(project) {
+            Ok(tasks) => self.requests.invalidate(id, |owner| tasks.contains(&owner)),
+            Err(_) => self.requests.invalidate(id, |_| true),
+        }
+        if !library.iter().any(|c| c.projects.iter().any(|p| p == project)) {
+            self.requests.remove_unbound(project);
+        }
+        if let Err(err) = self.revoke(project, id) {
+            let message = format!("clearing the grants to {id} in {project}: {}", err.message);
+            self.host()?.log(duolo_plugin_api::protocol::LogLevel::Warn, &message);
+        }
+        Ok(())
+    }
+
+    /// Forgets what belongs to a connection that is gone or moved to another server: in every project it was
+    /// linked to.
+    fn retire(&mut self, c: &Connection) -> Result<(), PluginError> {
         let id = c.id.as_str();
         self.requests.invalidate(id, |_| true);
         self.history.lock().unwrap_or_else(|p| p.into_inner()).retain(|(k, _)| k != id);
         self.status.lock().unwrap_or_else(|p| p.into_inner()).remove(id);
-        self.forget_queries(c)?;
-        self.forget_password(c, removed)?;
-        let grants = self.grants(project)?;
-        if grants.defaults.contains_key(id) {
-            self.set_grant(project, None, id, None)?;
+        // Clean-up after the change is saved, so it never fails it (the window would keep an id that is gone) and
+        // one step failing doesn't skip the rest: each is only logged. What is left is harmless: a password and
+        // saved queries keyed by an id no connection has, and grants that give nothing, as agents only reach
+        // connections linked to their project and linking again starts from no access.
+        let warn = |what: &str, err: PluginError| {
+            if let Ok(host) = self.host() {
+                host.log(duolo_plugin_api::protocol::LogLevel::Warn, &format!("{what}: {}", err.message));
+            }
+        };
+        if let Err(err) = self.forget_queries(c) {
+            warn("forgetting saved queries", err);
         }
-        for task in grants.tasks.iter().filter(|t| t.grants.contains_key(id)) {
-            let params = GrantInheritParams { task: task.task, resource: id.into() };
-            self.host()?.call(method::GRANTS_INHERIT, json!(params))?;
+        if let Err(err) = self.forget_password(c) {
+            warn("forgetting the password", err);
+        }
+        for project in &c.projects {
+            if let Err(err) = self.revoke(project, id) {
+                warn("revoking grants", err);
+            }
         }
         Ok(())
     }
@@ -556,21 +675,26 @@ impl Database {
             .collect())
     }
 
+    /// The connections a task's agent may be granted: those linked to its project. A grant is never enough on its
+    /// own: one left after unlinking (a change racing it, a revoke that failed) gives nothing.
+    fn reachable(&self, task: TaskId) -> Result<Vec<Connection>, PluginError> {
+        let project = self.task_project(task)?;
+        self.connections(&project)
+    }
+
     /// The connection an agent's tool call names, among those the task may use.
     fn granted(&self, params: &ToolCallParams) -> Result<(Connection, Access), PluginError> {
         let id = params.arguments["connection"].as_str().unwrap_or_default();
         let mut matched = None;
         let mut ambiguous = false;
-        for project in self.projects()? {
-            for c in self.connections(&project)? {
-                let Some(level) = access(params.grants.get(&c.id)) else { continue };
-                if c.id == id {
-                    return Ok((c, level));
-                }
-                if c.name == id {
-                    ambiguous |= matched.is_some();
-                    matched = Some((c, level));
-                }
+        for c in self.reachable(params.task)? {
+            let Some(level) = access(params.grants.get(&c.id)) else { continue };
+            if c.id == id {
+                return Ok((c, level));
+            }
+            if c.name == id {
+                ambiguous |= matched.is_some();
+                matched = Some((c, level));
             }
         }
         if let Some(pair) = matched.filter(|_| !ambiguous) {
@@ -599,18 +723,8 @@ fn password(host: &dyn HostApi, c: &Connection) -> Result<String, PluginError> {
         return Ok(String::new());
     }
     let key = secret_key(c);
-    let saved: SecretValue = host.call_as(method::SECRETS_GET, StorageKey { key: key.clone() })?;
-    if let Some(password) = saved.value {
-        return Ok(password);
-    }
-    // Saved before the database was a plugin: move it over the first time it is used.
-    let old = LegacySecretParams { service: OLD_SECRETS.into(), key: key.clone(), delete: false };
-    let old: SecretValue = host.call_as(method::LEGACY_SECRET, old)?;
-    let password = old.value.ok_or_else(|| refused(crate::Refusal::failed("no saved password")))?;
-    let params = SecretSetParams { key, value: password.clone() };
-    // The old entry stays: an older Duolo still reads it there.
-    host.call(method::SECRETS_SET, json!(params))?;
-    Ok(password)
+    let saved: SecretValue = host.call_as(method::SECRETS_GET, StorageKey { key })?;
+    saved.value.ok_or_else(|| refused(crate::Refusal::failed("no saved password")))
 }
 
 /// Connects and asks for the server's version and its tables: a connection is saved only when it works.
@@ -683,10 +797,13 @@ const COMMANDS: &[&str] = &[
     "resolve",
     "drivers",
     "list",
+    "library",
     "add",
     "update",
     "test",
     "remove",
+    "link",
+    "unlink",
     "run",
     "history",
     "setSavedQuery",
@@ -748,19 +865,46 @@ impl NativePlugin for Database {
                     .collect();
                 to_value(list)
             }
+            "library" => {
+                let status = self.status.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                // A project whose grants can't be read (removed since Duolo started, or on another host) shows no
+                // default rather than keeping the window from opening.
+                let mut grants: HashMap<String, Option<ProjectGrants>> = HashMap::new();
+                let mut list = Vec::new();
+                for connection in self.library()? {
+                    let mut defaults = BTreeMap::new();
+                    for project in &connection.projects {
+                        let known = grants.entry(project.clone()).or_insert_with(|| self.grants(project).ok());
+                        let default = known.as_ref().and_then(|g| access(g.defaults.get(&connection.id)));
+                        defaults.insert(project.clone(), default);
+                    }
+                    let ok = status.get(&connection.id).copied();
+                    list.push(LibraryView { connection, ok, defaults });
+                }
+                to_value(list)
+            }
             "add" => self.add(args),
             "update" => self.update(args),
             "test" => self.test(args)?(),
+            // Out of the library, from every project.
             "remove" => {
+                let IdArgs { id } = parse(args)?;
+                self.delete(&id).map(|()| Value::Null)
+            }
+            "link" => {
                 let ConnectionArgs { project, id } = parse(args)?;
-                self.remove(&project, &id).map(|()| Value::Null)
+                self.link(&project, &id).map(|()| Value::Null)
+            }
+            "unlink" => {
+                let ConnectionArgs { project, id } = parse(args)?;
+                self.unlink(&project, &id).map(|()| Value::Null)
             }
             // A job when the host runs it (`command_job`).
             "run" => self.run_statement(args)?(),
             "setSavedQuery" => self.set_saved_query(args),
             "history" => {
-                let ConnectionArgs { project, id } = parse(args)?;
-                let target = secret_key(&self.connection(&project, &id)?);
+                let IdArgs { id } = parse(args)?;
+                let target = secret_key(&self.saved(&id)?);
                 let history = self.history.lock().unwrap_or_else(|p| p.into_inner());
                 let records: Vec<&Record> =
                     history.iter().rev().filter(|(c, r)| *c == id && r.target == target).map(|(_, r)| r).collect();
@@ -788,11 +932,13 @@ impl NativePlugin for Database {
                     None
                 };
                 let before = self.grants(&project)?;
+                let tasks = self.project_tasks(&project)?;
                 self.set_grant(&project, task, &id, access)?;
+                // Only this project's tasks: those of another project linked to the connection have its grants.
                 self.requests.invalidate(&id, |owner| {
                     let (previous, overridden) = task_access(&before, owner, &id);
                     let affected = task.map_or(!overridden, |chosen| chosen == owner);
-                    affected && previous != access
+                    tasks.contains(&owner) && affected && previous != access
                 });
                 if let (Some(task), Some(_)) = (task, access) {
                     self.requests.granted(task, &id, request.as_deref());
@@ -846,15 +992,13 @@ impl NativePlugin for Database {
             "db_request_status" => self.requests.status(params),
             "db_list_connections" => {
                 let mut list = Vec::new();
-                for project in self.projects()? {
-                    for c in self.connections(&project)? {
-                        if let Some(access) = access(params.grants.get(&c.id)) {
-                            let driver = c.target.driver();
-                            list.push(json!({
-                                "id": c.id, "name": c.name, "kind": driver.kind,
-                                "parameter": driver.parameter, "access": access,
-                            }));
-                        }
+                for c in self.reachable(params.task)? {
+                    if let Some(access) = access(params.grants.get(&c.id)) {
+                        let driver = c.target.driver();
+                        list.push(json!({
+                            "id": c.id, "name": c.name, "kind": driver.kind,
+                            "parameter": driver.parameter, "access": access,
+                        }));
                     }
                 }
                 Ok(Value::Array(list))
@@ -876,14 +1020,21 @@ mod tests {
     struct FakeHost {
         storage: Mutex<HashMap<String, Value>>,
         secrets: Mutex<HashMap<String, String>>,
-        /// Passwords under the service from before the plugin (`legacy/secret`).
-        old: Mutex<HashMap<String, String>>,
         grants: Mutex<HashMap<String, ProjectGrants>>,
         legacy: Mutex<Value>,
+        /// Methods that fail, as a full disk or a locked credential store would.
+        failing: Mutex<Vec<&'static str>>,
     }
 
     impl HostApi for FakeHost {
         fn call(&self, name: &str, params: Value) -> Result<Value, PluginError> {
+            // A project on another host (WSL): Duolo keeps no grants for it.
+            if name.starts_with("grants/") && params["project"] == "remote" {
+                return Err(PluginError::new(ErrorCode::CommandFailed, "on another host"));
+            }
+            if self.failing.lock().unwrap().contains(&name) {
+                return Err(PluginError::new(ErrorCode::CommandFailed, format!("{name} failed")));
+            }
             let key = || params["key"].as_str().unwrap_or_default().to_string();
             let mut storage = self.storage.lock().unwrap();
             let mut grants = self.grants.lock().unwrap();
@@ -908,16 +1059,6 @@ mod tests {
                     Value::Null
                 }
                 method::LEGACY_STATE => self.legacy.lock().unwrap().clone(),
-                method::LEGACY_SECRET => {
-                    assert_eq!(params["service"], OLD_SECRETS);
-                    let mut old = self.old.lock().unwrap();
-                    if params["delete"] == true {
-                        old.remove(&key());
-                        json!({ "value": null })
-                    } else {
-                        json!({ "value": old.get(&key()) })
-                    }
-                }
                 method::GRANTS_GET => {
                     json!(grants.get(params["project"].as_str().unwrap()).cloned().unwrap_or_default())
                 }
@@ -986,42 +1127,136 @@ mod tests {
     }
 
     #[test]
-    fn old_connections_and_grants_move_once() {
-        let legacy = json!({
-            "projects": [
-                { "id": "shop", "databases": [
-                    { "id": "c1", "name": "Shop", "target": { "kind": "sqlite", "path": "/x.db" }, "default_access": "read" },
-                    { "id": "c2", "name": "Logs", "target": { "kind": "sqlite", "path": "/y.db" } },
-                ] },
-                { "id": "blog" },
-            ],
-            "tasks": [{ "id": 3, "project": "shop", "databases": { "c1": "write", "c2": null } }],
+    fn a_deleted_connection_never_comes_back_from_the_old_keys() {
+        let old = json!([
+            { "id": "c1", "name": "Shop", "target": { "kind": "sqlite", "path": "/x.db" } },
+            { "id": "c2", "name": "Logs", "target": { "kind": "sqlite", "path": "/y.db" } },
+        ]);
+        let host = Arc::new(FakeHost {
+            legacy: Mutex::new(json!({ "projects": [{ "id": "shop" }, { "id": "blog" }], "tasks": [] })),
+            ..FakeHost::default()
         });
-        let (mut plugin, host) = start(legacy.clone());
-        let list = run(&mut plugin, "list", json!({ "project": "shop", "task": 3 })).unwrap();
-        assert_eq!(list[0][0]["name"], "Shop");
-        assert_eq!(list[0][0]["default_access"], "read");
-        assert_eq!(list[0][1], "write", "the task's own setting");
-        assert_eq!(list[1][1], Value::Null);
-        // Moved once: removing a connection afterwards does not bring it back on the next start.
-        run(&mut plugin, "remove", json!({ "project": "shop", "id": "c2" })).unwrap();
+        host.storage.lock().unwrap().insert("connections/shop".into(), old.clone());
+        host.grants.lock().unwrap().entry("shop".into()).or_default().defaults.insert("c1".into(), "read".into());
+        let mut plugin = Database::default();
+        plugin.activate(host.clone()).unwrap();
+        let list = run(&mut plugin, "list", json!({ "project": "shop" })).unwrap();
+        assert_eq!(list[0][0]["projects"], json!(["shop"]), "linked to the project it was in");
+        assert_eq!(list[0][0]["default_access"], "read", "the same id keeps its grants");
+        run(&mut plugin, "remove", json!({ "id": "c2" })).unwrap();
         let mut again = Database::default();
         again.activate(host.clone()).unwrap();
         assert_eq!(run(&mut again, "list", json!({ "project": "shop" })).unwrap().as_array().unwrap().len(), 1);
-        // A project that is gone takes its connections with it.
-        *host.storage.lock().unwrap().get_mut("connections/shop").unwrap() =
-            json!([{ "id": "c9", "name": "Gone", "target": { "kind": "sqlite", "path": "/z.db" } }]);
-        host.storage.lock().unwrap().insert("connections/old".into(), json!([]));
+        assert_eq!(host.storage.lock().unwrap()["connections/shop"], old, "left for older versions");
+        // A project that is gone takes only its links: the connection stays in the library.
+        *host.legacy.lock().unwrap() = json!({ "projects": [{ "id": "blog" }], "tasks": [] });
         let mut third = Database::default();
         third.activate(host.clone()).unwrap();
-        assert!(!host.storage.lock().unwrap().contains_key("connections/old"));
+        let library = run(&mut third, "library", json!({})).unwrap();
+        assert_eq!((library[0]["id"].clone(), library[0]["projects"].clone()), (json!("c1"), json!([])));
+    }
+
+    #[test]
+    fn the_old_keys_are_read_until_the_library_is_first_saved() {
+        let host = Arc::new(FakeHost::default());
+        let old = json!([{ "id": "s", "name": "S", "target": { "kind": "sqlite", "path": "/s.db" } }]);
+        host.storage.lock().unwrap().insert("connections/shop".into(), old);
+        // Saving the library on start fails: the connection is still there, and the next save holds it.
+        host.failing.lock().unwrap().push(method::STORAGE_SET);
+        let mut plugin = Database::default();
+        plugin.activate(host.clone()).unwrap();
+        host.failing.lock().unwrap().clear();
+        assert!(!host.storage.lock().unwrap().contains_key(LIBRARY));
+        assert_eq!(run(&mut plugin, "list", json!({ "project": "shop" })).unwrap()[0][0]["id"], "s");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("new.db");
+        rusqlite::Connection::open(&file).unwrap();
+        let add =
+            json!({ "projects": [], "name": "New", "target": { "kind": "sqlite", "path": file }, "password": "" });
+        run(&mut plugin, "add", add).unwrap();
+        let saved = host.storage.lock().unwrap()[LIBRARY].clone();
+        let ids: Vec<&str> = saved.as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&"s"), "the old connection is in the first save: {ids:?}");
+    }
+
+    #[test]
+    fn each_projects_connections_move_into_the_library() {
+        let host = Arc::new(FakeHost {
+            legacy: Mutex::new(json!({ "projects": [{ "id": "shop" }, { "id": "blog" }], "tasks": [] })),
+            ..FakeHost::default()
+        });
+        let c = |id: &str| json!({ "id": id, "name": id, "target": { "kind": "sqlite", "path": "/x.db" } });
+        {
+            let mut storage = host.storage.lock().unwrap();
+            storage.insert("connections/shop".into(), json!([c("a"), c("b")]));
+            storage.insert("connections/blog".into(), json!([c("c")]));
+        }
+        for _ in 0..2 {
+            let mut plugin = Database::default();
+            plugin.activate(host.clone()).unwrap();
+            let library = run(&mut plugin, "library", json!({})).unwrap();
+            let links: Vec<(String, Value)> = library
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| (c["id"].as_str().unwrap().to_string(), c["projects"].clone()))
+                .collect();
+            let expected = [("c", json!(["blog"])), ("a", json!(["shop"])), ("b", json!(["shop"]))];
+            assert_eq!(links, expected.map(|(id, p)| (id.to_string(), p)), "the same on the second start");
+        }
+    }
+
+    #[test]
+    fn one_unreadable_projects_connections_dont_stop_the_others_moving() {
+        let host = Arc::new(FakeHost {
+            legacy: Mutex::new(json!({ "projects": [{ "id": "shop" }, { "id": "blog" }], "tasks": [] })),
+            ..FakeHost::default()
+        });
+        let bad = json!([{ "id": "b", "name": "B", "target": { "kind": "sqlite" } }]);
+        {
+            let mut storage = host.storage.lock().unwrap();
+            storage.insert(
+                "connections/shop".into(),
+                json!([{ "id": "a", "name": "A", "target": { "kind": "sqlite", "path": "/a.db" } }]),
+            );
+            storage.insert("connections/blog".into(), bad.clone());
+        }
+        let mut plugin = Database::default();
+        plugin.activate(host.clone()).unwrap();
+        let library = run(&mut plugin, "library", json!({})).unwrap();
+        assert_eq!((library[0]["id"].clone(), library.as_array().unwrap().len()), (json!("a"), 1));
+        assert!(host.storage.lock().unwrap().contains_key(LIBRARY), "not tried again on every start");
+        assert_eq!(host.storage.lock().unwrap()["connections/blog"], bad, "left as it was");
+    }
+
+    #[test]
+    fn retargeting_returns_the_new_id_when_cleaning_up_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("a.db"), dir.path().join("b.db"));
+        rusqlite::Connection::open(&first).unwrap();
+        rusqlite::Connection::open(&second).unwrap();
+        let (mut db, host) = start(json!({ "projects": [{ "id": "shop" }], "tasks": [] }));
+        let add =
+            json!({ "projects": ["shop"], "name": "A", "target": { "kind": "sqlite", "path": first }, "password": "" });
+        let id = run(&mut db, "add", add).unwrap();
+        run(&mut db, "setDefault", json!({ "project": "shop", "id": id, "access": "read" })).unwrap();
+        // Forgetting the saved queries fails; the grants are still revoked, and the window gets the new id.
+        host.failing.lock().unwrap().push(method::STORAGE_DELETE);
+        let next =
+            run(&mut db, "update", json!({ "id": id, "name": "A", "target": { "kind": "sqlite", "path": second } }))
+                .unwrap();
+        host.failing.lock().unwrap().clear();
+        assert_ne!(next, id);
+        assert_eq!(run(&mut db, "library", json!({})).unwrap()[0]["id"], next);
+        assert!(host.grants.lock().unwrap()["shop"].defaults.is_empty());
     }
 
     #[test]
     fn without_the_list_of_projects_nothing_is_forgotten() {
         let (mut plugin, host) = start(json!({ "projects": [{ "id": "shop" }], "tasks": [] }));
-        let c = json!([{ "id": "c1", "name": "Shop", "target": { "kind": "sqlite", "path": "/x.db" } }]);
-        host.storage.lock().unwrap().insert("connections/shop".into(), c);
+        let c = json!([{ "id": "c1", "name": "Shop", "target": { "kind": "sqlite", "path": "/x.db" }, "projects": ["shop"] }]);
+        host.storage.lock().unwrap().insert(LIBRARY.into(), c);
         // Duolo could not read its state (damaged, missing, or a host that has none).
         for unreadable in [Value::Null, json!({}), json!({ "projects": "?" })] {
             *host.legacy.lock().unwrap() = unreadable;
@@ -1032,13 +1267,195 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_reaches_only_the_projects_it_is_linked_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lib.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (n INTEGER)").unwrap();
+        let (mut plugin, host) = start(json!({ "projects": [{ "id": "shop" }, { "id": "blog" }], "tasks": [] }));
+        let target = json!({ "kind": "sqlite", "path": file });
+        let id = run(&mut plugin, "add", json!({ "projects": [], "name": "Lib", "target": target, "password": "" }))
+            .unwrap();
+        let id = id.as_str().unwrap().to_string();
+        let count = |plugin: &mut Database, project: &str| {
+            run(plugin, "list", json!({ "project": project })).unwrap().as_array().unwrap().len()
+        };
+        // In the library only: the user can query it, no project lists it, no agent reaches it.
+        assert_eq!(count(&mut plugin, "shop"), 0);
+        let select = json!({ "id": id, "operation": { "action": "query", "sql": "SELECT count(*) FROM t" } });
+        run(&mut plugin, "run", select).unwrap();
+        let read = [(id.as_str(), "read")];
+        let query = json!({ "connection": id, "sql": "SELECT 1" });
+        assert!(tool(&mut plugin, "db_query", &read, query.clone()).is_err());
+        assert_eq!(tool(&mut plugin, "db_list_connections", &read, json!({})).unwrap(), json!([]));
+        assert!(run(&mut plugin, "setDefault", json!({ "project": "shop", "id": id, "access": "read" })).is_err());
+
+        // Linked: listed, and nothing granted until the user says so.
+        run(&mut plugin, "link", json!({ "project": "shop", "id": id })).unwrap();
+        run(&mut plugin, "link", json!({ "project": "shop", "id": id })).unwrap();
+        run(&mut plugin, "link", json!({ "project": "blog", "id": id })).unwrap();
+        assert_eq!(count(&mut plugin, "shop"), 1);
+        assert_eq!(
+            run(&mut plugin, "library", json!({})).unwrap()[0]["defaults"],
+            json!({ "shop": null, "blog": null })
+        );
+        tool(&mut plugin, "db_query", &read, query).unwrap();
+        run(&mut plugin, "setDefault", json!({ "project": "shop", "id": id, "access": "read" })).unwrap();
+        run(&mut plugin, "setDefault", json!({ "project": "blog", "id": id, "access": "write" })).unwrap();
+        run(&mut plugin, "grant", json!({ "project": "shop", "task": 3, "id": id, "access": "write" })).unwrap();
+        let library = run(&mut plugin, "library", json!({})).unwrap();
+        assert_eq!(library[0]["defaults"], json!({ "shop": "read", "blog": "write" }));
+        assert_eq!(library[0]["projects"], json!(["shop", "blog"]));
+
+        // Saving the unlink fails: still linked, its grants with it.
+        host.failing.lock().unwrap().push(method::STORAGE_SET);
+        assert!(run(&mut plugin, "unlink", json!({ "project": "shop", "id": id })).is_err());
+        host.failing.lock().unwrap().clear();
+        assert_eq!(count(&mut plugin, "shop"), 1);
+        assert_eq!(run(&mut plugin, "library", json!({})).unwrap()[0]["defaults"]["shop"], "read");
+        assert_eq!(host.grants.lock().unwrap()["shop"].defaults.get(&id).map(String::as_str), Some("read"));
+
+        // Unlinked from one project: its grants go, the other project's stay, the connection stays.
+        run(&mut plugin, "unlink", json!({ "project": "shop", "id": id })).unwrap();
+        assert_eq!(count(&mut plugin, "shop"), 0);
+        let grants = host.grants.lock().unwrap().clone();
+        assert!(grants["shop"].defaults.is_empty() && grants["shop"].tasks.iter().all(|t| t.grants.is_empty()));
+        assert_eq!(grants["blog"].defaults.get(&id).map(String::as_str), Some("write"));
+        assert!(run(&mut plugin, "unlink", json!({ "project": "shop", "id": id })).is_err(), "not linked any more");
+
+        // Removed: out of the library and every project.
+        run(&mut plugin, "remove", json!({ "id": id })).unwrap();
+        assert_eq!(run(&mut plugin, "library", json!({})).unwrap(), json!([]));
+        assert!(host.grants.lock().unwrap()["blog"].defaults.is_empty());
+    }
+
+    #[test]
+    fn a_grant_reaches_only_a_connection_linked_to_the_tasks_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("other.db");
+        rusqlite::Connection::open(&file).unwrap();
+        let (mut plugin, _host) = start(json!({ "projects": [{ "id": "shop" }, { "id": "blog" }], "tasks": [] }));
+        let target = json!({ "kind": "sqlite", "path": file });
+        let id =
+            run(&mut plugin, "add", json!({ "projects": ["blog"], "name": "Blog", "target": target, "password": "" }))
+                .unwrap();
+        let id = id.as_str().unwrap().to_string();
+        // Task 3 is in shop: a grant left there (after unlinking, say) gives nothing.
+        let read = [(id.as_str(), "read")];
+        assert!(tool(&mut plugin, "db_query", &read, json!({ "connection": id, "sql": "SELECT 1" })).is_err());
+        assert_eq!(tool(&mut plugin, "db_list_connections", &read, json!({})).unwrap(), json!([]));
+        run(&mut plugin, "link", json!({ "project": "shop", "id": id })).unwrap();
+        tool(&mut plugin, "db_query", &read, json!({ "connection": id, "sql": "SELECT 1" })).unwrap();
+    }
+
+    #[test]
+    fn a_project_without_grants_does_not_break_the_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("remote.db");
+        rusqlite::Connection::open(&file).unwrap();
+        let (mut plugin, host) = start(json!({ "projects": [{ "id": "shop" }, { "id": "remote" }], "tasks": [] }));
+        let target = json!({ "kind": "sqlite", "path": file });
+        let id =
+            run(&mut plugin, "add", json!({ "projects": ["shop"], "name": "R", "target": target, "password": "" }))
+                .unwrap();
+        let id = id.as_str().unwrap().to_string();
+        assert!(run(&mut plugin, "link", json!({ "project": "remote", "id": id })).is_err(), "no grants there");
+        // Linked before (an older version, or a project that went away since Duolo started).
+        let library = host.storage.lock().unwrap()[LIBRARY].clone();
+        let mut library: Vec<Connection> = serde_json::from_value(library).unwrap();
+        library[0].projects.push("remote".into());
+        host.storage.lock().unwrap().insert(LIBRARY.into(), json!(library));
+        run(&mut plugin, "setDefault", json!({ "project": "shop", "id": id, "access": "read" })).unwrap();
+        let listed = run(&mut plugin, "library", json!({})).unwrap();
+        assert_eq!(listed[0]["defaults"], json!({ "shop": "read", "remote": null }));
+        run(&mut plugin, "remove", json!({ "id": id })).unwrap();
+        assert!(host.grants.lock().unwrap()["shop"].defaults.is_empty(), "the other projects' grants still go");
+    }
+
+    #[test]
+    fn another_projects_default_keeps_this_projects_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("shared.db");
+        rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (n INTEGER)").unwrap();
+        let (mut db, _) = start(json!({ "projects": [{ "id": "shop" }, { "id": "blog" }], "tasks": [] }));
+        let target = json!({ "kind": "sqlite", "path": file });
+        let id = run(
+            &mut db,
+            "add",
+            json!({ "projects": ["shop", "blog"], "name": "Data", "target": target, "password": "" }),
+        )
+        .unwrap();
+        run(&mut db, "setDefault", json!({ "project": "shop", "id": id, "access": "ask" })).unwrap();
+        let ask = [(id.as_str().unwrap(), "ask")];
+        let request =
+            tool(&mut db, "db_execute", &ask, json!({ "connection": "Data", "sql": "INSERT INTO t VALUES (1)" }))
+                .unwrap();
+        // Task 3 is in shop; blog's default is not its own.
+        run(&mut db, "setDefault", json!({ "project": "blog", "id": id, "access": "read" })).unwrap();
+        assert_eq!(tool(&mut db, "db_request_status", &[], request.clone()).unwrap()["status"], "pending");
+        run(&mut db, "setDefault", json!({ "project": "shop", "id": id, "access": "read" })).unwrap();
+        assert_eq!(tool(&mut db, "db_request_status", &[], request).unwrap()["status"], "unavailable");
+    }
+
+    #[test]
+    fn retargeting_succeeds_with_a_project_whose_grants_cant_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second) = (dir.path().join("a.db"), dir.path().join("b.db"));
+        rusqlite::Connection::open(&first).unwrap();
+        rusqlite::Connection::open(&second).unwrap();
+        let (mut db, host) = start(json!({ "projects": [{ "id": "shop" }, { "id": "remote" }], "tasks": [] }));
+        let add =
+            json!({ "projects": ["shop"], "name": "A", "target": { "kind": "sqlite", "path": first }, "password": "" });
+        let id = run(&mut db, "add", add).unwrap();
+        // Linked to a project on another host (or one removed since Duolo started).
+        let mut library: Vec<Connection> =
+            serde_json::from_value(host.storage.lock().unwrap()[LIBRARY].clone()).unwrap();
+        library[0].projects.push("remote".into());
+        host.storage.lock().unwrap().insert(LIBRARY.into(), json!(library));
+        let edit = json!({ "id": id, "name": "A", "target": { "kind": "sqlite", "path": second } });
+        let next = run(&mut db, "update", edit).unwrap();
+        assert_ne!(next, id);
+        assert_eq!(run(&mut db, "library", json!({})).unwrap()[0]["id"], next, "the window gets the id it now has");
+    }
+
+    #[test]
+    fn an_unreadable_library_is_never_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("new.db");
+        rusqlite::Connection::open(&file).unwrap();
+        let (mut db, host) = start(json!({ "projects": [{ "id": "shop" }], "tasks": [] }));
+        let stored = json!([
+            { "id": "good", "name": "Good", "target": { "kind": "sqlite", "path": "/x.db" }, "projects": ["shop"] },
+            { "id": "bad", "name": "Bad", "target": { "kind": "sqlite" }, "projects": ["shop"] },
+        ]);
+        host.storage.lock().unwrap().insert(LIBRARY.into(), stored.clone());
+        let add = json!({ "projects": [], "name": "", "target": { "kind": "sqlite", "path": file }, "password": "" });
+        assert!(run(&mut db, "add", add).is_err());
+        assert!(run(&mut db, "library", json!({})).is_err(), "an error, not an empty list");
+        assert_eq!(host.storage.lock().unwrap()[LIBRARY], stored);
+    }
+
+    #[test]
+    fn a_new_connection_is_linked_to_the_projects_it_was_added_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("new.db");
+        rusqlite::Connection::open(&file).unwrap();
+        let (mut plugin, host) = start(json!({ "projects": [{ "id": "shop" }, { "id": "blog" }], "tasks": [] }));
+        let target = json!({ "kind": "sqlite", "path": file });
+        let add =
+            json!({ "project": "shop", "projects": ["blog", "shop"], "name": "", "target": target, "password": "" });
+        run(&mut plugin, "add", add).unwrap();
+        assert_eq!(run(&mut plugin, "library", json!({})).unwrap()[0]["projects"], json!(["blog", "shop"]));
+        assert!(host.grants.lock().unwrap().is_empty(), "no task gets it before the user grants it");
+    }
+
+    #[test]
     fn agents_use_only_what_their_task_was_granted() {
         let dir = tempfile::tempdir().unwrap();
         let (mut plugin, host) = start(json!({ "projects": [{ "id": "shop" }], "tasks": [] }));
         let file = dir.path().join("shop.db");
         rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE seed (n INTEGER)").unwrap();
         let target = json!({ "kind": "sqlite", "path": file });
-        let id = run(&mut plugin, "add", json!({ "project": "shop", "name": "", "target": target, "password": "" }))
+        let id = run(&mut plugin, "add", json!({ "projects": ["shop"], "name": "", "target": target, "password": "" }))
             .unwrap();
         let id = id.as_str().unwrap().to_string();
         let list = run(&mut plugin, "list", json!({ "project": "shop" })).unwrap();
@@ -1080,7 +1497,7 @@ mod tests {
         let id = run(
             &mut db,
             "add",
-            json!({"project":"shop","name":"A","target":{"kind":"sqlite","path":path},"password":""}),
+            json!({"projects":["shop"],"name":"A","target":{"kind":"sqlite","path":path},"password":""}),
         )
         .unwrap();
         let change = |db: &mut Database, sql: &str, saved: bool| {
@@ -1107,8 +1524,9 @@ mod tests {
             rusqlite::Connection::open(file).unwrap().execute_batch("CREATE TABLE t (n INTEGER)").unwrap();
         }
         let target = json!({ "kind": "sqlite", "path": first });
-        let id = run(&mut plugin, "add", json!({ "project": "shop", "name": "A", "target": target, "password": "" }))
-            .unwrap();
+        let id =
+            run(&mut plugin, "add", json!({ "projects": ["shop"], "name": "A", "target": target, "password": "" }))
+                .unwrap();
         run(&mut plugin, "setDefault", json!({ "project": "shop", "id": id, "access": "read" })).unwrap();
         run(&mut plugin, "grant", json!({"project":"shop","task":3,"id":id,"access":"write"})).unwrap();
         assert_eq!(
@@ -1150,9 +1568,9 @@ mod tests {
             id: "c1".into(),
             name: "Shop".into(),
             target: parse(pg("db.local")).unwrap(),
-            default_access: None,
+            projects: vec!["shop".into()],
         };
-        host.storage.lock().unwrap().insert("connections/shop".into(), json!([c]));
+        host.storage.lock().unwrap().get_mut(LIBRARY).unwrap().as_array_mut().unwrap().push(json!(c));
         host.secrets.lock().unwrap().insert(secret_key(&c), "s3cret".into());
         let edit = json!({ "project": "shop", "id": "c1", "name": "Shop", "target": pg("evil.example") });
         let err = run(&mut plugin, "update", edit).unwrap_err();
@@ -1171,23 +1589,14 @@ mod tests {
             user: "app".into(),
             tls: true,
         };
-        let c = Connection { id: "c1".into(), name: "Shop".into(), target: target("db.local"), default_access: None };
+        let c = Connection { id: "c1".into(), name: "Shop".into(), target: target("db.local"), projects: vec![] };
         host.secrets.lock().unwrap().insert(secret_key(&c), "s3cret".into());
         assert_eq!(plugin.password(&c).unwrap(), "s3cret");
         let moved = Connection { target: target("evil.example"), ..c.clone() };
         assert_ne!(secret_key(&moved), secret_key(&c), "another server never gets the saved password");
-        plugin.forget_password(&c, false).unwrap();
+        plugin.forget_password(&c).unwrap();
         assert!(host.secrets.lock().unwrap().is_empty());
-
-        // Saved before the database was a plugin: moved over when first used, and the old one stays (an older
-        // Duolo reads it) until the user removes the connection.
-        host.old.lock().unwrap().insert(secret_key(&c), "older".into());
-        assert_eq!(plugin.password(&c).unwrap(), "older");
-        assert_eq!(host.secrets.lock().unwrap().get(&secret_key(&c)).map(String::as_str), Some("older"));
-        plugin.forget_password(&c, false).unwrap();
-        assert_eq!(host.old.lock().unwrap().len(), 1, "tidying up leaves the old one");
-        plugin.forget_password(&c, true).unwrap();
-        assert!(host.old.lock().unwrap().is_empty());
+        assert!(plugin.password(&c).is_err(), "none saved");
     }
 
     #[test]
@@ -1197,7 +1606,7 @@ mod tests {
         let file = dir.path().join("defaults.db");
         let target = json!({"kind":"sqlite","path":file});
         rusqlite::Connection::open(&file).unwrap().execute_batch("CREATE TABLE t (n INTEGER)").unwrap();
-        let id = run(&mut db, "add", json!({"project":"shop","name":"Data","target":target,"password":""})).unwrap();
+        let id = run(&mut db, "add", json!({"projects":["shop"],"name":"Data","target":target,"password":""})).unwrap();
         let grant = json!({"project":"shop","task":3,"id":id,"access":"ask"});
         run(&mut db, "grant", grant.clone()).unwrap();
         let ask = [(id.as_str().unwrap(), "ask")];
@@ -1233,7 +1642,7 @@ mod tests {
         let id = run(
             &mut plugin,
             "add",
-            json!({"project":"shop","name":"sample","target":{"kind":"sqlite","path":file},"password":""}),
+            json!({"projects":["shop"],"name":"sample","target":{"kind":"sqlite","path":file},"password":""}),
         )
         .unwrap();
         let grant = json!({"project":"shop","task":3,"id":id,"access":"ask"});
@@ -1304,7 +1713,7 @@ mod tests {
         let id = run(
             &mut db,
             "add",
-            json!({"project":"shop","name":"Data","target":{"kind":"sqlite","path":first},"password":""}),
+            json!({"projects":["shop"],"name":"Data","target":{"kind":"sqlite","path":first},"password":""}),
         )
         .unwrap();
         let grant = json!({"project":"shop","task":3,"id":id,"access":"ask"});
@@ -1345,7 +1754,7 @@ mod tests {
         let id = run(
             &mut db,
             "add",
-            json!({"project":"shop","name":"Data","target":{"kind":"sqlite","path":path},"password":""}),
+            json!({"projects":["shop"],"name":"Data","target":{"kind":"sqlite","path":path},"password":""}),
         )
         .unwrap();
         let req = tool(&mut db, "db_request_access", &[], json!({"reason":"review"})).unwrap();
@@ -1390,7 +1799,7 @@ mod tests {
         let id = run(
             &mut db,
             "add",
-            json!({"project":"shop","name":"Data","target":{"kind":"sqlite","path":path},"password":""}),
+            json!({"projects":["shop"],"name":"Data","target":{"kind":"sqlite","path":path},"password":""}),
         )
         .unwrap();
         let results = run(&mut db, "run", json!({"project":"shop","id":id,"operation":{"action":"schema"}})).unwrap();

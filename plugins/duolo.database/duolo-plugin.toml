@@ -1,7 +1,7 @@
 schema = 1
 id = "duolo.database"
 name = "%db.title%"
-version = "1.1.0"
+version = "1.2.0"
 execution = "program"
 # The tasks' list (task:read) shows who may use a connection; storage keeps the connections, grants who may
 # use them, secrets their passwords.
@@ -52,9 +52,17 @@ slot = "project.menu"
 title = "%db.title%"
 action = "panel:database"
 
+# Every connection, in the row at the top of the sidebar: the library, and which projects each is linked to.
+[[contributes.entries]]
+id = "database"
+slot = "sidebar.top"
+title = "%db.title%"
+icon = "database"
+action = "panel:database"
+
 [[contributes.agent_tools]]
 name = "db_request_access"
-description = "Ask the user for read access in the task panel. Explain why. Optionally propose a single read-only SQL query for one-time approval. Nothing runs until approved. Tell the user to open the panel. If no_connections, ask them to add a connection in the project menu."
+description = "Ask the user for read access in the task panel. Explain why. Optionally propose a single read-only SQL query for one-time approval. Nothing runs until approved. Tell the user to open the panel. If no_connections, ask them to add a connection, or link one they already have, from the project menu."
 input_schema = { type = "object", properties = { reason = { type = "string" }, sql = { type = "string" }, params = { type = "array", items = {} } }, required = ["reason"] }
 
 [[contributes.agent_tools]]

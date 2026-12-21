@@ -298,13 +298,15 @@ export function Sidebar(props: Props) {
         </button>
         {topEntries.map((entry) => {
           const Icon = pluginIcon(entry.icon);
+          const on = !!opened && opened.view === entry.panel.native && opened.project === null;
           return (
             <button
               key={entry.id}
-              className="square-btn"
+              className={`square-btn ${on ? "is-on" : ""}`}
               title={entry.title}
               aria-label={entry.title}
-              onClick={() => openWindow(entry, null, null)}
+              aria-pressed={on}
+              onClick={() => (on ? setOpened(null) : openWindow(entry, null, null))}
             >
               <Icon {...ICON} />
             </button>
@@ -531,7 +533,9 @@ export function Sidebar(props: Props) {
         const ctx = panelContext(views.get(opened.view)!);
         // A new window for another view, project or task: the database's starts on the task it was opened for.
         const key = `${opened.view}:${opened.project ?? ""}:${opened.task ?? ""}`;
-        return <Window key={key} ctx={ctx} project={project} task={opened.task} onDone={() => setOpened(null)} />;
+        return (
+          <Window key={key} ctx={ctx} project={project} projects={projects} task={opened.task} onDone={() => setOpened(null)} />
+        );
       })()}
       {(() => {
         const project = projects.find((p) => p.id === setupOf);

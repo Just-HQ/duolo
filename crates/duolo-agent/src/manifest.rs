@@ -612,11 +612,23 @@ pub struct HooksSpec {
     /// Hooks in `file` run only once approved: which code records Duolo's as approved (see the `hooks` module).
     #[serde(default)]
     pub approve: Option<String>,
+    /// Run the hook host with this task's environment when the agent normally uses a shared service.
+    #[serde(default)]
+    pub private_server: Option<PrivateServer>,
     /// The events and the first version that knows each. Not installed for an older version, or one not known.
     pub events: std::collections::BTreeMap<String, String>,
     /// Only for these tools (its matcher, by event): a hook on every tool call would run a process for each.
     #[serde(default)]
     pub matchers: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrivateServer {
+    pub flag: String,
+    pub since: String,
+    /// A server explicitly chosen by the user takes precedence.
+    pub server_flag: String,
 }
 
 /// Its questions to the user (a tool whose input is a form): the questions come from the tool's `PreToolUse`
@@ -920,6 +932,12 @@ impl Manifest {
         }
         if let Some(hooks) = &self.hooks {
             ensure!(crate::hooks::format(&hooks.format).is_some(), "unknown hooks format {:?}", hooks.format);
+            if let Some(server) = &hooks.private_server {
+                ensure!(
+                    duolo_core::text::parse_version(&server.since).is_some(),
+                    "hooks.private_server.since must look like 1.2.3"
+                );
+            }
             match &hooks.file {
                 Some(file) => {
                     ensure!(hooks.args.is_empty(), "hooks takes args or file, not both");

@@ -207,7 +207,10 @@ Codex 回复里的会话编号要和要接的一致，Claude Code 的接回参�
     PreToolUse 只接 ask_permission 当请求授权（未实测）。agy 1.6.0 不认 `GEMINI_HOME`，钩子只从 `$HOME/.gemini` 读。
   - Devin（并进 `~/.config/devin/config.json`，Windows 用 `%APPDATA%/devin/config.json`）、Muse（`managed_hooks_path` 指向 Duolo 自己的文件）、
     jcode（并进 `~/.jcode/config.toml`）、Amp（插件）：照 Orca 的代码和样例，没装，未实测。
-  - OpenCode：插件目录放 `duolo-hooks.js`：会话开始、请求授权、出错、question 工具（接表单）；1.19.6 实测。
+  - OpenCode：插件目录放 `duolo-hooks.js`，接收主会话开始、请求授权、执行失败和 `question` 工具的事件。
+    同一个默认导出提供 V1（1.18.29 起）的 `server` 和 V2 的 `setup`，已在 1.19.6 和 2.6.6 实测。
+    V2 终端任务装好钩子后带 `--standalone`，让运行插件的服务继承这个任务的 `DUOLO_HOOK_DIR`。
+    显式指定 `--server` 时仍连接指定的服务，无法保证收到任务钩子。
   - Pi：扩展目录放 `duolo-hooks.js`：会话编号（启动、/new、/resume、/fork）；Pi 本身不请求授权、没有内置提问工具。聊天模式下扩展的提问直接走 RPC，和这个钩子无关。1.6.0 实测。
 - 还没做：在手机上直接批准或拒绝（要钩子等 Duolo 的回答，得有同步的通道）。现在回答还是往终端里按数字键。
   Codex 默认模式下不阻塞的提问（request_user_input_async）还在终端里答。

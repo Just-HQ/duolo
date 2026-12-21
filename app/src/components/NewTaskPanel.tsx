@@ -544,7 +544,7 @@ export function NewTaskPanel(props: Props) {
     <button className={`chip repos-chip ${open === "scope" ? "is-open" : ""}`} title={t("newTask.scopeRepos")} onClick={() => toggle("scope")}>
       {chosenRepos.slice(0, 3).map((r) => (
         <span key={r.path} className="repo-pill">
-          {repoLabel(r)}
+          <span className="ellipsis">{repoLabel(r)}</span>
           <span className="repo-pill-base mono">
             <BranchName repo={r.path} project={project!} base={bases[r.path] ?? null} />
           </span>

@@ -3424,14 +3424,21 @@ body.is-dragging-pane * {
   align-items: center;
   gap: 5px;
   height: 20px;
+  min-width: 0;
   padding: 0 7px;
   border-radius: 5px;
   border: 1px solid var(--chip-border);
   background: var(--control);
   color: var(--text);
   font-size: 12px;
+  white-space: nowrap;
+}
+.repo-pill > .ellipsis {
+  min-width: 0;
 }
 .repo-pill-base {
+  display: inline-flex;
+  min-width: 0;
   color: var(--dim);
   font: 11px var(--mono);
 }

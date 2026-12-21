@@ -265,6 +265,10 @@
   line-height: 1.55;
   user-select: text;
 }
+.mac .community-text {
+  font: 14px/22px system-ui, sans-serif;
+  -webkit-font-smoothing: auto;
+}
 .community-msg.is-system .community-text {
   color: var(--muted);
   font-size: 12px;

@@ -4747,6 +4747,20 @@ body.is-dragging-pane * {
   color: var(--text);
   word-break: break-word;
 }
+/* Let WebKit use macOS text smoothing and native glyphs for conversation text. */
+.mac .chat-agent,
+.mac .chat-user,
+.mac .chat-input textarea {
+  font: 14px/22px system-ui, sans-serif;
+  -webkit-font-smoothing: auto;
+}
+.mac .chat-agent {
+  line-height: 24px;
+}
+.mac .chat-agent .md code {
+  font-size: 13px;
+  line-height: 20px;
+}
 .chat-ask code {
   font: 12px var(--mono);
   padding: 1px 4px;

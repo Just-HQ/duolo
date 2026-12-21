@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { relative } from "node:path";
 
 // OpenCode V2 sends data on the server stream; V1 passes properties to the event hook.
@@ -35,8 +36,16 @@ export default {
   async setup(ctx) {
     if (!DUOLO_MINE) return;
     // V2 loads one instance per location, but broadcasts events to every instance on the server.
-    const cwd = process.cwd();
-    const elsewhere = (location) => location?.directory && relative(cwd, location.directory) !== "";
+    // Compared as real paths: OpenCode may report the folder through a symlink (/tmp is /private/tmp on macOS).
+    const real = (path) => {
+      try {
+        return realpathSync(path);
+      } catch {
+        return path;
+      }
+    };
+    const cwd = real(process.cwd());
+    const elsewhere = (location) => location?.directory && relative(cwd, real(location.directory)) !== "";
     if (elsewhere(ctx.location)) return;
 
     await ctx.tool.hook("execute.before", (event) => duoloTool("PreToolUse", event, event.input));

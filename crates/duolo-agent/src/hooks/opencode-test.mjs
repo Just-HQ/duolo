@@ -8,7 +8,10 @@ const hooks = {};
 const metadata = { filepath: "src/a.rs" };
 const input = { questions: [] };
 const tool = { sessionID: "s", tool: "question" };
-const location = { directory: process.cwd() };
+// The same folder through a symlink still counts as this one.
+const link = join(process.cwd(), "self-link");
+try { (await import("node:fs")).symlinkSync(process.cwd(), link); } catch {}
+const location = { directory: link };
 const other = { directory: join(location.directory, "other") };
 assert.equal(await plugin.setup({ location: other }), undefined);
 let signal;

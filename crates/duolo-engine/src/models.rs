@@ -416,13 +416,15 @@ impl Engine {
     pub(crate) fn chosen_effort(&self, key: AgentKey) -> Option<String> {
         let settings = self.model_settings(key)?;
         let effort = settings.effort.as_deref()?;
-        if !self.plugin_of(key).ok()?.picks_effort(self.runs_in_chat(key)) {
+        let plugin = self.plugin_of(key).ok()?;
+        if !plugin.picks_effort(self.runs_in_chat(key)) {
             return None;
         }
         let account = self.accounts.used.get(&key).map(Account::id).unwrap_or_default();
         let model = (!settings.id.is_empty()).then_some(settings.id.as_str());
-        // In chat a resumed thread's default may differ from the catalog. The driver checks it on open.
-        if model.is_none() && self.runs_in_chat(key) {
+        // In chat a resumed thread's default may differ from the catalog: a driver that sends the level with the
+        // turn checks it on open. One passed as a start argument (Claude's) is checked here, as in the terminal.
+        if model.is_none() && self.runs_in_chat(key) && plugin.chat_checks_effort() {
             return Some(effort.to_owned());
         }
         if let Some(list) = self.models.lock().lists().get(&key_of(&settings.agent, &account)) {

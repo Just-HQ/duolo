@@ -668,7 +668,9 @@ impl Plugin {
     /// It can be started on a chosen model in the terminal (`[models]`).
     pub fn picks_model(&self) -> bool {
         self.manifest.models.as_ref().is_some_and(|spec| match &spec.until {
-            Some(until) => self.version().is_none_or(|v| is_older(&v, until)),
+            // Until its version is known (read at startup, in the background) none is passed: an agent that refuses
+            // the option exits on it, one that takes it only starts on its default this once.
+            Some(until) => self.version().is_some_and(|v| is_older(&v, until)),
             None => true,
         })
     }
@@ -698,6 +700,11 @@ impl Plugin {
         } else {
             !spec.effort_args.is_empty()
         }
+    }
+
+    /// Its chat driver sends the level with each turn and checks it against the session's model itself.
+    pub fn chat_checks_effort(&self) -> bool {
+        self.manifest.models.as_ref().is_some_and(|spec| spec.chat_effort == Some(ChatEffort::Protocol))
     }
 
     /// An explicit level wins. For a general configuration flag, match only the key it sets.
@@ -2205,6 +2212,8 @@ minimum_version = "0.80.4"
             .with(&AgentOverride { command: Some("duolo-test-opencode-models".into()), ..Default::default() });
         let version = |v| process::remember(plugin.command(), &["--version".into()], v);
         let start = Start { model: Some("anthropic/claude"), ..write("go") };
+        assert!(!plugin.picks_model(), "its version not known yet: it might refuse the option");
+        assert_eq!(plugin.launch(start).args, ["--prompt=go"]);
         version("1.19.6");
         assert!(plugin.picks_model());
         assert_eq!(plugin.launch(start).args, ["--model", "anthropic/claude", "--prompt=go"]);

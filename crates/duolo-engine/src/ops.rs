@@ -875,7 +875,8 @@ pub fn execute_from(engine: &Mutex<Engine>, origin: Option<&str>, command: Comma
                     crate::changes::pull_request(engine, task, &title, &title, &body, None, draft)
                 })
                 .map(|prs| {
-                    url = prs.into_iter().next().map(|pr| pr.url);
+                    // Only pushed to a host that isn't GitHub: its link creates the merge request, when it printed one.
+                    url = prs.into_iter().next().map(|pr| pr.url).filter(|url| !url.is_empty());
                     None
                 })
         }

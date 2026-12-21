@@ -61,6 +61,10 @@ impl Models {
         if let Some(id) = &choice.model {
             if !self.allow_unlisted && !self.offered.is_empty() && self.find(Some(id)).is_none() {
                 link.model_refused(id);
+                // Mid-session it keeps what it runs on; a new session starts on the default.
+                if !opening {
+                    return;
+                }
                 choice = ModelSelection::default();
             }
         }

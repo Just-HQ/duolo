@@ -70,8 +70,29 @@ fn not_github(worktree: &Path, remote: &str) -> Option<String> {
         return None;
     }
     let host = remote_host(&url)?;
-    let known = Gh::find().is_ok_and(|gh| gh.run(worktree, &["auth", "status", "--hostname", &host]).is_ok());
-    (!known).then_some(host)
+    // An ssh alias (`git@work:o/r.git`, `Host work` → `HostName github.com` in ~/.ssh/config) names GitHub too.
+    let real = (!url.contains("://") || url.starts_with("ssh://")).then(|| ssh_hostname(&host)).flatten();
+    if real.as_deref().is_some_and(|real| GitHubRepo::from_remote(&format!("https://{real}/o/r")).is_some()) {
+        return None;
+    }
+    let known =
+        |host: &str| Gh::find().is_ok_and(|gh| gh.run(worktree, &["auth", "status", "--hostname", host]).is_ok());
+    if known(&host) || real.as_deref().is_some_and(|real| real != host && known(real)) {
+        return None;
+    }
+    Some(host)
+}
+
+/// The host an ssh alias stands for (`ssh -G` prints the configuration it would use); None without ssh.
+fn ssh_hostname(alias: &str) -> Option<String> {
+    if alias.starts_with('-') {
+        return None;
+    }
+    let out =
+        duolo_core::process::command("ssh").args(["-G", alias]).stdin(std::process::Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().find_map(|l| l.strip_prefix("hostname "))?;
+    Some(line.trim().to_ascii_lowercase()).filter(|h| !h.is_empty())
 }
 
 /// `https://host[:port]/a/b`, `ssh://user@host/a/b` or scp-style `user@host:a/b` → `host`.
@@ -96,7 +117,10 @@ fn push_only(worktree: &Path, draft: &PullRequestDraft, remote: &str, host: Stri
         &["fetch", "--quiet", "--no-tags", remote, &format!("+refs/heads/{base}:{tracking}")],
         &quiet(),
     );
-    if fetched.is_ok() && git(worktree, &["rev-list", "--count", &format!("{tracking}..HEAD")])? == "0" {
+    if fetched.is_err() {
+        return Err(UserError::PrBaseMissing { base: base.to_string() }.into());
+    }
+    if git(worktree, &["rev-list", "--count", &format!("{tracking}..HEAD")])? == "0" {
         return Err(UserError::PrNoCommits { base: base.to_string() }.into());
     }
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
@@ -506,6 +530,9 @@ mod tests {
         git(dir.path(), &["clone", "--bare", "-q", repo.to_str().unwrap(), remote.to_str().unwrap()]).unwrap();
         git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]).unwrap();
         git(&repo, &["checkout", "-q", "-b", "feat"]).unwrap();
+        let gone = PullRequestDraft { title: "T".into(), body: String::new(), base: "develop".into(), draft: false };
+        let missing = push_only(&repo, &gone, "origin", "host".into()).unwrap_err();
+        assert!(matches!(missing.downcast_ref(), Some(UserError::PrBaseMissing { .. })));
         let draft = PullRequestDraft { title: "T".into(), body: String::new(), base: base.clone(), draft: false };
         let nothing = push_only(&repo, &draft, "origin", "host".into()).unwrap_err();
         assert!(matches!(nothing.downcast_ref(), Some(UserError::PrNoCommits { .. })));

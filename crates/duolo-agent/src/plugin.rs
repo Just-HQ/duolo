@@ -665,11 +665,17 @@ impl Plugin {
 
     /// It can be started on a chosen model in the terminal (`[models]`).
     pub fn picks_model(&self) -> bool {
-        self.manifest.models.is_some()
+        self.manifest.models.as_ref().is_some_and(|spec| match &spec.until {
+            Some(until) => self.version().is_none_or(|v| is_older(&v, until)),
+            None => true,
+        })
     }
 
     /// The arguments starting it on `model` in the terminal; empty when it can't pick one there.
     pub fn model_args(&self, model: &str) -> Vec<String> {
+        if !self.picks_model() {
+            return Vec::new();
+        }
         let args = self.manifest.models.iter().flat_map(|m| &m.args);
         args.map(|a| a.replace(crate::manifest::MODEL, model)).collect()
     }
@@ -2075,6 +2081,24 @@ minimum_version = "0.80.4"
         assert!(p.minimum_version().is_none());
         process::remember(p.command(), &args, "0.80.4");
         assert!(p.chat().is_some());
+    }
+
+    #[test]
+    fn opencode_2_starts_on_its_default_model_in_the_terminal() {
+        let registry = crate::Registry::builtin();
+        let plugin = registry
+            .get(&AgentKind("opencode".into()))
+            .unwrap()
+            .clone()
+            .with(&AgentOverride { command: Some("duolo-test-opencode-models".into()), ..Default::default() });
+        let version = |v| process::remember(plugin.command(), &["--version".into()], v);
+        let start = Start { model: Some("anthropic/claude"), ..write("go") };
+        version("1.19.6");
+        assert!(plugin.picks_model());
+        assert_eq!(plugin.launch(start).args, ["--model", "anthropic/claude", "--prompt=go"]);
+        version("opencode v2.6.6");
+        assert!(!plugin.picks_model(), "its TUI refuses --model");
+        assert_eq!(plugin.launch(start).args, ["--prompt=go"]);
     }
 
     #[test]

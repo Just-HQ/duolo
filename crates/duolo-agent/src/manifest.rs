@@ -303,6 +303,10 @@ pub struct ModelsSpec {
     pub args: Vec<String>,
     /// Other options that pick the model (aliases): when the user's own arguments have one, Duolo adds none.
     pub flags: Vec<String>,
+    /// The first version whose terminal no longer takes `args` (OpenCode 2.0 dropped `--model` from its TUI):
+    /// from it on, the terminal starts on the agent's own default and offers no model. Kept when the version
+    /// can't be read.
+    pub until: Option<String>,
     /// The command listing the models, run with the account's environment in an empty folder; empty: none.
     pub list: Vec<String>,
     /// Optional single request sent on stdin, followed by a newline and EOF.
@@ -996,6 +1000,9 @@ impl Manifest {
                 );
             }
             ensure!(models.args.iter().any(|a| a.contains(MODEL)), "models.args must contain {MODEL}");
+            if let Some(until) = &models.until {
+                ensure!(duolo_core::text::parse_version(until).is_some(), "models.until must look like 1.2.3");
+            }
         }
         if let Some(chat) = &self.chat {
             if let Some(minimum) = &chat.minimum_version {

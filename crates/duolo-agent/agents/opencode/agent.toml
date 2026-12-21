@@ -93,8 +93,11 @@ args = ["acp"]
 env = { OPENCODE_DISABLE_AUTOUPDATE = "true" }
 
 # Choosing the model a task runs on (docs/agents.md). `opencode models` prints a `provider/model` id per line.
+# OpenCode 2.0 dropped --model from its TUI (only `opencode run` keeps it) and exits on it, so from 2.0 the
+# terminal starts on the model in its own config; chat mode still picks one over ACP.
 [models]
 args = ["--model", "{model}"]
+until = "2.0.0"
 flags = ["-m"]
 list = ["models"]
 

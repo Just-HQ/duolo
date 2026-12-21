@@ -261,6 +261,7 @@ remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变�
 
 [models]                   # 新建任务时能选模型（见下面"选模型"）。不写时在终端里不能选，聊天模式下照样能选
 args = ["--model", "{model}"]  # 在终端里启动写代码的 Agent 时加上，{model} 换成模型编号；接回会话时也带
+# until = "2.0.0"          # From this version on the terminal takes no args (OpenCode 2's TUI); it starts on its own default
 flags = ["-m"]             # 也是选模型的参数（别名）：用户在设置里多带的参数里有了 args 或 flags 里的，Duolo 就不加
 list = ["models"]          # 列出模型的命令，在一个空的临时目录里带着账号的环境变量运行；没有就不写
 format = "lines"           # lines, tsv, kiro (JSON), or pi (RPC response)

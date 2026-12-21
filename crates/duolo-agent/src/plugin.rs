@@ -670,7 +670,7 @@ impl Plugin {
 
     /// The arguments starting it on `model` in the terminal; empty when it can't pick one there.
     pub fn model_args(&self, model: &str) -> Vec<String> {
-        if !self.picks_model() {
+        if !self.picks_model() || !is_model_name(model) {
             return Vec::new();
         }
         let args = self.manifest.models.iter().flat_map(|m| &m.args);
@@ -1241,6 +1241,12 @@ pub enum InstructionsVia {
     Message,
 }
 
+/// A model id that can go in a launch argument: not an option of its own (`-…`), no blanks or control characters.
+/// Ids look like `opus`, `provider/model` or `glm-5.3-flash[1m]`.
+pub fn is_model_name(model: &str) -> bool {
+    !model.is_empty() && !model.starts_with('-') && !model.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// The flag or configuration key carrying a placeholder in a launch template.
 fn option_name<'a>(args: &'a [String], placeholder: &str) -> Option<&'a str> {
     let at = args.iter().position(|a| a.contains(placeholder))?;
@@ -1656,6 +1662,15 @@ mod tests {
         assert_eq!(p.launch(start(AgentRole::Reviewer, &[], false)).args, ["fix it"]);
         // An agent that can't be given one in the terminal is started without it.
         assert_eq!(plugin("prompt = \"argument\"").launch(start(AgentRole::Writer, &[], false)).args, ["fix it"]);
+    }
+
+    #[test]
+    fn a_model_id_never_becomes_an_option_of_its_own() {
+        let p = plugin("[models]\nargs = [\"--model\", \"{model}\"]");
+        assert_eq!(p.model_args("provider/glm-5.3-flash[1m]"), ["--model", "provider/glm-5.3-flash[1m]"]);
+        for bad in ["--dangerously-skip-permissions", "-p", "a b", "a\nb", ""] {
+            assert!(p.model_args(bad).is_empty(), "{bad:?}");
+        }
     }
 
     #[test]

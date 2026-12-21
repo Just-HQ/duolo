@@ -21,7 +21,7 @@ mod usage_sources;
 pub use accounts::{Account, AccountSource};
 pub use hooks::HookEvent;
 pub use manifest::{AskSpec, Keys, Manifest, PromptVia, Screen, SubmitRetry, CHAT_PROTOCOLS};
-pub use plugin::{ChatLaunch, InstructionsVia, Launch, Plugin, Start};
+pub use plugin::{is_model_name, ChatLaunch, InstructionsVia, Launch, Plugin, Start};
 pub use registry::Registry;
 pub use transcript::{Context, Entry, HistoricalSession, Home, Sessions, Stream, StreamLine, Watch};
 pub use usage::{

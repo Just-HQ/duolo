@@ -477,6 +477,9 @@ impl Engine {
             return Err(UserError::TaskChanged.into());
         }
         let model = model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        if model.as_deref().is_some_and(|m| !duolo_agent::is_model_name(m)) {
+            return Err(UserError::ModelInvalid.into());
+        }
         if let Some(level) = &effort {
             let account =
                 if running && !relaunch { self.accounts.used.get(&key).cloned() } else { self.account_to_use(key) };
@@ -635,6 +638,8 @@ mod tests {
         engine.models.put(&kind, "", catalog);
         let args = |engine: &Engine| engine.session_spec(key, false, None).unwrap().0.args;
 
+        let refused = engine.set_task_model(key, Some("--yolo".into()), None, false).unwrap_err();
+        assert_eq!(refused.downcast_ref::<UserError>(), Some(&UserError::ModelInvalid));
         engine.set_task_model(key, None, Some("high".into()), false).unwrap();
         assert_eq!(engine.chosen_model(key), None, "effort alone does not pin the default model");
         assert!(args(&engine).contains(&"model_reasoning_effort=high".to_string()));

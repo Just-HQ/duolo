@@ -943,6 +943,7 @@
   "account.resume": "Sei stato fermato e riavviato con lo stesso account. Riprendi da dove avevi lasciato.",
   "error.accountNotFound": "Questo account non esiste più. Riapri l'elenco degli account e riprova.",
   "error.unsupportedEffort": "Questo modello non supporta il livello di sforzo di ragionamento selezionato. Aggiorna l’elenco dei modelli e scegli un altro livello.",
+  "error.modelInvalid": "Non è il nome di un modello: inizia con «-» o contiene spazi o caratteri di controllo. Scegli un modello dall'elenco.",
   "error.modelRestartUnsafe": "Duolo non può riprendere questa sessione in sicurezza. Ferma l’agente prima di cambiare il modello o lo sforzo di ragionamento.",
   "error.usageResetNotOffered": "Il fornitore di questo Agent non offre ripristini.",
   "error.usageResetSignedOut": "Questo account non ha l'accesso. Accedi di nuovo, poi reimposta.",

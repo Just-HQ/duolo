@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_updates;
 mod alerts;
 mod awake;
 mod background;
@@ -210,6 +211,7 @@ fn main() {
         .setup(|app| {
             // A version downloaded before installs first, while nothing runs and the window is still hidden.
             updater::init(app.handle());
+            agent_updates::init(app.handle());
             // Here, not in `main`: a second launch handed to the running one by the single-instance plugin never
             // gets this far, and must not look like the running one having crashed.
             uptime::start(app.state::<AppState>().engine().paths().root().to_path_buf());
@@ -264,6 +266,7 @@ fn main() {
             duolo_host::start_loops(host, ui);
             voice_key::start(app.handle().clone());
             updater::start(app.handle());
+            agent_updates::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -313,6 +316,12 @@ fn main() {
             commands::environment,
             commands::take_open_request,
             commands::add_project,
+            commands::scratch_project,
+            commands::keep_as_project,
+            commands::clone_into_group,
+            commands::clone_repo,
+            commands::add_existing_repo,
+            commands::remove_project_repo,
             commands::move_project,
             commands::projects_by_recent,
             commands::set_projects_by_recent,
@@ -360,6 +369,10 @@ fn main() {
             commands::install_update,
             commands::auto_check_updates,
             commands::set_auto_check_updates,
+            commands::agent_updates,
+            commands::dismiss_agent_update,
+            commands::check_agent_updates,
+            commands::set_check_agent_updates,
             commands::task_events,
             commands::execute,
             commands::rename_task,
@@ -372,6 +385,9 @@ fn main() {
             commands::projects_home,
             commands::create_project_folder,
             commands::project_repos,
+            commands::folder_repos,
+            commands::set_repo_base,
+            commands::github_repos,
             commands::add_repo,
             commands::set_project_setup,
             commands::setup_preview,
@@ -455,7 +471,11 @@ fn main() {
             commands::send_comments,
             commands::plugin_call,
             commands::merge_task,
+            commands::merge_check,
+            commands::push_merge,
+            commands::send_dictated,
             commands::pr_target,
+            commands::task_pull_requests,
             commands::create_pr,
             commands::reveal,
             commands::open_document,
@@ -468,7 +488,10 @@ fn main() {
             commands::link_hide_previews,
             commands::link_localhost,
             commands::set_link_localhost,
+            commands::link_terminal,
+            commands::set_link_terminal,
             commands::link_pair,
+            commands::link_install_code,
             commands::link_unpair,
             commands::clipboard_paths,
             commands::voice_start,

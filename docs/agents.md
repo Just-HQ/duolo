@@ -87,7 +87,7 @@ bin_dirs = ["~/.local/bin", "{LOCALAPPDATA}/Toy/bin"]  # 安装脚本把命令�
 bundled = ["/Applications/Toy.app/Contents/Resources/toy", "{package:Toy.Desktop_8wekyb3d8bbwe}/app/toy.exe"]  # 桌面客户端里自带的这个命令（完整路径）：用户自己没装时才用，装了客户端就不用另装；只用来找这一个命令，不加进 PATH；`{package:包系列名}` 是微软商店应用的安装位置
 update_args = ["update"]   # 太旧时一键升级：用它自己的升级命令，照原来的安装方式（npm、Homebrew、脚本）来，不会再装一份
 update_since = "0.126.0"   # 从这个版本起才有 update_args；更旧的只能手动升级
-npm = "@openai/codex"      # 在 npm 上发布的包名：设置的"关于"里查最新版本，有新版本时能一键升级（用 update_args）
+npm = "@openai/codex"      # Package name on npm: Duolo looks up its newest release twice a day (and in Settings → About); with update_args, the sidebar update button offers it
 
 [account]                  # 账号：一键登录，以及认出用同一个账号的桌面客户端
 status_args = ["auth", "status"] # 查有没有登录：已登录时退出码为 0。没有这种命令就不写，装好后直接接着登录
@@ -156,6 +156,8 @@ env = { TOY_CONFIG = "{}" }      # 运行时设置的环境变量（例如临时
 files = { "settings.json" = '{"disableAllHooks": true}' }  # 要指给它的小文件（文件名 → 内容），运行前写进
                            # Duolo 数据目录下的 agent-files/，env 的值和 args 里 {files} 是那个文件夹（例如 Qwen Code 关掉钩子、
                            # Kimi Code 的只读 agent 文件）
+settings_env = "settings.json"  # 账号配置文件夹里这个 JSON 文件的 `env` 设成运行时的环境变量：参数不读用户设置时（Claude 的
+                           # `--restricted`），第三方中转的地址和密钥（cc-switch 写在这里）照样带上，不然报没登录
 stream = "claude"          # 它边做边往 stdout 写一行一个 JSON（例如 Claude 的 --output-format stream-json）：按这种会话记录
                            # 格式读（见 [transcript]），显示它说的话和读的文件，结论取最后一行，出错时读出它报告的错误类型
 may_write = true           # 它没有只读模式：和没有 [review] 的一样，提示词要求不改、收紧环境、事后检查（见「审阅」）。只用于 [review]
@@ -186,6 +188,8 @@ submit_retry = { every_ms = 1000, for_ms = 30000 }  # 粘贴后的回车有时�
                            # 和粘贴时一样，就每隔 every_ms 再按一次回车，最多 for_ms；在等用户时不按。不报告状态的 Agent 写了也不起作用
 submit_delay_ms = 300      # 粘贴后等这么久再按回车（和文字一起到的回车被当成换行的），只按这一次；这期间要发的下一条先排着，
                            # 用户动了输入框、到时它在等用户，就不按（这段话留在输入框里）
+takes_messages_while_working = true  # 干活时打进去的消息它会留着（这一轮里读，或者做完再读）：Duolo 发的消息和语音在它干活时直接打进去。
+                           # 默认 false：干活时消息先排队，这一轮结束再发（和 Orca 等 Agent 空闲一样）。只给确认过的 Agent 打开
 
 [session_list]             # 会话存在数据库里、没有会话记录文件的：用它的命令列出会话，认出这次的编号
 args = ["session", "list", "--format", "json"]   # 在任务目录里运行，输出 JSON 数组
@@ -248,7 +252,7 @@ file = ".toy.json"         # 配置文件，相对家目录
 env = "TOY_HOME"           # 设置了这个环境变量时，配置文件是它下面的 env_file
 env_file = "config.json"
 file_env = "TOY_TRUSTED_PATH"  # 直接指向配置文件本身的环境变量（Gemini 的 GEMINI_CLI_TRUSTED_FOLDERS_PATH），设了时优先
-scope = "worktree"         # worktree：任务的目录（关任务、目录删掉以后删掉这一项）；repo：主仓库（留着）
+scope = "worktree"         # worktree：任务的目录（关任务、目录删掉以后删掉这一项）；repo：主仓库（留着），任务目录不在任何仓库里（多仓库任务的总文件夹、随手任务）时记它本身，删掉后也删
 
 [env]
 remove = ["TOY_SESSION"]   # 启动任何 Agent 时都不传下去的环境变量

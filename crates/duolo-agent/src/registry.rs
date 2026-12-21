@@ -105,7 +105,9 @@ impl Registry {
         // 官方安装脚本放命令的目录不一定在 PATH 里（脚本不一定改 shell 配置），也去那里找。
         duolo_core::process::add_search_dirs(found.iter().flat_map(|p| p.bin_dirs()));
         // What a desktop app carries, only when found nowhere else; looked for when asked (the app may come later).
-        for plugin in found.iter().filter(|p| p.has_app_commands()) {
+        // Not for a command the user named instead: one missing must not run the app's own (ChatGPT's codex).
+        let renamed = |p: &Plugin| config.agents.get(p.id()).is_some_and(|c| c.command.is_some());
+        for plugin in found.iter().filter(|p| p.has_app_commands() && !renamed(p)) {
             let owned = plugin.clone();
             duolo_core::process::set_fallback(plugin.command(), move || owned.app_commands());
         }
@@ -224,6 +226,29 @@ mod tests {
 
     fn config(text: &str) -> Config {
         toml::from_str(text).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_the_user_named_never_falls_back_to_the_apps_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app-cli");
+        std::fs::write(&app, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let plugins = dir.path().join("agents");
+        std::fs::create_dir_all(plugins.join("toyapp")).unwrap();
+        let manifest = format!(
+            "schema = 1\nid = \"toyapp\"\nname = \"Toy\"\ncommand = \"duolo-test-toyapp\"\n\
+             [install]\nbundled = [{:?}]\n",
+            app.display().to_string()
+        );
+        std::fs::write(plugins.join("toyapp/agent.toml"), manifest).unwrap();
+        Registry::load(&Config::default(), &plugins);
+        assert_eq!(duolo_core::process::find("duolo-test-toyapp"), Some(app.clone()));
+        let renamed = config("[agents.toyapp]\ncommand = \"duolo-test-toyapp-renamed\"\n");
+        Registry::load(&renamed, &plugins);
+        assert_eq!(duolo_core::process::find("duolo-test-toyapp-renamed"), None);
     }
 
     fn install(dir: &Path, name: &str, manifest: &str) {

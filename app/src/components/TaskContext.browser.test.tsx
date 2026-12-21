@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, type Agent, type Task, type TaskAction, type TaskEvent } from "../lib/api";
 import { onSetupRequest, type SetupRequest } from "../lib/setup";
 import { remoteTask } from "../lib/hosts";
+import { loadPlugins } from "../lib/plugins";
 import { isMac } from "../lib/platform";
 import { toggleTaskPanel } from "../lib/taskPanels";
 import type { Voice } from "../lib/voice";
@@ -175,6 +176,11 @@ describe("chat timeline", () => {
   const frame = () => new Promise<number>(requestAnimationFrame);
 
   async function renderTimeline(events: TaskEvent[], overrides: Partial<Agent> = {}) {
+    // `shell` counts as a command because an agent declares it; `Bash` always does.
+    vi.spyOn(api, "agentPlugins").mockResolvedValue([
+      { id: "toy", name: "Toy", commandTools: ["shell"] } as Awaited<ReturnType<typeof api.agentPlugins>>[number],
+    ]);
+    await loadPlugins();
     vi.mocked(api.taskEvents).mockResolvedValue(events);
     await render(true, overrides.status, { ...agent, ...overrides });
   }

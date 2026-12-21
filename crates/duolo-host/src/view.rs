@@ -877,6 +877,8 @@ pub struct PluginView {
     pub bot_by_message: bool,
     /// A model can be chosen for it in the terminal (`[models]`); in chat mode one always can.
     pub models: bool,
+    /// Its tools that run a shell command, as its records name them.
+    pub command_tools: Vec<String>,
 }
 
 impl PluginView {
@@ -898,6 +900,7 @@ impl PluginView {
             chat_only: plugin.chat_only(),
             bot_by_message: plugin.bot_surface().1 == duolo_engine::InstructionsVia::Message,
             models: plugin.picks_model(),
+            command_tools: plugin.command_tools().to_vec(),
         }
     }
 }

@@ -102,5 +102,7 @@ flags = ["-m"]
 
 [transcript]
 format = "gemini"
+# Its tools that run a shell command, folded as commands in the chat timeline.
+command_tools = ["run_shell_command"]
 home = ".gemini"
 home_env = "GEMINI_CLI_HOME"

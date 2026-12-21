@@ -1096,6 +1096,8 @@ export interface AgentPlugin {
   botByMessage: boolean;
   /** A model can be chosen for it in the terminal; in chat mode one always can. */
   models: boolean;
+  /** Its tools that run a shell command, as its records name them (`[transcript].command_tools`). */
+  commandTools?: string[];
 }
 
 /** A model an agent offers (`duolo_core::models::ModelInfo`). */

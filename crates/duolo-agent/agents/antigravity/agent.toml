@@ -123,5 +123,7 @@ format = "tsv"
 
 [transcript]
 format = "antigravity"
+# Its tools that run a shell command, folded as commands in the chat timeline.
+command_tools = ["run_command"]
 home = ".gemini"
 home_env = "GEMINI_HOME"

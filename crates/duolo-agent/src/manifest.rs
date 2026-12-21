@@ -535,6 +535,10 @@ pub struct SubmitRetry {
 pub struct TranscriptSpec {
     /// 用哪段代码读，见 `transcript` 模块。
     pub format: String,
+    /// Its tools in these records that run a shell command, which the chat timeline counts as commands. Duolo's
+    /// own name for one in chat mode, `Bash`, always counts.
+    #[serde(default)]
+    pub command_tools: Vec<String>,
     /// 数据目录，相对用户的家目录。
     pub home: String,
     /// 设置了这个环境变量时，用它作为数据目录。

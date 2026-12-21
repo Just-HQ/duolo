@@ -110,6 +110,8 @@ args = ["--acp"]
 
 [transcript]
 format = "qwen"
+# Its tools that run a shell command, folded as commands in the chat timeline.
+command_tools = ["run_shell_command"]
 home = ".qwen"
 home_env = "QWEN_HOME"
 # Runtime data (sessions included) can be kept apart from the configuration; it wins over QWEN_HOME. Its

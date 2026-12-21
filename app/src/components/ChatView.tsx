@@ -7,6 +7,7 @@ import { errorCode, errorMessage, useT } from "../i18n";
 import { api, type Agent, type AgentLogin, type Task, type TaskEvent } from "../lib/api";
 import { onSetupReady, requestChatLogin, requestSetup } from "../lib/setup";
 import { taskOn } from "../lib/hosts";
+import { isCommandTool } from "../lib/plugins";
 import { BotHome, type BotContext } from "./Bot";
 import { onAskBot, takeBotDraft } from "../lib/botHome";
 import { showBotPanel, useBotPanel } from "../lib/botPanel";
@@ -40,8 +41,6 @@ interface Props {
 type Item = Extract<TaskEvent, { type: "message" | "tool" | "prompt" | "notice" }>;
 type Tool = Extract<Item, { type: "tool" }>;
 
-const commandTools = new Set(["bash", "shell", "exec_command", "local_shell", "unified_exec", "run_command", "run_shell_command"]);
-
 /** A run of tools keeps its first event's key as more calls arrive, including inside bot notices. */
 type ToolGroup = { type: "tools"; seq: number; items: Tool[]; commandsOnly: boolean };
 type NoticeGroup = { type: "notices"; seq: number; items: (Item | ToolGroup)[] };
@@ -62,7 +61,7 @@ function fold(items: Item[]): Entry[] {
       continue;
     }
     const previous = rows[rows.length - 1];
-    const command = commandTools.has(item.tool.toLowerCase());
+    const command = isCommandTool(item.tool);
     if (previous?.type === "tools" && previous.items[0].agent === item.agent) {
       previous.items.push(item);
       previous.commandsOnly &&= command;
@@ -646,7 +645,7 @@ function ToolIcon({ tool }: { tool: string }) {
   const name = tool.toLowerCase();
   if (name === "read") return <FileText {...props} />;
   if (name === "edit" || name === "write" || name === "move") return <FilePen {...props} />;
-  if (commandTools.has(name)) return <SquareTerminal {...props} />;
+  if (isCommandTool(name)) return <SquareTerminal {...props} />;
   if (name === "search" || name === "grep" || name === "glob") return <Search {...props} />;
   if (name === "fetch" || name === "websearch" || name === "webfetch") return <Globe {...props} />;
   if (name === "delete") return <Trash2 {...props} />;

@@ -169,6 +169,8 @@ words = ["{rows:\u001B[B}", "\t", "{text}", "\r"]
 
 [transcript]
 format = "codex"
+# Its tools that run a shell command, folded as commands in the chat timeline.
+command_tools = ["shell", "exec_command", "local_shell", "unified_exec"]
 home = ".codex"
 home_env = "CODEX_HOME"
 

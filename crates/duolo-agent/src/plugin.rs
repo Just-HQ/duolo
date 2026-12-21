@@ -660,6 +660,11 @@ impl Plugin {
         args.iter().any(|a| known.contains(&a.split('=').next().unwrap_or(a)))
     }
 
+    /// Its tools that run a shell command, as its records name them (`[transcript].command_tools`).
+    pub fn command_tools(&self) -> &[String] {
+        self.manifest.transcript.as_ref().map_or(&[], |t| &t.command_tools)
+    }
+
     /// It can be started on a chosen model in the terminal (`[models]`).
     pub fn picks_model(&self) -> bool {
         self.manifest.models.as_ref().is_some_and(|spec| match &spec.until {
@@ -1605,6 +1610,7 @@ mod tests {
     fn a_recorded_window_stays_and_the_cap_applies_to_declared_ones() {
         let spec = crate::manifest::TranscriptSpec {
             format: "claude".into(),
+            command_tools: Vec::new(),
             home: ".claude".into(),
             home_env: None,
             data_env: None,
@@ -1662,6 +1668,16 @@ mod tests {
         assert_eq!(p.launch(start(AgentRole::Reviewer, &[], false)).args, ["fix it"]);
         // An agent that can't be given one in the terminal is started without it.
         assert_eq!(plugin("prompt = \"argument\"").launch(start(AgentRole::Writer, &[], false)).args, ["fix it"]);
+    }
+
+    #[test]
+    fn agents_declare_the_tools_that_run_commands_in_their_records() {
+        let registry = crate::Registry::builtin();
+        let tools = |id: &str| registry.get(&AgentKind(id.into())).unwrap().command_tools().to_vec();
+        assert!(tools("codex").contains(&"exec_command".to_string()));
+        assert_eq!(tools("gemini"), ["run_shell_command"]);
+        assert_eq!(tools("antigravity"), ["run_command"]);
+        assert!(tools("claude").is_empty(), "its Bash is Duolo's own name for one");
     }
 
     #[test]

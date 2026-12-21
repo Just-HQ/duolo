@@ -113,6 +113,12 @@ export function agentEnabled(id: string) {
   return !packageId || bundledPluginEnabled(packageId);
 }
 
+/** A tool that runs a shell command: `Bash`, Duolo's name for one in chat mode, or one an agent declares. */
+export function isCommandTool(tool: string) {
+  const name = tool.toLowerCase();
+  return name === "bash" || [...plugins.values()].some((p) => p.commandTools?.some((c) => c.toLowerCase() === name));
+}
+
 /** Full metadata remains available for accounts, existing sessions, and historical transcripts. */
 export const allPlugins = () => [...plugins.values()];
 

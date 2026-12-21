@@ -22,9 +22,10 @@ afterEach(async () => {
 });
 
 it.each([
-  [null, "signedOut", null, 0, true],
-  [null, null, null, 0, false],
+  [null, "signedOut", null, 1, false],
+  [null, null, null, 1, false],
   [null, null, 20, 1, false],
+  [null, null, 100, 0, false],
   [false, null, 20, 0, true],
   [true, "signedOut", null, 1, false],
   [true, null, 100, 0, false],

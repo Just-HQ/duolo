@@ -564,9 +564,13 @@ pub fn account_status(agents: &Registry, kind: &AgentKind, account: &Account) ->
     if agents.get(kind).is_ok_and(|p| p.uses_own_provider(account)) {
         return AccountStatus { signed_in: Some(true), email: None };
     }
-    let Some(status) = agents.get(kind).ok().and_then(|p| p.account_status_of(account)) else {
+    let Some((plugin, status)) = agents.get(kind).ok().and_then(|p| Some((p, p.account_status_of(account)?))) else {
         return AccountStatus::default();
     };
+    // Its sign-in check can't run without its command: nothing on this computer can use the account yet.
+    if !plugin.is_installed() {
+        return AccountStatus { signed_in: Some(false), email: None };
+    }
     let status = OneShot { env_remove: agents.env_remove(), ..status };
     let Some(run) = Prompted::new(&status, None) else { return AccountStatus::default() };
     let Ok((exit, out)) = output_within(run, std::time::Duration::from_secs(10)) else {
@@ -586,6 +590,19 @@ mod tests {
 
     /// A variable the user set for this kind of agent in the settings (Qwen Code's QWEN_RUNTIME_DIR) is part of
     /// where its sessions are looked for, as it is of the environment it starts with.
+    #[test]
+    fn an_agent_whose_command_is_missing_is_not_signed_in() {
+        let config: duolo_core::Config =
+            toml::from_str("[agents.claude]\ncommand = \"duolo-test-missing-claude\"\n").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, _) = Registry::load(&config, dir.path());
+        let kind = AgentKind("claude".into());
+        let status = account_status(&agents, &kind, &Account::default_account());
+        assert_eq!(status, AccountStatus { signed_in: Some(false), email: None });
+        let unknown = account_status(&agents, &AgentKind("opencode".into()), &Account::default_account());
+        assert_eq!(unknown.signed_in, None, "without a sign-in check it stays unknown");
+    }
+
     #[test]
     fn the_agents_own_variables_move_its_data() {
         let (dir, mut engine, project) = crate::engine::tests::engine_with_repo();

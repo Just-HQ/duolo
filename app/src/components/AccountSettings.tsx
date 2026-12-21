@@ -182,12 +182,11 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
   // Without usage columns the middle one holds the sign-in notice (or stays empty), so the row still has three.
   const middle = columns.length ? columns.map(() => "128px").join(" ") : "auto";
   const grid = { gridTemplateColumns: `minmax(0, 1fr) ${middle} 28px` };
-  // A successful usage check can confirm a login when the agent has no working status command.
+  // Unknown stays usable: some agents have no sign-in check, and a usage source may cover one provider only
+  // (OpenCode's is OpenCode Go). An agent whose command is missing reports signed out.
   const status = (a: AgentAccount) => {
-    const u = usage.get(a.id);
-    const signedOut = a.signedIn === false || (a.signedIn == null && u?.problem === "signedOut");
-    const signedIn = a.signedIn ?? (u?.checkedAt != null && !u.problem);
-    return { signedOut, available: signedIn && !usedUp(u) };
+    const signedOut = a.signedIn === false;
+    return { signedOut, available: !signedOut && !usedUp(usage.get(a.id)) };
   };
   const rank = (a: AgentAccount) => (a.chosen ? 0 : status(a).available ? 1 : 2);
   const sorted = accounts?.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i);

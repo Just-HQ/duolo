@@ -180,7 +180,10 @@ pub fn merge_check(worktree: &Path, base: &str) -> Result<MergeCheck> {
     };
     let head = git(worktree, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     let is_ancestor = |a: &str, b: &str| git(worktree, &["merge-base", "--is-ancestor", a, b]).is_ok();
-    let ahead = !is_ancestor(&head, &old);
+    // A task started from the remote branch while the local one is behind holds only the remote's commits:
+    // nothing of its own to merge or open a pull request for, as its changes (`fork_point`) say.
+    let upstream = git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{base}@{{upstream}}")]).ok();
+    let ahead = !is_ancestor(&head, &old) && !upstream.is_some_and(|up| is_ancestor(&head, &up));
     let mut conflicts = Vec::new();
     if ahead && !is_ancestor(&old, &head) {
         let (code, out) =
@@ -450,6 +453,29 @@ mod tests {
         assert_eq!(git(&repo, &["status", "--porcelain"]).unwrap(), "");
 
         assert_eq!(code(&merge_check(&wt, "missing").unwrap_err()), "mergeBaseMissing");
+    }
+
+    #[test]
+    fn a_task_holding_only_the_remotes_commits_has_nothing_to_merge() {
+        let (dir, repo, _wt, base) = setup();
+        // The remote got a commit the local base doesn't have yet; the task starts from the remote's branch.
+        let remote = dir.path().join("remote.git");
+        git(dir.path(), &["clone", "--bare", "-q", repo.to_str().unwrap(), remote.to_str().unwrap()]).unwrap();
+        git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]).unwrap();
+        let other = dir.path().join("other");
+        git(dir.path(), &["clone", "-q", remote.to_str().unwrap(), other.to_str().unwrap()]).unwrap();
+        std::fs::write(other.join("b.txt"), "b\n").unwrap();
+        commit_all(&other, "Remote b").unwrap();
+        git(&other, &["push", "-q", "origin", &base]).unwrap();
+        git(&repo, &["fetch", "-q", "origin"]).unwrap();
+        git(&repo, &["branch", "-q", "--set-upstream-to", &format!("origin/{base}"), &base]).unwrap();
+        let wt = dir.path().join("wt2");
+        add_worktree(&repo, &wt, "fresh", &format!("origin/{base}")).unwrap();
+
+        assert!(!merge_check(&wt, &base).unwrap().ahead, "only the remote's commits");
+        std::fs::write(wt.join("a.txt"), "task\n").unwrap();
+        commit_changes(&wt, "Task a").unwrap();
+        assert!(merge_check(&wt, &base).unwrap().ahead);
     }
 
     #[test]

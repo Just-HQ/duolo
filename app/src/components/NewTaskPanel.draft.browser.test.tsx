@@ -588,6 +588,25 @@ describe("new task panel draft", () => {
     expect(onCreate.mock.calls[0]).toMatchObject(["a", "", { repo: "/work/a/r1", repos: [] }, false]);
   });
 
+  it("keeps repository pills on one line when their names are long", async () => {
+    reposA = ["/work/a/common-helms", "/work/a/common-logistics-rainbow", "/work/a/common-tms-compass"];
+    const host = await open();
+    const slot = host.querySelector<HTMLButtonElement>(".new-task-fields .chip[title='Repositories to change']")!;
+    const pills = [...slot.querySelectorAll<HTMLElement>(".repo-pill")];
+    expect(pills).toHaveLength(3);
+    const slotRect = slot.getBoundingClientRect();
+    const tops = pills.map((pill) => pill.getBoundingClientRect().top);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+    for (const pill of pills) {
+      const rect = pill.getBoundingClientRect();
+      expect(rect.height).toBeLessThanOrEqual(20);
+      expect(pill.scrollHeight).toBeLessThanOrEqual(pill.clientHeight);
+      expect(rect.left).toBeGreaterThanOrEqual(slotRect.left);
+      expect(rect.right).toBeLessThanOrEqual(slotRect.right);
+    }
+    expect(slot.scrollWidth).toBeLessThanOrEqual(slot.clientWidth);
+  });
+
   it("stays open for another task with the request cleared", async () => {
     const onCreate = vi.fn(async () => true);
     const host = await open(onCreate);

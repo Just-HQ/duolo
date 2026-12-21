@@ -1569,8 +1569,9 @@ mod tests {
     #[test]
     fn a_command_is_for_the_project_its_folder_is_in() {
         let dir = tempfile::tempdir().unwrap();
-        // As the shell gives it: the real path (projects are kept by it).
-        let home = dir.path().canonicalize().unwrap();
+        // As the shell gives it: the real path written the plain way (projects are kept by it). On Windows,
+        // `canonicalize` alone gives a `\\?\C:\…` path that never matches a project's `C:\…` root.
+        let home = duolo_core::paths::real(dir.path()).unwrap();
         let (api, web) = (home.join("api"), home.join("web"));
         for repo in [&api, &web] {
             std::fs::create_dir_all(repo).unwrap();

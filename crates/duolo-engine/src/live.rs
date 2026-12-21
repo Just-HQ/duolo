@@ -3715,10 +3715,11 @@ mod tests {
         drop(engine);
         let plugin = dir.path().join("home/agents/toy");
         std::fs::create_dir_all(&plugin).unwrap();
+        // Once armed: a resume with the option refuses it, one without it fails (no session to resume).
         let armed = dir.path().join("armed");
         let script = format!(
-            "case \"$*\" in *again*) [ -e '{}' ] && echo \"error: unknown option '--sys'\" && exit 1; exit 3;; esac; \
-             exec cat",
+            "[ -e '{}' ] && case \"$*\" in *--sys*again*|*again*--sys*) echo \"error: unknown option '--sys'\"; \
+             exit 1;; *again*) exit 3;; esac; exec cat",
             armed.display()
         );
         let manifest = format!(
@@ -3730,6 +3731,8 @@ mod tests {
         );
         std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
         let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        // Instructions are only given when the `duolo` command is there to talk about.
+        engine.set_cli_dir(dir.path().join("bin"));
         let toy = duolo_core::AgentKind("toy".into());
         let opts = crate::TaskOptions { writer: Some(toy.clone()), ..Default::default() };
         let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();

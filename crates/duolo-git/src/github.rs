@@ -78,10 +78,8 @@ fn not_github(worktree: &Path, remote: &str) -> Option<String> {
     if real.as_deref().is_some_and(|real| GitHubRepo::from_remote(&format!("https://{real}/o/r")).is_some()) {
         return None;
     }
-    // Signed in to it, as `gh` remembers: read without the network, so an expired token or a server out of reach
-    // still counts as GitHub (and the pull request's own error says to sign in again).
-    let known =
-        |host: &str| Gh::find().is_ok_and(|gh| gh.run(worktree, &["auth", "token", "--hostname", host]).is_ok());
+    // An expired sign-in still counts as GitHub: the pull request's own error says to sign in again.
+    let known = |host: &str| Gh::find().is_ok_and(|gh| gh.signed_in_to(worktree, host));
     if known(&host) || real.as_deref().is_some_and(|real| real != host && known(real)) {
         return None;
     }

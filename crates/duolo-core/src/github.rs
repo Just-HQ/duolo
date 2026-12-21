@@ -98,7 +98,27 @@ impl Gh {
     /// 在 `dir` 里运行，返回标准输出。不让它提问（没有终端，会一直等着）、不提示升级、不加颜色、不分页。
     /// 失败时：要登录的报 `ghSignedOut`，超时报 `ghTimedOut`，别的报 `ghFailed`，带上它报错的第一行。
     pub fn run(&self, dir: &Path, args: &[&str]) -> Result<String> {
+        self.run_without(dir, args, &[])
+    }
+
+    /// Signed in to `host`, as `gh` remembers it: read without the network, so an expired token or a server out
+    /// of reach still counts. An enterprise token in the environment counts only for its `GH_HOST`: `gh` would
+    /// hand it out for any host asked about.
+    pub fn signed_in_to(&self, dir: &Path, host: &str) -> bool {
+        const ENTERPRISE_TOKENS: [&str; 2] = ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        if ENTERPRISE_TOKENS.iter().any(|t| var(t).is_some()) && var("GH_HOST").as_deref() == Some(host) {
+            return true;
+        }
+        self.run_without(dir, &["auth", "token", "--hostname", host], &ENTERPRISE_TOKENS).is_ok()
+    }
+
+    /// [`Gh::run`] with the variables `removed` left out of its environment.
+    fn run_without(&self, dir: &Path, args: &[&str], removed: &[&str]) -> Result<String> {
         let mut cmd = crate::process::command(&self.program);
+        for var in removed {
+            cmd.env_remove(var);
+        }
         cmd.current_dir(dir).args(args);
         for var in REPO_VARS {
             cmd.env_remove(var);
@@ -203,6 +223,29 @@ mod tests {
         let pid = std::fs::read_to_string(&started).unwrap().trim().to_string();
         let alive = std::process::Command::new("kill").args(["-0", &pid]).status().unwrap().success();
         assert!(!alive, "what it started is gone too");
+    }
+
+    /// An enterprise token in the environment, which `gh` hands out for any host, doesn't make every host GitHub.
+    #[cfg(unix)]
+    #[test]
+    fn a_host_is_signed_in_to_by_gh_s_own_record() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("gh");
+        let fake =
+            "#!/bin/sh\n[ -n \"$GH_ENTERPRISE_TOKEN\" ] && exit 0\n[ \"$4\" = known.example ] && exit 0\nexit 1\n";
+        std::fs::write(&script, fake).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let gh = Gh::at(&script);
+        std::env::set_var("GH_ENTERPRISE_TOKEN", "token");
+        std::env::set_var("GH_HOST", "ghe.example");
+        let signed_in = |host: &str| gh.signed_in_to(dir.path(), host);
+        let (gitlab, known, ghe) = (signed_in("gitlab.example"), signed_in("known.example"), signed_in("ghe.example"));
+        std::env::remove_var("GH_ENTERPRISE_TOKEN");
+        std::env::remove_var("GH_HOST");
+        assert!(!gitlab, "the environment's token is not a sign-in to every host");
+        assert!(known, "one gh has a record of");
+        assert!(ghe, "the token's own host");
     }
 
     #[test]

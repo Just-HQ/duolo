@@ -182,10 +182,16 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
   // Without usage columns the middle one holds the sign-in notice (or stays empty), so the row still has three.
   const middle = columns.length ? columns.map(() => "128px").join(" ") : "auto";
   const grid = { gridTemplateColumns: `minmax(0, 1fr) ${middle} 28px` };
-  // In use first, then the ones that still have quota, the used-up ones last; otherwise as listed.
-  const rank = (a: AgentAccount) => (a.chosen ? 0 : a.signedIn === false || usedUp(usage.get(a.id)) ? 2 : 1);
+  // A successful usage check can confirm a login when the agent has no working status command.
+  const status = (a: AgentAccount) => {
+    const u = usage.get(a.id);
+    const signedOut = a.signedIn === false || (a.signedIn == null && u?.problem === "signedOut");
+    const signedIn = a.signedIn ?? (u?.checkedAt != null && !u.problem);
+    return { signedOut, available: signedIn && !usedUp(u) };
+  };
+  const rank = (a: AgentAccount) => (a.chosen ? 0 : status(a).available ? 1 : 2);
   const sorted = accounts?.map((a, i) => ({ a, i })).sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i);
-  const available = accounts?.filter((a) => a.signedIn !== false && !usedUp(usage.get(a.id))).length ?? 0;
+  const available = accounts?.filter((a) => status(a).available).length ?? 0;
 
   const entries = (a: AgentAccount): MenuEntry[] => [
     ...(a.chosen ? [] : [{ label: t("account.use"), run: () => void choose(a) }]),
@@ -234,9 +240,9 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
           ]
             .filter(Boolean)
             .join(" · ");
-          const out = a.signedIn === false || usedUp(u);
+          const { signedOut, available } = status(a);
           return (
-            <div key={a.id} className={`account-row${a.chosen ? " is-chosen" : ""}${out && !a.chosen ? " is-out" : ""}`} style={grid}>
+            <div key={a.id} className={`account-row${a.chosen ? " is-chosen" : ""}${!available && !a.chosen ? " is-out" : ""}`} style={grid}>
               <span className="account-name-cell">
               <button
                 className="account-pick"
@@ -264,7 +270,7 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
                 </button>
               ) : null}
               </span>
-              {a.signedIn === false ? (
+              {signedOut ? (
                 <span className="account-signed-out" style={{ gridColumn: `span ${Math.max(1, columns.length)}` }}>
                   <TriangleAlert size={13} strokeWidth={2} />
                   <span className="grow">{t("usage.signedOut")}</span>
@@ -280,7 +286,7 @@ function AgentAccounts({ agent, name, onError }: { agent: string; name: string; 
               ) : (
                 columns.map((c) => <WindowCell key={windowKey(c)} window={u?.windows.find((w) => windowKey(w) === windowKey(c))} />)
               )}
-              {columns.length === 0 && a.signedIn !== false && <span />}
+              {columns.length === 0 && !signedOut && <span />}
               <button
                 className="icon-btn"
                 title={t("common.more")}

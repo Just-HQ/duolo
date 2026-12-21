@@ -11,7 +11,8 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::view::{
-    self, AppUpdateView, AppearanceView, CheckView, DiffView, PluginView, ReleaseView, Snapshot, UpdatesView,
+    self, AgentUpdatesView, AppUpdateView, AppearanceView, CheckView, DiffView, PluginView, ReleaseView, Snapshot,
+    UpdatesView,
 };
 use crate::view::{IssueDraftView, IssueView};
 use crate::{AppState, OrInternal, Res};
@@ -539,6 +540,9 @@ pub async fn check_updates(app: AppHandle, state: State<'_, AppState>) -> Res<Up
     });
     let installable = crate::updater::check(&app, true).await;
     let (duolo, latest) = others.await.or_internal()?;
+    // A check from the settings counts for the background schedule and refreshes the sidebar's hint.
+    crate::agent_updates::record(&app, &latest);
+    let latest = latest.unwrap_or_default();
     let installable = installable.inspect_err(|err| eprintln!("update check: {err:#}")).ok().flatten();
     let duolo = match installable {
         Some(update) => Ok(Some(ReleaseView {
@@ -551,7 +555,7 @@ pub async fn check_updates(app: AppHandle, state: State<'_, AppState>) -> Res<Up
     Ok(UpdatesView {
         duolo_failed: duolo.is_err(),
         duolo: duolo.ok().flatten(),
-        agents: latest.into_iter().map(|(kind, version)| (kind.0, version)).collect(),
+        agents: latest.into_iter().filter_map(|(kind, version)| Some((kind.0, version?))).collect(),
     })
 }
 
@@ -576,6 +580,29 @@ pub fn auto_check_updates(app: AppHandle) -> bool {
 #[tauri::command]
 pub fn set_auto_check_updates(app: AppHandle, on: bool) -> Res<()> {
     Ok(crate::updater::set_auto_check(&app, on)?)
+}
+
+/// What the background check knows about the agents' releases (also sent as `agent-updates`).
+#[tauri::command]
+pub fn agent_updates(app: AppHandle) -> AgentUpdatesView {
+    crate::agent_updates::view(&app)
+}
+
+/// No hint for `version` of `agent` until a newer one comes out.
+#[tauri::command]
+pub fn dismiss_agent_update(app: AppHandle, agent: String, version: String) {
+    crate::agent_updates::dismiss(&app, &agent, &version);
+}
+
+/// Whether the agents' releases are checked in the background.
+#[tauri::command]
+pub fn check_agent_updates(app: AppHandle) -> bool {
+    crate::agent_updates::enabled(&app)
+}
+
+#[tauri::command]
+pub fn set_check_agent_updates(app: AppHandle, on: bool) -> Res<()> {
+    Ok(crate::agent_updates::set_enabled(&app, on)?)
 }
 
 /// 设置的"关于"：版本，数据和配置文件在哪里。

@@ -1,5 +1,6 @@
-//! A project's database connections and what a statement asks for. Connections are kept in the plugin's
-//! storage, per project; their passwords in the system's credential store (`secrets:own`).
+//! The user's database connections and what a statement asks for. Connections are kept in the plugin's
+//! storage, one library for the whole app, each linked to the projects whose tasks may use it; their passwords
+//! in the system's credential store (`secrets:own`).
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -9,10 +10,10 @@ pub struct Connection {
     pub id: String,
     pub name: String,
     pub target: Target,
-    /// Before the plugin: what the project's tasks could do by default. Now a grant (`grants/*`); read
-    /// only when moving old connections.
-    #[serde(default, skip_serializing)]
-    pub default_access: Option<Access>,
+    /// The projects it is linked to: only their tasks may be granted it. None: kept in the library for the
+    /// user's own queries, out of every agent's reach.
+    #[serde(default)]
+    pub projects: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_updates;
 mod alerts;
 mod awake;
 mod background;
@@ -210,6 +211,7 @@ fn main() {
         .setup(|app| {
             // A version downloaded before installs first, while nothing runs and the window is still hidden.
             updater::init(app.handle());
+            agent_updates::init(app.handle());
             // Here, not in `main`: a second launch handed to the running one by the single-instance plugin never
             // gets this far, and must not look like the running one having crashed.
             uptime::start(app.state::<AppState>().engine().paths().root().to_path_buf());
@@ -264,6 +266,7 @@ fn main() {
             duolo_host::start_loops(host, ui);
             voice_key::start(app.handle().clone());
             updater::start(app.handle());
+            agent_updates::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -366,6 +369,10 @@ fn main() {
             commands::install_update,
             commands::auto_check_updates,
             commands::set_auto_check_updates,
+            commands::agent_updates,
+            commands::dismiss_agent_update,
+            commands::check_agent_updates,
+            commands::set_check_agent_updates,
             commands::task_events,
             commands::execute,
             commands::rename_task,

@@ -47,6 +47,9 @@ pub struct Settings {
     /// 在后台自动检查 Duolo 的新版本；没有设置过时开着。
     #[serde(default)]
     pub auto_check_updates: Option<bool>,
+    /// Check in the background for newer releases of the installed agents; on when never set.
+    #[serde(default)]
+    pub check_agent_updates: Option<bool>,
     /// 配好对的手机能不能打开这台电脑本机的网页（localhost 预览）；没有设置过时开着。
     #[serde(default)]
     pub phone_localhost: Option<bool>,
@@ -209,6 +212,7 @@ impl Default for Settings {
             notify_needs_you: None,
             notify_done: None,
             auto_check_updates: None,
+            check_agent_updates: None,
             phone_localhost: None,
             phone_terminal: None,
             permission: None,
@@ -378,6 +382,10 @@ impl Settings {
         self.auto_check_updates.unwrap_or(true)
     }
 
+    pub fn check_agent_updates(&self) -> bool {
+        self.check_agent_updates.unwrap_or(true)
+    }
+
     pub fn phone_localhost(&self) -> bool {
         self.phone_localhost.unwrap_or(true)
     }
@@ -510,7 +518,7 @@ mod tests {
         let path = dir.path().join("settings.json");
         let settings = Settings::default();
         assert!(settings.notify_needs_you() && settings.notify_done());
-        assert!(settings.auto_check_updates() && settings.phone_localhost());
+        assert!(settings.auto_check_updates() && settings.check_agent_updates() && settings.phone_localhost());
         Settings { language: "ja".into(), ..Settings::default() }.save(&path).unwrap();
         Settings::update(&path, |s| s.phone_localhost = Some(false)).unwrap();
         let loaded = Settings::load(&path).unwrap();

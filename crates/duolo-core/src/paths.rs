@@ -171,6 +171,12 @@ impl Paths {
         self.root.join("token-usage.json")
     }
 
+    /// The newest release of each agent found by the background check, and the versions the user dismissed
+    /// (`duolo_engine::AgentUpdates`): a cache, safe to delete.
+    pub fn agent_updates_file(&self) -> PathBuf {
+        self.root.join("agent-updates.json")
+    }
+
     /// 每个任务的事件流：`events/<任务编号>.jsonl`，一行一个事件。
     pub fn events(&self) -> PathBuf {
         self.root.join("events")

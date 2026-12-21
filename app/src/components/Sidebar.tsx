@@ -4,7 +4,6 @@ import { createPortal } from "react-dom";
 import {
   AlarmClock,
   ChartColumn,
-  CircleArrowUp,
   Command as CommandIcon,
   Ellipsis,
   Folder,
@@ -24,7 +23,9 @@ import { useI18n, useT } from "../i18n";
 import { useDiff } from "../lib/useDiff";
 import { closeShell } from "../lib/terminals";
 import { api, type AppUpdate, type NativeView, type PluginEntry, type Snapshot, type Task } from "../lib/api";
-import { findTask, listOf, reviewState, userProjects, writerOf } from "../lib/format";
+import { allTasks, findTask, isLive, listOf, reviewState, userProjects, writerOf } from "../lib/format";
+import type { AgentUpdate } from "../lib/agentUpdates";
+import { UpdatesButton } from "./UpdatesButton";
 import type { ConfirmSpec } from "./Confirm";
 import type { View } from "../App";
 import { AgentIcon } from "./AgentIcon";
@@ -78,6 +79,9 @@ interface Props {
   /** 正在下载、安装新版本。 */
   updating: boolean;
   onInstallUpdate(): void;
+  /** Installed agents with a newer release: counted on the same button. */
+  agentUpdates: AgentUpdate[];
+  onDismissAgentUpdate(agent: string, version: string): void;
   view: View;
   /** 每次变化时把焦点放到搜索框（⌘K）。 */
   focusSearch: number;
@@ -336,13 +340,15 @@ export function Sidebar(props: Props) {
         </button>
         {topEntries.map((entry) => {
           const Icon = pluginIcon(entry.icon);
+          const on = !!opened && opened.view === entry.panel.native && opened.project === null;
           return (
             <button
               key={entry.id}
-              className="square-btn"
+              className={`square-btn ${on ? "is-on" : ""}`}
               title={entry.title}
               aria-label={entry.title}
-              onClick={() => openWindow(entry, null, null)}
+              aria-pressed={on}
+              onClick={() => (on ? setOpened(null) : openWindow(entry, null, null))}
             >
               <Icon {...ICON} />
             </button>
@@ -530,17 +536,20 @@ export function Sidebar(props: Props) {
             }}
           />
         )}
-        {props.appUpdate && (
-          <button
-            className="icon-btn update-btn"
-            title={props.updating ? t("update.installing") : t("update.available", { version: props.appUpdate.version })}
-            aria-label={t("update.install")}
-            disabled={props.updating}
-            onClick={props.onInstallUpdate}
-          >
-            <CircleArrowUp {...ICON} />
-          </button>
-        )}
+        <UpdatesButton
+          appUpdate={props.appUpdate}
+          updating={props.updating}
+          onInstallUpdate={props.onInstallUpdate}
+          agents={props.agentUpdates}
+          onDismiss={props.onDismissAgentUpdate}
+          liveUsing={(agent) =>
+            allTasks(snap).filter((task) => task.agents.some((a) => a.kind === agent && isLive(a.status))).length
+          }
+          onOpenAbout={() => {
+            rememberSettingsTab("about");
+            props.onOpenSettings();
+          }}
+        />
         {phone.button}
         {dockEntries.map((entry) => {
           const Icon = pluginIcon(entry.icon);
@@ -584,7 +593,9 @@ export function Sidebar(props: Props) {
         const ctx = panelContext(views.get(opened.view)!);
         // A new window for another view, project or task: the database's starts on the task it was opened for.
         const key = `${opened.view}:${opened.project ?? ""}:${opened.task ?? ""}`;
-        return <Window key={key} ctx={ctx} project={project} task={opened.task} onDone={() => setOpened(null)} />;
+        return (
+          <Window key={key} ctx={ctx} project={project} projects={projects} task={opened.task} onDone={() => setOpened(null)} />
+        );
       })()}
       {/* On the page, not in the sidebar: its stacking context (for the wallpaper) would keep them under the rest. */}
       {(() => {

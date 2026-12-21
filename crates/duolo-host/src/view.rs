@@ -1716,6 +1716,19 @@ pub struct ReleaseView {
     pub installable: bool,
 }
 
+/// What the background check knows about the agents' releases (`agent-updates` event and `agent_updates`). The UI
+/// compares them with the installed versions it already has (`Check`), so a finished update shows at once.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentUpdatesView {
+    /// "Check for agent updates in the background" is on: with it off, nothing is hinted.
+    pub enabled: bool,
+    /// The newest release of each agent, by plugin id.
+    pub latest: std::collections::BTreeMap<String, String>,
+    /// The release of each agent not to hint about, by plugin id.
+    pub dismissed: std::collections::BTreeMap<String, String>,
+}
+
 /// 能自动安装的 Duolo 新版本（`app-update` 事件和 `pending_update`）。
 #[derive(Debug, Clone, Serialize)]
 pub struct AppUpdateView {

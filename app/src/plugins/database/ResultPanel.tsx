@@ -11,10 +11,9 @@ type ReportProps = PluginTaskProps & { connection: DatabaseConnection; edit(sql:
 export function Saved({
   connection,
   ctx,
-  project,
   report,
   edit,
-}: Pick<ReportProps, "connection" | "ctx" | "project" | "edit"> & { report?: Report }) {
+}: Pick<ReportProps, "connection" | "ctx" | "edit"> & { report?: Report }) {
   const t = useT();
   const key = "saved/" + connection.id;
   const [saved, setSaved] = useState<string[]>([]);
@@ -49,7 +48,7 @@ export function Saved({
   const toggle = async (sql: string) => {
     setBusy(true);
     try {
-      await databaseApi(ctx).setSavedQuery(project, connection.id, sql, !saved.includes(sql));
+      await databaseApi(ctx).setSavedQuery(connection.id, sql, !saved.includes(sql));
       window.dispatchEvent(new CustomEvent("duolo:saved-queries-changed", { detail: key }));
     } catch (e) {
       setError(errorMessage(t, e));

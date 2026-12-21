@@ -19,6 +19,8 @@ export interface PluginWindowProps {
   ctx: PanelContext;
   project?: Project;
   task?: number | null;
+  /** The user's projects, in the sidebar's order. */
+  projects?: Project[];
   onDone(): void;
 }
 

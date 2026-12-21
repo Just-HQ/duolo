@@ -66,6 +66,11 @@ impl Engine {
         Ok(self.agents.get(kind)?.accounts(&self.own_accounts(kind), &self.live.home))
     }
 
+    /// The id of the account chosen for `kind` (the default's is empty), as remembered: nothing is read.
+    pub fn chosen_account_id(&self, kind: &AgentKind) -> String {
+        self.accounts.chosen.get(&kind.0).cloned().unwrap_or_default()
+    }
+
     /// 现在选的账号；选过的文件夹没了时用默认的。
     pub fn chosen_account(&self, kind: &AgentKind) -> Account {
         let id = self.accounts.chosen.get(&kind.0).cloned().unwrap_or_default();

@@ -1,0 +1,12 @@
+>> {"id":1,"method":"initialize","params":{}}
+<< {"id":1,"result":{"userAgent":"codex"}}
+>> {"id":2,"method":"model/list","params":{}}
+<< {"id":2,"result":{"data":[{"id":"gpt-a","isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}]},{"id":"personal","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]}]}}
+>> {"id":3,"method":"thread/start","params":{"model":"gpt-a"}}
+<< {"id":3,"result":{"thread":{"id":"thread"},"model":"gpt-a","reasoningEffort":"medium"}}
+>> {"id":4,"method":"config/read","params":{"cwd":"."}}
+<< {"id":4,"result":{"config":{"model":"personal","model_reasoning_effort":"high"},"origins":{}}}
+>> {"id":5,"method":"turn/start","params":{}}
+<< {"id":5,"result":{"turn":{"id":"turn-1"}}}
+<< {"method":"item/completed","params":{"item":{"type":"agentMessage","id":"msg-1","text":"{model} {effort}"}}}
+<< {"method":"turn/completed","params":{"turn":{"id":"turn-1","status":"completed"}}}

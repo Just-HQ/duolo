@@ -1381,6 +1381,7 @@
   "changes.prPushed": "Dal gönderildi",
   "changes.prPushedBody": "{host} GitHub değil, bu yüzden dal pull request olmadan gönderildi. Merge request'i aşağıdaki sayfada oluşturun.",
   "changes.prPushedNoLink": "{host} GitHub değil, bu yüzden dal pull request olmadan gönderildi. Merge request'i kendi sitesinde oluşturun.",
+  "changes.prPushOnlyNote": "{host} GitHub değil: Duolo yalnızca dalı gönderir. Merge request'i ardından kendi sitesinde yazın.",
   "merge.conflict": "Çakışma var · {agent} ile çöz",
   "merge.resolving": "{agent} çakışmaları çözüyor",
   "merge.conflictTitle": "{base} dalına birleştirmek {files} içinde çakışma yaratır. {agent} ajanının {base} dalını bu göreve birleştirip çakışmaları çözmesi için tıklayın.",

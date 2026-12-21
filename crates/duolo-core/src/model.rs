@@ -367,6 +367,14 @@ pub struct TaskModel {
     /// A level advertised by this model. None keeps the agent's own setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The task's last event when this was chosen: an agent refusing the model before that refused an earlier
+    /// choice of it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub since: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// An option (from 0) picked for one prompt (its event number).

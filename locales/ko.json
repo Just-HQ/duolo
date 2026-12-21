@@ -1381,6 +1381,7 @@
   "changes.prPushed": "브랜치를 푸시했습니다",
   "changes.prPushedBody": "{host}은(는) GitHub가 아니어서 풀 리퀘스트 없이 브랜치만 푸시했습니다. 아래 페이지에서 머지 리퀘스트를 만드세요.",
   "changes.prPushedNoLink": "{host}은(는) GitHub가 아니어서 풀 리퀘스트 없이 브랜치만 푸시했습니다. 해당 사이트에서 머지 리퀘스트를 만드세요.",
+  "changes.prPushOnlyNote": "{host}은(는) GitHub가 아닙니다. Duolo는 브랜치만 푸시합니다. 머지 리퀘스트는 그다음 해당 사이트에서 작성하세요.",
   "merge.conflict": "충돌 있음 · {agent}에게 맡기기",
   "merge.resolving": "{agent}이(가) 충돌을 해결하는 중",
   "merge.conflictTitle": "{base}에 병합하면 {files}에서 충돌이 납니다. 클릭하면 {agent}이(가) {base}를 이 작업에 병합하고 충돌을 해결합니다.",

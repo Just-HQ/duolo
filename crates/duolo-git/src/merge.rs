@@ -180,10 +180,7 @@ pub fn merge_check(worktree: &Path, base: &str) -> Result<MergeCheck> {
     };
     let head = git(worktree, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     let is_ancestor = |a: &str, b: &str| git(worktree, &["merge-base", "--is-ancestor", a, b]).is_ok();
-    // A task started from the remote branch while the local one is behind holds only the remote's commits:
-    // nothing of its own to merge or open a pull request for, as its changes (`fork_point`) say.
-    let upstream = git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{base}@{{upstream}}")]).ok();
-    let ahead = !is_ancestor(&head, &old) && !upstream.is_some_and(|up| is_ancestor(&head, &up));
+    let ahead = has_own_commits(worktree, base, &head, &old);
     let mut conflicts = Vec::new();
     if ahead && !is_ancestor(&old, &head) {
         let (code, out) =
@@ -202,6 +199,18 @@ pub fn merge_check(worktree: &Path, base: &str) -> Result<MergeCheck> {
     }
     let has_remote = !git(worktree, &["remote"])?.trim().is_empty();
     Ok(MergeCheck { ahead, uncommitted, conflicts, has_remote })
+}
+
+/// `head` has commits that neither `base` (at `old`) nor the branch it tracks has. A task started from the remote
+/// branch while the local one is behind holds only the remote's commits: nothing of its own to merge, push or open a
+/// pull request for, as its changes (`fork_point`) say.
+fn has_own_commits(worktree: &Path, base: &str, head: &str, old: &str) -> bool {
+    let is_ancestor = |a: &str, b: &str| git(worktree, &["merge-base", "--is-ancestor", a, b]).is_ok();
+    if is_ancestor(head, old) {
+        return false;
+    }
+    let upstream = git(worktree, &["rev-parse", "--verify", "--quiet", &format!("{base}@{{upstream}}")]).ok();
+    !upstream.is_some_and(|up| is_ancestor(head, &up))
 }
 
 /// 把 `worktree` 当前的提交合并进基准分支 `base`（本地分支）。worktree 里还有没提交的改动时报错，
@@ -241,7 +250,7 @@ fn plan_merge(worktree: &Path, base: &str, merge_commit: bool) -> Result<MergePl
     let name =
         git(worktree, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_else(|_| head[..12].to_string());
     let is_ancestor = |a: &str, b: &str| git(worktree, &["merge-base", "--is-ancestor", a, b]).is_ok();
-    if is_ancestor(&head, &old) {
+    if !has_own_commits(worktree, base, &head, &old) {
         return Err(UserError::NothingToMerge { base: base.to_string() }.into());
     }
     let fast_forward = is_ancestor(&old, &head);
@@ -473,6 +482,8 @@ mod tests {
         add_worktree(&repo, &wt, "fresh", &format!("origin/{base}")).unwrap();
 
         assert!(!merge_check(&wt, &base).unwrap().ahead, "only the remote's commits");
+        let nothing = check_merge(&wt, &base, true).unwrap_err();
+        assert_eq!(code(&nothing), "nothingToMerge", "merging agrees with the check");
         std::fs::write(wt.join("a.txt"), "task\n").unwrap();
         commit_changes(&wt, "Task a").unwrap();
         assert!(merge_check(&wt, &base).unwrap().ahead);

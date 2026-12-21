@@ -970,7 +970,13 @@ host_commands! {
     /// Which remote branches a pull request can go to, and the default.
     fn pr_target(host, task: u64) -> view::PrTargetView {
         let target = ops::pr_target(&host.engine, TaskId(task))?;
-        Ok(view::PrTargetView { remote: target.remote, head: target.head, branches: target.branches, base: target.base })
+        Ok(view::PrTargetView {
+            remote: target.remote,
+            head: target.head,
+            branches: target.branches,
+            base: target.base,
+            pushed_only: target.pushed_only,
+        })
     }
 
     /// Commits uncommitted changes, pushes the task's branch and opens a pull request into the remote's `base`

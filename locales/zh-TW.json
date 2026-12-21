@@ -1381,6 +1381,7 @@
   "changes.prPushed": "已推送分支",
   "changes.prPushedBody": "{host} 不是 GitHub，所以只推送了分支，沒有建立 pull request。請在下面的頁面建立合併請求。",
   "changes.prPushedNoLink": "{host} 不是 GitHub，所以只推送了分支，沒有建立 pull request。請到它的網站上建立合併請求。",
+  "changes.prPushOnlyNote": "{host} 不是 GitHub：Duolo 只推送分支，合併請求之後到它的網站上填寫。",
   "merge.conflict": "有衝突 · 交給 {agent}",
   "merge.resolving": "{agent} 正在解決衝突",
   "merge.conflictTitle": "合併到 {base} 會在 {files} 發生衝突。點一下讓 {agent} 把 {base} 合併進這個任務並解決衝突。",

@@ -113,10 +113,13 @@ export function agentEnabled(id: string) {
   return !packageId || bundledPluginEnabled(packageId);
 }
 
-/** A tool that runs a shell command: `Bash`, Duolo's name for one in chat mode, or one an agent declares. */
-export function isCommandTool(tool: string) {
+/** A tool that runs a shell command: `Bash`, Duolo's name for one in chat mode, or one the agent of `kind` declares
+ *  (here or on a remote host). Without a known agent, one any agent here declares. */
+export function isCommandTool(tool: string, kind?: string) {
   const name = tool.toLowerCase();
-  return name === "bash" || [...plugins.values()].some((p) => p.commandTools?.some((c) => c.toLowerCase() === name));
+  const declares = (p: AgentPlugin) => !!p.commandTools?.some((c) => c.toLowerCase() === name);
+  const plugin = kind ? pluginOf(kind) : undefined;
+  return name === "bash" || (plugin ? declares(plugin) : [...plugins.values()].some(declares));
 }
 
 /** Full metadata remains available for accounts, existing sessions, and historical transcripts. */

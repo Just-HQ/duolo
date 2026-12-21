@@ -26,7 +26,7 @@ pub(crate) struct Codex {
 struct Models {
     allow_unlisted: bool,
     offered: Vec<ModelInfo>,
-    /// The thread's configured defaults, if opened without an explicit model.
+    /// The thread's configured defaults: as it opened without an explicit model, or as its config says.
     defaults: ModelSelection,
     selected: ModelSelection,
 }
@@ -60,11 +60,8 @@ impl Models {
         // The server accepts even a nonexistent model. Only a complete, authoritative list rules it out.
         if let Some(id) = &choice.model {
             if !self.allow_unlisted && !self.offered.is_empty() && self.find(Some(id)).is_none() {
+                // Said as running on the default model (`ModelUnavailable`), mid-session too.
                 link.model_refused(id);
-                // Mid-session it keeps what it runs on; a new session starts on the default.
-                if !opening {
-                    return;
-                }
                 choice = ModelSelection::default();
             }
         }
@@ -83,10 +80,23 @@ impl Models {
         self.selected = choice;
     }
 
-    fn opened(&mut self, link: &Link, reply: &Value) {
-        if self.selected.model.is_none() {
-            self.defaults.model = reply["model"].as_str().map(str::to_owned);
-            self.defaults.effort = reply["reasoningEffort"].as_str().map(str::to_owned);
+    /// `cwd`: the folder it runs in, for the project's own config.
+    fn opened(&mut self, link: &Link, reply: &Value, cwd: &str) {
+        let configured = if self.selected.model.is_none() {
+            let text = |key: &str| reply[key].as_str().map(str::to_owned);
+            Some((text("model"), text("reasoningEffort")))
+        } else {
+            // It runs on the model chosen: going back to the default later needs the configured one (a Codex
+            // without `config/read` falls back to the catalog's).
+            let read = json!({"cwd": cwd});
+            let config = wait(&link.rpc.request("config/read", read), Some(SETUP_TIMEOUT)).ok();
+            config.map(|c| c["config"].clone()).map(|c| {
+                let text = |key: &str| c[key].as_str().map(str::to_owned);
+                (text("model"), text("model_reasoning_effort"))
+            })
+        };
+        if let Some((model, effort)) = configured {
+            self.defaults = ModelSelection { model, effort };
             link.inner().model_defaults = self.defaults.clone();
         }
         // A configured or resumed model can differ from the catalog default.
@@ -198,7 +208,7 @@ impl Driver for Codex {
             let resumed = wait(&link.rpc.request("thread/resume", resume), Some(SETUP_TIMEOUT)).ok();
             // Only that thread counts as picked up: an answer without its id does not say which one it took.
             if let Some(resumed) = resumed.filter(|r| r["thread"]["id"].as_str() == Some(id.as_str())) {
-                models.opened(link, &resumed);
+                models.opened(link, &resumed, &cwd);
                 link.history(history(&resumed["thread"]));
                 link.set_session(&id);
                 return Ok(());
@@ -209,7 +219,7 @@ impl Driver for Codex {
         }
         let start = policy(json!({"cwd": cwd}));
         let started = wait(&link.rpc.request("thread/start", start), Some(SETUP_TIMEOUT))?;
-        models.opened(link, &started);
+        models.opened(link, &started, &cwd);
         let id = started["thread"]["id"]
             .as_str()
             .ok_or_else(|| Failure::Rejected(RpcError { code: 0, message: "no thread id".into() }))?;

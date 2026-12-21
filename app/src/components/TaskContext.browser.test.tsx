@@ -29,8 +29,8 @@ const schema = vi.fn();
 let records: Record<string, unknown>[];
 const snapshot = vi.fn();
 const resolve = vi.fn();
-const task = { id: 7, inPlace: true } as Task;
 const agent = { id: 1, status: "idle", kind: "toy", name: "Test" } as Agent;
+const task = { id: 7, inPlace: true, agents: [agent] } as unknown as Task;
 const voice = { phase: { kind: "idle" }, ready: false } as Voice;
 const result = {
   columns: ["day", "devices"],

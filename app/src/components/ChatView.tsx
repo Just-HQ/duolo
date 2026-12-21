@@ -46,7 +46,8 @@ type ToolGroup = { type: "tools"; seq: number; items: Tool[]; commandsOnly: bool
 type NoticeGroup = { type: "notices"; seq: number; items: (Item | ToolGroup)[] };
 type Entry = Item | ToolGroup | NoticeGroup;
 
-function fold(items: Item[]): Entry[] {
+/** `kindOf`: the kind of the task's agent of that id (its tools are told apart by its declaration). */
+function fold(items: Item[], kindOf: (agent: number) => string | undefined): Entry[] {
   const out: Entry[] = [];
   for (const item of items) {
     const last = out[out.length - 1];
@@ -61,7 +62,7 @@ function fold(items: Item[]): Entry[] {
       continue;
     }
     const previous = rows[rows.length - 1];
-    const command = isCommandTool(item.tool);
+    const command = isCommandTool(item.tool, kindOf(item.agent));
     if (previous?.type === "tools" && previous.items[0].agent === item.agent) {
       previous.items.push(item);
       previous.commandsOnly &&= command;
@@ -79,8 +80,9 @@ function fold(items: Item[]): Entry[] {
 export function ChatView({ task, agent, voice, setVoiceTarget, bot, onHandoff, onError }: Props) {
   const t = useT();
   const talkKey = useTalkKey();
-  const { items, earlier } = useTimeline(task.id);
-  const entries = useMemo(() => fold(items), [items]);
+  const kindOf = useCallback((id: number) => task.agents.find((a) => a.id === id)?.kind, [task.agents]);
+  const { items, earlier } = useTimeline(task.id, kindOf);
+  const entries = useMemo(() => fold(items, kindOf), [items, kindOf]);
   // Duolo Bot's earlier conversations stay out of sight until asked for.
   const [showEarlier, setShowEarlier] = useState(false);
   const workspace = useTaskContext();
@@ -654,8 +656,11 @@ function ToolIcon({ tool }: { tool: string }) {
 
 /** 任务的对话：先取已有的事件，之后跟着后端推送的新事件。`items` is the current conversation; when Duolo Bot
  *  starts over (`conversation_started`), what came before moves to `earlier`. */
-function useTimeline(task: number) {
+function useTimeline(task: number, kindOf: (agent: number) => string | undefined) {
   const [timeline, setTimeline] = useState<{ items: Item[]; earlier: Entry[] }>({ items: [], earlier: [] });
+  // Read when a conversation is folded away, not a reason to fetch the events again.
+  const kinds = useRef(kindOf);
+  kinds.current = kindOf;
   useEffect(() => {
     let alive = true;
     let last = 0;
@@ -670,7 +675,7 @@ function useTimeline(task: number) {
         for (const e of fresh) {
           if (e.type === "conversation_started") {
             // Fold each previous conversation separately so a group never crosses a session boundary.
-            earlier = [...earlier, ...fold(items)];
+            earlier = [...earlier, ...fold(items, kinds.current)];
             items = [];
           } else if (e.type === "message" || e.type === "tool" || e.type === "prompt" || e.type === "notice") {
             items = [...items, e];

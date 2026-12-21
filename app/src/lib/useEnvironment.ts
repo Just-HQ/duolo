@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
+import { loadPlugins } from "./plugins";
 import { api, type Check } from "./api";
 import type { EnvStatus } from "./agents";
 
@@ -29,6 +30,8 @@ export function useEnvironment(): Environment {
         if (run === latest.current) {
           setEnv(checks);
           setStatus("done");
+          // The check reads each agent's version: what depends on it (a model picked in the terminal) is known now.
+          void loadPlugins().catch(() => {});
         }
         return checks;
       },

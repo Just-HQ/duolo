@@ -1381,6 +1381,7 @@
   "changes.prPushed": "Đã đẩy nhánh",
   "changes.prPushedBody": "{host} không phải GitHub nên chỉ đẩy nhánh, không tạo pull request. Hãy tạo merge request ở trang bên dưới.",
   "changes.prPushedNoLink": "{host} không phải GitHub nên chỉ đẩy nhánh, không tạo pull request. Hãy tạo merge request trên trang web của nó.",
+  "changes.prPushOnlyNote": "{host} không phải GitHub: Duolo chỉ đẩy nhánh. Sau đó hãy viết merge request trên trang web của nó.",
   "merge.conflict": "Có xung đột · giao cho {agent}",
   "merge.resolving": "{agent} đang giải quyết xung đột",
   "merge.conflictTitle": "Gộp vào {base} sẽ xung đột ở {files}. Nhấn để {agent} gộp {base} vào tác vụ này và giải quyết xung đột.",

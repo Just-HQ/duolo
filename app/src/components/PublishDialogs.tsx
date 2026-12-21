@@ -326,6 +326,8 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
     }
   };
 
+  // Told for the main repository: with others (maybe on GitHub, opening a real pull request) the fields stay.
+  const pushOnly = (task.checkouts?.length ?? 0) > 1 ? null : target?.pushedOnly;
   if (done?.pushedOnly && !done.url) {
     return (
       <Dialog title={t("changes.prPushed")} onDone={onDone}>
@@ -367,7 +369,11 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
   }
   return (
     <Dialog title={t("changes.prTitle")} onDone={onDone}>
-      <p>{t("changes.prBody", { branch: task.branch, base: base.trim() || "…" })}</p>
+      <p>
+        {pushOnly
+          ? t("changes.prPushOnlyNote", { host: pushOnly })
+          : t("changes.prBody", { branch: task.branch, base: base.trim() || "…" })}
+      </p>
       <div className="changes-field">
         <span className="handoff-label">{t("changes.prFieldBase")}</span>
         <span className="dropdown-anchor">
@@ -395,32 +401,39 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
           )}
         </span>
       </div>
-      <label className="changes-field">
-        <span className="handoff-label">{t("changes.prFieldTitle")}</span>
-        <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} />
-      </label>
-      <label className="changes-field">
-        <span className="handoff-label">{t("changes.prFieldBody")}</span>
-        <textarea className="text-input" rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
-      </label>
+      {/* Only pushed: the merge request is written on its host's website, so nothing is asked for it here. */}
+      {!pushOnly && (
+        <>
+          <label className="changes-field">
+            <span className="handoff-label">{t("changes.prFieldTitle")}</span>
+            <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <label className="changes-field">
+            <span className="handoff-label">{t("changes.prFieldBody")}</span>
+            <textarea className="text-input" rows={5} value={body} onChange={(e) => setBody(e.target.value)} />
+          </label>
+        </>
+      )}
       {uncommitted && <CommitField value={message} onChange={setMessage} />}
-      <label className="check-row">
-        <input
-          type="checkbox"
-          checked={draft}
-          onChange={(e) => {
-            setDraft(e.target.checked);
-            localStorage.setItem("duolo.prDraft", e.target.checked ? "1" : "0");
-          }}
-        />
-        <span>{t("changes.prDraft")}</span>
-      </label>
+      {!pushOnly && (
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={draft}
+            onChange={(e) => {
+              setDraft(e.target.checked);
+              localStorage.setItem("duolo.prDraft", e.target.checked ? "1" : "0");
+            }}
+          />
+          <span>{t("changes.prDraft")}</span>
+        </label>
+      )}
       {(task.checkouts?.length ?? 0) > 1 && <p className="dim">{t("changes.prEachRepo", { count: task.checkouts!.length })}</p>}
       <p className="meta merge-steps">
         {[
           ...(uncommitted ? [t("merge.stepCommit")] : []),
           t("merge.stepPush", { branch: task.branch }),
-          t("merge.stepPr", { base: base.trim() || "…" }),
+          ...(pushOnly ? [] : [t("merge.stepPr", { base: base.trim() || "…" })]),
         ].join(" → ")}
       </p>
       {error && <p className="changes-error selectable">{error}</p>}
@@ -428,7 +441,7 @@ export function PrDialog({ task, uncommitted, onDone }: { task: Task; uncommitte
         <button className="btn" onClick={onDone}>
           {t("common.cancel")}
         </button>
-        <button className="btn primary" disabled={running || !title.trim() || !base.trim()} onClick={() => void run()}>
+        <button className="btn primary" disabled={running || (!pushOnly && !title.trim()) || !base.trim()} onClick={() => void run()}>
           {running ? t("common.pleaseWait") : t("changes.prAction")}
         </button>
       </div>

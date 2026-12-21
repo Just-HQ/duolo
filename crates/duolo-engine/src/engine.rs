@@ -283,7 +283,7 @@ pub(crate) fn check_repo_in(root: &Path, repo: &Path) -> Result<()> {
 /// The model chosen for a new task's writer, `kind`.
 fn model_of(opts: &TaskOptions, kind: &AgentKind) -> Option<duolo_core::TaskModel> {
     let id = opts.model.as_deref().map(str::trim).filter(|m| !m.is_empty())?;
-    Some(duolo_core::TaskModel { agent: kind.clone(), id: id.to_string(), effort: None })
+    Some(duolo_core::TaskModel { agent: kind.clone(), id: id.to_string(), effort: None, since: 0 })
 }
 
 /// 新任务的标题：选项里给了就用它，否则取需求的第一行。
@@ -742,6 +742,10 @@ pub struct Engine {
     next_session_id: u64,
     /// 以"恢复会话"方式启动、还在观察期内的 Agent。
     pub(crate) resuming: HashSet<AgentKey>,
+    /// Of those, the ones restarted while working on the task (another model, permission or mode, see
+    /// [`Engine::relaunch`]): a resume that fails is not replaced by a fresh start, which would give the request
+    /// again and redo what was done. Set before the start, which keeps it only when it resumes.
+    pub(crate) keep_session: HashSet<AgentKey>,
     /// Agents started with optional options (assigned session id, extra instructions) and still in the grace
     /// period: the options they were given.
     trying: HashMap<AgentKey, Vec<String>>,
@@ -878,6 +882,7 @@ impl Engine {
             session_ids: HashMap::new(),
             next_session_id: 1,
             resuming: HashSet::new(),
+            keep_session: HashSet::new(),
             trying: HashMap::new(),
             hook_program: None,
             cli_dir: None,
@@ -1522,6 +1527,10 @@ impl Engine {
             if !self.accounts_of(&writer)?.iter().any(|a| a.id() == *id) {
                 return Err(UserError::AccountNotFound.into());
             }
+        }
+        // Kept only if it can go on its command line, as when changed in the footer.
+        if model_of(opts, &writer).is_some_and(|m| !duolo_agent::is_model_name(&m.id)) {
+            return Err(UserError::ModelInvalid.into());
         }
         // A quick task looks for no repository: it runs in a folder, without git.
         if self.is_scratch(project) {
@@ -2527,6 +2536,7 @@ impl Engine {
     pub fn retry_failed_resumes(&mut self) -> Vec<AgentKey> {
         // What to start again, and whether fresh: one decision per process.
         let mut retry: Vec<(AgentKey, bool)> = Vec::new();
+        let mut keep: Vec<AgentKey> = Vec::new();
         // Exited with an error right away, complaining about an optional option: it does not know that option.
         // Remember it for this kind of agent and start again without it, the same way as before (a resumed
         // session is resumed again, not replaced).
@@ -2547,6 +2557,8 @@ impl Engine {
                     if !refused.is_empty() {
                         self.refused_options.entry(kind).or_default().extend(refused);
                         let resumed = self.resuming.remove(&key);
+                        // Resumed again, as before: a restart's still may not start over.
+                        keep.extend(self.keep_session.contains(&key).then_some(key));
                         retry.push((key, !resumed));
                     }
                 }
@@ -2568,7 +2580,9 @@ impl Engine {
             match session.poll_exit() {
                 Some(exit) if !exit.success => {
                     self.resuming.remove(&key);
-                    retry.push((key, true));
+                    if !self.keep_session.remove(&key) {
+                        retry.push((key, true));
+                    }
                 }
                 Some(_) => {
                     self.resuming.remove(&key);
@@ -2580,6 +2594,9 @@ impl Engine {
                 None => {}
             }
         }
+        let resuming = &self.resuming;
+        self.keep_session.retain(|key| resuming.contains(key));
+        self.keep_session.extend(keep);
         retry.retain(|&(key, fresh)| self.spawn(key, fresh).is_ok());
         retry.into_iter().map(|(key, _)| key).collect()
     }
@@ -2609,6 +2626,7 @@ impl Engine {
 
     /// 启动进程。`fresh` 为真时不恢复会话，重新带上需求。
     pub(crate) fn spawn(&mut self, key: AgentKey, fresh: bool) -> Result<()> {
+        let keep_session = self.keep_session.remove(&key);
         self.require_task_plugin(key.task)?;
         self.check_open(key.task)?;
         let spec = self.state.task(key.task).and_then(|task| task.agent(key.agent)).cloned();
@@ -2693,6 +2711,9 @@ impl Engine {
         self.next_session_id += 1;
         if resumed {
             self.resuming.insert(key);
+            if keep_session {
+                self.keep_session.insert(key);
+            }
         } else {
             self.resuming.remove(&key);
         }
@@ -3826,6 +3847,31 @@ pub(crate) mod tests {
         thread::sleep(Duration::from_millis(300));
         assert!(engine.agent_status(key).is_live());
         assert!(engine.retry_failed_resumes().is_empty());
+    }
+
+    /// Restarted for another model or permission: its session is resumed or nothing, never the request given again.
+    #[test]
+    fn a_failed_resume_of_a_restart_does_not_start_over() {
+        let (dir, engine, project) = engine_with_repo();
+        drop(engine);
+        let home = dir.path().join("home");
+        std::fs::write(
+            home.join("config.toml"),
+            "[agents.claude]\ncommand = \"sh\"\nargs = [\"-c\", \"test \\\"$0\\\" = resume && exit 3; cat\"]\n\
+             resume_args = [\"resume\"]\n",
+        )
+        .unwrap();
+        let mut engine = Engine::open(Paths::at(&home)).unwrap();
+        let id = engine.create_task(&project, "Export orders as CSV").unwrap();
+        let key = engine.state().task(id).unwrap().key(0);
+        engine.start_agent(key).unwrap();
+        engine.relaunch(key).unwrap();
+        let restarted = engine.session_id(key).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert!(engine.retry_failed_resumes().is_empty(), "not started again with the request");
+        assert_eq!(engine.session_id(key), Some(restarted));
+        assert!(engine.early_exit(key).is_some(), "said to have quit at once");
+        assert!(engine.keep_session.is_empty());
     }
 
     #[test]

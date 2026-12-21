@@ -511,6 +511,7 @@ impl Engine {
                 return Err(UserError::ModelRestartUnsafe.into());
             }
         }
+        let since = self.live.log.last_seq(key.task);
         let changed = self.update(|state| {
             let task = state.task_mut(key.task).ok_or(UserError::TaskNotFound)?;
             if !task.agent(key.agent).is_some_and(|a| a.role == AgentRole::Writer && a.kind == kind) {
@@ -520,9 +521,16 @@ impl Engine {
                 agent: kind,
                 id: model.clone().unwrap_or_default(),
                 effort: effort.clone(),
+                since,
             });
-            let changed = task.model != next;
-            task.model = next;
+            let same = |a: &TaskModel, b: &TaskModel| (&a.agent, &a.id, &a.effort) == (&b.agent, &b.id, &b.effort);
+            let changed = match (&task.model, &next) {
+                (Some(a), Some(b)) => !same(a, b),
+                (a, b) => a.is_some() != b.is_some(),
+            };
+            if changed {
+                task.model = next;
+            }
             Ok(changed)
         })?;
         if changed && relaunch {
@@ -640,6 +648,13 @@ mod tests {
         engine.models.put(&kind, "", catalog);
         let args = |engine: &Engine| engine.session_spec(key, false, None).unwrap().0.args;
 
+        let typed = crate::TaskOptions { model: Some("--help".into()), ..opts.clone() };
+        let invalid = engine.create_task_with(&project, "y", &typed).unwrap_err();
+        assert_eq!(
+            invalid.downcast_ref::<UserError>(),
+            Some(&UserError::ModelInvalid),
+            "not saved for a new task either"
+        );
         let refused = engine.set_task_model(key, Some("--yolo".into()), None, false).unwrap_err();
         assert_eq!(refused.downcast_ref::<UserError>(), Some(&UserError::ModelInvalid));
         engine.set_task_model(key, None, Some("high".into()), false).unwrap();
@@ -651,6 +666,17 @@ mod tests {
         assert_eq!(engine.chosen_effort(key).as_deref(), Some("high"));
 
         engine.set_task_model(key, Some(" fast ".into()), Some("low".into()), false).unwrap();
+        // Refused, then chosen again after another: that refusal was of the earlier choice.
+        engine.model_unavailable(key, "fast".into());
+        let refused_at = engine.digest(task).model_unavailable.unwrap().0;
+        let since = |engine: &Engine| engine.state().task(task).unwrap().model.as_ref().unwrap().since;
+        assert!(since(&engine) < refused_at);
+        let unchanged = since(&engine);
+        engine.set_task_model(key, Some("fast".into()), Some("low".into()), false).unwrap();
+        assert_eq!(since(&engine), unchanged, "the same choice again changes nothing");
+        engine.set_task_model(key, Some("base".into()), None, false).unwrap();
+        engine.set_task_model(key, Some("fast".into()), Some("low".into()), false).unwrap();
+        assert!(since(&engine) >= refused_at);
         let command = args(&engine);
         assert!(command.windows(2).any(|pair| pair == ["--model", "fast"]));
         assert!(command.windows(2).any(|pair| pair == ["-c", "model_reasoning_effort=low"]));
@@ -718,7 +744,7 @@ mod tests {
         let key = engine.writer_key(task).unwrap();
         let claude = AgentKind("claude".into());
         let chosen = engine.state().task(task).unwrap().model.clone();
-        assert_eq!(chosen, Some(TaskModel { agent: claude.clone(), id: "opus".into(), effort: None }));
+        assert_eq!(chosen, Some(TaskModel { agent: claude.clone(), id: "opus".into(), effort: None, since: 0 }));
         let model_arg = |engine: &Engine| {
             let (spec, _) = engine.session_spec(key, true, None).unwrap();
             spec.args.windows(2).find(|w| w[0] == "--model").map(|w| w[1].clone())

@@ -1265,6 +1265,8 @@ export interface PrTarget {
   head: string;
   branches: string[];
   base: string;
+  /** The remote's host when it isn't on GitHub: the branch is only pushed, with no pull request to describe. */
+  pushedOnly?: string | null;
 }
 
 export interface PullRequest {

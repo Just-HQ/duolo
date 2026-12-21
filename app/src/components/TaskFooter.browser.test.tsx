@@ -315,12 +315,16 @@ it("says the branch was only pushed when the remote isn't on GitHub, with its se
   const link = "http://10.1.160.67/g/r/-/merge_requests/new?merge_request%5Bsource_branch%5D=duolo%2F7-x";
   for (const url of [link, ""]) {
     mockIPC((cmd) => {
-      if (cmd === "pr_target") return { remote: "origin", head: "duolo/7-x", branches: ["main"], base: "main" };
+      if (cmd === "pr_target") return { remote: "origin", head: "duolo/7-x", branches: ["main"], base: "main", pushedOnly: "10.1.160.67" };
       if (cmd === "create_pr") return { url, existed: false, pushedOnly: "10.1.160.67" };
       return null;
     }, { shouldMockEvents: true });
     root = createRoot(document.body.appendChild(document.createElement("div")));
     await act(async () => root.render(<PrDialog task={task} uncommitted={false} onDone={vi.fn()} />));
+    // Said before anything is pushed, with no title or description to write for nothing.
+    const before = document.querySelector<HTMLElement>(".dialog")!;
+    expect(before.textContent).toContain("only pushes the branch");
+    expect(before.querySelector("textarea, input[type=checkbox]")).toBeNull();
     await act(async () => document.querySelector<HTMLButtonElement>(".dialog .btn.primary")!.click());
     const dialog = document.querySelector<HTMLElement>(".dialog")!;
     expect(dialog.textContent).toContain("Branch pushed");
@@ -329,5 +333,12 @@ it("says the branch was only pushed when the remote isn't on GitHub, with its se
     act(() => root.unmount());
     document.body.innerHTML = "";
   }
+  // With other repositories, which may open real pull requests, the title and description are still asked for.
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  const several = { ...task, checkouts: [{}, {}] } as unknown as typeof task;
+  await act(async () => root.render(<PrDialog task={several} uncommitted={false} onDone={vi.fn()} />));
+  expect(document.querySelector(".dialog textarea")).not.toBeNull();
+  act(() => root.unmount());
+  document.body.innerHTML = "";
   root = createRoot(document.body.appendChild(document.createElement("div")));
 });

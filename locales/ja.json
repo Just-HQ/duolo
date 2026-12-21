@@ -1381,6 +1381,7 @@
   "changes.prPushed": "ブランチをプッシュしました",
   "changes.prPushedBody": "{host} は GitHub ではないため、プルリクエストは作成せずブランチだけをプッシュしました。下のページでマージリクエストを作成してください。",
   "changes.prPushedNoLink": "{host} は GitHub ではないため、プルリクエストは作成せずブランチだけをプッシュしました。そのサイトでマージリクエストを作成してください。",
+  "changes.prPushOnlyNote": "{host} は GitHub ではありません。Duolo はブランチをプッシュするだけです。マージリクエストはその後、そのサイトで作成してください。",
   "merge.conflict": "競合あり · {agent} に任せる",
   "merge.resolving": "{agent} が競合を解決しています",
   "merge.conflictTitle": "{base} にマージすると {files} で競合します。クリックすると {agent} が {base} をこのタスクにマージして競合を解決します。",

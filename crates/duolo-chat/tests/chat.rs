@@ -983,6 +983,20 @@ fn codex_restores_the_resumed_threads_configured_model_and_effort() {
 }
 
 #[test]
+fn codex_goes_back_to_the_configured_default_after_starting_on_a_chosen_model() {
+    let spec = Spec { protocol: Protocol::Codex, model: Some("gpt-a".into()), ..Spec::default() };
+    let mut c = chat("models-codex-configured.txt", spec);
+    until(&mut c, "the thread", |c, u| c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Session(_))));
+    assert_eq!(c.model_defaults(), (Some("personal".into()), Some("high".into())), "as its config says");
+    c.set_model(None, None);
+    c.send("Summarize");
+    let updates = until(&mut c, "the turn", |c, u| {
+        c.status() == Status::Idle && u.iter().any(|u| matches!(u, Update::Entry(Entry::Agent(_))))
+    });
+    assert!(updates.contains(&Update::Entry(Entry::Agent("personal high".into()))), "not the catalog's: {updates:?}");
+}
+
+#[test]
 fn codex_is_given_only_a_model_it_lists() {
     let spec = |model: &str| Spec { protocol: Protocol::Codex, model: Some(model.into()), ..Spec::default() };
     let mut c = chat("models-codex.txt", spec("gpt-b"));

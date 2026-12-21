@@ -51,6 +51,9 @@ pub struct PrTarget {
     /// 默认合并到哪个：任务的基准分支（或者它跟踪的远程分支）还在远程上就用它，
     /// 不在了（例如合并后删掉了）用远程的默认分支，再没有用 main / master。
     pub base: String,
+    /// The remote's host when it isn't on GitHub: [`create_pull_request`] only pushes the branch there, so the
+    /// pull request's title and description have no use.
+    pub pushed_only: Option<String>,
 }
 
 /// 推送 `worktree` 当前的分支，创建 PR（已经有开着的就用它）。没提交的改动不会推送，先提交。
@@ -75,8 +78,10 @@ fn not_github(worktree: &Path, remote: &str) -> Option<String> {
     if real.as_deref().is_some_and(|real| GitHubRepo::from_remote(&format!("https://{real}/o/r")).is_some()) {
         return None;
     }
+    // Signed in to it, as `gh` remembers: read without the network, so an expired token or a server out of reach
+    // still counts as GitHub (and the pull request's own error says to sign in again).
     let known =
-        |host: &str| Gh::find().is_ok_and(|gh| gh.run(worktree, &["auth", "status", "--hostname", host]).is_ok());
+        |host: &str| Gh::find().is_ok_and(|gh| gh.run(worktree, &["auth", "token", "--hostname", host]).is_ok());
     if known(&host) || real.as_deref().is_some_and(|real| real != host && known(real)) {
         return None;
     }
@@ -136,13 +141,22 @@ fn push_only(worktree: &Path, draft: &PullRequestDraft, remote: &str, host: Stri
     Ok(PullRequest { url: link, existed: false, pushed_only: Some(host) })
 }
 
-/// The first web link in the server's messages on a push (`remote:   https://…/merge_requests/new?…`).
+/// The link the server's messages on a push give for creating a merge request: the first after it says so ("To
+/// create a merge request for … visit:", "Create a new pull request for …:"), or one that is such a page itself. An
+/// announcement's link is not it.
 fn merge_request_link(said: &str) -> Option<String> {
-    said.lines()
-        .filter_map(|line| line.trim().strip_prefix("remote:"))
-        .flat_map(str::split_whitespace)
-        .find(|word| word.starts_with("https://") || word.starts_with("http://"))
-        .map(String::from)
+    let mut asked = false;
+    for line in said.lines().filter_map(|line| line.trim().strip_prefix("remote:")) {
+        let lower = line.to_ascii_lowercase();
+        asked |= lower.contains("merge request") || lower.contains("pull request");
+        let link = line.split_whitespace().find(|w| w.starts_with("https://") || w.starts_with("http://"));
+        let creates =
+            |url: &str| ["/merge_requests/new", "/pull-requests/new", "/compare/"].iter().any(|p| url.contains(p));
+        if let Some(link) = link.filter(|url| asked || creates(url)) {
+            return Some(link.to_string());
+        }
+    }
+    None
 }
 
 /// Replaces the description of the pull request at `url`, from a checkout of its repository (`gh pr edit`).
@@ -427,7 +441,8 @@ pub fn pr_target(worktree: &Path, base: &str) -> Result<PrTarget> {
         .find(|b| branches.contains(b))
         .or_else(|| branches.first().cloned())
         .unwrap_or_else(|| base.to_string());
-    Ok(PrTarget { remote, head, branches, base })
+    let pushed_only = not_github(worktree, &remote);
+    Ok(PrTarget { remote, head, branches, base, pushed_only })
 }
 
 /// `git ls-remote --symref <remote> HEAD refs/heads/*` 的输出：远程的分支和默认分支。
@@ -519,6 +534,11 @@ mod tests {
             Some("http://10.1.160.67/zhsf/ga/bmj-api/-/merge_requests/new?merge_request%5Bsource_branch%5D=feat")
         );
         assert_eq!(merge_request_link("To http://host/a.git\n"), None, "only the server's own messages");
+        let announced = format!("remote: Maintenance tonight, see https://status.example.com\n{said}");
+        assert_eq!(merge_request_link(&announced), merge_request_link(said), "not the announcement's link");
+        assert_eq!(merge_request_link("remote: Read https://example.com/help\n"), None);
+        let gitea = "remote: Create a new pull request for 'feat':\nremote:   https://git.example.com/o/r/compare/main...feat\n";
+        assert_eq!(merge_request_link(gitea).as_deref(), Some("https://git.example.com/o/r/compare/main...feat"));
 
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("repo");

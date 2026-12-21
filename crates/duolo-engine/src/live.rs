@@ -3707,6 +3707,53 @@ mod tests {
         engine.shutdown();
     }
 
+    /// A restart (another model, permission) whose resume first refuses an optional option: resumed again without
+    /// it, and when that fails too it stops there, its request not given again to a new session.
+    #[test]
+    fn a_restart_resumed_again_without_an_option_still_does_not_start_over() {
+        let (dir, engine, project) = engine("cat");
+        drop(engine);
+        let plugin = dir.path().join("home/agents/toy");
+        std::fs::create_dir_all(&plugin).unwrap();
+        let armed = dir.path().join("armed");
+        let script = format!(
+            "case \"$*\" in *again*) [ -e '{}' ] && echo \"error: unknown option '--sys'\" && exit 1; exit 3;; esac; \
+             exec cat",
+            armed.display()
+        );
+        let manifest = format!(
+            "schema = 1\nid = \"toy\"\nname = \"Toy\"\ncommand = \"sh\"\n\
+             [start]\nargs = [\"-c\", {}, \"toy\"]\nresume_args = [\"again\"]\n\
+             instructions_args = [\"--sys\", \"{{instructions}}\"]\nprompt = \"argument\"\n\
+             [screen]\napproval = []\nbusy = []\nchoosing = []\n",
+            serde_json::to_string(&script).unwrap()
+        );
+        std::fs::write(plugin.join("agent.toml"), manifest).unwrap();
+        let mut engine = Engine::open(Paths::at(dir.path().join("home"))).unwrap();
+        let toy = duolo_core::AgentKind("toy".into());
+        let opts = crate::TaskOptions { writer: Some(toy.clone()), ..Default::default() };
+        let task = engine.create_task_with(&project, "Export orders", &opts).unwrap();
+        let key = engine.writer_key(task).unwrap();
+        engine.start_agent(key).unwrap();
+        std::fs::write(&armed, "").unwrap();
+        engine.relaunch(key).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while engine.retry_failed_resumes().is_empty() {
+            assert!(Instant::now() < deadline, "not resumed again without the option");
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert!(engine.refuses(Some(&toy), "--sys"));
+        let again = engine.session_id(key).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            assert!(engine.retry_failed_resumes().is_empty(), "started over with the request");
+            thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(engine.session_id(key), Some(again));
+        assert!(engine.keep_session.is_empty());
+        engine.shutdown();
+    }
+
     /// A reviewer's read-only mode set through the environment (`review_env`) wins over the user's own variables
     /// for that agent, which are meant for the writer.
     #[test]

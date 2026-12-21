@@ -1381,6 +1381,7 @@
   "changes.prPushed": "Ветка отправлена",
   "changes.prPushedBody": "{host} — не GitHub, поэтому ветка отправлена без pull request. Создайте merge request на странице ниже.",
   "changes.prPushedNoLink": "{host} — не GitHub, поэтому ветка отправлена без pull request. Создайте merge request на его сайте.",
+  "changes.prPushOnlyNote": "{host} — не GitHub: Duolo только отправит ветку. Merge request потом оформите на его сайте.",
   "merge.conflict": "Конфликты · передать {agent}",
   "merge.resolving": "{agent} разрешает конфликты",
   "merge.conflictTitle": "Слияние в {base} даст конфликты в {files}. Нажмите, чтобы {agent} влил {base} в эту задачу и разрешил их.",

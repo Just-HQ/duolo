@@ -1381,6 +1381,7 @@
   "changes.prPushed": "Branch sudah di-push",
   "changes.prPushedBody": "{host} bukan GitHub, jadi branch di-push tanpa pull request. Buat merge request di halaman di bawah.",
   "changes.prPushedNoLink": "{host} bukan GitHub, jadi branch di-push tanpa pull request. Buat merge request di situs webnya.",
+  "changes.prPushOnlyNote": "{host} bukan GitHub: Duolo hanya mem-push branch. Tulis merge request setelahnya di situs webnya.",
   "merge.conflict": "Ada konflik · serahkan ke {agent}",
   "merge.resolving": "{agent} sedang menyelesaikan konflik",
   "merge.conflictTitle": "Merge ke {base} akan konflik di {files}. Klik agar {agent} me-merge {base} ke tugas ini dan menyelesaikannya.",

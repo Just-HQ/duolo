@@ -1381,6 +1381,7 @@
   "changes.prPushed": "Branch gepusht",
   "changes.prPushedBody": "{host} ist nicht GitHub, daher wurde nur der Branch gepusht, ohne Pull Request. Erstelle den Merge Request auf der Seite unten.",
   "changes.prPushedNoLink": "{host} ist nicht GitHub, daher wurde nur der Branch gepusht, ohne Pull Request. Erstelle den Merge Request auf dessen Website.",
+  "changes.prPushOnlyNote": "{host} ist nicht GitHub: Duolo pusht nur den Branch. Den Merge Request schreibst du danach auf dessen Website.",
   "merge.conflict": "Konflikte · an {agent} übergeben",
   "merge.resolving": "{agent} löst die Konflikte",
   "merge.conflictTitle": "Ein Merge in {base} hätte Konflikte in {files}. Klicken, damit {agent} {base} in diese Aufgabe mergt und sie löst.",

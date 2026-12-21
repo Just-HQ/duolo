@@ -1363,7 +1363,15 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
             default_effort,
             supports_effort: plugin.picks_effort(chat),
             live,
-            account: if live { engine.started_account(key) } else { None },
+            // The account whose models apply: the running chat's, else the one it starts with next. Without one
+            // chosen for the task that is the agent's chosen account, so the menu follows a switch of it.
+            account: if live {
+                engine.started_account(key)
+            } else if !task.account.as_ref().is_some_and(|chosen| chosen.agent == a.kind) {
+                Some(engine.chosen_account_id(&a.kind))
+            } else {
+                None
+            },
             effort: selected.and_then(|m| m.effort.clone()),
         })
     });
@@ -1435,12 +1443,15 @@ fn task_view(engine: &mut Engine, task: &Task, project_root: &std::path::Path) -
         account_note,
         account: engine.chosen_task_account(task.id),
         model_controls,
-        model_note: digest.model_unavailable.as_ref().filter(|(_, _, id)| model.as_ref() == Some(id)).and_then(
-            |(seq, agent, model)| {
+        // Only a refusal of this choice: one of an earlier choice of the same model is over.
+        model_note: digest
+            .model_unavailable
+            .as_ref()
+            .filter(|(seq, _, id)| model.as_ref() == Some(id) && selected.is_some_and(|m| *seq > m.since))
+            .and_then(|(seq, agent, model)| {
                 let agent = task.agent(*agent).filter(|a| a.role == AgentRole::Writer)?;
                 Some(ModelNoteView { seq: *seq, agent: agent.kind.0.clone(), model: model.clone() })
-            },
-        ),
+            }),
         model,
         grants: engine.grant_counts(task.id),
         review: task.review.as_ref().map(|r| review_view(engine, task.id, r, &task.base)),
@@ -1855,6 +1866,8 @@ pub struct PrTargetView {
     pub head: String,
     pub branches: Vec<String>,
     pub base: String,
+    /// The remote's host when it isn't on GitHub: the branch is only pushed.
+    pub pushed_only: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

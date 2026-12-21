@@ -1381,6 +1381,7 @@
   "changes.prPushed": "Branche poussée",
   "changes.prPushedBody": "{host} n'est pas GitHub : la branche a été poussée sans pull request. Créez la merge request sur la page ci-dessous.",
   "changes.prPushedNoLink": "{host} n'est pas GitHub : la branche a été poussée sans pull request. Créez la merge request sur son site.",
+  "changes.prPushOnlyNote": "{host} n'est pas GitHub : Duolo pousse seulement la branche. Rédigez ensuite la merge request sur son site.",
   "merge.conflict": "Conflits · confier à {agent}",
   "merge.resolving": "{agent} résout les conflits",
   "merge.conflictTitle": "Fusionner dans {base} créerait des conflits dans {files}. Cliquez pour que {agent} fusionne {base} dans cette tâche et les résolve.",

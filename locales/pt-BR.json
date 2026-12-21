@@ -1381,6 +1381,7 @@
   "changes.prPushed": "Branch enviado",
   "changes.prPushedBody": "{host} não é o GitHub, então o branch foi enviado sem pull request. Crie o merge request na página abaixo.",
   "changes.prPushedNoLink": "{host} não é o GitHub, então o branch foi enviado sem pull request. Crie o merge request no site dele.",
+  "changes.prPushOnlyNote": "{host} não é o GitHub: o Duolo só envia o branch. Escreva o merge request depois, no site dele.",
   "merge.conflict": "Conflitos · passar para {agent}",
   "merge.resolving": "{agent} está resolvendo os conflitos",
   "merge.conflictTitle": "Mesclar em {base} daria conflito em {files}. Clique para que {agent} mescle {base} nesta tarefa e resolva os conflitos.",

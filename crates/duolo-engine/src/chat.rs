@@ -139,6 +139,7 @@ impl Engine {
         self.sessions.remove(&key);
         self.chats.remove(&key);
         self.forget_runtime(key);
+        self.keep_session.insert(key);
         self.start_agent(key)
     }
 

@@ -22,7 +22,8 @@ import {
 import { agentOptions, defaultChoice, rememberChoice } from "../lib/agents";
 import { composing, isMac, isWindows, kbd, VOICE_SHORTCUTS } from "../lib/platform";
 import { agentEnabled, allPlugins, pluginName, pluginOf } from "../lib/plugins";
-import { requestSetup, requestUpdate } from "../lib/setup";
+import { requestSetup } from "../lib/setup";
+import { isOlder, requestAgentUpdate, versionFor } from "../lib/agentUpdates";
 import { FONT_SIZES, setTerminalFontSize, terminalFontSize } from "../lib/terminalFont";
 import { AccessRows } from "./SystemAccess";
 import { AccountSettings } from "./AccountSettings";
@@ -67,7 +68,14 @@ const KEYWORDS: Record<Tab, MessageKey[]> = {
   phone: ["phone.pair", "phone.paired", "phone.localhost", "phone.hidePreviews"],
   wsl: ["wsl.intro", "wsl.use", "wsl.notInstalled", "host.viewLog"],
   plugins: [],
-  about: ["settings.checkUpdates", "update.autoCheck", "settings.configFile", "settings.dataDir", "settings.agentVersions"],
+  about: [
+    "settings.checkUpdates",
+    "update.autoCheck",
+    "update.agentCheck",
+    "settings.configFile",
+    "settings.dataDir",
+    "settings.agentVersions",
+  ],
 };
 
 /** One line under each page's title; pages without one explain themselves. */
@@ -663,6 +671,7 @@ function About({
   const { t } = useI18n();
   const [info, setInfo] = useState<{ version: string; dataDir: string; configFile: string } | null>(null);
   const [autoCheck, setAutoCheck] = useState<boolean | null>(null);
+  const [agentCheck, setAgentCheck] = useState<boolean | null>(null);
   /** null：正在查。 */
   const [updates, setUpdates] = useState<Updates | null>(null);
   const check = useCallback(() => {
@@ -674,6 +683,7 @@ function About({
   useEffect(() => {
     api.appInfo().then(setInfo, onError);
     api.autoCheckUpdates().then(setAutoCheck, onError);
+    api.checkAgentUpdates().then(setAgentCheck, onError);
   }, [onError]);
   // 打开这一页就查一次。
   useEffect(check, [check]);
@@ -729,13 +739,29 @@ function About({
             }}
           />
         </label>
+        <label className="settings-row">
+          <span className="grow">
+            {t("update.agentCheck")}
+            <span className="settings-hint">{t("update.agentCheckHint")}</span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={agentCheck ?? false}
+            disabled={agentCheck === null}
+            onChange={(e) => {
+              setAgentCheck(e.target.checked);
+              api.setCheckAgentUpdates(e.target.checked).catch(onError);
+            }}
+          />
+        </label>
       </div>
       {agents.length > 0 && (
         <>
           <div className="settings-group-title">{t("settings.agentVersions")}</div>
           <div className="settings-card">
             {agents.map((c) => (
-              <AgentVersion key={c.agent} check={c} latest={updates?.agents[c.agent]} />
+              <AgentVersion key={c.agent} check={c} latest={versionFor(updates?.agents, c.agent)} />
             ))}
           </div>
         </>
@@ -781,7 +807,7 @@ function AgentVersion({ check, latest }: { check: Check; latest: string | undefi
         <span className="settings-hint">{hint}</span>
       </span>
       {newer && check.updatable && (
-        <button className="btn small" onClick={() => requestUpdate(check.agent)}>
+        <button className="btn small" onClick={() => requestAgentUpdate(check.agent)}>
           {t("setup.update")}
         </button>
       )}
@@ -792,18 +818,6 @@ function AgentVersion({ check, latest }: { check: Check; latest: string | undefi
       )}
     </div>
   );
-}
-
-/** 版本号按数字逐段比（和 Rust 的 `duolo_core::text::is_older` 一样）。 */
-function isOlder(version: string, than: string) {
-  const parse = (v: string) => v.match(/\d+(\.\d+)*/)?.[0].split(".").map(Number);
-  const [a, b] = [parse(version), parse(than)];
-  if (!a || !b) return false;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const [x, y] = [a[i] ?? 0, b[i] ?? 0];
-    if (x !== y) return x < y;
-  }
-  return false;
 }
 
 function Voice({ onError }: { onError(err: unknown): void }) {

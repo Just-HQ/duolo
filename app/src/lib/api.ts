@@ -688,6 +688,16 @@ export interface Updates {
   agents: Record<string, string>;
 }
 
+/** What the background check knows about the agents' releases (also sent as the `agent-updates` event). */
+export interface AgentUpdates {
+  /** "Check for agent updates in the background" is on: with it off, nothing is hinted. */
+  enabled: boolean;
+  /** The newest release of each agent, by plugin id. */
+  latest: Record<string, string>;
+  /** The release of each agent not to hint about, by plugin id. */
+  dismissed: Record<string, string>;
+}
+
 /** 能直接安装的 Duolo 新版本（后台查到时发 `app-update` 事件）。 */
 export interface AppUpdate {
   version: string;
@@ -1616,6 +1626,10 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
   autoCheckUpdates: () => invoke<boolean>("auto_check_updates"),
   setAutoCheckUpdates: (on: boolean) => invoke<void>("set_auto_check_updates", { on }),
+  agentUpdates: () => invoke<AgentUpdates>("agent_updates"),
+  dismissAgentUpdate: (agent: string, version: string) => invoke<void>("dismiss_agent_update", { agent, version }),
+  checkAgentUpdates: () => invoke<boolean>("check_agent_updates"),
+  setCheckAgentUpdates: (on: boolean) => invoke<void>("set_check_agent_updates", { on }),
   appInfo: () => invoke<{ version: string; dataDir: string; configFile: string }>("app_info"),
   /** A terminal in a folder; on a remote `host`, a shell in its distro. */
   openTerminal: (path: string, host?: string) =>

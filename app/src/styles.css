@@ -1434,6 +1434,62 @@ body.is-resizing * {
 .icon-btn.update-btn:disabled {
   opacity: 0.5;
 }
+.icon-btn.update-btn {
+  position: relative;
+}
+.update-count {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--ins);
+  color: var(--bg);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+.updates-panel {
+  width: 300px;
+}
+.updates-head {
+  padding: 10px 12px 6px;
+  font-weight: 600;
+}
+.updates-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border-top: 1px solid var(--line-strong);
+}
+.updates-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.updates-live {
+  color: var(--need);
+}
+.updates-foot {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-top: 1px solid var(--line-strong);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.updates-foot:hover {
+  color: var(--text);
+}
 .settings-tab-dot {
   width: 6px;
   height: 6px;

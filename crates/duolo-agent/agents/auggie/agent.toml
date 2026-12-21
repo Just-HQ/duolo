@@ -11,7 +11,7 @@ icon_color = "#4b8ef1"
 
 [install]
 default = "npm install -g @augmentcode/auggie"
-update_args = ["upgrade"]
+# No update_args: `auggie upgrade` installs its prerelease channel, not npm's stable release (Orca found this too).
 npm = "@augmentcode/auggie"
 
 [account]

@@ -49,6 +49,7 @@ import { SetupDialog } from "./components/SetupDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Dock } from "./components/Dock";
 import { onSetupRequest, type SetupRequest } from "./lib/setup";
+import { endAgentUpdate, useAgentUpdates } from "./lib/agentUpdates";
 import { onAskBot, requestBotHome, takeBotDraft } from "./lib/botHome";
 import { showBotPanel, toggleBotPanel } from "./lib/botPanel";
 import { loadLayout, MAX_PANES, saveLayout, type PaneSizes } from "./lib/layout";
@@ -489,6 +490,10 @@ export function App() {
     void api.pendingUpdate().then((u) => u && setAppUpdate(u), () => {});
     return () => void unlisten.then((f) => f());
   }, []);
+  /** Installed agents with a newer release, counted on the same button at the foot of the sidebar. */
+  const { updates: agentUpdates, dismiss: dismissAgentUpdate } = useAgentUpdates(env, (check, latest) =>
+    flash(t("update.agentUnreachable", { agent: check.name, version: check.version, latest })),
+  );
   /** Agents a restart would stop now, this computer's and the hosts'. */
   const liveAgents = () =>
     allTasks(snapRef.current)
@@ -1027,6 +1032,8 @@ export function App() {
         appUpdate={appUpdate}
         updating={updating}
         onInstallUpdate={installUpdate}
+        agentUpdates={agentUpdates}
+        onDismissAgentUpdate={dismissAgentUpdate}
         view={view}
         focusSearch={focusSearch}
         onNewTask={newTask}
@@ -1177,6 +1184,7 @@ export function App() {
           chat={setup?.chat}
           checkEnv={checkEnv}
           onClose={() => {
+            if (setup) endAgentUpdate(setup.agent);
             setSetup(null);
             refreshEnv();
           }}

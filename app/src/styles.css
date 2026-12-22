@@ -2825,6 +2825,7 @@ body.is-dragging-pane * {
 .md ul,
 .md ol,
 .md pre,
+.md .md-sequence,
 .md blockquote,
 .md .md-table {
   margin: 0 0 12px;
@@ -2909,6 +2910,21 @@ body.is-dragging-pane * {
   color: var(--text);
   font-size: 0.86em;
   line-height: 1.6;
+}
+.md-sequence .settings-segmented {
+  display: flex;
+  width: fit-content;
+  margin: 0 0 6px auto;
+  user-select: none;
+}
+.md-sequence pre {
+  margin: 0;
+  max-height: 75vh;
+  overflow: auto;
+}
+.md-sequence img {
+  display: block;
+  margin: 0 auto;
 }
 .md blockquote {
   padding: 0 0 0 12px;

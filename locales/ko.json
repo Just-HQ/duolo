@@ -779,6 +779,8 @@
   "chat.removeImage": "이미지 제거",
   "chat.image": "이미지",
   "chat.openImage": "크게 보기",
+  "chat.diagramCode": "코드",
+  "chat.diagramPreview": "미리보기",
   "chat.thinking": "생각 중…",
   "chat.working": "작업 중…",
   "chat.commandCount": "명령 {count}개",

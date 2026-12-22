@@ -12,6 +12,8 @@ export default defineWorkspace([
   // Layout needs a real engine: WebKit, as in the macOS app. Once per machine: `pnpm exec playwright install webkit`.
   {
     extends: "./vite.config.ts",
+    // A late dependency optimization would reload WebKit during the first diagram test.
+    optimizeDeps: { include: ["@mermaid-js/mermaid-base", "@mermaid-js/diagram-sequence"] },
     test: {
       name: "browser",
       include: [BROWSER],

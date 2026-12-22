@@ -779,6 +779,8 @@
   "chat.removeImage": "Xóa hình ảnh",
   "chat.image": "Hình ảnh",
   "chat.openImage": "Xem lớn hơn",
+  "chat.diagramCode": "Mã",
+  "chat.diagramPreview": "Xem trước",
   "chat.thinking": "Đang suy nghĩ…",
   "chat.working": "Đang làm…",
   "chat.commandCount": "{count} lệnh",

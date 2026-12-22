@@ -779,6 +779,8 @@
   "chat.removeImage": "移除图片",
   "chat.image": "图片",
   "chat.openImage": "查看大图",
+  "chat.diagramCode": "代码",
+  "chat.diagramPreview": "预览",
   "chat.thinking": "思考中…",
   "chat.working": "正在处理…",
   "chat.commandCount": "{count} 条命令",

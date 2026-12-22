@@ -779,6 +779,8 @@
   "chat.removeImage": "Retirer l’image",
   "chat.image": "Image",
   "chat.openImage": "Agrandir",
+  "chat.diagramCode": "Code",
+  "chat.diagramPreview": "Aperçu",
   "chat.thinking": "Réflexion…",
   "chat.working": "En cours…",
   "chat.commandCount": "{count} {count|commande|commandes}",

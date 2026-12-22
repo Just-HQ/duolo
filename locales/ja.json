@@ -779,6 +779,8 @@
   "chat.removeImage": "画像を削除",
   "chat.image": "画像",
   "chat.openImage": "拡大して表示",
+  "chat.diagramCode": "コード",
+  "chat.diagramPreview": "プレビュー",
   "chat.thinking": "考え中…",
   "chat.working": "作業中…",
   "chat.commandCount": "コマンド {count} 件",

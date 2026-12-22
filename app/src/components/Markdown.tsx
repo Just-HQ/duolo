@@ -1,9 +1,11 @@
-import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { useT } from "../i18n";
 import { api } from "../lib/api";
 import { documentPath, requestDocument } from "../lib/documentLinks";
+import { onAppearanceChange, shownTheme } from "../lib/theme";
 
 // Local targets only reach our custom components, never a WebView href or image request.
 function transform(url: string, key: string) {
@@ -11,17 +13,76 @@ function transform(url: string, key: string) {
   return defaultUrlTransform(url);
 }
 
+const MarkdownSource = createContext("");
+
+/** Render a complete or streaming Markdown message, keeping its original fence boundaries available. */
 export function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS} urlTransform={transform}>
-        {text}
-      </ReactMarkdown>
+      <MarkdownSource.Provider value={text}>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS} urlTransform={transform}>
+          {text}
+        </ReactMarkdown>
+      </MarkdownSource.Provider>
     </div>
   );
 }
 
 const InsideLink = createContext(false);
+
+/** CommonMark also emits a code node at EOF. Wait for the matching fence before rendering a draft. */
+const CodeBlock: Components["pre"] = ({ node, children }) => {
+  const markdown = useContext(MarkdownSource);
+  const code = node?.children[0];
+  const fallback = <pre>{children}</pre>;
+  if (code?.type !== "element" || !node?.position) return fallback;
+  if (!/^language-mermaid$/i.test(String(code.properties.className))) return fallback;
+  const content = code.children[0];
+  if (content?.type !== "text") return fallback;
+  const block = markdown.slice(node.position.start.offset, node.position.end.offset);
+  const opening = /^(`{3,}|~{3,})/.exec(block)?.[1];
+  const closing = /[\r\n][ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(block)?.[1];
+  if (!opening || !closing?.startsWith(opening)) return fallback;
+
+  // Only accept sequence diagrams. Front matter and init directives can override renderer settings.
+  const source = content.value.trim();
+  if (!/^(?:%%[^\n]*\n\s*)*sequenceDiagram\b/i.test(source) || /%%\s*\{/.test(source)) return fallback;
+  return <SequenceDiagram key={source} source={source}>{fallback}</SequenceDiagram>;
+};
+
+/** Keep each diagram's view local. Reuse the original code block for source, loading and errors. */
+function SequenceDiagram({ source, children }: { source: string; children: ReactNode }) {
+  const t = useT();
+  const [showCode, setShowCode] = useState(false);
+  const dark = useSyncExternalStore(onAppearanceChange, () => shownTheme()?.base !== "light");
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    void import("../lib/sequenceDiagram")
+      .then(({ renderSequence }) => current ? renderSequence(source, dark) : undefined)
+      .catch(() => undefined)
+      .then((image) => { if (current) setSrc(image); });
+    return () => { current = false; };
+  }, [source, dark]);
+
+  if (!src) return children;
+  return (
+    <div className="md-sequence">
+      <div className="settings-segmented">
+        <button type="button" className={showCode ? "is-on" : ""} aria-pressed={showCode} onClick={() => setShowCode(true)}>
+          {t("chat.diagramCode")}
+        </button>
+        <button type="button" className={showCode ? "" : "is-on"} aria-pressed={!showCode} onClick={() => setShowCode(false)}>
+          {t("chat.diagramPreview")}
+        </button>
+      </div>
+      <pre hidden={showCode}>
+        <img src={src} alt={source} onError={() => setSrc(undefined)} />
+      </pre>
+      {showCode && children}
+    </div>
+  );
+}
 
 function Image({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
   const linked = useContext(InsideLink);
@@ -31,6 +92,7 @@ function Image({ src, alt, title }: { src?: string; alt?: string; title?: string
 }
 
 const COMPONENTS: Components = {
+  pre: CodeBlock,
   a: ({ href, children }) => (
     <InsideLink.Provider value={true}><Link href={href ?? ""}>{children}</Link></InsideLink.Provider>
   ),

@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import { api } from "../lib/api";
 import { documentPath, requestDocument } from "../lib/documentLinks";
 import { onAppearanceChange, shownTheme } from "../lib/theme";
+import { DiagramDownload, DiagramViewer } from "./DiagramViewer";
 
 // Local targets only reach our custom components, never a WebView href or image request.
 function transform(url: string, key: string) {
@@ -36,7 +37,8 @@ const CodeBlock: Components["pre"] = ({ node, children }) => {
   const code = node?.children[0];
   const fallback = <pre>{children}</pre>;
   if (code?.type !== "element" || !node?.position) return fallback;
-  if (!/^language-mermaid$/i.test(String(code.properties.className))) return fallback;
+  const language = String(code.properties.className ?? "");
+  if (language && !/^language-mermaid$/i.test(language)) return fallback;
   const content = code.children[0];
   if (content?.type !== "text") return fallback;
   const block = markdown.slice(node.position.start.offset, node.position.end.offset);
@@ -44,22 +46,27 @@ const CodeBlock: Components["pre"] = ({ node, children }) => {
   const closing = /[\r\n][ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(block)?.[1];
   if (!opening || !closing?.startsWith(opening)) return fallback;
 
-  // Only accept sequence diagrams. Front matter and init directives can override renderer settings.
+  // Allow only supported headers after comments, never front matter or init directives.
   const source = content.value.trim();
-  if (!/^(?:%%[^\n]*\n\s*)*sequenceDiagram\b/i.test(source) || /%%\s*\{/.test(source)) return fallback;
-  return <SequenceDiagram key={source} source={source}>{fallback}</SequenceDiagram>;
+  const header = source.replace(/^(?:%%[^\n]*\n\s*)*/, "");
+  if (!/^(?:sequenceDiagram|flowchart|graph)(?=\s|;|$)/.test(header) || /%%\s*\{/.test(source)) return fallback;
+  // An unlabelled fence needs an explicit flow direction to distinguish it from ordinary code.
+  if (!language && !/^(?:flowchart|graph)[ \t]+(?:LR|RL|TD|TB|BT)[ \t]*[;\r\n]/.test(header)) return fallback;
+  return <MermaidDiagram key={source} source={source}>{fallback}</MermaidDiagram>;
 };
 
 /** Keep each diagram's view local. Reuse the original code block for source, loading and errors. */
-function SequenceDiagram({ source, children }: { source: string; children: ReactNode }) {
+function MermaidDiagram({ source, children }: { source: string; children: ReactNode }) {
   const t = useT();
   const [showCode, setShowCode] = useState(false);
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const dark = useSyncExternalStore(onAppearanceChange, () => shownTheme()?.base !== "light");
   const [src, setSrc] = useState<string>();
   useEffect(() => {
     let current = true;
-    void import("../lib/sequenceDiagram")
-      .then(({ renderSequence }) => current ? renderSequence(source, dark) : undefined)
+    void import("../lib/mermaidDiagram")
+      .then(({ renderDiagram }) => current ? renderDiagram(source, dark) : undefined)
       .catch(() => undefined)
       .then((image) => { if (current) setSrc(image); });
     return () => { current = false; };
@@ -68,18 +75,29 @@ function SequenceDiagram({ source, children }: { source: string; children: React
   if (!src) return children;
   return (
     <div className="md-sequence">
-      <div className="settings-segmented">
-        <button type="button" className={showCode ? "is-on" : ""} aria-pressed={showCode} onClick={() => setShowCode(true)}>
-          {t("chat.diagramCode")}
-        </button>
-        <button type="button" className={showCode ? "" : "is-on"} aria-pressed={!showCode} onClick={() => setShowCode(false)}>
-          {t("chat.diagramPreview")}
-        </button>
+      <div className="diagram-tools">
+        <div className="settings-segmented">
+          <button type="button" className={showCode ? "is-on" : ""} aria-pressed={showCode} onClick={() => setShowCode(true)}>
+            {t("chat.diagramCode")}
+          </button>
+          <button type="button" className={showCode ? "" : "is-on"} aria-pressed={!showCode} onClick={() => setShowCode(false)}>
+            {t("chat.diagramPreview")}
+          </button>
+        </div>
+        <DiagramDownload image={image} />
       </div>
       <pre hidden={showCode}>
-        <img src={src} alt={source} onError={() => setSrc(undefined)} />
+        <img src={src} alt={source} onLoad={(event) => setImage(event.currentTarget)} onError={() => setSrc(undefined)}
+          role="button" tabIndex={0} title={t("chat.openImage")} aria-label={t("chat.openImage")}
+          onClick={() => setExpanded(true)} onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              setExpanded(true);
+            }
+          }} />
       </pre>
       {showCode && children}
+      {expanded && image && <DiagramViewer image={image} onClose={() => setExpanded(false)} />}
     </div>
   );
 }

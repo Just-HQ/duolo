@@ -13,7 +13,7 @@ export default defineWorkspace([
   {
     extends: "./vite.config.ts",
     // A late dependency optimization would reload WebKit during the first diagram test.
-    optimizeDeps: { include: ["@mermaid-js/mermaid-base", "@mermaid-js/diagram-sequence"] },
+    optimizeDeps: { include: ["@mermaid-js/mermaid-base", "@mermaid-js/diagram-sequence", "@mermaid-js/diagram-flowchart"] },
     test: {
       name: "browser",
       include: [BROWSER],
